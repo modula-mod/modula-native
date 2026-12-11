@@ -47,10 +47,22 @@ struct ProductHubPurpose: Equatable, Identifiable, Sendable {
 }
 
 enum ProductHubCatalogue {
+    /// What the hub may present as a product: installable now, or already
+    /// installed. Registry placeholder rows (CRM, GAIA Atlas, Tasks and
+    /// friends, none installable) used to fill "Recommended for you", the
+    /// featured rail, the derived collections and the category counts —
+    /// three letter tiles wearing a recommendation engine's costume. They
+    /// stay reachable only through the explicit Coming soon collection
+    /// and search, where the label says what they are.
+    static func browsable(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
+        products.filter { $0.installable || installed.contains($0.id) }
+    }
+
     static func featured(in products: [CatalogueProduct], installed: Set<String>) -> CatalogueProduct? {
-        products.first(where: { $0.installable && !installed.contains($0.id) })
-            ?? products.first { $0.moduleId == "digital.modula.vault-notes" }
-            ?? products.first
+        let browsable = browsable(products, installed: installed)
+        return browsable.first(where: { $0.installable && !installed.contains($0.id) })
+            ?? browsable.first { $0.moduleId == "digital.modula.vault-notes" }
+            ?? browsable.first
     }
 
     static func installedProducts(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
@@ -58,15 +70,20 @@ enum ProductHubCatalogue {
     }
 
     static func discoverable(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
-        products.filter { !installed.contains($0.id) }
+        products.filter { $0.installable && !installed.contains($0.id) }
     }
 
-    /// An update exists only when both versions are published and the registry version is newer.
+    /// The one update definition, shared by the Hub, the detail page and
+    /// the Modules Dock: both versions published and the registry version
+    /// newer. The dock used to read the server's `updateAvailable` status
+    /// instead, so panel and Hub could disagree about the same module.
+    static func hasUpdate(_ product: CatalogueProduct, installations: [String: ModuleInstallation]) -> Bool {
+        guard let current = installations[product.id]?.version, let latest = product.latestVersion else { return false }
+        return ModuleVersion.isOlder(current, than: latest)
+    }
+
     static func updates(products: [CatalogueProduct], installations: [String: ModuleInstallation]) -> [CatalogueProduct] {
-        products.filter { product in
-            guard let current = installations[product.id]?.version, let latest = product.latestVersion else { return false }
-            return ModuleVersion.isOlder(current, than: latest)
-        }
+        products.filter { hasUpdate($0, installations: installations) }
     }
 
     static func purposes(in products: [CatalogueProduct]) -> [ProductHubPurpose] {
@@ -112,11 +129,12 @@ struct ProductHubVariantView: View {
     var onUpdates: () -> Void
     @State private var recommendedExpanded = false
 
-    private var scoped: [CatalogueProduct] { ProductHubCatalogue.matching(products, query: "", kind: category) }
+    private var catalogue: [CatalogueProduct] { ProductHubCatalogue.browsable(products, installed: installedIDs) }
+    private var scoped: [CatalogueProduct] { ProductHubCatalogue.matching(catalogue, query: "", kind: category) }
     private var installed: [CatalogueProduct] { ProductHubCatalogue.installedProducts(scoped, installed: installedIDs) }
     private var discover: [CatalogueProduct] { ProductHubCatalogue.discoverable(scoped, installed: installedIDs) }
     private var updates: [CatalogueProduct] { ProductHubCatalogue.updates(products: scoped, installations: installations) }
-    private var purposes: [ProductHubPurpose] { ProductHubCatalogue.purposes(in: products) }
+    private var purposes: [ProductHubPurpose] { ProductHubCatalogue.purposes(in: catalogue) }
 
     var body: some View {
         if scoped.isEmpty {
@@ -140,7 +158,7 @@ struct ProductHubVariantView: View {
             onCategory: onCategory,
             onWhatsNew: onWhatsNew
         )
-        ProductHubChipRow(purposes: purposes, total: products.count, selected: category, onCategory: onCategory)
+        ProductHubChipRow(purposes: purposes, total: catalogue.count, selected: category, onCategory: onCategory)
         let recent = ProductHubRecents.load().compactMap { id in installed.first { $0.id == id } }
         if !recent.isEmpty {
             sectionHeader("Continue where you left off")
@@ -349,7 +367,7 @@ struct ProductHubVariantView: View {
             .modulaHorizontalRail()
             .scrollClipDisabled()
         }
-        ProductCategoryChips(products: products, selected: category, onOpen: onCategory)
+        ProductCategoryChips(products: catalogue, selected: category, onOpen: onCategory)
         categorySprout
         if !discover.isEmpty {
             sectionHeader("Recommended for you")
@@ -881,11 +899,19 @@ enum ProductHubSaved {
 }
 
 extension AppEnvironment {
-    /// Opens an installed module directly when its verified frontend is already cached
-    /// for the installed version; otherwise opens the module page, where the
-    /// redownload prompt lives. Mirrors ModuleDetailV2View.openInstalledRelease's
-    /// guard, without its confirmation sheet.
+    /// The one launch choke point for an installed module. Opens it
+    /// directly only when the installation is runnable and its verified
+    /// frontend is already cached for the installed version; disabled,
+    /// transitioning, unknown or uncached goes to the module page, where
+    /// enable, progress and the redownload prompt live. Mirrors
+    /// ModuleDetailV2View.openInstalledRelease's guard, without its
+    /// confirmation sheet. Only a real launch notes a recent — looking at
+    /// a store page never does.
     func openInstalledModule(_ id: String) {
+        guard ModulesDockLaunch.decision(installation: catalogue.installations[id]) == .launch else {
+            navigation.open(.productHub(.module(id, .overview)))
+            return
+        }
         let installed = catalogue.installations[id]?.version
         let account = runtime.accountID ?? auth.account?.accountId
         let cached = moduleActivation.active(accountID: account, moduleId: id)?.version
@@ -893,6 +919,7 @@ extension AppEnvironment {
             navigation.open(.productHub(.module(id, .overview)))
             return
         }
+        ProductHubRecents.note(id)
         navigation.open(.module(id, localPath: nil))
     }
 }
@@ -966,8 +993,6 @@ enum ProductHubCollections {
         if modula.count >= 2 { out.append(.init(id: "modula", title: "Made by Modula", products: modula)) }
         let games = products.filter { $0.productKind.lowercased() == "game" }
         if games.count >= 2 { out.append(.init(id: "games", title: "Games", products: games)) }
-        let soon = products.filter { !$0.installable }
-        if soon.count >= 2 { out.append(.init(id: "soon", title: "Coming soon", products: soon)) }
         return out
     }
 }

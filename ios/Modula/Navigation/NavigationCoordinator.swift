@@ -641,9 +641,133 @@ struct ShellChromePolicy: Equatable {
     }
 }
 
+/// Bar-local geometry for the floating shell chrome (tab-bar redesign,
+/// 2026-12-11). One home for the numbers the view draws AND the height
+/// `ShellChromeMetrics` reserves, so layout and scroll clearance cannot
+/// drift apart again. Spacing/radius/touch values come from the design
+/// contract where one exists; what is left is genuinely bar geometry.
+enum ShellTabBarMetrics {
+    /// Visible air between the glass and each screen edge.
+    static let sideMargin: CGFloat = ModulaSpacing.sm
+    /// Real gap between the tab capsule and the identity circle. The glass
+    /// container's fusion spacing stays below this, or the two objects
+    /// would visually merge back into one.
+    static let capsuleGap: CGFloat = ModulaSpacing.xs
+    static let glassFusionSpacing: CGFloat = ModulaSpacing.xxs
+    /// Gap above the bottom safe-area inset (never touching the home indicator).
+    static let bottomOffset: CGFloat = ModulaSpacing.xs
+    static let capsuleInternalPadding: CGFloat = ModulaSpacing.xxs
+    /// Fewer tabs shrink the capsule instead of stretching cells cavernous;
+    /// this also caps the bar on iPad instead of running it full width.
+    static let maximumCellWidth: CGFloat = 76
+    /// The spaces glyph, when it can actually switch: glyph-only, one
+    /// minimum touch target, never a labelled sixth tab.
+    static let spacesWidth: CGFloat = ModulaLayout.minimumTouch
+    static let iconBox: CGFloat = 24
+    static let identityImage: CGFloat = 40
+    /// Between the resting row and a temporary expansion card.
+    static let expansionGap: CGFloat = 10
+    static let panelMaximumWidth: CGFloat = 340
+    /// The Spaces panel (v2): short switch list, narrower than the
+    /// identity panel, anchored to the glyph's leading edge.
+    static let spacesPanelMaximumWidth: CGFloat = 320
+    // Tab bar v2 accessory bar. The 6 pt gap stays above the 4 pt glass
+    // fusion spacing, so the slim capsule and the tab capsule read as two
+    // objects with air between them, never one fused slab.
+    static let accessoryGap: CGFloat = 6
+    /// The labelled context button (Tools / Modules / Quick) at the leading edge.
+    static let accessoryContextWidth: CGFloat = 52
+    /// The expand chevron's hit area: a full touch target inside the
+    /// capsule, around a smaller soft circle. The gap below is never bridged.
+    static let accessoryExpandWidth: CGFloat = ModulaLayout.minimumTouch
+    /// Inside the 12 pt margins the bar spans a phone; on iPad it stops
+    /// here and centres, a floating object rather than a full-width shelf.
+    /// (It does not copy the tab capsule's width: a two-tab capsule is
+    /// 160 pt, and four labelled actions cannot honestly live in that.)
+    static let accessoryMaximumWidth: CGFloat = 560
+
+    /// 48 pt at default text, 54 pt at the largest non-accessibility size,
+    /// 58 pt at accessibility sizes (actions go icon-only there; the
+    /// context keeps its name). Same enum the view draws with.
+    static func accessoryBarHeight(for size: DynamicTypeSize) -> CGFloat {
+        if size.isAccessibilitySize { return 58 }
+        switch size {
+        case .xLarge: return 50
+        case .xxLarge: return 52
+        case .xxxLarge: return 54
+        default: return 48
+        }
+    }
+
+    /// One accessory action cell at a given bar width. Hardest real case,
+    /// 375 pt phone and Quick's four actions: (351 - 52 - 44) / 4 = 63.75 pt.
+    static func accessoryCellWidth(barWidth: CGFloat, actionCount: Int) -> CGFloat {
+        (barWidth - accessoryContextWidth - accessoryExpandWidth) / CGFloat(max(actionCount, 1))
+    }
+
+    /// 60 pt at default text, growing with the labels to 68 pt at the
+    /// largest non-accessibility size and 76 pt at accessibility sizes.
+    /// Targets never shrink to make room for type.
+    static func barHeight(for size: DynamicTypeSize) -> CGFloat {
+        if size.isAccessibilitySize { return 76 }
+        switch size {
+        case .xLarge: return 62
+        case .xxLarge: return 65
+        case .xxxLarge: return 68
+        default: return 60
+        }
+    }
+
+    /// Tab labels: 10 pt at default, scaling to a 13 pt ceiling. Larger
+    /// would steal the icon's room and truncate every long name.
+    static func labelSize(for size: DynamicTypeSize) -> CGFloat {
+        if size.isAccessibilitySize { return 13 }
+        switch size {
+        case .xLarge: return 11
+        case .xxLarge: return 12
+        case .xxxLarge: return 13
+        default: return 10
+        }
+    }
+
+    /// The identity circle matches the capsule while that stays a button,
+    /// not a plate: at accessibility sizes the row grows past it.
+    static func identityDiameter(for size: DynamicTypeSize) -> CGFloat {
+        min(barHeight(for: size), 68)
+    }
+
+    struct Layout: Equatable, Sendable {
+        var capsuleWidth: CGFloat
+        var cellWidth: CGFloat
+        var identityDiameter: CGFloat
+    }
+
+    /// Equal tab cells inside one capsule, identity circle beside it.
+    /// `availableWidth` is what remains inside the side margins. The
+    /// capsule takes only what its cells need (capped per cell), so a
+    /// two-tab bar and an iPad bar stay floating objects, centred as a
+    /// group with the identity still one gap away.
+    static func layout(availableWidth: CGFloat, tabCount: Int, showsSpaces: Bool,
+                       dynamicTypeSize: DynamicTypeSize = .large) -> Layout {
+        let count = max(tabCount, 1)
+        let identity = identityDiameter(for: dynamicTypeSize)
+        let fixed = capsuleInternalPadding * 2 + (showsSpaces ? spacesWidth : 0)
+        let wanted = fixed + maximumCellWidth * CGFloat(count)
+        let allowed = max(availableWidth - capsuleGap - identity, fixed)
+        let capsule = min(wanted, allowed)
+        return Layout(capsuleWidth: capsule,
+                      cellWidth: (capsule - fixed) / CGFloat(count),
+                      identityDiameter: identity)
+    }
+}
+
 /// One source of truth for content clearance around persistent shell chrome.
-/// SwiftUI's TabView/safeAreaInset owns the occupied height; content adds only
-/// this optical clearance rather than guessing per screen.
+/// The custom chrome sits in a `safeAreaInset` OUTSIDE the system TabView, and
+/// the TabView does not propagate that inset into its tabs' scroll views
+/// (2026-12-11 phone video: Home and Product Hub content rendered underneath
+/// the Tools row and the tab bar). RootView therefore reserves
+/// `occupiedBottomHeight` itself, as bottom scroll content margins inside
+/// each tab's stack; screens add only the optical clearance.
 struct ShellChromeMetrics: Equatable, Sendable {
     let bottomBarHeight: CGFloat
     let accessoryHeight: CGFloat
@@ -652,15 +776,38 @@ struct ShellChromeMetrics: Equatable, Sendable {
 
     var occupiedBottomHeight: CGFloat { bottomBarHeight + accessoryHeight }
     var contentBottomInset: CGFloat {
-        // The floating Tools accessory (Following / For You / Discover / Modules) sits over the last
-        // cards even when the container reserves the tab bar, so always clear its height too.
-        containerReservesOccupiedRegion ? opticalClearance + accessoryHeight : occupiedBottomHeight + opticalClearance
+        // RootView reserves the whole occupied region, so a screen adding
+        // the accessory height again would double-count it.
+        containerReservesOccupiedRegion ? opticalClearance : occupiedBottomHeight + opticalClearance
     }
 
-    static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true) -> Self {
+    /// The "Acting as <identity>" pill above the bar, with its bottom padding.
+    /// RootView adds it to the reserved region only while it is shown.
+    static let actingPillHeight: CGFloat = 28
+
+    /// `accessoryVisible` is the effective truth the shell drew with —
+    /// policy first, then the user's accessory-bar choice inside it
+    /// (`AccessoryBarCustomization.showsBar`). It defaults to false so a
+    /// surface that does not draw the bar (a spatial sheet, a focused
+    /// route) never reserves height for one; the shell always passes it.
+    static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true,
+                        dynamicTypeSize: DynamicTypeSize = .large,
+                        accessoryVisible: Bool = false) -> Self {
         Self(
-            bottomBarHeight: policy.bottomBarVisible ? 49 : 0,
-            accessoryHeight: policy.shellAccessoryVisible ? 52 : 0,
+            // The floating capsule + identity circle and the offset they
+            // float at, from the same metrics the bar draws with. Dynamic
+            // Type grows both together or content hides under the glass.
+            bottomBarHeight: policy.bottomBarVisible
+                ? ShellTabBarMetrics.barHeight(for: dynamicTypeSize) + ShellTabBarMetrics.bottomOffset
+                : 0,
+            // Tab bar v2: the visible accessory bar is reserved height,
+            // not an overlay — its capsule plus the 6 pt gap to the tab
+            // capsule, only where it actually shows. Its expanded panel
+            // is temporary and reserves nothing beyond this.
+            accessoryHeight: policy.bottomBarVisible && accessoryVisible
+                ? ShellTabBarMetrics.accessoryBarHeight(for: dynamicTypeSize)
+                    + ShellTabBarMetrics.accessoryGap
+                : 0,
             containerReservesOccupiedRegion: containerReservesOccupiedRegion,
             opticalClearance: policy.bottomBarVisible ? 16 : 8
         )

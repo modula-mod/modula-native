@@ -580,10 +580,583 @@ private final class TabAccessoryPlatterHook: UIView {
     }
 }
 
+// MARK: - Tab bar v2: the visible accessory bar and its panel
+//
+// The old accessory surface failed twice — an overlapping pill, then a
+// tray hidden behind a Home long-press — and Andrei noticed it missing
+// within the hour. This layer is part of Modula's home and must be seen:
+// a slim glass capsule above the tab capsule showing one real context at
+// a time, expandable into an anchored panel where every enabled context
+// is visible at once. Glass only inside the shapes themselves; nothing
+// behind or below them, and the full-body Search/Modules frost is a
+// different tier this file does not touch.
+
+/// The one catalogue behind the tray host, the accessory bar and its
+/// panel: the existing wired actions, performed the existing way. No
+/// surface re-implements a destination, and no action is listed that
+/// cannot land somewhere real — Updates was verified at build time
+/// (Product Hub's updates collection, `ProductHubView` segment), Summary
+/// is Home's summary presentation, its only live entry.
+@MainActor
+enum ShellAccessoryActions {
+    struct Item: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        let accessibilityIdentifier: String
+        let run: @MainActor () -> Void
+    }
+
+    static func items(context: AccessoryBarContext, route: AppRoute,
+                      app: AppEnvironment) -> [Item] {
+        switch context {
+        case .tools:
+            // Home only, by construction: the other routes' tray
+            // configurations are unreachable live and duplicate controls
+            // those screens already own, so v2 does not switch them on.
+            guard case .home = route else { return [] }
+            let config = ShellAccessoryConfiguration.configuration(
+                for: route, activity: app.activity, signedIn: app.auth.isSignedIn)
+            return config.actions.filter(\.enabled).map { action in
+                Item(id: action.id, title: action.title, symbol: action.symbol,
+                     accessibilityIdentifier: action.accessibilityIdentifier) {
+                    perform(action, route: route, app: app)
+                }
+            }
+        case .modules:
+            return [
+                Item(id: "hub", title: "Product Hub", symbol: "shippingbox",
+                     accessibilityIdentifier: "accessory.hub") {
+                    app.navigation.open(.productHub(.featured))
+                },
+                Item(id: "installed",
+                     title: app.navigation.spatialEnabled ? "Modules Dock" : "Installed",
+                     symbol: app.navigation.spatialEnabled ? "square.grid.3x3.square" : "checkmark.circle",
+                     accessibilityIdentifier: "accessory.installed") {
+                    if app.navigation.spatialEnabled {
+                        app.navigation.spatial.openDock()
+                    } else {
+                        app.navigation.open(.productHub(.collection(.installed)))
+                    }
+                },
+                Item(id: "updates", title: "Updates", symbol: "arrow.triangle.2.circlepath",
+                     accessibilityIdentifier: "accessory.updates") {
+                    app.navigation.open(.productHub(.collection(.updates)))
+                }
+            ]
+        case .quick:
+            return [
+                Item(id: "search", title: "Search", symbol: "magnifyingglass",
+                     accessibilityIdentifier: "accessory.search") {
+                    app.navigation.open(.search(.root(nil)))
+                },
+                Item(id: "command", title: "Command Center", symbol: "command",
+                     accessibilityIdentifier: "accessory.command") {
+                    PresentationCoordinator.present(.commandCenter, in: app.navigation)
+                },
+                Item(id: "saved", title: "Saved", symbol: "bookmark",
+                     accessibilityIdentifier: "accessory.saved") {
+                    app.navigation.open(.saved(.root))
+                },
+                Item(id: "drafts", title: "Drafts", symbol: "doc.text",
+                     accessibilityIdentifier: "accessory.drafts") {
+                    app.navigation.open(.drafts(.root))
+                }
+            ]
+        }
+    }
+
+    static func perform(_ action: ShellAccessoryAction, route: AppRoute, app: AppEnvironment) {
+        HapticEngine.shared.play(.selection)
+        switch action.id {
+        case "feeds":
+            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+        case "customise":
+            PresentationCoordinator.present(.discoverFilter, in: app.navigation)
+        case "summary":
+            if case .home = route {
+                PresentationCoordinator.present(.homeSummary, in: app.navigation)
+            } else {
+                PresentationCoordinator.present(.activitySummary, in: app.navigation)
+            }
+        case "tools":
+            PresentationCoordinator.present(.homeFeedTools, in: app.navigation)
+        case "filter":
+            if case .activity = route {
+                PresentationCoordinator.present(.activityFilter, in: app.navigation)
+            } else {
+                PresentationCoordinator.present(.discoverFilter, in: app.navigation)
+            }
+        case "mark-read":
+            if case .activity(let mode) = route {
+                Task { await app.activity.markAllRead(mode: mode) }
+            }
+        case "search":
+            app.navigation.open(.search(.root(nil)))
+            HapticEngine.shared.play(.navigation)
+        case "refresh":
+            if case .discover(let scope) = route {
+                Task {
+                    await app.discover.refresh(scope)
+                    HapticEngine.shared.play(.confirmation)
+                }
+            } else if case .home(let feedID) = route {
+                Task {
+                    if let mode = HomeMode(rawValue: feedID) {
+                        await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                    } else {
+                        await app.feeds.refreshFeed(feedID)
+                    }
+                    HapticEngine.shared.play(.confirmation)
+                }
+            }
+        case "edit":
+            switch route {
+            case .me:
+                app.navigation.replaceContextOrTop(with: .me(.edit))
+            case .profile(let id, _):
+                app.navigation.replaceContextOrTop(with: .profile(id, .edit))
+            default:
+                app.navigation.open(.me(.edit))
+            }
+            HapticEngine.shared.play(.navigation)
+        case "share":
+            PresentationCoordinator.present(.share(route), in: app.navigation)
+            HapticEngine.shared.play(.lightImpact)
+        default:
+            break
+        }
+    }
+}
+
+/// One recogniser's arbitration for the accessory bar, pure so it is
+/// tested rather than hoped at: a drag's owner is decided by dominant
+/// axis (the shared vertical-dominance ratio), upward opens the panel,
+/// sideways steps one context, downward at rest is nobody's. Commit is
+/// 40 pt of travel or a clear flick in the same direction; anything
+/// less returns to resting with no action.
+enum AccessoryBarGesture {
+    enum Outcome: Equatable, Sendable {
+        case switchContext(step: Int)
+        case expand
+    }
+
+    static let recognitionDistance: CGFloat = 14
+    static let commitDistance: CGFloat = 40
+    static let flickVelocity: CGFloat = 600
+
+    private static func commits(travel: CGFloat, velocity: CGFloat) -> Bool {
+        abs(travel) >= commitDistance
+            || (abs(travel) >= recognitionDistance
+                && abs(velocity) >= flickVelocity
+                && (travel < 0) == (velocity < 0))
+    }
+
+    static func outcome(translation: CGSize, velocity: CGSize) -> Outcome? {
+        let dx = translation.width, dy = translation.height
+        if abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio {
+            guard dy < 0, commits(travel: dy, velocity: velocity.height) else { return nil }
+            return .expand
+        }
+        guard abs(dx) > abs(dy), commits(travel: dx, velocity: velocity.width) else { return nil }
+        // Swipe left for the next context, right for the previous.
+        return .switchContext(step: dx < 0 ? 1 : -1)
+    }
+
+    /// Swipe down on an open panel's header closes it. The header only:
+    /// scrollable panel content scrolls, it never dismisses.
+    static func closesPanel(translation: CGSize, velocity: CGSize) -> Bool {
+        translation.height > 0
+            && abs(translation.height) > abs(translation.width) * PostGestureThresholds.verticalDominanceRatio
+            && commits(travel: translation.height, velocity: velocity.height)
+    }
+}
+
+/// Shared colours for the accessory shapes: near-primary symbols on glass
+/// over real content, full primary under Increase Contrast — the tab
+/// capsule's rule, so the two capsules never disagree about legibility.
+private struct AccessoryChrome {
+    let scheme: ColorScheme
+    let contrast: ColorSchemeContrast
+    var unselected: Color {
+        contrast == .increased ? .primary : Color.primary.opacity(scheme == .dark ? 0.78 : 0.82)
+    }
+    var hairline: Color {
+        contrast == .increased
+            ? Color.primary.opacity(0.35)
+            : (scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
+    }
+    var softCircle: Color {
+        scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
+    }
+}
+
+/// The resting accessory bar: labelled context button, that context's
+/// real actions, and the expand chevron. Every gesture on it has a
+/// visible door — the context button cycles, the chevron expands, Quick
+/// holds Command Center — and a VoiceOver action by name.
+struct AccessoryBarView: View {
+    let route: AppRoute
+    let contexts: [AccessoryBarContext]
+    let current: AccessoryBarContext
+    let onSelect: (AccessoryBarContext) -> Void
+    let onExpand: () -> Void
+
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    private var chrome: AccessoryChrome { AccessoryChrome(scheme: scheme, contrast: contrast) }
+    private var height: CGFloat { ShellTabBarMetrics.accessoryBarHeight(for: dynamicTypeSize) }
+    private var labelSize: CGFloat { ShellTabBarMetrics.labelSize(for: dynamicTypeSize) }
+    /// Labels off (the user's choice, honoured live) or accessibility
+    /// sizes: icons centred in the same cells, heights unchanged — a
+    /// target never shrinks because a label left. The context button
+    /// keeps its name either way; a context you cannot name is a
+    /// mystery glyph.
+    private var showsActionLabels: Bool {
+        TabBarCustomization.shared.showLabels && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            contextButton
+            Rectangle()
+                .fill(chrome.hairline)
+                .frame(width: 0.5, height: 28)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                ForEach(ShellAccessoryActions.items(context: current, route: route, app: app)) { item in
+                    Button {
+                        item.run()
+                    } label: {
+                        actionCell(item)
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+                    .accessibilityLabel(item.title)
+                    .accessibilityShowsLargeContentViewer {
+                        Label(item.title, systemImage: item.symbol)
+                    }
+                    .accessibilityIdentifier(item.accessibilityIdentifier)
+                }
+            }
+            .id(current)
+            .transition(.opacity)
+            expandButton
+        }
+        .frame(maxWidth: ShellTabBarMetrics.accessoryMaximumWidth)
+        .frame(height: height)
+        .contentShape(Capsule())
+        // Origin decides owner: this drag begins on the accessory bar, so
+        // it is the bar's — the Modules summon stays on the tab capsule
+        // only, the 6 pt gap between them carries no hit area, and no
+        // drag is ever re-decided mid-flight. Once recognised, the
+        // gesture also owns the whole touch: high priority, never
+        // simultaneous, because a flick commits at the 14 pt recognition
+        // distance, well inside a 63-86 pt action cell, and a
+        // simultaneous drag or hold would still fire the button under
+        // the finger on release — the Home door needs its release latch
+        // for exactly that behaviour. The long-press is exclusive before
+        // the drag: it fails past its 10 pt tolerance, before the drag
+        // recognises at 14 pt, so a hold, a drag and a tap each have one
+        // owner. A recognised drag cancels the button even when it ends
+        // inside the cell or under commit (returning to resting is no
+        // action, not a tap), a recognised hold opens Command Center
+        // only — or, while Quick is disabled, nothing rather than a
+        // delayed tap — and a touch that recognises neither is the
+        // button's plain tap. Ownership is the recognisers', scoped to the touch
+        // itself, so no latch can swallow the next genuine tap.
+        .highPriorityGesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .onEnded { _ in
+                    // The tray's long-press, kept — but only while Quick is
+                    // enabled, so the gesture always has its visible door.
+                    guard contexts.contains(.quick) else { return }
+                    PresentationCoordinator.present(.commandCenter, in: app.navigation)
+                }
+                .exclusively(before:
+                    DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
+                        .onEnded { value in
+                            switch AccessoryBarGesture.outcome(translation: value.translation,
+                                                               velocity: value.velocity) {
+                            case .expand:
+                                onExpand()
+                            case .switchContext(let step):
+                                if let next = AccessoryBarCustomization.neighbour(
+                                    of: current, step: step, in: contexts) {
+                                    onSelect(next)
+                                }
+                            case nil:
+                                break
+                            }
+                        }
+                )
+        )
+        .modulaGlass(in: Capsule(), interactive: false)
+        .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion,
+                                          reduceMotion: reduceMotion),
+                   value: current)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(current.title)
+        .accessibilityIdentifier("tab.accessory")
+    }
+
+    private var contextButton: some View {
+        Button {
+            if let next = AccessoryBarCustomization.cycled(after: current, in: contexts) {
+                onSelect(next)
+            }
+        } label: {
+            VStack(spacing: 1) {
+                Image(systemName: current.symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color.primary)
+                    .frame(height: 20)
+                Text(current.title)
+                    .font(.system(size: labelSize,
+                                  weight: legibilityWeight == .bold ? .bold : .semibold))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(height: labelSize + 2)
+            }
+            .frame(width: ShellTabBarMetrics.accessoryContextWidth, height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+        .accessibilityLabel("\(current.title) context")
+        .accessibilityHint(contexts.count > 1 ? "Double tap to change" : "")
+        .accessibilityIdentifier("tab.accessory.context")
+        .accessibilityActions {
+            ForEach(contexts.filter { $0 != current }) { context in
+                Button(context.title) { onSelect(context) }
+            }
+            if contexts.contains(.quick) {
+                Button("Command Center") {
+                    PresentationCoordinator.present(.commandCenter, in: app.navigation)
+                }
+            }
+        }
+    }
+
+    private func actionCell(_ item: ShellAccessoryActions.Item) -> some View {
+        VStack(spacing: 1) {
+            Image(systemName: item.symbol)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(chrome.unselected)
+                .frame(height: 20)
+            if showsActionLabels {
+                Text(item.title)
+                    .font(.system(size: labelSize,
+                                  weight: legibilityWeight == .bold ? .semibold : .medium))
+                    .foregroundStyle(chrome.unselected)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(height: labelSize + 2)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .contentShape(Rectangle())
+    }
+
+    private var expandButton: some View {
+        Button {
+            onExpand()
+        } label: {
+            Image(systemName: "chevron.up")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(chrome.unselected)
+                .frame(width: 30, height: 30)
+                .background(chrome.softCircle, in: Circle())
+                .frame(width: ShellTabBarMetrics.accessoryExpandWidth, height: height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+        .accessibilityLabel("Show all tools")
+        .accessibilityIdentifier("tab.accessory.expand")
+    }
+}
+
+/// The tray, grown up: every enabled context visible at once, in the
+/// user's order, as plain rows under small muted labels — the frosted
+/// panels' content language at anchored scale. No page dots, no scrim,
+/// no footer promises (there is no verified deep link to Custom
+/// navigation in code, so customisation lives in Settings alone).
+struct AccessoryBarPanel: View {
+    let route: AppRoute
+    let contexts: [AccessoryBarContext]
+    let current: AccessoryBarContext
+    /// Sets the bar's context and closes: the panel is also the visible,
+    /// tappable way to change context, no swipe required.
+    let onSelectContext: (AccessoryBarContext) -> Void
+    let onClose: () -> Void
+    /// Collapses to resting before the row's action runs, so an anchored
+    /// panel never sits under Search's or the Dock's frost, and Refresh
+    /// never leaves a panel open over refreshing content.
+    let onAction: (@MainActor () -> Void) -> Void
+
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @AccessibilityFocusState private var headerFocused: Bool
+
+    private var chrome: AccessoryChrome { AccessoryChrome(scheme: scheme, contrast: contrast) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Rectangle()
+                .fill(chrome.hairline)
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
+            // Content-driven, capped at 60% of the screen with internal
+            // scrolling beyond: the plain stack when it fits, the same
+            // stack scrolling when it does not.
+            ViewThatFits(in: .vertical) {
+                sections
+                ScrollView { sections }
+            }
+            .frame(maxHeight: UIScreen.main.bounds.height * 0.6)
+        }
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.vertical, ModulaSpacing.sm)
+        .frame(maxWidth: ShellTabBarMetrics.accessoryMaximumWidth)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
+                     interactive: false)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(contexts.map(\.title).joined(separator: ", "))
+        .accessibilityIdentifier("tab.accessory.panel")
+        .accessibilityAction(.escape) { onClose() }
+        .onAppear { headerFocused = true }
+    }
+
+    private var header: some View {
+        HStack(spacing: ModulaSpacing.md) {
+            ForEach(contexts) { context in
+                Button {
+                    onSelectContext(context)
+                } label: {
+                    HStack(spacing: 5) {
+                        if context == current {
+                            Image(systemName: context.symbol)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(app.appearance.liveAccent)
+                        }
+                        Text(context.title)
+                            .font(.subheadline.weight(context == current ? .semibold : .medium))
+                            .foregroundStyle(context == current ? Color.primary : chrome.unselected)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+                .accessibilityLabel("\(context.title) context")
+                .accessibilityAddTraits(context == current ? [.isSelected] : [])
+                .accessibilityIdentifier("tab.accessory.panel.context.\(context.rawValue)")
+            }
+            Spacer(minLength: 4)
+            Button {
+                onClose()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(chrome.unselected)
+                    .frame(width: 30, height: 30)
+                    .background(chrome.softCircle, in: Circle())
+                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+            .accessibilityLabel("Hide tools")
+            .accessibilityIdentifier("tab.accessory.panel.close")
+            .accessibilityFocused($headerFocused)
+        }
+        .contentShape(Rectangle())
+        // High priority for the bar's reason: a flick down commits at
+        // 14 pt, inside a context name or the close chevron, and a
+        // simultaneous drag would also tap the button it ends in. Once
+        // the drag recognises it owns the touch — committed it closes
+        // only, under commit it does nothing — and a touch under the
+        // recognition distance stays the button's plain tap.
+        .highPriorityGesture(
+            DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
+                .onEnded { value in
+                    if AccessoryBarGesture.closesPanel(translation: value.translation,
+                                                       velocity: value.velocity) {
+                        onClose()
+                    }
+                }
+        )
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            ForEach(contexts) { context in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.title.uppercased())
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, ModulaSpacing.xs)
+                        .accessibilityAddTraits(.isHeader)
+                    // Two columns where the labels genuinely fit (155 pt a
+                    // cell at 375 pt); one column at accessibility sizes,
+                    // rows growing, never compressing below target height.
+                    LazyVGrid(
+                        columns: Array(
+                            repeating: GridItem(.flexible(), spacing: ModulaSpacing.sm),
+                            count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
+                        alignment: .leading, spacing: 0
+                    ) {
+                        ForEach(ShellAccessoryActions.items(context: context, route: route, app: app)) { item in
+                            Button {
+                                onAction(item.run)
+                            } label: {
+                                HStack(spacing: ModulaSpacing.xs) {
+                                    Image(systemName: item.symbol)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(Color.primary)
+                                        .frame(width: 28, height: 28)
+                                        .background(chrome.softCircle, in: Circle())
+                                    Text(item.title)
+                                        .font(.callout.weight(.medium))
+                                        .foregroundStyle(Color.primary)
+                                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                                        .minimumScaleFactor(0.85)
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+                            .accessibilityLabel(item.title)
+                            .accessibilityIdentifier(item.accessibilityIdentifier)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.bottom, ModulaSpacing.xxs)
+    }
+}
+
+
 /// Destination-scoped tool accessory. Modes stay on the context rail.
 struct ShellAccessoryHost: View {
     let route: AppRoute
     var nativeHosted = false
+    /// The tab bar's tools tray (2026-12-11 shell redesign): no surface
+    /// or grabber of its own — the card the bar hosts it in is the
+    /// surface — and every action carries its name, because a tray the
+    /// user opened on purpose has the width to say what things are. The
+    /// standalone form (Settings preview, system slot) is unchanged.
+    var embedded = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var iconPulse: [String: Int] = [:]
@@ -619,15 +1192,15 @@ struct ShellAccessoryHost: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .frame(maxWidth: .infinity, minHeight: ShellIntelligenceChatMetrics.buttonSize)
+        .frame(maxWidth: .infinity, minHeight: embedded ? 58 : ShellIntelligenceChatMetrics.buttonSize)
         .modulaAccessorySurface(
-            nativeHosted: nativeHosted,
+            nativeHosted: nativeHosted || embedded,
             opaque: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
         )
         // Quick Access (U1): the pull-up cue — a small grabber at the top
         // centre of the bar, marking the swipe-up that opens the Modules
         // Dock. Visual only; the gesture keeps ownership.
-        .overlay(alignment: .top) { QuickAccessBarGrabber() }
+        .overlay(alignment: .top) { if !embedded { QuickAccessBarGrabber() } }
         .dynamicTypeSize(...DynamicTypeSize.large)
         .contentTransition(.interpolate)
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: page)
@@ -657,9 +1230,38 @@ struct ShellAccessoryHost: View {
         }
         .accessibilityAction(named: "Open sidebar") { app.navigation.presentSidebar() }
         .accessibilityAction(named: "Command Center") { PresentationCoordinator.present(.commandCenter, in: app.navigation) }
+        // Embedded, the tray shows dots only — VoiceOver still gets the
+        // current page name.
+        .accessibilityValue(Self.pageTitles[page])
         .accessibilityIdentifier("tab.accessory")
         .onChange(of: route) { _, next in page = Self.defaultPage(for: next) }
         .onAppear { page = Self.defaultPage(for: route) }
+    }
+
+    /// One accessory action: icon-only in the standalone bar, icon over
+    /// its name in the tools tray.
+    @ViewBuilder
+    private func itemLabel(_ symbol: String, title: String, pulse: Int) -> some View {
+        if embedded {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .symbolEffect(.bounce, value: pulse)
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+        } else {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .symbolEffect(.bounce, value: pulse)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
     }
 
     private var pageDots: some View {
@@ -676,57 +1278,32 @@ struct ShellAccessoryHost: View {
         .accessibilityHidden(true)
     }
 
-    private struct ContextItem: Identifiable { let id: String; let title: String; let symbol: String; let run: () -> Void }
-
-    private func contextItems(_ page: Int) -> [ContextItem] {
-        if page == 1 {
-            return [
-                ContextItem(id: "hub", title: "Product Hub", symbol: "shippingbox") { app.navigation.open(.productHub(.featured)) },
-                ContextItem(id: "installed", title: app.navigation.spatialEnabled ? "Modules Dock" : "Installed",
-                            symbol: app.navigation.spatialEnabled ? "square.grid.3x3.square" : "checkmark.circle") {
-                    if app.navigation.spatialEnabled {
-                        app.navigation.spatial.openDock()
-                    } else {
-                        app.navigation.open(.productHub(.collection(.installed)))
-                    }
-                },
-                ContextItem(id: "updates", title: "Updates", symbol: "arrow.triangle.2.circlepath") { app.navigation.open(.productHub(.collection(.updates))) }
-            ]
-        }
-        return [
-            ContextItem(id: "search", title: "Search", symbol: "magnifyingglass") { app.navigation.open(.search(.root(nil))) },
-            ContextItem(id: "command", title: "Command Center", symbol: "command") { PresentationCoordinator.present(.commandCenter, in: app.navigation) },
-            ContextItem(id: "saved", title: "Saved", symbol: "bookmark") { app.navigation.open(.saved(.root)) },
-            ContextItem(id: "drafts", title: "Drafts", symbol: "doc.text") { app.navigation.open(.drafts(.root)) }
-        ]
-    }
-
     @ViewBuilder
     private func contextRow(_ page: Int) -> some View {
-        Text(Self.pageTitles[page])
-            .font(.system(size: 13, weight: .semibold))
-            .lineLimit(1)
-        Spacer(minLength: 6)
-        ForEach(contextItems(page)) { item in
+        if !embedded {
+            Text(Self.pageTitles[page])
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+            Spacer(minLength: 6)
+        }
+        ForEach(ShellAccessoryActions.items(context: page == 1 ? .modules : .quick,
+                                            route: route, app: app)) { item in
             Button {
                 iconPulse[item.id, default: 0] += 1
                 HapticEngine.shared.play(.navigation)
                 item.run()
             } label: {
-                Image(systemName: item.symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .symbolEffect(.bounce, value: iconPulse[item.id, default: 0])
-                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                    .contentShape(Rectangle())
+                itemLabel(item.symbol, title: item.title, pulse: iconPulse[item.id, default: 0])
             }
             .buttonStyle(.plain)
             .accessibilityLabel(item.title)
-            .accessibilityIdentifier("accessory.\(item.id)")
+            .accessibilityIdentifier(item.accessibilityIdentifier)
         }
     }
 
     @ViewBuilder
     private func toolsRow(_ config: ShellAccessoryConfiguration) -> some View {
+        if !embedded {
             Image(systemName: config.symbol)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
@@ -742,17 +1319,14 @@ struct ShellAccessoryHost: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
+        }
             ForEach(config.actions) { action in
                 if action.enabled {
                     Button {
                         iconPulse[action.id, default: 0] += 1
                         perform(action)
                     } label: {
-                        Image(systemName: action.symbol)
-                            .font(.system(size: 15, weight: .semibold))
-                            .symbolEffect(.bounce, value: iconPulse[action.id, default: 0])
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                        itemLabel(action.symbol, title: action.title, pulse: iconPulse[action.id, default: 0])
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(action.title)
@@ -768,11 +1342,7 @@ struct ShellAccessoryHost: View {
                     app.navigation.open(.search(.root(nil)))
                     HapticEngine.shared.play(.navigation)
                 } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .semibold))
-                        .symbolEffect(.bounce, value: iconPulse["search", default: 0])
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                    itemLabel("magnifyingglass", title: "Search", pulse: iconPulse["search", default: 0])
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search Modula")
@@ -833,11 +1403,7 @@ struct ShellAccessoryHost: View {
             Button("Component Catalog", systemImage: "square.grid.3x3") { app.navigation.open(.developer(.components)) }
             #endif
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .bold))
-                .symbolEffect(.bounce, value: iconPulse["more", default: 0])
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            itemLabel("ellipsis", title: "More", pulse: iconPulse["more", default: 0])
         }
         .simultaneousGesture(TapGesture().onEnded {
             iconPulse["more", default: 0] += 1
@@ -847,65 +1413,7 @@ struct ShellAccessoryHost: View {
     }
 
     private func perform(_ action: ShellAccessoryAction) {
-        HapticEngine.shared.play(.selection)
-        switch action.id {
-        case "feeds":
-            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
-        case "customise":
-            PresentationCoordinator.present(.discoverFilter, in: app.navigation)
-        case "summary":
-            if case .home = route {
-                PresentationCoordinator.present(.homeSummary, in: app.navigation)
-            } else {
-                PresentationCoordinator.present(.activitySummary, in: app.navigation)
-            }
-        case "tools":
-            PresentationCoordinator.present(.homeFeedTools, in: app.navigation)
-        case "filter":
-            if case .activity = route {
-                PresentationCoordinator.present(.activityFilter, in: app.navigation)
-            } else {
-                PresentationCoordinator.present(.discoverFilter, in: app.navigation)
-            }
-        case "mark-read":
-            if case .activity(let mode) = route {
-                Task { await app.activity.markAllRead(mode: mode) }
-            }
-        case "search":
-            app.navigation.open(.search(.root(nil)))
-            HapticEngine.shared.play(.navigation)
-        case "refresh":
-            if case .discover(let scope) = route {
-                Task {
-                    await app.discover.refresh(scope)
-                    HapticEngine.shared.play(.confirmation)
-                }
-            } else if case .home(let feedID) = route {
-                Task {
-                    if let mode = HomeMode(rawValue: feedID) {
-                        await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
-                    } else {
-                        await app.feeds.refreshFeed(feedID)
-                    }
-                    HapticEngine.shared.play(.confirmation)
-                }
-            }
-        case "edit":
-            switch route {
-            case .me:
-                app.navigation.replaceContextOrTop(with: .me(.edit))
-            case .profile(let id, _):
-                app.navigation.replaceContextOrTop(with: .profile(id, .edit))
-            default:
-                app.navigation.open(.me(.edit))
-            }
-            HapticEngine.shared.play(.navigation)
-        case "share":
-            PresentationCoordinator.present(.share(route), in: app.navigation)
-            HapticEngine.shared.play(.lightImpact)
-        default:
-            break
-        }
+        ShellAccessoryActions.perform(action, route: route, app: app)
     }
 }
 
@@ -1150,41 +1658,76 @@ private struct TabBarChrome: ViewModifier {
 struct AccessoryModulesLift: ViewModifier {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// This finger passed arbitration and owns the summon drag. Held until
+    /// it lifts, so coming back to (or past) the start is still tracking —
+    /// never a stale value, never a settle under a finger still down.
+    @State private var summonEngaged = false
 
     func body(content: Content) -> some View {
         content
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16, coordinateSpace: .global)
                     .onChanged { value in
-                        guard spatial else { return }
+                        // Reduce Motion never tracks a partial panel: the
+                        // swipe opens like a tap on release, below.
+                        guard spatial, !reduceMotion else { return }
                         let dy = value.translation.height
                         let dx = value.translation.width
-                        guard app.navigation.spatial.canBegin(from: .bottomBar, at: value.startLocation,
-                                                               isAtStackRoot: true,
-                                                               systemSheetPresented: app.navigation.presented != nil,
-                                                               enabled: true),
-                              !app.navigation.spatial.isDockOpen,
-                              dy < 0, abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio else { return }
+                        if !summonEngaged {
+                            guard app.navigation.spatial.canBegin(from: .bottomBar, at: value.startLocation,
+                                                                   isAtStackRoot: true,
+                                                                   systemSheetPresented: app.navigation.presented != nil,
+                                                                   enabled: true),
+                                  !app.navigation.spatial.isDockOpen,
+                                  dy < 0, abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio
+                            else { return }
+                            summonEngaged = true
+                        }
                         var transaction = Transaction()
                         transaction.disablesAnimations = true
-                        withTransaction(transaction) { app.navigation.spatial.liveDockDrag = dy }
+                        // Anchored at the gesture's minimum distance, so
+                        // the frosting starts from nothing under the finger
+                        // instead of jumping the first 16 pt.
+                        withTransaction(transaction) { app.navigation.spatial.liveDockDrag = min(0, dy + 16) }
                     }
                     .onEnded { value in
                         let dy = value.translation.height
                         let dx = value.translation.width
                         if spatial {
-                            let tracked = app.navigation.spatial.liveDockDrag < 0
-                            let container = UIScreen.main.bounds.height
-                            // Binary settle, the same velocity-aware rule as the
-                            // profile sheet: the drag opens the full-body dock or
-                            // falls back closed — no intermediate height exists.
-                            let opens = tracked && SpatialNavigationCoordinator.settlesOpen(
-                                progress: SpatialNavigationCoordinator.dockDragProgress(translation: dy, container: container),
-                                predicted: SpatialNavigationCoordinator.dockDragProgress(translation: value.predictedEndTranslation.height, container: container))
-                            withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring) {
-                                app.navigation.spatial.liveDockDrag = 0
-                                if opens { app.navigation.spatial.setDock(.open) }
+                            if reduceMotion {
+                                // Tap-equivalent: a clear upward swipe opens
+                                // the panel with the fade, tracking nothing.
+                                guard dy < 0, abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio,
+                                      !app.navigation.spatial.isDockOpen,
+                                      app.navigation.spatial.canBegin(from: .bottomBar, at: value.startLocation,
+                                                                       isAtStackRoot: true,
+                                                                       systemSheetPresented: app.navigation.presented != nil,
+                                                                       enabled: true) else { return }
+                                present()
+                                return
                             }
+                            let tracked = summonEngaged
+                            summonEngaged = false
+                            // Same interaction distance the layer tracks
+                            // with, so the release judges the progress the
+                            // finger actually saw.
+                            let container = FullBodyPanelMath.interactionDistance(
+                                containerHeight: UIScreen.main.bounds.height)
+                            // Binary settle on the shared panel rule: a flick
+                            // wins, otherwise a fifth of the interaction
+                            // distance is enough
+                            // — no intermediate height exists. The layer owns
+                            // the animation and consumes the release velocity,
+                            // so the panel keeps the finger's speed either way.
+                            let opens = tracked && FullBodyPanelMath.settlesOpen(
+                                progress: SpatialNavigationCoordinator.dockDragProgress(
+                                    translation: app.navigation.spatial.liveDockDrag ?? 0, container: container),
+                                velocity: value.velocity.height, edge: .bottom, startingOpen: false)
+                            app.navigation.spatial.dockReleaseVelocity = tracked ? value.velocity.height : 0
+                            if opens { app.navigation.spatial.setDock(.open) }
+                            // Nil, not 0: the finger lifted. That is the
+                            // only signal the layer settles on.
+                            app.navigation.spatial.liveDockDrag = nil
                             if opens { HapticEngine.shared.play(.contextOpen) }
                             return
                         }
@@ -1201,9 +1744,8 @@ struct AccessoryModulesLift: ViewModifier {
     private func present() {
         HapticEngine.shared.play(.contextOpen)
         if spatial {
-            withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring) {
-                app.navigation.spatial.openDock()
-            }
+            // State only: the panel layer owns the motion.
+            app.navigation.spatial.openDock()
         } else {
             PresentationCoordinator.present(.installedModules, in: app.navigation)
         }
@@ -1227,15 +1769,21 @@ struct InstalledModulesPanel: View {
     @AppStorage(ModulesDockPrefs.pinnedKey) private var pinnedRaw = ""
     @AppStorage(ModulesDockPrefs.orderKey) private var orderRaw = ""
     @AppStorage(ModulesDockPrefs.foldersKey) private var foldersRaw = ""
+    @State private var showsAllPins = false
+    @ScaledMetric(relativeTo: .subheadline) private var compactMinimumWidth: CGFloat = 150
     @State private var newFolderFor: String?
     @State private var newFolderName = ""
     private var folders: [ModulesDockFolder] { ModulesDockPrefs.decodeFolders(foldersRaw) }
-    /// Drag-to-arrange only where the order on screen is the custom order.
-    private var canArrange: Bool {
-        sort == .standard && query.isEmpty && {
+    /// The custom-order grids (All, a folder, a small library's rest)
+    /// arrange only where the order on screen is the custom order. Pinned
+    /// is not gated by this: pin order is what it always shows, whatever
+    /// the sort or filter, so its drag reorders pins and nothing else.
+    /// Search is ranked, so it never arranges.
+    private var canArrangeCustom: Bool {
+        sort == .standard && !isSearching && (installed.count < ModulesDockSectionData.largeThreshold || {
             if case .folder = filter { return true }
             return filter == .all
-        }()
+        }())
     }
     @FocusState private var searchFocused: Bool
 
@@ -1256,7 +1804,7 @@ struct InstalledModulesPanel: View {
         var chips: [InstalledModulesFilter] = [.all]
         let ids = Set(all.map(\.moduleId))
         if ProductHubRecents.load().contains(where: ids.contains) { chips.append(.recent) }
-        if all.contains(where: { app.catalogue.installations[$0.moduleId]?.status == "updateAvailable" }) {
+        if all.contains(where: { ProductHubCatalogue.hasUpdate($0, installations: app.catalogue.installations) }) {
             chips.append(.updates)
         }
         let kinds = Array(Set(all.map(\.productKind))).sorted()
@@ -1273,7 +1821,10 @@ struct InstalledModulesPanel: View {
         // Speed audit #18: recents were re-read from UserDefaults three times
         // per pass (filter, sort, quick list) — load once here.
         let recentsOrder = ProductHubRecents.load()
-        switch filter {
+        // Categories only exist for a large library; a small one is one
+        // grid whatever filter a bigger library left behind.
+        let effectiveFilter: InstalledModulesFilter = list.count >= ModulesDockSectionData.largeThreshold ? filter : .all
+        switch effectiveFilter {
         case .all:
             break
         case .recent:
@@ -1281,14 +1832,14 @@ struct InstalledModulesPanel: View {
             let byID = Dictionary(list.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
             list = recentsOrder.compactMap { byID[$0] }
         case .updates:
-            list = list.filter { app.catalogue.installations[$0.moduleId]?.status == "updateAvailable" }
+            list = list.filter { ProductHubCatalogue.hasUpdate($0, installations: app.catalogue.installations) }
         case .kind(let kind):
             list = list.filter { $0.productKind == kind }
         case .folder(let id, _):
             let members = folders.first { $0.id == id }?.moduleIDs ?? []
             list = list.filter { members.contains($0.moduleId) }
         }
-        if filter != .recent {
+        if effectiveFilter != .recent {
             switch sort {
             case .standard:
                 let order = ModulesDockPrefs.decode(orderRaw)
@@ -1301,16 +1852,10 @@ struct InstalledModulesPanel: View {
                 list.sort { (rank[$0.moduleId] ?? .max) < (rank[$1.moduleId] ?? .max) }
             }
         }
-        // Pinned first, in the order they were pinned (Move earlier/later rearranges).
-        let pins = pinned
-        if !pins.isEmpty {
-            list = ModulesDockPrefs.pinnedFirst(list, pins: pins, id: \.moduleId)
-        }
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return list }
-        return list.filter {
-            $0.name.localizedCaseInsensitiveContains(needle) || $0.publisherName.localizedCaseInsensitiveContains(needle)
-        }
+        // Sort orders the All / Your modules grid only: Pinned keeps pin
+        // order and Recently used keeps time order, so pins no longer
+        // silently reorder this list. Search is its own ranked path.
+        return list
     }
 
     private func togglePin(_ id: String) {
@@ -1320,23 +1865,24 @@ struct InstalledModulesPanel: View {
         HapticEngine.shared.play(.selection)
     }
 
-    /// Drop `dragged` onto `target`: it takes the target's place in the custom order.
-    private func arrange(_ dragged: String, onto target: String) {
-        guard dragged != target else { return }
-        let visible = shown.map(\.moduleId)
-        var order = ModulesDockPrefs.decode(orderRaw).filter { !visible.contains($0) }
-        var ids = visible
-        guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: target) else { return }
-        ids.remove(at: from)
-        ids.insert(dragged, at: to)
-        order = ids + order
-        orderRaw = ModulesDockPrefs.encode(order)
-        // Pins keep their own order but follow a drag between pinned modules.
+    /// Drop `dragged` onto `target` in one named section: a Pinned drop
+    /// reorders pins only, a custom-grid drop the custom order only —
+    /// never both, so neither order can silently reset the other. False
+    /// when either module is not in that section (an unpinned tile
+    /// dropped on Pinned, a pinned tile outside the folder on screen),
+    /// so the drop is refused instead of accepted and ignored.
+    private func arrange(_ dragged: String, onto target: String,
+                         in section: ModulesDockArrangeSection) -> Bool {
         let pins = pinned
-        if pins.contains(dragged), pins.contains(target) {
-            pinnedRaw = ModulesDockPrefs.encode(ids.filter(pins.contains))
-        }
+        let order = ModulesDockPrefs.decode(orderRaw)
+        guard let result = ModulesDockPrefs.arrange(section: section, dragged: dragged,
+                                                     onto: target, pins: pins, order: order,
+                                                     installed: installed.map(\.moduleId))
+        else { return false }
+        if result.pins != pins { pinnedRaw = ModulesDockPrefs.encode(result.pins) }
+        if result.order != order { orderRaw = ModulesDockPrefs.encode(result.order) }
         HapticEngine.shared.play(.selection)
+        return true
     }
 
     private func addToFolder(_ moduleID: String, folderID: String) {
@@ -1373,33 +1919,74 @@ struct InstalledModulesPanel: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+            // One plain surface, now an icon launcher (2026-12-11 icon
+            // ask): a fixed quiet header the dismiss drag can always take
+            // hold of, search on top, icon grids on the same frost, and
+            // the identity fixed at the bottom. No hero, no card, no
+            // second bar — the panel, its blur and its drag are unchanged;
+            // only what is drawn inside it changed.
+            VStack(spacing: 0) {
+                // Measured as one header: the dismiss drag's zone is
+                // exactly what is fixed here, field and tabs included
+                // only while they show.
+                VStack(spacing: 0) {
                     header
-                    searchField
-                    if app.auth.isSignedIn, installed.count > 0 { chipRow }
-                    content
-                    QuickAccessRecentChats(closePanel: closePanel)
-                    QuickAccessMoreGrid(closePanel: closePanel)
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                        .padding(.top, ModulaSpacing.sm)
                     if app.auth.isSignedIn {
-                        ConnectDockTile {
-                            closePanel()
-                            app.navigation.open(.module(ConnectPreview.moduleID, localPath: nil))
-                        }
-                    }
-                    // Shared-sheet step 2: the explore banner is the labelled add
-                    // path — without it the unexplained white "+" would be the
-                    // only discovery path. In the full launcher it appears when
-                    // the Explore zone is empty (no discoverable art to show).
-                    if exploreProducts.isEmpty {
-                        exploreBanner
+                        searchField
+                            .padding(.horizontal, ModulaLayout.contentInset)
+                            .padding(.top, ModulaSpacing.xs)
                     }
                 }
-                .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.top, ModulaSpacing.xxs)
-                .padding(.bottom, ModulaSpacing.lg)
+                .fullBodyPanelHeader()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if isSearching {
+                            // A query replaces every section: the rest of
+                            // the panel is not an answer to a query.
+                            searchContent
+                        } else if !app.auth.isSignedIn {
+                            QuickAccessMolibooRow(closePanel: closePanel)
+                            QuickAccessNewChatButton(closePanel: closePanel)
+                            content
+                        } else {
+                            content
+                            if showsLauncherExtras {
+                                QuickAccessModulaGrid(closePanel: closePanel,
+                                                      showsSettings: dockState == nil)
+                                QuickAccessRecentChats(closePanel: closePanel)
+                                exploreSection
+                                ConnectDockTile {
+                                    closePanel()
+                                    app.navigation.open(.module(ConnectPreview.moduleID, localPath: nil))
+                                }
+                                // The labelled add path, when Explore is
+                                // empty (no discoverable art to show).
+                                if exploreProducts.isEmpty {
+                                    exploreRowLink
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.bottom, ModulaSpacing.lg)
+                }
+                .fullBodyPanelScroll()
+                .scrollDismissesKeyboard(.immediately)
+                // Fixed below the scroll, dock-hosted only: who you are and
+                // Settings, hairline only, the frost continuing through.
+                // The central sheet keeps its toolbar and no footer; signed
+                // out, the empty state owns the panel.
+                if dockState != nil && app.auth.isSignedIn {
+                    ModulesDockIdentityFooter(closePanel: closePanel)
+                }
             }
-            .scrollDismissesKeyboard(.immediately)
+            // Dock-hosted, the navigation container must paint nothing:
+            // its default opaque background would cover the frosted
+            // backdrop and bring the white page straight back. The central
+            // sheet path keeps its own presentation background.
+            .fullBodyPanelClearContainer(dockState != nil)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ModulaCloseButton(style: .toolbar) { closePanel() }
@@ -1437,30 +2024,31 @@ struct InstalledModulesPanel: View {
         .accessibilityIdentifier("accessory.modules.panel")
     }
 
-    /// Shared-sheet step 2: one close button, no bare "+" circle — the explore
-    /// banner below is the labelled add path. Sort lives in the dock header
-    /// (the toolbar sort is hidden while dock-hosted).
-    /// Quick Access (U1): the header gains the Teal New chat pill in the
-    /// trailing, next to the close button, and the Moliboo row underneath.
+    /// The fixed header: the panel's name, sort, and close. Nothing filled,
+    /// nothing counted — "2 installed modules" under a list of two modules,
+    /// a Moliboo card and a green New chat pill were the clutter Andrei
+    /// filmed. Those destinations are rows in the list now, at the same
+    /// weight as everything else. Sort lives here because the toolbar sort
+    /// is hidden while dock-hosted.
     private var header: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
-                QuickAccessNewChatButton(closePanel: closePanel)
-                if dockState != nil {
-                    ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
-                                      identifier: "spatial.dock.close") { closePanel() }
-                }
-                if dockState == .open {
-                    sortMenu
-                }
+        HStack(spacing: ModulaSpacing.xs) {
+            Text("Modules")
+                .font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if dockState == .open {
+                sortMenu
             }
-            QuickAccessMolibooRow(closePanel: closePanel)
+            if dockState != nil {
+                ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
+                                  identifier: "spatial.dock.close") { closePanel() }
+            }
         }
+        .frame(minHeight: 44)
     }
 
-    /// Sort, restored in the dock header: the toolbar sort is hidden whenever
-    /// the panel is dock-hosted, so without this the full launcher had no sort.
-    /// Same picker as the toolbar one (central path); only one renders at a time.
+    /// Sort, in the dock header. Same picker as the toolbar one (central
+    /// path); only one renders at a time.
     private var sortMenu: some View {
         Menu {
             Picker("Sort", selection: $sortRaw) {
@@ -1468,24 +2056,33 @@ struct InstalledModulesPanel: View {
                     Text(option.title).tag(option.rawValue)
                 }
             }
-        } label: { Image(systemName: "arrow.up.arrow.down") }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
         .accessibilityLabel("Sort modules")
         .accessibilityIdentifier("accessory.modules.sort")
     }
 
-    private var subtitle: String {
-        guard app.auth.isSignedIn else { return "Your installed modules, one tap away." }
-        switch installed.count {
-        case 0: return "Nothing installed yet."
-        case 1: return "1 installed module"
-        default: return "\(installed.count) installed modules"
-        }
+    private var isSearching: Bool {
+        app.auth.isSignedIn && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Modula, chats and Explore join a panel that has something true to
+    /// say about modules — loaded (even empty) or showing a cached
+    /// library — never under a loading skeleton; an error keeps the destinations.
+    private var showsLauncherExtras: Bool {
+        app.auth.isSignedIn
+            && (app.catalogue.loaded || !installed.isEmpty || app.catalogue.error != nil)
     }
 
     private var searchField: some View {
         HStack(spacing: ModulaSpacing.xs) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search your modules", text: $query)
+            TextField("Search modules", text: $query)
                 .focused($searchFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -1494,22 +2091,14 @@ struct InstalledModulesPanel: View {
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
-        .modulaGlass(in: Capsule(), interactive: true)
+        // The one control surface in the panel: a glass capsule on the
+        // frosting (material fallback pre-iOS 26 / Reduce Transparency).
+        .modulaGlass(in: Capsule(), interactive: false)
         .accessibilityIdentifier("accessory.modules.search")
-    }
-
-    private var chipRow: some View {
-        ModulaSegmentedControl(segments: filters.map { .init(id: $0, title: $0.title) },
-                               selection: $filter, accessibilityLabel: "Installed filter",
-                               identifier: { "accessory.installed.filter.\($0.title)" })
-            .modulaEdgeToEdgeRail()
     }
 
     @ViewBuilder
     private var content: some View {
-        // Computed once per render (it reads recents from disk and sorts); it was evaluated
-        // three times per body before.
-        let shown = self.shown
         let installed = self.installed
         if let error = app.catalogue.error, installed.isEmpty {
             ModulaErrorState(message: error) {
@@ -1528,27 +2117,191 @@ struct InstalledModulesPanel: View {
                 symbol: "shippingbox"
             )
         } else if installed.isEmpty {
-            // Skeleton tiles in the grid's shape instead of a bare spinner.
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 18) {
+            // Skeleton in the grid's shape instead of a bare spinner.
+            ModulesDockGrid {
                 ForEach(0..<8, id: \.self) { _ in
                     VStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
+                        RoundedRectangle(cornerRadius: 56 * 0.24, style: .continuous)
                             .fill(Color.primary.opacity(0.07))
-                            .aspectRatio(1, contentMode: .fit)
-                        Capsule().fill(Color.primary.opacity(0.06)).frame(width: 44, height: 8)
+                            .frame(width: 56, height: 56)
+                        Capsule().fill(Color.primary.opacity(0.06)).frame(width: 48, height: 9)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .modulaShimmer()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading modules")
+        } else {
+            sectionsView
+        }
+    }
+
+    /// The launcher sections a library of this size has earned. Section
+    /// data is computed once per render (speed audit #18 discipline).
+    private var sectionsView: some View {
+        let data = ModulesDockSections.make(installed: installed, pins: pinned,
+                                            recents: ProductHubRecents.load())
+        return VStack(alignment: .leading, spacing: 0) {
+            if data.showsPinned {
+                pinnedSection(data)
+            }
+            if data.showsRecentBand {
+                recentSection(data)
+            }
+            if data.showsAll {
+                allSection(data)
+            } else if data.showsPinned {
+                // Small library, some pins: the rest under its own honest
+                // title — unpinned modules are never labelled Pinned, and
+                // nothing installed is hidden behind a section threshold.
+                let pinnedIDs = Set(data.pinned.map(\.moduleId))
+                let rest = shown.filter { !pinnedIDs.contains($0.moduleId) }
+                if !rest.isEmpty {
+                    PanelSectionTitle(title: "Your modules", identifier: "accessory.modules.yours.title")
+                    moduleGrid(rest, arrangeable: canArrangeCustom)
+                }
+            } else {
+                PanelSectionTitle(title: "Your modules", identifier: "accessory.modules.yours.title")
+                moduleGrid(shown, arrangeable: canArrangeCustom)
+            }
+        }
+    }
+
+    private func pinnedSection(_ data: ModulesDockSectionData) -> some View {
+        let visible = showsAllPins ? data.pinned
+            : Array(data.pinned.prefix(ModulesDockSectionData.pinnedPreviewCount))
+        return VStack(alignment: .leading, spacing: 0) {
+            ModulesDockSectionHeader(title: "Pinned", identifier: "accessory.modules.pinned.title") {
+                if data.pinned.count > ModulesDockSectionData.pinnedPreviewCount {
+                    Button(showsAllPins ? "Show less" : "Show all") {
+                        withAnimation(.snappy(duration: 0.22)) { showsAllPins.toggle() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("accessory.modules.pinned.showAll")
+                }
+            }
+            ModulesDockGrid {
+                ForEach(visible) { product in
+                    moduleTile(product, identifier: "accessory.modules.pinned.\(product.moduleId)", section: .pinned)
+                }
+            }
+        }
+    }
+
+    /// Real recents, time order, pinned modules included — a time band,
+    /// not a set difference. This iPhone only; the copy never implies sync.
+    private func recentSection(_ data: ModulesDockSectionData) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PanelSectionTitle(title: "Recently used", identifier: "accessory.modules.recent.title")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: compactMinimumWidth), spacing: 12)],
+                      alignment: .leading, spacing: 4) {
+                ForEach(data.recents) { product in
+                    ModulesDockRecentRow(product: product,
+                                         openedLabel: recentOpenedLabel(for: product.moduleId),
+                                         hasUpdate: hasUpdate(product),
+                                         installation: app.catalogue.installations[product.moduleId]) {
+                        openModule(product)
+                    }
+                    .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
+                }
+            }
+            .padding(.bottom, ModulaSpacing.sm)
+        }
+    }
+
+    /// The full installed grid with the Category menu. Choosing a category
+    /// filters this grid in place — Pinned and Recently used above stay.
+    private func allSection(_ data: ModulesDockSectionData) -> some View {
+        let title = filter == .all ? (data.showsPinned ? "All" : "Your modules") : filter.title
+        let groups = filter == .all
+            ? ModulesDockSections.categoryGroups(installed: installed, folders: folders) : []
+        let products = shown
+        return VStack(alignment: .leading, spacing: 0) {
+            ModulesDockSectionHeader(title: title, identifier: "accessory.modules.all.title") {
+                categoryMenu
+            }
+            if !groups.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: compactMinimumWidth), spacing: 12)],
+                          alignment: .leading, spacing: 12) {
+                    ForEach(groups) { group in
+                        ModulesDockCategoryTile(group: group) {
+                            filter = group.filter
+                            HapticEngine.shared.play(.selection)
+                        }
+                    }
+                }
+                .padding(.bottom, ModulaSpacing.sm)
+            }
+            if products.isEmpty {
+                Text("Nothing in \(filter.title).")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            } else {
+                moduleGrid(products, arrangeable: canArrangeCustom)
+            }
+        }
+    }
+
+    /// All, each kind present, each folder, Updates, Recent — the old
+    /// filter tabs' facets, re-homed from a second bar to one menu.
+    private var categoryMenu: some View {
+        Menu {
+            ForEach(filters, id: \.self) { facet in
+                Button {
+                    filter = facet
+                } label: {
+                    if facet == filter {
+                        Label(facet.title, systemImage: "checkmark")
+                    } else {
+                        Text(facet.title)
                     }
                 }
             }
-            .padding(.horizontal, ModulaSpacing.md)
-            .modulaShimmer()
-            .frame(maxWidth: .infinity, minHeight: 160)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Loading modules")
-        } else if shown.isEmpty {
-            // Quick Access (U1): module search stays module search, but a
-            // no-match offers the everything-search as a link, not a second
-            // search engine.
-            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        } label: {
+            HStack(spacing: 3) {
+                Text("Category")
+                    .font(.footnote.weight(.semibold))
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Category, \(filter.title)")
+        .accessibilityIdentifier("accessory.modules.category.menu")
+    }
+
+    private func moduleGrid(_ products: [CatalogueProduct], arrangeable: Bool) -> some View {
+        // The ids actually on screen in this grid, captured once: a drop
+        // here arranges exactly these, in this order — a folder's members
+        // or a small library's unpinned rest, never a list nobody saw.
+        let section: ModulesDockArrangeSection? = arrangeable
+            ? .custom(visible: products.map(\.moduleId)) : nil
+        return ModulesDockGrid {
+            ForEach(products) { product in
+                moduleTile(product, identifier: "accessory.module.\(product.moduleId)",
+                           section: section)
+            }
+        }
+    }
+
+    /// Search: installed matches as icons, available matches as rows, both
+    /// ranked by the Hub's search. No matches keeps the honest empty and
+    /// the everything-search hand-off.
+    @ViewBuilder
+    private var searchContent: some View {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = ModulesDockSections.search(installed: installed,
+                                                 products: app.catalogue.products,
+                                                 installedIDs: app.catalogue.installedIDs,
+                                                 query: needle)
+        if results.yours.isEmpty && results.available.isEmpty {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Text("No modules match “\(query)”.")
                     .font(.subheadline)
@@ -1572,38 +2325,41 @@ struct InstalledModulesPanel: View {
                             .foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
                     }
-                    .padding(ModulaSpacing.sm)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.05),
-                                in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search everything for \(needle)")
                 .accessibilityIdentifier("accessory.modules.searchEverything")
             }
-        } else if isZoned {
-            zonesView
         } else {
-            installedGrid(products: shown)
+            VStack(alignment: .leading, spacing: 0) {
+                if !results.yours.isEmpty {
+                    PanelSectionTitle(title: "Your modules", identifier: "accessory.modules.search.yours.title")
+                    moduleGrid(results.yours, arrangeable: false)
+                }
+                if !results.available.isEmpty {
+                    PanelSectionTitle(title: "Available", identifier: "accessory.modules.search.available.title")
+                    ForEach(results.available) { product in exploreRow(product) }
+                }
+            }
         }
     }
 
-    /// Three zones, in order, for the full launcher: Recently used, Installed,
-    /// Explore. Search text or a non-All filter chip keeps the flat filtered list.
-    private var isZoned: Bool {
-        filter == .all && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    @ViewBuilder
+    private var exploreSection: some View {
+        let products = exploreProducts
+        if !products.isEmpty {
+            PanelSectionTitle(title: "Explore", identifier: "accessory.modules.explore.title")
+            ForEach(products) { product in exploreRow(product) }
+            browseAllRow
+        }
     }
 
-    /// Last 2-3 opened installed modules, newest first (on-device recents).
-    private var recentProducts: [CatalogueProduct] {
-        let byID = Dictionary(installed.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
-        return Array(ProductHubRecents.load().compactMap { byID[$0] }.prefix(3))
-    }
-
-    /// Discoverable modules with real registry art, for the Explore zone. Modules
-    /// without art are never shown here - the zone carries the screen, so it must
-    /// not lead with a placeholder tile.
+    /// Discoverable modules with real registry art, for Explore. Modules
+    /// without art are never shown here - the section must not lead with a
+    /// placeholder tile. Registry order, honestly labelled: there is no
+    /// recommendation signal, so nothing here says Recommended.
     private var exploreProducts: [CatalogueProduct] {
         let discoverable = ProductHubCatalogue.discoverable(app.catalogue.products, installed: app.catalogue.installedIDs)
         let withArt = discoverable.filter { app.moduleArtwork($0.moduleId, product: $0).icon != nil }
@@ -1618,8 +2374,8 @@ struct InstalledModulesPanel: View {
     }
 
     /// "Opened today" / "Opened yesterday" / "Opened 2 days ago", from the
-    /// timestamp recorded when the module was opened. Nil for modules opened
-    /// before timestamps landed - the row then shows no hint rather than a guess.
+    /// timestamp recorded when the module was launched. Nil for modules
+    /// opened before timestamps landed - no hint rather than a guess.
     private func recentOpenedLabel(for id: String) -> String? {
         guard let date = ProductHubRecents.lastOpened(id) else { return nil }
         let formatter = RelativeDateTimeFormatter()
@@ -1629,204 +2385,110 @@ struct InstalledModulesPanel: View {
         return "Opened " + relative.prefix(1).uppercased() + relative.dropFirst()
     }
 
-    /// Opens an installed module from the sheet and records the open, so the
-    /// Recently used zone reflects launches from here as well as from the Hub.
+    /// Opens an installed module through the one guarded choke point:
+    /// runnable and cached launches (and only that notes a recent);
+    /// disabled, transitioning or uncached goes to the Product Hub page.
     private func openModule(_ product: CatalogueProduct) {
-        ProductHubRecents.note(product.moduleId)
         closePanel()
-        app.navigation.open(.module(product.moduleId, localPath: nil))
+        app.openInstalledModule(product.moduleId)
         HapticEngine.shared.play(.navigation)
     }
 
-    /// Opens a not-installed module's page in Product Hub.
+    /// Opens a not-installed module's page in Product Hub. Looking at a
+    /// store page is not a launch, so no recent is noted.
     private func openModulePage(_ product: CatalogueProduct) {
-        ProductHubRecents.note(product.moduleId)
         closePanel()
         app.navigation.open(.productHub(.module(product.moduleId, .overview)))
         HapticEngine.shared.play(.navigation)
     }
 
-    private func sectionHeader(_ title: String, identifier: String) -> some View {
-        Text(title)
-            .font(.headline)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier(identifier)
-    }
-
-    private var zonesView: some View {
-        let shown = self.shown
-        let recentIDs = Set(recentProducts.map(\.moduleId))
-        // The grid shows the rest of the installed set: modules already in the
-        // Recently used zone above are not repeated on the same screen.
-        let rest = shown.filter { !recentIDs.contains($0.moduleId) }
-        return VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
-            if !recentProducts.isEmpty {
-                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    sectionHeader("Recently used", identifier: "accessory.modules.recent.title")
-                    VStack(spacing: 0) {
-                        ForEach(recentProducts) { product in recentRow(product) }
+    /// One module row, everywhere in the panel: its real icon in a fixed
+    /// column, its name, and one quiet line only where the line earns its
+    /// place. No tile, no card, no chevron.
+    private func moduleRowLabel(_ product: CatalogueProduct, hint: String?) -> some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            ProductArtwork(product: product, size: 32)
+                .overlay(alignment: .topTrailing) {
+                    if hasUpdate(product) {
+                        Circle().fill(app.appearance.liveAccent)
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1.5))
+                            .offset(x: 2, y: -2)
+                            .accessibilityHidden(true)
                     }
                 }
-            }
-            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                sectionHeader("Installed", identifier: "accessory.modules.installed.title")
-                installedGrid(products: rest)
-            }
-            if !exploreProducts.isEmpty {
-                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    sectionHeader("Explore", identifier: "accessory.modules.explore.title")
-                    VStack(spacing: 0) {
-                        ForEach(exploreProducts) { product in exploreRow(product) }
-                    }
-                    browseAllRow
-                }
-            }
-        }
-    }
-
-    private func recentRow(_ product: CatalogueProduct) -> some View {
-        Button { openModule(product) } label: {
-            HStack(spacing: ModulaSpacing.sm) {
-                ProductArtwork(product: product, size: 44)
-                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                    Text(product.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if let hint = recentOpenedLabel(for: product.moduleId) {
-                        Text(hint)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(product.name), \(recentOpenedLabel(for: product.moduleId) ?? "recently opened")")
-        .accessibilityHint("Opens \(product.name)")
-        .accessibilityIdentifier("accessory.modules.recent.\(product.moduleId)")
-        .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
-    }
-
-    private func exploreRow(_ product: CatalogueProduct) -> some View {
-        Button { openModulePage(product) } label: {
-            HStack(spacing: ModulaSpacing.sm) {
-                ProductArtwork(product: product, size: 44)
-                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                    Text(product.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if !purposeLine(for: product).isEmpty {
-                        Text(purposeLine(for: product))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(product.name)
-        .accessibilityHint("Opens \(product.name) in Product Hub")
-        .accessibilityIdentifier("accessory.modules.explore.\(product.moduleId)")
-    }
-
-    private var browseAllRow: some View {
-        Button(action: openHub) {
-            HStack(spacing: ModulaSpacing.sm) {
-                Text("Browse all in Product Hub")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Browse all in Product Hub")
-        .accessibilityIdentifier("accessory.modules.explore.all")
-    }
-
-    /// The installed grid: 3 columns, real icon + name + one line of purpose.
-    /// Three columns, not four: at 390 pt a purpose line under a 4-column cell
-    /// is unreadable, and the cell needs room for the description.
-    private func installedGrid(products: [CatalogueProduct]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3), spacing: 18) {
-            ForEach(products) { product in moduleCell(product) }
-        }
-        .padding(.top, ModulaSpacing.xxs)
-    }
-
-    private func moduleCell(_ product: CatalogueProduct) -> some View {
-        Button { openModule(product) } label: {
-            VStack(spacing: 6) {
-                ProductArtwork(product: product, size: 58)
-                    .overlay(alignment: .topTrailing) {
-                        if app.catalogue.installations[product.moduleId]?.status == "updateAvailable" {
-                            Circle().fill(app.appearance.liveAccent)
-                                .frame(width: 12, height: 12)
-                                .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
-                                .offset(x: 3, y: -3)
-                                .accessibilityHidden(true)
-                        }
-                    }
+            VStack(alignment: .leading, spacing: 1) {
                 Text(product.name)
-                    .font(.caption.weight(.medium))
+                    .font(.body)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                if !purposeLine(for: product).isEmpty {
-                    Text(purposeLine(for: product))
-                        .font(.caption2)
+                if let hint, !hint.isEmpty {
+                    Text(hint)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+            Spacer(minLength: 0)
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
-        .accessibilityLabel(product.name)
-        .accessibilityHint("Opens \(product.name)")
-        .accessibilityIdentifier("accessory.module.\(product.moduleId)")
-        // Long-press: pin / arrange, with a card preview (registry metadata only).
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
+    }
+
+    private func hasUpdate(_ product: CatalogueProduct) -> Bool {
+        ProductHubCatalogue.hasUpdate(product, installations: app.catalogue.installations)
+    }
+
+    private func exploreRow(_ product: CatalogueProduct) -> some View {
+        Button { openModulePage(product) } label: {
+            moduleRowLabel(product, hint: purposeLine(for: product))
+        }
+        .buttonStyle(.panelRow)
+        .accessibilityLabel(hasUpdate(product) ? "\(product.name), update available" : product.name)
+        .accessibilityHint("Opens \(product.name) in Product Hub")
+        .accessibilityIdentifier("accessory.modules.explore.\(product.moduleId)")
+    }
+
+    private var browseAllRow: some View {
+        PanelNavRow(symbol: "shippingbox", title: "Browse all in Product Hub",
+                    identifier: "accessory.modules.explore.all", action: openHub)
+    }
+
+    /// One installed tile, everywhere in the grids: long-press manage
+    /// menu with preview, and drag-to-arrange only in a named section
+    /// (Pinned, or a custom-order grid). No section — search, a ranked
+    /// or sorted grid — means no drag and no drop target at all.
+    @ViewBuilder
+    private func moduleTile(_ product: CatalogueProduct, identifier: String,
+                            section: ModulesDockArrangeSection?) -> some View {
+        let tile = ModulesDockTile(product: product,
+                                   hasUpdate: hasUpdate(product),
+                                   installation: app.catalogue.installations[product.moduleId],
+                                   identifier: identifier) {
+            openModule(product)
+        }
         .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
-        // Expanded launcher: drag a module onto another to arrange (persisted order).
-        .draggable(product.moduleId) {
-            ProductArtwork(product: product, size: 58)
-                .environment(app)
-        }
-        .dropDestination(for: String.self) { items, _ in
-            guard canArrange, let dragged = items.first else { return false }
-            withAnimation(.snappy(duration: 0.22)) { arrange(dragged, onto: product.moduleId) }
-            return true
+        if let section {
+            tile
+                .draggable(product.moduleId) {
+                    ProductArtwork(product: product, size: 56)
+                        .environment(app)
+                }
+                .dropDestination(for: String.self) { items, _ in
+                    guard let dragged = items.first else { return false }
+                    var accepted = false
+                    withAnimation(.snappy(duration: 0.22)) {
+                        accepted = arrange(dragged, onto: product.moduleId, in: section)
+                    }
+                    return accepted
+                }
+        } else {
+            tile
         }
     }
 
-    /// The long-press manage menu, shared by grid cells and recent rows.
+    /// The long-press manage menu, shared by installed and recent rows.
     @ViewBuilder
     private func moduleContextMenu(_ product: CatalogueProduct) -> some View {
         let isPinned = pinned.contains(product.moduleId)
@@ -1863,35 +2525,11 @@ struct InstalledModulesPanel: View {
         .environment(app)   // preview host has no app environment (ProductArtwork reads it)
     }
 
-    private var exploreBanner: some View {
-        let accent = app.appearance.liveAccent
-        return Button(action: openHub) {
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                    Text("Explore Modules")
-                        .font(.headline)
-                    Text("Find new modules and games in Product Hub.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "shippingbox.and.arrow.backward.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 52, height: 52)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-            }
-            .padding(ModulaSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                LinearGradient(colors: [accent.opacity(0.16), accent.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
-            )
-            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: true)
-        }
-        .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
-        .accessibilityIdentifier("accessory.modules.explore")
+    /// The add path as a row like every other: it was a gradient glass
+    /// banner at the bottom of a list of cards.
+    private var exploreRowLink: some View {
+        PanelNavRow(symbol: "shippingbox", title: "Explore Modules",
+                    identifier: "accessory.modules.explore", action: openHub)
     }
 
     private func openHub() {
@@ -1918,6 +2556,15 @@ enum ModulesDockSort: String, CaseIterable {
         case .recent: return "Recently Used"
         }
     }
+}
+
+/// Which section a drag landed in. The section, not the module, decides
+/// what a drop may reorder: the same module can sit in Pinned and in All
+/// at once, under two different orders the user made separately.
+enum ModulesDockArrangeSection: Equatable {
+    case pinned
+    /// A custom-order grid and the ids it was showing, in screen order.
+    case custom(visible: [String])
 }
 
 /// Pinned dock modules: an ordered list of registry module IDs (no module special cases).
@@ -1955,6 +2602,54 @@ enum ModulesDockPrefs {
         copy.remove(at: index)
         copy.insert(id, at: target)
         return copy
+    }
+
+    /// One section-aware drag, pure. Pinned reorders the pin list alone
+    /// and hands the custom order back untouched; a custom grid reorders
+    /// the ids it showed and hands the pins back untouched, splicing the
+    /// result into the slots those ids already held in the full custom
+    /// order — so a folder or a small library's rest moves nothing that
+    /// was not on screen, and pins interleaved in the full order keep
+    /// their places. Nil when either id is not in the section dropped on,
+    /// or a tile is dropped on itself: the drop is refused, never
+    /// accepted and ignored. Saved order ids no longer installed keep
+    /// their trailing places rather than being dropped by a drag.
+    static func arrange(section: ModulesDockArrangeSection, dragged: String, onto target: String,
+                        pins: [String], order: [String], installed: [String])
+        -> (pins: [String], order: [String])? {
+        guard dragged != target else { return nil }
+        switch section {
+        case .pinned:
+            guard let reordered = moving(uniqued(pins), dragged: dragged, onto: target)
+            else { return nil }
+            return (reordered, order)
+        case .custom(let visible):
+            let shownIDs = uniqued(visible)
+            guard let reordered = moving(shownIDs, dragged: dragged, onto: target)
+            else { return nil }
+            let full = pinnedFirst(uniqued(installed), pins: order, id: { $0 })
+            let installedSet = Set(full)
+            guard shownIDs.allSatisfy(installedSet.contains) else { return nil }
+            let shownSet = Set(shownIDs)
+            var next = reordered.makeIterator()
+            let spliced = full.map { shownSet.contains($0) ? (next.next() ?? $0) : $0 }
+            return (pins, spliced + uniqued(order).filter { !installedSet.contains($0) })
+        }
+    }
+
+    /// `dragged` takes `target`'s place; nil unless both are in the list.
+    private static func moving(_ ids: [String], dragged: String, onto target: String) -> [String]? {
+        guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: target)
+        else { return nil }
+        var copy = ids
+        copy.remove(at: from)
+        copy.insert(dragged, at: to)
+        return copy
+    }
+
+    private static func uniqued(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }
     }
 
     static func pinnedFirst<T>(_ items: [T], pins: [String], id: (T) -> String) -> [T] {

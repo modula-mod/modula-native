@@ -311,6 +311,26 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertTrue(path == "native-soft-edge" || path == "fallback-masked-material")
     }
 
+    func testQuantisedScrollOffsetStepsAndSaturates() {
+        // Settings band: 4 pt steps inside, exact ends, nothing past them,
+        // so root @State writes once per step and never while deep-scrolled.
+        func q(_ y: CGFloat) -> CGFloat {
+            ModulaScrollProgress.quantised(offsetY: y, step: 4, lower: -281, upper: 151)
+        }
+        XCTAssertEqual(q(0), 0)
+        XCTAssertEqual(q(1.9), 0)
+        XCTAssertEqual(q(2.1), 4)
+        XCTAssertEqual(q(149), 148)
+        XCTAssertEqual(q(151), 151)
+        XCTAssertEqual(q(4_000), 151)
+        XCTAssertEqual(q(-281), -281)
+        XCTAssertEqual(q(-900), -281)
+        // A whole deep scroll produces one value, not a write per frame.
+        XCTAssertEqual(Set(stride(from: CGFloat(151), through: 3_000, by: 7).map(q)).count, 1)
+        // Non-positive step degrades to a plain clamp.
+        XCTAssertEqual(ModulaScrollProgress.quantised(offsetY: 33, step: 0, lower: 0, upper: 100), 33)
+    }
+
     func testFeedSummaryAggregate() {
         let posts = [
             SocialPost(

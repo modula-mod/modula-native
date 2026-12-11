@@ -276,7 +276,7 @@ extension MolibooGenesisCompanion {
         self.bornAt = MolibooGenesisDate.parse(json["bornAt"]?.string ?? json["born"]?.string)
         self.origin = json["origin"]?.string
         self.bond = json["bond"]?.string
-        self.transferable = json["transferable"]?.bool ?? json["transferStatus"]?.string?.lowercased() == "transferable"
+        self.transferable = json["transferable"]?.bool ?? (json["transferStatus"]?.string?.lowercased() == "transferable")
         self.status = json["status"]?.string
         self.dna = json["dna"].flatMap { $0 == .null ? nil : MolibooGenesisDNA(json: $0) }
         self.embeddedCertificate = json["certificate"].flatMap(MolibooGenesisCertificate.init(json:))

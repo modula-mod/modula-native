@@ -40,13 +40,13 @@ struct CameraSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsGroup(title: "") {
                     SettingsToggleCard {
-                        Toggle("Show grid", isOn: $grid)
-                        Toggle("Mirror front camera", isOn: $mirrorFront)
-                        Toggle("Save to Photos", isOn: $saveCapture)
+                        Toggle("Show grid", isOn: $grid).settingsAnchor("settings.camera.grid")
+                        Toggle("Mirror front camera", isOn: $mirrorFront).settingsAnchor("settings.camera.mirrorFront")
+                        Toggle("Save to Photos", isOn: $saveCapture).settingsAnchor("settings.camera.saveCapture")
                         Picker("Format", selection: $format) {
                                             Text("HEIC").tag("heic")
                                             Text("JPEG").tag("jpeg")
-                                        }
+                                        }.settingsAnchor("settings.camera.format")
                     }
                 }
             }

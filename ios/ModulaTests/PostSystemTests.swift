@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import UIKit
 @testable import Modula
@@ -44,7 +45,71 @@ final class PostSystemTests: XCTestCase {
         XCTAssertTrue(policy.bottomBarVisible)
         XCTAssertFalse(policy.shellAccessoryVisible)
         XCTAssertFalse(policy.contextRailVisible)
-        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 49)
+        // The floating capsule (60 pt) at its 8 pt bottom offset, not the
+        // retired system bar.
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 68)
+    }
+
+    @MainActor
+    func testHomeChromeReservesTheAccessoryBarOnce() {
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        let metrics = ShellChromeMetrics.resolve(policy: policy, accessoryVisible: true)
+        // 60 pt capsule + 8 pt offset + 48 pt accessory capsule + 6 pt
+        // gap: what RootView reserves inside each tab's stack, because
+        // the TabView ignores the outer safe-area inset. The accessory
+        // bar is reserved height, not an overlay, and no blur band is
+        // reserved or drawn anywhere below the content.
+        XCTAssertEqual(metrics.occupiedBottomHeight, 122)
+        XCTAssertEqual(metrics.accessoryHeight, 54)
+        // Screens add optical clearance only; nothing is counted twice.
+        XCTAssertEqual(metrics.contentBottomInset, 16)
+        // Off, or on a route that does not draw it, it reserves nothing.
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 68)
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy, accessoryVisible: false).accessoryHeight, 0)
+        // Policy first: a hidden bar reserves no accessory either.
+        let hidden = ShellChromePolicy.policy(for: .post("x", .root), isTabRoot: false)
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: hidden, accessoryVisible: true).occupiedBottomHeight, 0)
+    }
+
+    @MainActor
+    func testChromeReservationGrowsWithDynamicType() {
+        // The bar the metrics reserve is the bar the view draws, at every
+        // text size — otherwise large type hides content under the glass.
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        for (size, height) in [(DynamicTypeSize.large, 68.0), (.xxxLarge, 76.0), (.accessibility1, 84.0)] {
+            XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: size).occupiedBottomHeight,
+                           height, "occupied height at \(size)")
+            XCTAssertEqual(ShellTabBarMetrics.barHeight(for: size) + ShellTabBarMetrics.bottomOffset, height)
+            XCTAssertEqual(
+                ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: size, accessoryVisible: true).occupiedBottomHeight,
+                height + ShellTabBarMetrics.accessoryBarHeight(for: size) + ShellTabBarMetrics.accessoryGap,
+                "accessory reservation at \(size)")
+        }
+    }
+
+    func testTabBarLayoutEqualCellsAtRealWidths() {
+        // Available width is inside the 12 pt side margins. Five labelled
+        // cells plus the identity circle, measured, not waved at.
+        for (screen, capsule, cell) in [(440.0, 348.0, 68.0), (402.0, 310.0, 60.4),
+                                        (393.0, 301.0, 58.6), (375.0, 283.0, 55.0)] {
+            let layout = ShellTabBarMetrics.layout(availableWidth: screen - 24, tabCount: 5, showsSpaces: false)
+            XCTAssertEqual(layout.capsuleWidth, capsule, accuracy: 0.01, "capsule at \(screen)")
+            XCTAssertEqual(layout.cellWidth, cell, accuracy: 0.01, "cell at \(screen)")
+            XCTAssertEqual(layout.identityDiameter, 60)
+            XCTAssertGreaterThanOrEqual(layout.cellWidth, ModulaLayout.minimumTouch)
+        }
+        // The hardest resting row there is: five tabs and a spaces glyph
+        // that can switch, on the narrowest phone. Still real targets.
+        let hardest = ShellTabBarMetrics.layout(availableWidth: 375 - 24, tabCount: 5, showsSpaces: true)
+        XCTAssertEqual(hardest.cellWidth, 46.2, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(hardest.cellWidth, ModulaLayout.minimumTouch)
+        // Fewer tabs shrink the capsule; iPad does not stretch it.
+        let two = ShellTabBarMetrics.layout(availableWidth: 440 - 24, tabCount: 2, showsSpaces: false)
+        XCTAssertEqual(two.cellWidth, ShellTabBarMetrics.maximumCellWidth)
+        XCTAssertEqual(two.capsuleWidth, 160)
+        let pad = ShellTabBarMetrics.layout(availableWidth: 1024 - 24, tabCount: 5, showsSpaces: false)
+        XCTAssertEqual(pad.cellWidth, ShellTabBarMetrics.maximumCellWidth)
+        XCTAssertEqual(pad.capsuleWidth, 388)
     }
 
     func testDecodeUnknownKindDoesNotCrash() {
@@ -386,5 +451,346 @@ final class PostSystemTests: XCTestCase {
                 reactionCount: likeCount
             )
         )
+    }
+}
+
+// MARK: - I06 article / long-post publish identity
+
+final class ArticlePublishIdentityTests: XCTestCase {
+    private func body(title: String = "Once", audience: String = "public") -> JSONValue {
+        .object([
+            "text": .string(""),
+            "audience": .string(audience),
+            "article": .object([
+                "title": .string(title),
+                "body": .array([
+                    .object([
+                        "type": .string("paragraph"),
+                        "spans": .array([.object(["text": .string("Hello")])])
+                    ])
+                ])
+            ])
+        ])
+    }
+
+    private func fingerprint(
+        _ value: JSONValue, account: String? = "account-1", acting: String? = nil
+    ) -> String {
+        let result = ArticlePublishIdentity.fingerprint(
+            body: value, accountID: account, actingActorID: acting
+        )
+        XCTAssertNotNil(result)
+        return result ?? ""
+    }
+
+    func testSamePayloadReusesKeyAndChangedPayloadMintsFresh() {
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        var minted = 0
+        func mint() -> String { minted += 1; return "key-\(minted)" }
+        let first = draft.publishAttemptKey(fingerprint: fingerprint(body()), mint: mint)
+        XCTAssertEqual(draft.publishAttemptKey(fingerprint: fingerprint(body()), mint: mint), first)
+        // A title-only change must not reuse the key: the server compares
+        // only body text on a replay and would silently return the
+        // original post, dropping the new title.
+        let changed = draft.publishAttemptKey(
+            fingerprint: fingerprint(body(title: "Twice")), mint: mint
+        )
+        XCTAssertNotEqual(changed, first)
+        // Editing back reuses the earlier key, because that publish may
+        // still have committed unseen.
+        XCTAssertEqual(draft.publishAttemptKey(fingerprint: fingerprint(body()), mint: mint), first)
+        XCTAssertEqual(draft.publishAttempts?.count, 2)
+    }
+
+    func testFingerprintCoversAudienceAccountAndActingIdentity() {
+        let base = fingerprint(body())
+        XCTAssertNotEqual(fingerprint(body(audience: "private")), base)
+        XCTAssertNotEqual(fingerprint(body(), account: "account-2"), base)
+        XCTAssertNotEqual(fingerprint(body(), account: nil), base)
+        XCTAssertNotEqual(fingerprint(body(), acting: "page-1"), base)
+        XCTAssertNotEqual(
+            fingerprint(body(), acting: "page-1"), fingerprint(body(), acting: "page-2")
+        )
+    }
+
+    func testAttemptStartsUnknownAndResendingARefusedAttemptIsUnknownAgain() {
+        var draft = SocialArticleDraft.fresh(mode: .longPost)
+        let payloadPrint = fingerprint(body())
+        let key = draft.publishAttemptKey(fingerprint: payloadPrint, mint: { "key-1" })
+        XCTAssertTrue(draft.hasUnknownPublishAttempt)
+        draft.settlePublishAttempt(key: key, outcomeUnknown: false)
+        XCTAssertFalse(draft.hasUnknownPublishAttempt)
+        XCTAssertEqual(draft.publishAttemptKey(fingerprint: payloadPrint, mint: { "key-2" }), key)
+        XCTAssertTrue(draft.hasUnknownPublishAttempt)
+    }
+
+    /// The lost-response case end to end on the client: the attempt is
+    /// saved before the request, the outcome stays unknown, and a draft
+    /// restored after a restart retries with the identical key — the one
+    /// the server dedupes on, so one post exists.
+    func testLostResponseRetryAfterRestartReusesPersistedKey() throws {
+        let suite = "article-publish-identity-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        draft.title = "Once"
+        let payloadPrint = fingerprint(body())
+        let key = draft.publishAttemptKey(fingerprint: payloadPrint, mint: { "persisted-key" })
+        ArticleDraftStore.save(draft, defaults: defaults)
+        draft.settlePublishAttempt(
+            key: key,
+            outcomeUnknown: ArticlePublishIdentity.outcomeIsUnknown(APIError.invalidResponse)
+        )
+        ArticleDraftStore.save(draft, defaults: defaults)
+
+        var restored = try XCTUnwrap(ArticleDraftStore.loadAll(defaults: defaults).first)
+        XCTAssertTrue(restored.hasUnknownPublishAttempt)
+        XCTAssertEqual(
+            restored.publishAttemptKey(fingerprint: payloadPrint, mint: { "a-new-key" }), "persisted-key"
+        )
+    }
+
+    func testDraftSavedBeforeAttemptsExistedStillDecodes() throws {
+        let json = """
+        {"id":"d1","mode":"article","longPostText":"","title":"Old","subtitle":"",
+         "blocks":[{"id":"b1","kind":"paragraph","text":"Hello"}],
+         "audience":"public","updatedAt":0}
+        """
+        let draft = try JSONDecoder().decode(SocialArticleDraft.self, from: Data(json.utf8))
+        XCTAssertEqual(draft.title, "Old")
+        XCTAssertNil(draft.publishAttempts)
+        XCTAssertFalse(draft.hasUnknownPublishAttempt)
+    }
+
+    func testOutcomeUnknownCoversTransportAccountChangedAndServerFailures() {
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(URLError(.timedOut)))
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(URLError(.networkConnectionLost)))
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(CancellationError()))
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(APIError.invalidResponse))
+        // Thrown after the request itself succeeded: the post may be live.
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(APIError.accountChanged))
+        for status in [500, 502, 503, 599, 408, 409] {
+            XCTAssertTrue(
+                ArticlePublishIdentity.outcomeIsUnknown(APIError.rejected(status, "X")),
+                "status \(status)"
+            )
+        }
+    }
+
+    func testConfirmedRefusalsAreNotUnknown() {
+        for status in [400, 401, 403, 404, 413, 422, 429] {
+            XCTAssertFalse(
+                ArticlePublishIdentity.outcomeIsUnknown(APIError.rejected(status, "X")),
+                "status \(status)"
+            )
+        }
+        XCTAssertFalse(ArticlePublishIdentity.outcomeIsUnknown(APIError.unauthenticated))
+        XCTAssertFalse(ArticlePublishIdentity.outcomeIsUnknown(APIError.unconfigured))
+        XCTAssertFalse(ArticlePublishIdentity.outcomeIsUnknown(APIError.secureStorage))
+        XCTAssertFalse(ArticlePublishIdentity.outcomeIsUnknown(
+            APIError.stepUpRequired(StepUpRequirement(action: nil, maxAgeSeconds: nil))
+        ))
+    }
+
+    private func makeDefaults() throws -> (defaults: UserDefaults, suite: String) {
+        let suite = "article-publish-identity-\(UUID().uuidString)"
+        return (try XCTUnwrap(UserDefaults(suiteName: suite)), suite)
+    }
+
+    /// The review's first blocker, on the seam every publish save goes
+    /// through: the client only reports accountChanged after a request
+    /// that itself succeeded, so a request that FAILS during a switch
+    /// throws the transport error, 5xx, 409 or invalidResponse itself.
+    /// None of those may write the purged draft — article, attempts or
+    /// attachment ids — back under the new account, and neither may
+    /// signing out, or an accountChanged whose account signed back in.
+    func testFailingPublishDuringAccountChangeSavesNothing() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        draft.title = "Previous account"
+        _ = draft.publishAttemptKey(fingerprint: fingerprint(body()), mint: { "key-1" })
+        // The purge has already run: the store the save would reach is
+        // the new account's, and it is empty.
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+        let failures: [Error] = [
+            URLError(.timedOut), URLError(.networkConnectionLost),
+            APIError.rejected(500, "X"), APIError.rejected(409, "CONFLICT"),
+            APIError.invalidResponse, CancellationError()
+        ]
+        for failure in failures {
+            XCTAssertEqual(
+                ArticlePublishIdentity.saveDraftForPublish(
+                    draft, capturedAccountID: "account-1",
+                    currentAccountID: "account-2", error: failure, defaults: defaults
+                ),
+                .accountChanged, "\(failure)"
+            )
+            XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty, "\(failure)")
+        }
+        // Signed out mid-request is a change too.
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                draft, capturedAccountID: "account-1", currentAccountID: nil,
+                error: URLError(.timedOut), defaults: defaults
+            ),
+            .accountChanged
+        )
+        // And accountChanged itself is never overruled by the same
+        // account having signed back in before the save.
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                draft, capturedAccountID: "account-1", currentAccountID: "account-1",
+                error: APIError.accountChanged, defaults: defaults
+            ),
+            .accountChanged
+        )
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+        // The guard the success path deletes behind answers the same way.
+        XCTAssertFalse(ArticlePublishIdentity.accountStillCurrent(
+            capturedAccountID: "account-1", currentAccountID: "account-2"
+        ))
+        XCTAssertTrue(ArticlePublishIdentity.accountStillCurrent(
+            capturedAccountID: "account-1", currentAccountID: "account-1"
+        ))
+        // Fail-closed at capture too: no captured account is never
+        // current, not even against a signed-out nil.
+        XCTAssertFalse(ArticlePublishIdentity.accountStillCurrent(
+            capturedAccountID: nil, currentAccountID: nil
+        ))
+        XCTAssertFalse(ArticlePublishIdentity.accountStillCurrent(
+            capturedAccountID: nil, currentAccountID: "account-1"
+        ))
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                draft, capturedAccountID: nil, currentAccountID: nil,
+                defaults: defaults
+            ),
+            .accountChanged
+        )
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+    }
+
+    /// The delta re-review's blocker, on the seam the editor's Save
+    /// draft goes through: a locked editor's save writes nothing AND
+    /// reports false, so the view cannot set a Saved time beside the
+    /// copy saying the draft has not been saved here. The view itself
+    /// (disabled buttons, hidden stale time, Close still leaving)
+    /// stays a Friday device check; no seam test can see it.
+    func testLockedEditorSaveReportsNoWrite() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        draft.title = "Previous account"
+        XCTAssertFalse(ArticlePublishIdentity.saveDraftUnlessLocked(
+            draft, lockedAfterAccountChange: true, defaults: defaults
+        ))
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+        // Fail-closed is not fail-always: unlocked, the same save
+        // writes and earns its confirmation.
+        XCTAssertTrue(ArticlePublishIdentity.saveDraftUnlessLocked(
+            draft, lockedAfterAccountChange: false, defaults: defaults
+        ))
+        XCTAssertEqual(ArticleDraftStore.loadAll(defaults: defaults).first?.id, draft.id)
+        // Locking after a real save writes nothing further either: an
+        // edit made on the locked editor never reaches the store.
+        draft.title = "Edited while locked"
+        XCTAssertFalse(ArticlePublishIdentity.saveDraftUnlessLocked(
+            draft, lockedAfterAccountChange: true, defaults: defaults
+        ))
+        XCTAssertEqual(
+            ArticleDraftStore.loadAll(defaults: defaults).first?.title, "Previous account"
+        )
+    }
+
+    /// The same hole in the upload catch: a throwing transfer during a
+    /// switch propagates its own error, and the draft it would save
+    /// carries the previous account's remote attachment ids. The
+    /// upload path saves through the same seam, so it writes nothing.
+    func testFailingUploadDuringAccountChangeSavesNothing() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        draft.title = "Previous account"
+        draft.headerImage = SocialArticleDraft.ArticleDraftImage(
+            id: "image-1", fileName: nil, altText: "",
+            remoteAttachmentID: "attachment-1", remoteURLString: nil, mimeType: "image/jpeg"
+        )
+        let failures: [Error] = [URLError(.networkConnectionLost), APIError.rejected(502, "X")]
+        for failure in failures {
+            XCTAssertEqual(
+                ArticlePublishIdentity.saveDraftForPublish(
+                    draft, capturedAccountID: "account-1",
+                    currentAccountID: "account-2", error: failure, defaults: defaults
+                ),
+                .accountChanged, "\(failure)"
+            )
+        }
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+        // Fail-closed is not fail-always: the same failing upload with
+        // no switch keeps the draft, attachment id and all.
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                draft, capturedAccountID: "account-1", currentAccountID: "account-1",
+                error: URLError(.networkConnectionLost), defaults: defaults
+            ),
+            .saved
+        )
+        XCTAssertEqual(
+            ArticleDraftStore.loadAll(defaults: defaults).first?.headerImage?.remoteAttachmentID,
+            "attachment-1"
+        )
+    }
+
+    /// The review's second blocker: a brand-new draft published while
+    /// 10 exist. The pre-request save must hold 11 rather than evict
+    /// the oldest — on a clean success the original 10 are exactly
+    /// what remains, on a failure all 11 stay, and an ordinary update
+    /// afterwards does not shrink the store back under the oldest.
+    func testPublishSaveWithTenDraftsEvictsNothing() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var stored: [SocialArticleDraft] = []
+        for number in 1...10 {
+            var draft = SocialArticleDraft.fresh(mode: .article)
+            draft.id = "draft-\(number)"
+            draft.title = "Draft \(number)"
+            stored.append(draft)
+            ArticleDraftStore.save(draft, defaults: defaults)
+        }
+        XCTAssertEqual(ArticleDraftStore.loadAll(defaults: defaults).count, 10)
+
+        var fresh = SocialArticleDraft.fresh(mode: .article)
+        fresh.id = "draft-new"
+        fresh.title = "Brand new"
+        _ = fresh.publishAttemptKey(fingerprint: fingerprint(body()), mint: { "key-new" })
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                fresh, capturedAccountID: "account-1", currentAccountID: "account-1",
+                defaults: defaults
+            ),
+            .saved
+        )
+        var all = ArticleDraftStore.loadAll(defaults: defaults)
+        XCTAssertEqual(all.count, 11)
+        XCTAssertEqual(Set(all.map(\.id)), Set(stored.map(\.id) + ["draft-new"]))
+        // The attempt really is persisted, not merely the draft.
+        XCTAssertEqual(all.first { $0.id == "draft-new" }?.publishAttempts?.first?.key, "key-new")
+
+        // A failed publish keeps all 11, and saving an already-stored
+        // draft the ordinary way does not lose the oldest one save later.
+        var oldest = try XCTUnwrap(stored.first)
+        oldest.title = "Draft 1, edited"
+        ArticleDraftStore.save(oldest, defaults: defaults)
+        all = ArticleDraftStore.loadAll(defaults: defaults)
+        XCTAssertEqual(all.count, 11)
+        XCTAssertEqual(Set(all.map(\.id)), Set(stored.map(\.id) + ["draft-new"]))
+
+        // A clean success deletes only its own draft: the original 10,
+        // oldest included, are what remains.
+        ArticleDraftStore.delete(id: "draft-new", defaults: defaults)
+        all = ArticleDraftStore.loadAll(defaults: defaults)
+        XCTAssertEqual(all.count, 10)
+        XCTAssertEqual(Set(all.map(\.id)), Set(stored.map(\.id)))
     }
 }

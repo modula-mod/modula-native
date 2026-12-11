@@ -26,7 +26,12 @@ final class DiscoverPayloadDecoderTests: XCTestCase {
                 ])
             ]),
             "trendingTopics": .array([
-                .object(["id": .string("topic-profile-os"), "label": .string("Profile OS"), "postCount": .number(1840)])
+                // Hand-written preview seed: invented count, migration-default score.
+                .object(["id": .string("topic-profile-os"), "label": .string("Profile OS"), "postCount": .number(1840), "score": .number(0)]),
+                // No score at all (older payload): also not computed evidence.
+                .object(["id": .string("topic-module-sdk"), "label": .string("Module SDK"), "postCount": .number(820)]),
+                // Worker-computed: positive decayed score, honest count.
+                .object(["id": .string("topic-tag-modula"), "label": .string("#modula"), "postCount": .number(3), "score": .number(2.5)])
             ]),
             "featuredModules": .array([
                 .object(["id": .string("module-vault-notes"), "name": .string("Vault Notes"), "status": .string("Preview")])
@@ -40,10 +45,13 @@ final class DiscoverPayloadDecoderTests: XCTestCase {
         XCTAssertEqual(dash.people[0].routeID, "andrei.modula")
         XCTAssertFalse(dash.people[0].isVerified)
         XCTAssertGreaterThan(dash.people[0].usefulness, dash.people[1].usefulness)
-        XCTAssertEqual(dash.topics[0].label, "Profile OS")
-        XCTAssertEqual(dash.topics[0].postCount, 1840)
-        XCTAssertEqual(dash.topics[0].postCountLabel, "1.8K posts")
+        XCTAssertEqual(dash.topics.map(\.id), ["topic-tag-modula"], "seeded topics with invented counts are never trending")
+        XCTAssertEqual(dash.topics[0].postCount, 3)
+        XCTAssertEqual(dash.topics[0].postCountLabel, "3 posts")
+        XCTAssertEqual(DiscoverTopic.formatCount(1840), "1.8K")
+        XCTAssertEqual(DiscoverTopic(id: "t", label: "#one", postCount: 1, summary: nil).postCountLabel, "1 post")
         XCTAssertNil(dash.topics[0].summary)
+        XCTAssertEqual(dash.topics[0].hashtagTag, "modula")
         XCTAssertEqual(dash.featuredModules[0].id, "module-vault-notes")
         XCTAssertEqual(dash.media.count, 1)
     }

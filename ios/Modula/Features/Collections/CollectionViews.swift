@@ -153,6 +153,12 @@ struct CollectionsView: View {
 
 struct CollectionDetailView: View {
     let collectionID: String
+    /// True when this is a tab inside the identity page rather than a
+    /// pushed screen. An embedded collection owns no navigation chrome:
+    /// its toolbar pencil used to merge into the identity toolbar (eating
+    /// the owner's name) and summon a "Rename Collection" dialog with no
+    /// collection anywhere on screen. Renaming stays in Collections.
+    var embedded = false
     @Environment(AppEnvironment.self) private var app
     @State private var posts: [SocialPostID: SocialPost] = [:]
     @State private var unavailable: Set<SocialPostID> = []
@@ -197,9 +203,10 @@ struct CollectionDetailView: View {
                 }
                 .modulaSoftScrollEdge()
                 .modulaCanvas()
-                .navigationTitle(collection.name)
+                .frame(minHeight: embedded ? 360 : nil)
+                .navigationTitle(embedded ? "" : collection.name)
                 .toolbar {
-                    if !collection.isDefault {
+                    if !embedded, !collection.isDefault {
                         ToolbarItem(placement: .primaryAction) {
                             Button("Rename", systemImage: "pencil") {
                                 renameName = collection.name
@@ -208,7 +215,7 @@ struct CollectionDetailView: View {
                         }
                     }
                 }
-                .alert("Rename Collection", isPresented: $showRename) {
+                .alert("Rename “\(collection.name)”?", isPresented: $showRename) {
                     TextField("Collection name", text: $renameName)
                     Button("Cancel", role: .cancel) {}
                     Button("Save") { app.collections.rename(id: collection.id, name: renameName) }

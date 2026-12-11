@@ -230,14 +230,33 @@ final class CompanyPagesStore {
     }
 
     @discardableResult
-    func createPage(actorId: String, category: String, about: String?, links: [PageLinkItem]) async -> Bool {
+    func createPage(actorId: String, handle: String, category: String, about: String?, links: [PageLinkItem]) async -> Bool {
         do {
             let page = try await client.createPage(actorId: actorId, category: category, about: about, links: links)
-            pageBlockLoaded.insert(actorId)
-            pageBlocks[actorId] = page
-            actionError = nil
-            return true
+            if let page {
+                pageBlockLoaded.insert(actorId)
+                pageBlocks[actorId] = page
+                actionError = nil
+                return true
+            }
+            // A success response without a page block is not proof of
+            // "no page": re-read the identity before deciding.
+            if await loadPageBlock(actorId: actorId, handle: handle) != nil {
+                actionError = nil
+                return true
+            }
+            actionError = "Unable to create the page."
+            return false
         } catch {
+            // CONFLICT from create means the identity already has a page
+            // (e.g. a duplicate submit whose first request succeeded),
+            // not that it "changed elsewhere". Load the real page and
+            // continue with it.
+            if case APIError.rejected(_, "CONFLICT") = error,
+               await loadPageBlock(actorId: actorId, handle: handle) != nil {
+                actionError = nil
+                return true
+            }
             actionError = IdentityStore.message(error, fallback: "Unable to create the page.")
             return false
         }

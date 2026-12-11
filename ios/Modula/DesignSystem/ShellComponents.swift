@@ -257,7 +257,7 @@ struct Lab30MascotRefreshTrick: ViewModifier {
         content
             .overlay(alignment: .top) {
                 if showing, let kind = ModulaMascotKind(rawValue: kindRaw) {
-                    TimelineView(.animation(paused: reduceMotion)) { ctx in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
                         ModulaMascotFigure(kind: kind, pose: MascotPose(t: ctx.date.timeIntervalSinceReferenceDate, mood: trick, amp: reduceMotion ? 0 : 1), size: 34)
                     }
                     .rotationEffect(.degrees(spin))
@@ -563,13 +563,15 @@ struct Lab30PinchGrid<Item: Identifiable, Cell: View>: View {
         .simultaneousGesture(MagnifyGesture()
             .updating($pinch) { v, s, _ in s = v.magnification }
             .onEnded { v in
+                let before = columns
                 withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
                     if v.magnification < 0.85 { columns = min(3, columns + 1) }
                     else if v.magnification > 1.15 { columns = max(1, columns - 1) }
                 }
+                // In the pinch, not on the @AppStorage value: another screen changing it must not tick.
+                if columns != before { HapticEngine.shared.play(.selection) }
                 Lab30Sound.play(.tick)
             })
-        .sensoryFeedback(.selection, trigger: columns)
     }
 }
 
@@ -977,23 +979,25 @@ struct Lab30StoryPlayer: View {
                 .scaleEffect(paused ? 0.96 : 1).animation(.spring, value: paused)
             Lab30StoryProgress(count: colors.count, index: index, progress: progress).padding(.top, ModulaSpacing.xs)
             HStack(spacing: 0) {
-                Color.clear.contentShape(Rectangle()).onTapGesture { step(-1) }
-                Color.clear.contentShape(Rectangle()).onTapGesture { step(1) }
+                Color.clear.contentShape(Rectangle()).onTapGesture { step(-1, haptic: true) }
+                Color.clear.contentShape(Rectangle()).onTapGesture { step(1, haptic: true) }
             }
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.2).onChanged { _ in paused = true }.sequenced(before: DragGesture(minimumDistance: 0)).onEnded { _ in paused = false })
         }
         .gesture(DragGesture().onEnded { v in if v.translation.height > 120 { dismiss() } })
-        .sensoryFeedback(.impact(weight: .light), trigger: index)
         .onReceive(timer) { _ in
             guard !paused else { return }
             progress += 0.05 / 5
             if progress >= 1 { step(1) }
         }
     }
-    private func step(_ d: Int) {
+    /// Taps tick; the timer auto-advancing a story does not.
+    private func step(_ d: Int, haptic: Bool = false) {
         progress = 0
+        let before = index
         let n = index + d
         if n >= colors.count { dismiss() } else { index = max(0, n) }
+        if haptic, index != before { HapticEngine.shared.play(.lightImpact) }
     }
 }
 
@@ -1055,7 +1059,7 @@ struct Lab30GlassShareSheet: View {
                 }.padding(.horizontal, 20)
             }
             HStack(spacing: 14) {
-                shareButton(copied ? "Copied" : "Copy link", copied ? "checkmark" : "link") { UIPasteboard.general.url = url; copied = true; Lab30Sound.play(.success) }
+                shareButton(copied ? "Copied" : "Copy link", copied ? "checkmark" : "link") { UIPasteboard.general.url = url; if !copied { HapticEngine.shared.play(.success) }; copied = true; Lab30Sound.play(.success) }
                 ShareLink(item: url) { VStack(spacing: 6) { Image(systemName: "square.and.arrow.up").font(.title3).frame(width: 56, height: 56).modulaGlass(in: Circle()); Text("More").font(.caption) } }
                     .buttonStyle(.plain)
             }
@@ -1064,7 +1068,6 @@ struct Lab30GlassShareSheet: View {
         .frame(maxWidth: .infinity)
         .presentationBackground(.clear)
         .background(Color.clear.modulaGlass(in: RoundedRectangle(cornerRadius: 32, style: .continuous), interactive: false).ignoresSafeArea())
-        .sensoryFeedback(.success, trigger: copied)
     }
     private func shareButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {

@@ -96,7 +96,8 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
         AccountScopedDefaultsPurge.purge(
             defaults: defaults,
             widgetDefaults: widgetDefaults,
-            diskDirectories: diskDirectories
+            diskDirectories: diskDirectories,
+            temporaryDirectory: tempRoot
         )
 
         // Every account key is gone — iterated from the purge list itself.
@@ -127,6 +128,10 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
         XCTAssertFalse(AccountScopedDefaultsPurge.accountKeyPrefixes.isEmpty)
         let quietHoursMirror: Set<String> = [
             "settings.quietHours.enabled", "settings.quietHours.start", "settings.quietHours.end",
+            // Manual Quiet Hours / DND mirror (Settings audit S01): cached account
+            // state like the scheduled window, not a device preference.
+            "settings.quietHours.manualActive", "settings.quietHours.manualUntil", "settings.quietHours.timezone",
+            "settings.digests.weekly", "settings.digests.morning",
         ]
         for key in AccountScopedDefaultsPurge.accountKeys where key.hasPrefix("settings.") {
             XCTAssertTrue(
@@ -134,5 +139,30 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
                 "settings.* preference leaked into the purge list: \(key)"
             )
         }
+    }
+
+    /// Settings audit S09: a downloaded export is a complete copy of the
+    /// departing identity, so the switch removes the pending record, the
+    /// export temporary directory and the legacy minute-stamped files the old
+    /// exporter never deleted — and nothing else in the temporary directory.
+    func testPurgeRemovesDataExportRecordAndTemporaryFiles() throws {
+        defaults.set(Data("pending".utf8), forKey: "account.dataExport.pending.v1")
+        let downloaded = try AccountExportTemporaryFiles.write(Data("export".utf8), in: tempRoot)
+        let legacy = tempRoot.appendingPathComponent("Modula-data-export-20261210-1200.json")
+        try Data("old".utf8).write(to: legacy)
+        let unrelated = tempRoot.appendingPathComponent("keep.txt")
+        try Data("keep".utf8).write(to: unrelated)
+
+        AccountScopedDefaultsPurge.purge(
+            defaults: defaults,
+            widgetDefaults: widgetDefaults,
+            diskDirectories: [],
+            temporaryDirectory: tempRoot
+        )
+
+        XCTAssertNil(defaults.object(forKey: "account.dataExport.pending.v1"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: downloaded.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
     }
 }

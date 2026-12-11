@@ -78,33 +78,47 @@ final class ModulesDockUITests: XCTestCase {
         add(XCTAttachment(screenshot: app.screenshot()))
     }
 
-    /// Quick Access (U1): the one full-body surface shows the Moliboo row, the
-    /// New chat pill and the More grid together — there is no peek and no
-    /// expand step; the Games tile is always live; tapping a More tile closes
-    /// the dock and navigates. The fixture has no conversations, so the
-    /// Recent chats section is omitted entirely — no empty shell.
+    /// Icon launcher (2026-12-11): the one full-body surface shows search
+    /// on top, the Modula icon grid (Moliboo, New chat, Games always live,
+    /// Product Hub) and the identity footer with Settings — there is no
+    /// peek, no expand step and no card. The fixture installs zero modules
+    /// and has no conversations, so Pinned, Recently used, All and Recent
+    /// chats are omitted entirely — no empty shells, no fake Recommended.
+    /// A grid with modules needs a fixture that can install; until one
+    /// exists that proof is Andrei's phone check, not a faked catalogue.
     func testQuickAccessPanel() throws {
         openDock()
         XCTAssertTrue(
             app.buttons["quickaccess.moliboo"].waitForExistence(timeout: 5),
-            "Moliboo row missing in the dock"
+            "Moliboo tile missing in the dock"
         )
         XCTAssertTrue(app.buttons["quickaccess.new"].exists, "New chat missing in the dock")
         XCTAssertTrue(
             app.buttons["quickaccess.more.games"].waitForExistence(timeout: 5),
             "Games tile missing in the dock"
         )
-        XCTAssertTrue(app.buttons["quickaccess.more.modules"].exists, "Modules tile missing in the dock")
-        XCTAssertTrue(app.buttons["quickaccess.more.settings"].exists, "Settings tile missing in the dock")
+        XCTAssertTrue(app.buttons["quickaccess.more.modules"].exists, "Product Hub tile missing in the dock")
+        // Settings moved to the identity footer; the grid tile is gone.
+        XCTAssertFalse(app.buttons["quickaccess.more.settings"].exists, "Settings tile still in the grid")
+        XCTAssertTrue(app.buttons["accessory.modules.settings"].exists, "Settings gear missing in the footer")
+        XCTAssertTrue(app.buttons["accessory.modules.identity"].exists, "Identity missing in the footer")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["accessory.modules.search"].firstMatch.exists,
+            "Search capsule missing in the dock"
+        )
+        XCTAssertFalse(app.staticTexts["accessory.modules.pinned.title"].exists,
+                       "Pinned shell shown with no pins")
+        XCTAssertFalse(app.staticTexts["accessory.modules.all.title"].exists,
+                       "All shown for an empty library")
         XCTAssertFalse(
             app.staticTexts["quickaccess.recent.title"].exists,
             "Recent chats section shown with no conversations"
         )
         add(XCTAttachment(screenshot: app.screenshot()))
 
-        // Tapping a More tile closes the dock and navigates (GUBIC hub).
+        // Tapping a Modula tile closes the dock and navigates (GUBIC hub).
         app.buttons["quickaccess.more.games"].tap()
-        XCTAssertTrue(dock.waitForNonExistence(timeout: 5), "Dock still open after tapping a More tile")
+        XCTAssertTrue(dock.waitForNonExistence(timeout: 5), "Dock still open after tapping a Modula tile")
         add(XCTAttachment(screenshot: app.screenshot()))
     }
 

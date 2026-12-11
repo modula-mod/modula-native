@@ -1083,7 +1083,8 @@ struct ConversationListView: View {
                         let inside = folder.conversationIDs.contains(conversation.id)
                         Button {
                             let ids = inside ? folder.conversationIDs.filter { $0 != conversation.id } : folder.conversationIDs + [conversation.id]
-                            Task { await app.messaging.setFolderChats(folder, ids) }
+                            let generation = app.messaging.accountGeneration
+                            Task { await app.messaging.setFolderChats(folder, ids, generation: generation) }
                         } label: {
                             Label(folder.name, systemImage: inside ? "checkmark" : "folder")
                         }
@@ -1896,7 +1897,33 @@ struct ConversationView: View {
     /// Sticker drawer open or a voice note recording: floating thread controls step aside.
     @State private var composerBusy = false
 
-    var body: some View {
+    /// Explicitly typed titles, kept out of the long modifier chain
+    /// below: an inline ternary inside Text made the compiler give up
+    /// type-checking the whole body in reasonable time (CI 2026-12-10).
+    private var selectionTitle: String {
+        selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected"
+    }
+
+    private var conversationNavigationTitle: String {
+        selectingMessages ? selectionTitle : (conversation?.title ?? "Conversation")
+    }
+
+    @ViewBuilder private var principalToolbarContent: some View {
+        if selectingMessages {
+            Text(selectionTitle)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+        } else {
+            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+        }
+    }
+
+    /// Body split into three opaque stages (decorated, presented,
+    /// lifecycle): as one several-hundred-line modifier chain the
+    /// compiler could not type-check it in reasonable time, and the
+    /// error only moved when single expressions were extracted
+    /// (CI 2026-12-10). Modifier order is unchanged.
+    private var decoratedThread: some View {
         thread
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Round 8: celebration words + send/receive flourishes (ChatAmbientWallpapers.swift).
@@ -2041,6 +2068,10 @@ struct ConversationView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { chatLock.relockAll() }
             }
+    }
+
+    private var presentedThread: some View {
+        decoratedThread
             .confirmationDialog("Remind me", isPresented: Binding(get: { remindFor != nil }, set: { if !$0 { remindFor = nil } }),
                                 titleVisibility: .visible, presenting: remindFor) { message in
                 ForEach(MessageReminders.When.allCases) { when in
@@ -2152,22 +2183,12 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
             .modulaSoftScrollEdge()
-            .navigationTitle(selectingMessages
-                             ? (selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
-                             : (conversation?.title ?? "Conversation"))
+            .navigationTitle(conversationNavigationTitle)
             // t217u #21: no shared glass slab behind the avatar/name (it showed as a blank grey
             // capsule beside the back button while the push animated).
             // Round 60: the chat name sits on the LEFT beside Back (avatar, name, last seen); the
             // principal slot stays empty so no centred title competes with it.
-            .messagesPrincipalToolbar {
-                if selectingMessages {
-                    Text(selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-                } else {
-                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-                }
-            }
+            .messagesPrincipalToolbar { principalToolbarContent }
             .messagesLeadingToolbar(isPresented: !selectingMessages) {
                 // One leading item: custom Back + avatar + name. A name sitting in a
                 // *second* leading item next to the system Back was clipped to nothing
@@ -2239,6 +2260,10 @@ struct ConversationView: View {
                     }
                 }
             }
+    }
+
+    var body: some View {
+        presentedThread
         .task {
             #if DEBUG
             if MessagingDebugFixture.isEnabled {
@@ -2388,6 +2413,13 @@ struct ConversationView: View {
     @ViewBuilder
     private var thread: some View {
         let items = app.messaging.messages(for: conversationID)
+        // Captured with the snapshot, in the same evaluation: every
+        // closure below that closes over items (scroll, appear, the
+        // parting onDisappear, items change) writes its read anchor
+        // under this generation, so a branch rendered for the previous
+        // account can never write that account anchor back after a
+        // reset cleared the thread and the anchor.
+        let threadGeneration = app.messaging.accountGeneration
         // C1: skeleton / error / starter ↔ thread crossfades instead of popping when the thread loads.
         Group {
         switch app.messaging.threadState[conversationID] ?? .idle {
@@ -2587,7 +2619,7 @@ struct ConversationView: View {
                         isAtBottom = atBottom
                         if atBottom { unseenCount = 0 }
                     }
-                    if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID) }
+                    if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
                 }
                 // Bool output: the action runs only when crossing the 280 pt line, not every frame.
                 .onScrollGeometryChange(for: Bool.self) { geo in
@@ -2605,11 +2637,11 @@ struct ConversationView: View {
                     resolvedUnread = true
                     firstUnreadID = app.messaging.firstUnreadLocally(in: conversationID)
                     if firstUnreadID == nil, let last = items.last?.id {
-                        app.messaging.markReadLocally(last, in: conversationID)
+                        app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration)
                     }
                 }
                 .onDisappear {
-                    if isAtBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID) }
+                    if isAtBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
                 }
                 // Follow the conversation only when the reader is already at the end or just sent:
                 // never yank someone reading history (respect for the user's place = control).
@@ -2627,7 +2659,7 @@ struct ConversationView: View {
                     guard let last = items.last else { return }
                     if last.isOwn || isAtBottom {
                         scrollToLatest(items, proxy: proxy)
-                        app.messaging.markReadLocally(last.id, in: conversationID)
+                        app.messaging.markReadLocally(last.id, in: conversationID, generation: threadGeneration)
                     } else {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { unseenCount += 1 }
                     }
@@ -2884,8 +2916,11 @@ struct ConversationView: View {
             self.editing = nil
             reply = nil
             app.messaging.drafts[conversationID] = ""
+            // Audit I02: a late edit failure is held by the store against
+            // that message, never written back over the live draft.
             Task {
-                if !(await app.messaging.edit(editing, text: text)) { app.messaging.drafts[conversationID] = text }
+                if await app.messaging.edit(editing, text: text),
+                   let kind = ChatScreenEffect.match(text) { ChatScreenEffectCenter.shared.play(kind) }
             }
             return
         }
@@ -2896,18 +2931,28 @@ struct ConversationView: View {
         reply = nil
         replyQuote = nil
         replyTarget = nil
+        // The draft changes hands here, before any Task starts: words
+        // typed from now on are the next message, and nothing this send
+        // does later can read or replace them.
+        guard let attempt = app.messaging.takeDraftForSend(conversation: conversationID, replyTo: target) else { return }
         HapticEngine.shared.play(.lightImpact)
         let cleanText = ModulaLocalSticker.extract(text).text
         if !cleanText.isEmpty { launchFlyIn(cleanText) }
-        IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
         if !cleanText.isEmpty, cleanText.count <= 8 { MessageRecentTokenStore.remember(cleanText) }
         Task {
-            if let sent = await app.messaging.send(conversation: conversationID, viewer: viewer, replyTo: target),
-               app.messaging.capabilities.deleteOwn,
-               !sent.id.hasPrefix("local-") {
+            // Audit I01: no success island, and no success haptic from it,
+            // until the server or the relay has acknowledged the message.
+            // The optimistic bubble and the fly-in say sending, not sent.
+            guard let sent = await app.messaging.send(attempt, conversation: conversationID, viewer: viewer) else { return }
+            // Keyword screen effects celebrate a delivered message, so
+            // they wait for the same acknowledgement.
+            if let kind = ChatScreenEffect.match(text) { ChatScreenEffectCenter.shared.play(kind) }
+            if app.messaging.capabilities.deleteOwn, !sent.id.hasPrefix("local-") {
                 app.navigation.flash("Message sent", symbol: "arrow.uturn.backward", actionTitle: "Undo") {
                     Task { await app.messaging.unsend(sent) }
                 }
+            } else {
+                IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
             }
         }
     }
@@ -2984,8 +3029,9 @@ struct ConversationView: View {
 
     private func cancelReply() {
         replyTarget = nil
-        if editing != nil {
-            editing = nil
+        if let editing {
+            app.messaging.discardFailedEdit(for: editing)
+            self.editing = nil
             app.messaging.drafts[conversationID] = ""
         }
         if let replyQuote {
@@ -3044,8 +3090,11 @@ struct ConversationView: View {
         case "edit":
             editing = message
             replyTarget = nil
-            app.messaging.drafts[conversationID] = message.body.text
-            reply = ModulaComposerReply(title: "Editing message", excerpt: ModulaLocalSticker.extract(message.body.text).text)
+            // Audit I02: an edit the server refused is waiting on this
+            // message, so editing it again starts from those words.
+            let editText = app.messaging.failedEditText(for: message) ?? message.body.text
+            app.messaging.drafts[conversationID] = editText
+            reply = ModulaComposerReply(title: "Editing message", excerpt: ModulaLocalSticker.extract(editText).text)
             focusComposerAfterOverlay()
         case "delete":
             unsending = message
@@ -3446,9 +3495,14 @@ struct ConversationComposerDock: View {
     @State private var panelTabRequest: ModulaComposerMediaPanel.Tab? = nil
     @State private var recent = MessageRecentTokenStore.load()
     @State private var saveTask: Task<Void, Never>?
+    /// Owned here so panel picks insert at the caret, not the end (I12).
+    @State private var editor = ModulaRichEditorController()
     @State private var mentionQuery: String?
     @State private var schedulingText: String?
     @State private var showsScheduled = false
+    /// The account generation this field and strip were loaded under.
+    /// Nil until the first load, so nothing is ever written unowned.
+    @State private var draftGeneration: Int?
 
     private var f4: MessagingFeatures4 { app.messaging.capabilities.features4 }
 
@@ -3479,7 +3533,9 @@ struct ConversationComposerDock: View {
                             if await app.messaging.schedule(draft.text, in: conversationID, at: date) {
                                 text = ""
                                 pendingStickers = []
-                                app.messaging.drafts[conversationID] = ""
+                                if let draftGeneration {
+                                    app.messaging.writeDraft("", for: conversationID, generation: draftGeneration)
+                                }
                             }
                         }
                     }
@@ -3646,7 +3702,11 @@ struct ConversationComposerDock: View {
         }
     }
 
+    /// Emoji, GIF URLs, sticker emoji and recent tokens, at the caret and
+    /// kept clear of the words on either side (I12). Appending is only the
+    /// no-editor fallback, and never happens over an IME composition.
     private func insert(_ piece: String) {
+        guard !editor.insert(piece, separated: true), !editor.hasMarkedText else { return }
         if text.isEmpty {
             text = piece
         } else {
@@ -3686,6 +3746,7 @@ struct ConversationComposerDock: View {
         MessageComposer(
             text: $text,
             canSend: app.messaging.capabilities.send,
+            hasSendableStagedContent: ChatPendingStickers.hasSendableStickers(pendingStickers),
             showsAttachments: true,
             showsFormatting: true,
             largeText: dynamicTypeSize.isAccessibilitySize,
@@ -3711,6 +3772,7 @@ struct ConversationComposerDock: View {
             onPickSticker: { addSticker($0) },
             onPickGif: { pickGif($0) },
             requestedPanelTab: $panelTabRequest,
+            editorController: editor,
             onSend: flushAndSend
         )
     }
@@ -3755,6 +3817,10 @@ struct ConversationComposerDock: View {
     }
 
     private func loadDraftIntoComposer() {
+        // Adopt the current generation only together with the current
+        // account's stored draft: the field never carries one account's
+        // words under another account's generation.
+        draftGeneration = app.messaging.accountGeneration
         let (stickers, clean) = ChatPendingStickers.extractDraft(app.messaging.drafts[conversationID] ?? "")
         text = clean
         pendingStickers = stickers
@@ -3777,30 +3843,32 @@ struct ConversationComposerDock: View {
 
     private func scheduleDraft(_ value: String) {
         saveTask?.cancel()
+        // Captured now, checked by the store at the write: an account
+        // reset inside the 280 ms window refuses this save outright.
+        guard let generation = draftGeneration else { return }
         saveTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(280))
             guard !Task.isCancelled else { return }
             let combined = ChatPendingStickers.combinedText(typed: value, stickers: pendingStickers)
-            if app.messaging.drafts[conversationID] ?? "" != combined {
-                app.messaging.drafts[conversationID] = combined
-            }
+            app.messaging.writeDraft(combined, for: conversationID, generation: generation)
         }
     }
 
     private func flushDraft() {
         saveTask?.cancel()
-        if app.messaging.drafts[conversationID] ?? "" != combinedDraft {
-            app.messaging.drafts[conversationID] = combinedDraft
-        }
+        // The parting flush is the dangerous one: after an account reset
+        // this field and strip are the previous account's, and the store
+        // refuses the write instead of resurrecting them.
+        guard let generation = draftGeneration else { return }
+        app.messaging.writeDraft(combinedDraft, for: conversationID, generation: generation)
     }
 
     private func flushAndSend() {
-        let sent = combinedDraft
         sentStickerIDs = Set(pendingStickers.map(\.id))
         flushDraft()
+        // Keyword screen effects are the send path's to play, after the
+        // server acknowledges the message (audit I01), not at the tap.
         onSend()
-        // Keyword screen effects (🎉, happy birthday, ❤️…): played on this screen only.
-        if app.messaging.capabilities.send, let kind = ChatScreenEffect.match(sent) { ChatScreenEffectCenter.shared.play(kind) }
     }
 
     private var dockViewer: ConversationParticipant {
@@ -4392,7 +4460,13 @@ private struct MessageBubbleInteractions<Swipe: Gesture>: ViewModifier {
 
 struct MessageComposer: View {
     @Binding var text: String
+    /// The host capability flag (may this chat send at all), not the
+    /// composer's content predicate.
     var canSend: Bool
+    /// Pending local stickers in the host strip, which the field cannot
+    /// see: without this a sticker-only message showed a mic and could
+    /// not be sent (audit I13). Both hosts pass it.
+    var hasSendableStagedContent = false
     var showsAttachments: Bool
     var showsFormatting = false
     var largeText: Bool
@@ -4415,7 +4489,7 @@ struct MessageComposer: View {
     var showsMascot = true
     /// Sticker drawer open or recording (host hides suggestion rows and floating buttons).
     var onBusyChange: ((Bool) -> Void)? = nil
-    /// Panel picks. Emoji and GIF default to appending to the field (literal
+    /// Panel picks. Emoji and GIF default to inserting at the caret (literal
     /// text); a sticker pick with no host stays out of the panel (the Stickers
     /// tab hides), so a sticker can never fall back to a raw token in the draft.
     var onPickEmoji: ((String) -> Void)? = nil
@@ -4423,8 +4497,14 @@ struct MessageComposer: View {
     var onPickGif: ((ModulaGif) -> Void)? = nil
     /// One-shot panel tab request from the host (accessory GIF button).
     var requestedPanelTab: Binding<ModulaComposerMediaPanel.Tab?> = .constant(nil)
+    /// The host's editor controller when it inserts from outside the field;
+    /// nil keeps this composer's own, so its panel picks are caret-aware
+    /// either way (I12).
+    var editorController: ModulaRichEditorController? = nil
     var onSend: () -> Void
     @State private var recording = false
+    @State private var ownEditor = ModulaRichEditorController()
+    private var editor: ModulaRichEditorController { editorController ?? ownEditor }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("settings.chats.enterToSend") private var enterToSend = false
     @AppStorage("settings.chats.spellCheck") private var spellCheck = true
@@ -4459,6 +4539,7 @@ struct MessageComposer: View {
                 text: $text,
                 prompt: "Message",
                 enabled: canSend,
+                hasSendableStagedContent: hasSendableStagedContent,
                 showsAttachmentButton: showsAttachments,
                 externalFocus: focus,
                 returnSends: enterToSend,
@@ -4477,6 +4558,7 @@ struct MessageComposer: View {
                 hidesMascot: !showsMascot,
                 onSchedule: onSchedule,
                 onRecordingChange: { recording = $0 },
+                editorController: editor,
                 onSend: onSend
             )
             if showStickers {
@@ -4519,9 +4601,12 @@ struct MessageComposer: View {
         .accessibilityIdentifier("messages.composer")
     }
 
-    /// Literal text into the field (emoji, GIF URLs). Stickers never come
-    /// through here: they go to the host pending strip via onPickSticker.
+    /// Literal text into the field (emoji, GIF URLs), at the caret (I12).
+    /// Stickers never come through here: they go to the host pending strip
+    /// via onPickSticker. Appending is only the no-editor fallback, and
+    /// never happens over an IME composition.
     private func insertText(_ piece: String) {
+        guard !editor.insert(piece, separated: true), !editor.hasMarkedText else { return }
         if text.isEmpty {
             text = piece
         } else {
@@ -5267,6 +5352,8 @@ struct DirectMessageView: View {
     @State private var composerFocused = false
     @State private var pendingStickers: [PendingChatSticker] = []
     @State private var panelTabRequest: ModulaComposerMediaPanel.Tab? = nil
+    /// Owned here so a server-pack sticker lands at the caret (I12).
+    @State private var editor = ModulaRichEditorController()
 
     private var handle: String { person.trimmingCharacters(in: CharacterSet(charactersIn: "@")) }
     private var key: ConversationID { MessagingStore.pendingDirectKey(handle) }
@@ -5338,6 +5425,7 @@ struct DirectMessageView: View {
                     set: { app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: $0, stickers: pendingStickers) }
                 ),
                 canSend: app.messaging.capabilities.startConversation,
+                hasSendableStagedContent: ChatPendingStickers.hasSendableStickers(pendingStickers),
                 showsAttachments: true,
                 showsFormatting: true,
                 largeText: dynamicTypeSize.isAccessibilitySize,
@@ -5346,22 +5434,50 @@ struct DirectMessageView: View {
                 onAttachmentOption: handleNewChatAttachmentOption,
                 onPickSticker: { addSticker($0) },
                 requestedPanelTab: $panelTabRequest,
+                editorController: editor
             ) {
-                let typed = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
-                app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: typed, stickers: pendingStickers)
+                flushPendingStickers()
+                // Audit I02: the draft and its stickers change hands now,
+                // not when the request settles, so a sticker picked or a
+                // word typed while it is away belongs to the next message.
+                guard let text = app.messaging.takePendingDirectDraft(handle: handle) else { return }
+                pendingStickers = []
                 Task {
-                    if let conversation = await app.messaging.startDirect(handle: handle, viewer: viewer) {
-                        pendingStickers = []
+                    if let conversation = await app.messaging.startDirect(handle: handle, viewer: viewer, text: text) {
                         IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
                         open(conversation)
                     }
                 }
             }
         }
+        // The stored draft is the truth on arrival, tokens included: a
+        // sticker left in a chat that does not exist yet comes back in
+        // the strip, visible and removable, instead of staying hidden
+        // in the draft for the next keystroke to overwrite. A change of
+        // person reloads for the same reason; one strip never carries
+        // another chat's stickers.
+        .onAppear { restorePendingStickers() }
+        .onChange(of: key) { _, _ in restorePendingStickers() }
+    }
+
+    private func restorePendingStickers() {
+        pendingStickers = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").stickers
+    }
+
+    /// Write the strip into the existing draft store now, not on
+    /// disappear. Every strip change calls this, so leaving, relaunching
+    /// or a sticker with no words beside it needs no parting flush --
+    /// and there is deliberately none: after a first send succeeds the
+    /// store carries any next draft into the real chat and clears this
+    /// key, and a disappear flush would write its stickers back here.
+    private func flushPendingStickers() {
+        app.messaging.drafts[key] = ChatPendingStickers.storedDraft(
+            keepingTextFrom: app.messaging.drafts[key] ?? "", stickers: pendingStickers)
     }
 
     private func removePendingSticker(_ pending: PendingChatSticker) {
         pendingStickers.removeAll { $0.id == pending.id }
+        flushPendingStickers()
     }
 
     /// Local stickers wait in the strip; server-pack stickers stay emoji text.
@@ -5369,8 +5485,11 @@ struct DirectMessageView: View {
         if ModulaLocalSticker.from(sticker) != nil {
             guard pendingStickers.count < ChatPendingStickers.maxStickers else { return }
             pendingStickers.append(PendingChatSticker(sticker: sticker))
+            flushPendingStickers()
             HapticEngine.shared.play(.selection)
-        } else {
+        } else if !editor.insert(sticker.emoji, separated: true), !editor.hasMarkedText {
+            // No editor to insert into: the stored draft is the only text
+            // there is, so the emoji joins its end as it always did.
             let current = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
             let next = current.isEmpty ? sticker.emoji : current + (current.hasSuffix(" ") ? "" : " ") + sticker.emoji
             app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: next, stickers: pendingStickers)
@@ -5421,7 +5540,11 @@ struct DirectMessageView: View {
                         HStack(spacing: 8) {
                             ForEach(Array(["👋", "Hey!", "How’s it going?"].enumerated()), id: \.element) { index, opener in
                                 Button {
-                                    app.messaging.drafts[key] = opener
+                                    // An opener replaces the words, as it
+                                    // always did; a staged sticker is not
+                                    // words and stays staged.
+                                    app.messaging.drafts[key] = ChatPendingStickers.combinedText(
+                                        typed: opener, stickers: pendingStickers)
                                     composerFocused = true
                                     HapticEngine.shared.play(.selection)
                                 } label: {
@@ -5682,6 +5805,7 @@ struct ChatInfoSheet: View {
     @State private var confirmBlock = false
     @State private var blocked = false
     @State private var showSchedule = false
+    @State private var nicknameGeneration: Int?
 
     private var conversation: Conversation? { app.messaging.conversation(id: conversationID) }
     private var messages: [Message] { app.messaging.messages(for: conversationID) }
@@ -5922,8 +6046,15 @@ struct ChatInfoSheet: View {
             }
             .modulaSheetStyle()
         }
-        .onAppear { nickname = app.messaging.nicknames[conversationID] ?? "" }
-        .onDisappear { app.messaging.setNickname(nickname, for: conversationID) }
+        .onAppear {
+            nicknameGeneration = app.messaging.accountGeneration
+            nickname = app.messaging.nicknames[conversationID] ?? ""
+        }
+        .onDisappear {
+            if let nicknameGeneration {
+                app.messaging.setNickname(nickname, for: conversationID, generation: nicknameGeneration)
+            }
+        }
         .accessibilityIdentifier("messages.info")
     }
 
@@ -7687,6 +7818,7 @@ struct FolderChatsPicker: View {
     let folder: ChatFolder
     @Environment(AppEnvironment.self) private var app
     @State private var chosen: Set<ConversationID> = []
+    @State private var accountGeneration: Int?
 
     var body: some View {
         List(app.messaging.visibleConversations) { conversation in
@@ -7709,11 +7841,20 @@ struct FolderChatsPicker: View {
         }
         .navigationTitle(folder.name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { chosen = Set(folder.conversationIDs) }
+        .onAppear {
+            accountGeneration = app.messaging.accountGeneration
+            chosen = Set(folder.conversationIDs)
+        }
         .onDisappear {
+            // Never send the previous account's folder edit under the
+            // next account's session. The captured generation travels
+            // into the store, which re-checks it when the Task runs and
+            // again after the request, so a reset in between is caught.
+            guard let generation = accountGeneration,
+                  generation == app.messaging.accountGeneration else { return }
             let ids = Array(chosen)
             guard Set(ids) != Set(folder.conversationIDs) else { return }
-            Task { await app.messaging.setFolderChats(folder, ids) }
+            Task { await app.messaging.setFolderChats(folder, ids, generation: generation) }
         }
     }
 }
@@ -8354,7 +8495,7 @@ struct ChatScreenEffectOverlay: View {
     var body: some View {
         if let effect = center.current, !reduceMotion {
             let start = center.startedAt
-            TimelineView(.animation) { ctx in
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
                 let t = ctx.date.timeIntervalSince(start)
                 Canvas { gc, size in
                     draw(effect, t: t, in: &gc, size: size)

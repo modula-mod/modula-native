@@ -236,3 +236,38 @@ final class CompanyPagesTests: XCTestCase {
         XCTAssertEqual(invites.first?.invitedBy, "person")
     }
 }
+
+/// Phone feedback 2026-12-11: profile-package Board ids and the identity
+/// summary shape. The server package validator accepts only lowercase,
+/// unique ids (max 48); Board kinds are camelCase.
+@MainActor
+final class Phone1211IdentityCorrectnessTests: XCTestCase {
+    func testBoardWidgetWireIDsAreLowercaseUniqueAndRoundTrip() {
+        let ids = ProfileAssemblyApplier.boardWidgetWireIDs(
+            [.worldClock, .clock, .worldClock, .molibooCare, .callsFavourites]
+        )
+        XCTAssertEqual(ids, ["world-clock", "clock", "moliboo-care", "calls-favourites"])
+        for id in ids {
+            XCTAssertNotNil(id.range(of: "^[a-z0-9][a-z0-9._-]{0,79}$", options: .regularExpression), id)
+        }
+        for kind in BoardWidgetKind.allCases {
+            let wire = ProfileAssemblyApplier.boardWidgetWireIDs([kind])
+            XCTAssertEqual(wire.count, 1)
+            XCTAssertEqual(ProfileAssemblyApplier.boardWidgetKind(wireID: wire[0]), kind, kind.rawValue)
+        }
+        // Legacy camelCase documents still apply.
+        XCTAssertEqual(ProfileAssemblyApplier.boardWidgetKind(wireID: "worldClock"), .worldClock)
+    }
+
+    func testIdentitySummaryDecodesBroadcastChannels() {
+        let data = try! JSONSerialization.data(withJSONObject: [
+            "followers": 2, "following": 3, "posts": 4, "communities": 1,
+            "broadcastChannels": 5, "publishers": 0, "notMoved": ["personal_moliboo"],
+        ])
+        let value = try! JSONDecoder().decode(JSONValue.self, from: data)
+        let summary = IdentitySummary.from(value)
+        XCTAssertEqual(summary.moves.channels, 5)
+        XCTAssertEqual(summary.moves.posts, 4)
+        XCTAssertEqual(summary.doesNotMove, ["personal_moliboo"])
+    }
+}

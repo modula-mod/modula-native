@@ -25,7 +25,7 @@ struct ProfileFloatingChrome: View {
                 onShare: onShare,
                 moreActions: moreActions,
                 onMore: onMore,
-                shareAccessibilityLabel: "Share Profile",
+                shareAccessibilityLabel: "Share Identity",
                 shareAccessibilityIdentifier: "profile.share",
                 moreAccessibilityIdentifier: "profile.more",
                 capsuleAccessibilityIdentifier: "profile.share-more.capsule"

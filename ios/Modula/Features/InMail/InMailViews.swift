@@ -668,6 +668,7 @@ struct InMailThreadView: View {
                         attempt: attempt,
                         retryEnabled: !app.inMail.isReplying(to: threadID),
                         onRetry: { Task { await app.inMail.retryReply(attempt.id) } },
+                        onCheck: { Task { await app.inMail.checkReply(attempt.id) } },
                         onDelete: { app.inMail.deleteFailedReply(attempt.id) }
                     )
                     .id(attempt.id)
@@ -968,14 +969,17 @@ private struct InMailActionErrorBanner: View {
     }
 }
 
-/// A reply this device is sending, or could not send. The card owns the
-/// exact words; Retry re-sends them with the attempt's own key and Delete
-/// drops the card, and neither touches the live reply field. State is in
-/// words, never colour alone.
+/// A reply this device is sending, could not send, or could not confirm.
+/// The card owns the exact words; Retry (or, after checking the thread,
+/// Send again) re-sends them with the attempt's own key and Delete drops
+/// the card, and none of them touches the live reply field. An unconfirmed
+/// reply is never called unsent and never offers a blind resend. State is
+/// in words, never colour alone.
 private struct InMailReplyAttemptCard: View {
     let attempt: InMailReplyAttempt
     let retryEnabled: Bool
     let onRetry: () -> Void
+    let onCheck: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
@@ -1017,10 +1021,44 @@ private struct InMailReplyAttemptCard: View {
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("inmail.reply.delete")
                     }
+                case .unknown(let checked):
+                    Label(checked
+                          ? "We still couldn't confirm this reply. If it's already in the thread above, delete this card instead — sending again may post it twice."
+                          : "We couldn't confirm this reply. It may have sent — check the thread before sending it again.",
+                          systemImage: "questionmark.circle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: ModulaSpacing.md) {
+                        if checked {
+                            Button("Send again", action: onRetry)
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .disabled(!retryEnabled)
+                                .accessibilityIdentifier("inmail.reply.send-again")
+                        } else {
+                            Button("Check thread", action: onCheck)
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("inmail.reply.check")
+                        }
+                        Button("Delete", role: .destructive, action: onDelete)
+                            .font(.subheadline)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("inmail.reply.delete")
+                    }
                 }
             }
         }
-        .accessibilityIdentifier(attempt.state == .failed ? "inmail.reply.failed" : "inmail.reply.sending")
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var identifier: String {
+        switch attempt.state {
+        case .sending: "inmail.reply.sending"
+        case .failed: "inmail.reply.failed"
+        case .unknown(_): "inmail.reply.unknown"
+        }
     }
 }
 

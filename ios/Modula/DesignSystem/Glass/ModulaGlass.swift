@@ -449,6 +449,10 @@ struct ModulaSheetChrome: ViewModifier {
         content
             .presentationDragIndicator(dragIndicator)
             .presentationContentInteraction(.scrolls)
+            // A sheet has no shell chrome over it: do not inherit the tab
+            // stack's bottom scroll clearance for the Tools row and tab bar.
+            // A screen that sets its own bottom margin still wins.
+            .contentMargins(.bottom, 0, for: .scrollContent)
             .modulaGlassPresentation()
             // Instruments: SheetOpen = the presenting tap's "Mark"/hitch → this event; see PERF_PLAN.md.
             .onAppear { ModulaSignpost.event("SheetOpen") }

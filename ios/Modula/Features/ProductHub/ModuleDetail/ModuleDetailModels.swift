@@ -1,5 +1,93 @@
 import Foundation
 
+/// One read-only verification fetch on the module page (dependency state,
+/// permission grants), audit 11. A failure is a state of its own: it never
+/// collapses into an empty or guessed value, and it never discards the last
+/// verified one — the page says "couldn't verify" and, when it has one,
+/// keeps showing the last verified state under that notice.
+///
+/// Attempts are keyed to the module they were started for and numbered, so a
+/// late answer (the page moved to another module, or a retry overtook the
+/// first try) can never write over the current attempt. This is read UI
+/// only: install, package-plan and permission-review gates re-verify on the
+/// server and are untouched by anything here.
+struct ModuleDetailFetch<Value: Equatable & Sendable>: Equatable, Sendable {
+    struct Attempt: Equatable, Sendable {
+        let subject: String
+        let generation: Int
+    }
+
+    private(set) var subject: String?
+    private(set) var lastVerified: Value?
+    private(set) var failed = false
+    private(set) var isLoading = false
+    private var generation = 0
+
+    /// Starts an attempt for one module. A different module starts clean —
+    /// another module's verified state is never this module's.
+    mutating func begin(subject: String) -> Attempt {
+        if self.subject != subject {
+            self.subject = subject
+            lastVerified = nil
+            failed = false
+        }
+        generation += 1
+        isLoading = true
+        return Attempt(subject: subject, generation: generation)
+    }
+
+    private func isCurrent(_ attempt: Attempt) -> Bool {
+        subject == attempt.subject && generation == attempt.generation
+    }
+
+    mutating func succeed(_ value: Value, attempt: Attempt) {
+        guard isCurrent(attempt) else { return }
+        lastVerified = value
+        failed = false
+        isLoading = false
+    }
+
+    /// Failure keeps the last verified value; only the notice changes.
+    mutating func fail(attempt: Attempt) {
+        guard isCurrent(attempt) else { return }
+        failed = true
+        isLoading = false
+    }
+
+    /// Cancellation (the page went away) is not a failure to report.
+    mutating func cancel(attempt: Attempt) {
+        guard isCurrent(attempt) else { return }
+        isLoading = false
+    }
+
+    func lastVerified(for subject: String) -> Value? {
+        self.subject == subject ? lastVerified : nil
+    }
+
+    func failed(for subject: String) -> Bool {
+        self.subject == subject && failed
+    }
+
+    func isLoading(for subject: String) -> Bool {
+        self.subject == subject && isLoading
+    }
+}
+
+extension ModuleDetailFetch where Value == ModuleDependencyResolution {
+    /// Caller state for one declared dependency. Only a verified resolution
+    /// may claim Installed / Needs install / Unavailable: no answer yet is
+    /// "Checking…", a failed fetch with nothing verified — or a verified
+    /// answer that omits this dependency or names a state this build does
+    /// not know — is "Couldn't verify", never a local guess.
+    func dependencyStateText(subject: String, moduleId: String) -> String {
+        if let resolution = lastVerified(for: subject) {
+            return resolution.dependencies.first { $0.moduleId == moduleId }?.stateText
+                ?? "Couldn’t verify"
+        }
+        return failed(for: subject) ? "Couldn’t verify" : "Checking…"
+    }
+}
+
 enum ModulePrimaryAction: Equatable, Sendable {
     case install
     case installing

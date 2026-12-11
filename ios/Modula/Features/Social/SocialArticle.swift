@@ -536,6 +536,13 @@ struct SocialArticleDraft: Codable, Hashable, Sendable, Identifiable {
     var blocks: [ArticleDraftBlock]
     var audience: String
     var updatedAt: Date
+    /// Publish attempts already made (or possibly made) for this draft,
+    /// I06. Optional so drafts saved before this field existed still
+    /// decode. See ArticlePublishAttempt for the rules; the attempts live
+    /// in the draft itself so they survive the app dying, and they go
+    /// wherever the draft goes — including the account purge, which
+    /// already removes the whole article-drafts key.
+    var publishAttempts: [ArticlePublishAttempt]? = nil
 
     struct ArticleDraftImage: Codable, Hashable, Sendable {
         var id: String
@@ -555,7 +562,9 @@ struct SocialArticleDraft: Codable, Hashable, Sendable, Identifiable {
         var image: ArticleDraftImage?
     }
 
-    static func fresh(mode: Mode, audience: String = AudienceSelection.everyone.rawValue) -> SocialArticleDraft {
+    // A new article starts at the creator default audience, not
+    // Everyone: a private default was silently ignored here.
+    static func fresh(mode: Mode, audience: String = ModulaPreferences.creatorDefaultAudience.greenfieldValue) -> SocialArticleDraft {
         SocialArticleDraft(
             id: UUID().uuidString,
             mode: mode,
@@ -585,6 +594,83 @@ struct SocialArticleDraft: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// One publish attempt for an article or long-post draft: the
+/// idempotency key sent to POST /v1/posts, bound to a fingerprint of
+/// exactly what was sent (I06).
+///
+/// The server dedupes a post create on (author actor, idempotencyKey)
+/// and, on a replay, compares only the derived body text: a different
+/// text is a CONFLICT, but the same text under a changed title, audience,
+/// formatting or header image silently returns the original post. That
+/// contract decides every rule here, following the share-attempt
+/// ledger from the same audit:
+///
+/// - The key is recorded in the draft and saved BEFORE the request, so a
+///   response lost to a timeout, a 5xx, an undecodable body or the app
+///   dying mid-request is still recognised on retry, across restarts.
+/// - A key is only ever reused for the identical wire payload from the
+///   identical identity scope (the fingerprint covers the whole body
+///   without the key, plus the account and the acting identity). Reusing
+///   it for anything else could be answered with the earlier post and
+///   silently drop the edit — or keep an audience the person has since
+///   narrowed.
+/// - Changed content is a different attempt with a fresh key, and editing
+///   back to an earlier version reuses that version's key, because that
+///   earlier publish may still have committed unseen.
+/// - An attempt starts outcome-unknown: it is written before the request
+///   leaves, so until a confirmed refusal says otherwise it may have
+///   landed. Only a refusal the server definitely did not act on clears
+///   the flag. The flag is what lets the editor say plainly that a
+///   changed version may leave an earlier one live too, instead of
+///   pretending the first publish simply failed.
+///
+/// A confirmed success deletes the draft, attempts and all, so nothing
+/// here can swallow a later deliberate post: a new draft mints new keys.
+struct ArticlePublishAttempt: Codable, Hashable, Sendable {
+    var key: String
+    /// SHA-256 of the canonical wire body and identity scope. A hash, not
+    /// the body: the draft already holds the words, and no second copy of
+    /// an unpublished article (or the account id) needs to exist.
+    var fingerprint: String
+    var outcomeUnknown: Bool
+}
+
+extension SocialArticleDraft {
+    var hasUnknownPublishAttempt: Bool {
+        (publishAttempts ?? []).contains { $0.outcomeUnknown }
+    }
+
+    /// The idempotency key for this exact payload, minted and recorded on
+    /// first use. The caller must save the draft before sending: a key
+    /// that exists only in memory cannot dedupe a retry after a crash.
+    /// Mint is a test seam; production keys are UUIDs. (This route
+    /// sets no length limit on the key; a UUID needs none.)
+    mutating func publishAttemptKey(
+        fingerprint: String,
+        mint: () -> String = { UUID().uuidString }
+    ) -> String {
+        if let existing = (publishAttempts ?? []).first(where: { $0.fingerprint == fingerprint }) {
+            // Sending it again: until this request is answered, its
+            // outcome is unknown again, even if an earlier try was a
+            // confirmed refusal.
+            settlePublishAttempt(key: existing.key, outcomeUnknown: true)
+            return existing.key
+        }
+        let minted = mint()
+        publishAttempts = (publishAttempts ?? []) + [
+            ArticlePublishAttempt(key: minted, fingerprint: fingerprint, outcomeUnknown: true)
+        ]
+        return minted
+    }
+
+    mutating func settlePublishAttempt(key: String, outcomeUnknown: Bool) {
+        guard var attempts = publishAttempts,
+              let index = attempts.firstIndex(where: { $0.key == key }) else { return }
+        attempts[index].outcomeUnknown = outcomeUnknown
+        publishAttempts = attempts
+    }
+}
+
 /// Last-read block index per article, saved locally (same pattern as
 /// PDFReadingStore — device-local, never synced).
 final class ArticleReadingStore: @unchecked Sendable {
@@ -611,7 +697,11 @@ final class ArticleReadingStore: @unchecked Sendable {
     }
 }
 
-/// Local article drafts (UserDefaults JSON, newest first, max 10).
+/// Local article drafts (UserDefaults JSON, newest first). An
+/// ordinary save caps at the newest 10, or at the count already
+/// stored when a publish has left the store over the cap; a publish
+/// save never evicts anything (see saveForPublish), so the store can
+/// hold more than 10 while a publish is unconfirmed or has failed.
 enum ArticleDraftStore {
     private static let key = "modula.article.drafts"
     private static let maxDrafts = 10
@@ -622,13 +712,55 @@ enum ArticleDraftStore {
         return drafts
     }
 
-    static func save(_ draft: SocialArticleDraft, defaults: UserDefaults = .standard) {
-        var drafts = loadAll(defaults: defaults).filter { $0.id != draft.id }
+    /// True means encoded and handed to UserDefaults — there is no
+    /// read-back, so it is not proof on disk beyond the platform's
+    /// own flushing. False means encoding failed and nothing was
+    /// handed over; for this strings-and-dates draft that is
+    /// practically unreachable, but no caller may confirm a save
+    /// without the true.
+    @discardableResult
+    static func save(_ draft: SocialArticleDraft, defaults: UserDefaults = .standard) -> Bool {
+        store(draft, defaults: defaults, evictingOldestBeyondCap: true)
+    }
+
+    /// Persisting a draft so its publish attempt survives must never
+    /// cost an unrelated draft: the person pressed Publish, not Save,
+    /// and a brand-new draft published cleanly while 10 exist would
+    /// otherwise evict the oldest and then delete itself. So this
+    /// save truncates nothing — that publish holds 11, and repeated
+    /// gated or failed publishes of new drafts can take it further,
+    /// bounded by drafts someone actually tried to publish. A
+    /// brand-new ordinary save while over the cap still evicts the
+    /// oldest (keeping the over-cap count, where the old code cut
+    /// back to 10); that eviction is pre-existing, only less lossy.
+    /// False means encoding failed and nothing was handed to
+    /// UserDefaults, and the caller must not publish on a key it
+    /// could not hand over; true is not a read-back (see save).
+    @discardableResult
+    static func saveForPublish(_ draft: SocialArticleDraft, defaults: UserDefaults = .standard) -> Bool {
+        store(draft, defaults: defaults, evictingOldestBeyondCap: false)
+    }
+
+    private static func store(
+        _ draft: SocialArticleDraft, defaults: UserDefaults, evictingOldestBeyondCap: Bool
+    ) -> Bool {
+        let existing = loadAll(defaults: defaults)
+        var drafts = existing.filter { $0.id != draft.id }
         var copy = draft
         copy.updatedAt = Date()
         drafts.insert(copy, at: 0)
-        drafts = Array(drafts.prefix(maxDrafts))
-        if let data = try? JSONEncoder().encode(drafts) { defaults.set(data, forKey: key) }
+        if evictingOldestBeyondCap {
+            // The ordinary cap — except that it never shrinks a store
+            // a publish left over the cap, which would lose the
+            // oldest draft one save later instead of at the publish.
+            // A brand-new draft saved while over the cap therefore
+            // still evicts the oldest one, keeping the over-cap
+            // count rather than cutting back to 10.
+            drafts = Array(drafts.prefix(max(maxDrafts, existing.count)))
+        }
+        guard let data = try? JSONEncoder().encode(drafts) else { return false }
+        defaults.set(data, forKey: key)
+        return true
     }
 
     static func delete(id: String, defaults: UserDefaults = .standard) {

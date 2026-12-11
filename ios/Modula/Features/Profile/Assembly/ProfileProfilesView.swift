@@ -69,7 +69,7 @@ struct ProfileProfilesView: View {
                     showsCreate = true
                 }
                 SettingsDivider()
-                SettingsTileRow(title: "Create from File", subtitle: "Import a .modula-profile.json package", symbol: "square.and.arrow.down") {
+                SettingsTileRow(title: "Create from File", subtitle: "Import a profile package", symbol: "square.and.arrow.down") {
                     showsImporter = true
                 }
             }
@@ -176,12 +176,7 @@ struct ProfileProfilesView: View {
         let isActive = profile.id == store.activeProfileId
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                SettingsIconTile(symbol: isActive ? "person.crop.circle.fill.badge.checkmark" : "person.crop.rectangle")
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(profile.name).font(.body.weight(.medium)).lineLimit(2)
-                    Text(rowSubtitle(profile, isActive: isActive))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
+                ProfileAssemblyRowLabel(profile: profile, isActive: isActive)
                 Spacer()
                 Menu {
                     if !isActive {
@@ -226,27 +221,9 @@ struct ProfileProfilesView: View {
                 }
                 .accessibilityLabel("Actions for \(profile.name)")
             }
-            if isActive {
-                Text("Active — this arrangement is driving the shell now.")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-            }
         }
         .padding(.vertical, 4)
         .accessibilityIdentifier("profiles.row.\(profile.id)")
-    }
-
-    private func rowSubtitle(_ profile: ProfileAssemblySummary, isActive: Bool) -> String {
-        var parts: [String] = [profile.visibility == "public" ? "Public" : "Private"]
-        switch profile.origin {
-        case "fork":
-            if let handle = profile.sourceHandle { parts.append("Forked from @\(handle)") }
-            else { parts.append("Fork") }
-        case "imported": parts.append("Imported")
-        default: parts.append("Created here")
-        }
-        if isActive { parts.append("Active") }
-        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -263,14 +240,27 @@ struct ProfileProfilesView: View {
             }
         }
 
-        SettingsGroup(title: "Arrangement") {
-            SettingsTileRow(title: "Board widgets", value: "\(detail.assembly.boardWidgetIds.count)", symbol: "square.grid.3x3", showsChevron: false) {}
-            SettingsDivider()
-            SettingsTileRow(title: "Shell tabs", value: "\(detail.assembly.tabs.count)", symbol: "rectangle.bottomthird.inset.filled", showsChevron: false) {}
-            SettingsDivider()
-            SettingsTileRow(title: "Installed references", value: "\(detail.assembly.installed.count)", symbol: "shippingbox", showsChevron: false) {}
-            SettingsDivider()
-            SettingsTileRow(title: "Featured modules", value: "\(detail.assembly.featuredModuleIds.count)", symbol: "star", showsChevron: false) {}
+        // What this profile has saved, not what the phone is showing now.
+        // Capture writes the Board and settings today, so tabs and modules
+        // are commonly absent from the package while tabs are on screen and
+        // modules are installed — reporting those as 0 was the screen
+        // contradicting itself. Absent reads as "Not saved", never zero.
+        SettingsGroup(title: "Arrangement", subtitle: "Saved in \(detail.summary.name). “Not saved” means this profile does not carry it — not that you do not have it.") {
+            if detail.assembly.boardWidgetIds.isEmpty, detail.assembly.tabs.isEmpty,
+               detail.assembly.installed.isEmpty, detail.assembly.featuredModuleIds.isEmpty {
+                Text("Nothing saved yet. This profile is blank until an arrangement is saved into it.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            } else {
+                SettingsTileRow(title: "Board widgets", value: savedCount(detail.assembly.boardWidgetIds.count), symbol: "square.grid.3x3", showsChevron: false) {}
+                SettingsDivider()
+                SettingsTileRow(title: "Tabs", value: savedCount(detail.assembly.tabs.count), symbol: "rectangle.bottomthird.inset.filled", showsChevron: false) {}
+                SettingsDivider()
+                SettingsTileRow(title: "Modules saved", value: savedCount(detail.assembly.installed.count), symbol: "shippingbox", showsChevron: false) {}
+                SettingsDivider()
+                SettingsTileRow(title: "Featured modules", value: savedCount(detail.assembly.featuredModuleIds.count), symbol: "star", showsChevron: false) {}
+            }
         }
 
         if let tabs = detail.assembly.profileTabs, !tabs.isEmpty {
@@ -297,6 +287,10 @@ struct ProfileProfilesView: View {
         }
     }
 
+    private func savedCount(_ count: Int) -> String {
+        count > 0 ? "\(count)" : "Not saved"
+    }
+
     private func importFile(_ url: URL) async {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -305,6 +299,40 @@ struct ProfileProfilesView: View {
         }
         let name = url.deletingPathExtension().lastPathComponent
         _ = await store.importPackage(name: name.isEmpty ? "Imported Profile" : name, fileData: data)
+    }
+}
+
+/// One space, as both homes render it: the management surface's row and
+/// the tab bar's Spaces panel share this label, so the panel is the same
+/// switcher at anchored scale, never a second spaces UI with its own idea
+/// of what a space is. Only metadata the store actually carries —
+/// visibility, origin, active — no invented counts or activity.
+struct ProfileAssemblyRowLabel: View {
+    let profile: ProfileAssemblySummary
+    let isActive: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsIconTile(symbol: isActive ? "person.crop.circle.fill.badge.checkmark" : "person.crop.rectangle")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(profile.name).font(.body.weight(.medium)).lineLimit(2)
+                Text(Self.subtitle(profile, isActive: isActive))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+    }
+
+    static func subtitle(_ profile: ProfileAssemblySummary, isActive: Bool) -> String {
+        var parts: [String] = [profile.visibility == "public" ? "Public" : "Private"]
+        switch profile.origin {
+        case "fork":
+            if let handle = profile.sourceHandle { parts.append("Forked from @\(handle)") }
+            else { parts.append("Fork") }
+        case "imported": parts.append("Imported")
+        default: parts.append("Created here")
+        }
+        if isActive { parts.append("Active") }
+        return parts.joined(separator: " · ")
     }
 }
 

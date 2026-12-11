@@ -19,11 +19,38 @@ enum NodusBackupPreference {
         return defaults.bool(forKey: defaultsKey)
     }
 
-    static func setIncluded(_ included: Bool, defaults: UserDefaults = .standard) {
+    /// Records the choice only if every existing Nodus directory and
+    /// file can be moved to the new flag AND read back with that flag
+    /// (S10). On any failure the previous preference is restored and
+    /// re-applied best-effort, then the error is thrown so Settings can
+    /// say the change did not happen instead of showing a toggle the
+    /// filesystem never agreed to. Directories created later pick the
+    /// current value up in ensureDirectory().
+    static func setIncluded(
+        _ included: Bool,
+        defaults: UserDefaults = .standard,
+        rootURL: URL? = nil,
+        backupFlagAccess: PrivateFileStore.BackupFlagAccess = .live
+    ) throws {
+        let previous = defaults.object(forKey: defaultsKey)
         defaults.set(included, forKey: defaultsKey)
-        // Apply at once to the directories that already exist; directories
-        // created later pick the current value up in ensureDirectory().
-        PrivateFileStore.refreshNodusBackupExclusion(defaults: defaults)
+        do {
+            try PrivateFileStore.refreshNodusBackupExclusion(
+                defaults: defaults, rootURL: rootURL, backupFlagAccess: backupFlagAccess
+            )
+        } catch {
+            if let previous {
+                defaults.set(previous, forKey: defaultsKey)
+            } else {
+                defaults.removeObject(forKey: defaultsKey)
+            }
+            // Best-effort: put back any domain that did move. The thrown
+            // error is the original failure either way.
+            try? PrivateFileStore.refreshNodusBackupExclusion(
+                defaults: defaults, rootURL: rootURL, backupFlagAccess: backupFlagAccess
+            )
+            throw error
+        }
     }
 }
 
@@ -101,24 +128,69 @@ struct PrivateFileStore: Sendable {
     /// The domains whose backup treatment the user controls.
     static let nodusDomains: [Domain] = [.nodusConversations, .nodusKnowledge, .nodusMemory, .nodusLearning]
 
+    /// How the exclusion flag is written and read back. A seam only so
+    /// tests can prove a failed or unverifiable write surfaces instead
+    /// of being swallowed; production always uses `.live`.
+    struct BackupFlagAccess: Sendable {
+        let write: @Sendable (URL, Bool) throws -> Void
+        let read: @Sendable (URL) throws -> Bool?
+
+        static let live = BackupFlagAccess(
+            write: { url, excluded in
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = excluded
+                var mutable = url
+                try mutable.setResourceValues(values)
+            },
+            read: { url in
+                var mutable = url
+                mutable.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
+                return try mutable.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+            }
+        )
+    }
+
+    enum BackupPolicyError: Error, Equatable {
+        /// The flag read back from the filesystem is not the flag the
+        /// policy resolved to. Domain only, never a file path.
+        case verificationFailed(domain: String, expectedExcluded: Bool, actualExcluded: Bool?)
+    }
+
     /// Re-applies the current Nodus backup preference to every Nodus
-    /// directory that already exists on this device.
-    static func refreshNodusBackupExclusion(defaults: UserDefaults = .standard) {
+    /// directory that already exists on this device, including the
+    /// files already inside it. Every domain is attempted even when
+    /// one fails; the first failure is then thrown.
+    static func refreshNodusBackupExclusion(
+        defaults: UserDefaults = .standard,
+        rootURL: URL? = nil,
+        backupFlagAccess: BackupFlagAccess = .live
+    ) throws {
+        var firstError: Error?
         for domain in nodusDomains {
-            PrivateFileStore(domain: domain, defaults: defaults).applyBackupPolicy()
+            do {
+                try PrivateFileStore(
+                    domain: domain, rootURL: rootURL, defaults: defaults,
+                    backupFlagAccess: backupFlagAccess
+                ).applyBackupPolicy(includingExistingContents: true)
+            } catch {
+                if firstError == nil { firstError = error }
+            }
         }
+        if let firstError { throw firstError }
     }
 
     private let domain: Domain
     private let rootURL: URL?
     nonisolated(unsafe) private let defaults: UserDefaults
     nonisolated(unsafe) private let fileManager: FileManager
+    private let backupFlagAccess: BackupFlagAccess
 
-    init(domain: Domain, fileManager: FileManager = .default, rootURL: URL? = nil, defaults: UserDefaults = .standard) {
+    init(domain: Domain, fileManager: FileManager = .default, rootURL: URL? = nil, defaults: UserDefaults = .standard, backupFlagAccess: BackupFlagAccess = .live) {
         self.domain = domain
         self.fileManager = fileManager
         self.rootURL = rootURL
         self.defaults = defaults
+        self.backupFlagAccess = backupFlagAccess
     }
 
     var directoryURL: URL {
@@ -131,18 +203,73 @@ struct PrivateFileStore: Sendable {
 
     func ensureDirectory() throws {
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        applyBackupPolicy()
+        try applyBackupPolicy()
     }
 
     /// Sets the directory's backup-exclusion flag to the value the
-    /// domain's policy currently resolves to. No-op when the directory
+    /// domain's policy currently resolves to and reads it back; a write
+    /// that fails, or a flag that does not read back as written, throws
+    /// (S10 — this used to be a silent `try?`). No-op when the directory
     /// does not exist yet (ensureDirectory applies it on creation).
-    func applyBackupPolicy() {
+    ///
+    /// The directory flag is what iOS backup honours for the contents,
+    /// so the per-save path verifies the directory plus the item just
+    /// written. `includingExistingContents` additionally walks every
+    /// existing file and subdirectory; the Settings toggle uses it so
+    /// no already-written file keeps a stale flag of its own.
+    func applyBackupPolicy(includingExistingContents: Bool = false) throws {
         guard fileManager.fileExists(atPath: directoryURL.path) else { return }
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = domain.isExcludedFromBackup(defaults: defaults)
-        var url = directoryURL
-        try? url.setResourceValues(values)
+        let excluded = domain.isExcludedFromBackup(defaults: defaults)
+        try applyBackupFlag(excluded, to: directoryURL)
+        guard includingExistingContents else { return }
+        for item in try existingContents(of: directoryURL) {
+            // A file removed by a concurrent purge mid-walk is gone,
+            // not a verification failure.
+            guard fileManager.fileExists(atPath: item.path) else { continue }
+            try applyBackupFlag(excluded, to: item)
+        }
+    }
+
+    private func applyBackupFlag(_ excluded: Bool, to url: URL) throws {
+        try backupFlagAccess.write(url, excluded)
+        let actual = try backupFlagAccess.read(url)
+        guard actual == excluded else {
+            throw BackupPolicyError.verificationFailed(
+                domain: domain.rawValue, expectedExcluded: excluded, actualExcluded: actual
+            )
+        }
+    }
+
+    /// Every file and subdirectory under `directory`, recursively.
+    /// Symbolic links are skipped: setting resource values through one
+    /// could flag a target outside this store, and this store never
+    /// creates links.
+    private func existingContents(of directory: URL) throws -> [URL] {
+        var result: [URL] = []
+        for item in try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isSymbolicLinkKey, .isDirectoryKey]) {
+            let values = try item.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            if values.isSymbolicLink == true { continue }
+            result.append(item)
+            if values.isDirectory == true {
+                result += try existingContents(of: item)
+            }
+        }
+        return result
+    }
+
+    /// Verifies a just-written item and any subdirectories between it
+    /// and the domain directory carry the domain's flag themselves.
+    private func verifyWrittenItem(_ file: URL) throws {
+        let excluded = domain.isExcludedFromBackup(defaults: defaults)
+        var parents: [URL] = []
+        var parent = file.deletingLastPathComponent()
+        while parent.path.hasPrefix(directoryURL.path + "/") {
+            parents.append(parent)
+            parent = parent.deletingLastPathComponent()
+        }
+        for url in Array(parents.reversed()) + [file] {
+            try applyBackupFlag(excluded, to: url)
+        }
     }
 
     func url(filename: String) -> URL {
@@ -166,6 +293,10 @@ struct PrivateFileStore: Sendable {
         let file = url(filename: filename)
         try fileManager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // The verified directory flag already governs backup; if the
+        // file's own flag cannot be verified the save still surfaces
+        // the failure rather than claiming a clean write.
+        try verifyWrittenItem(file)
     }
 
     func saveFile(at sourceURL: URL, filename: String) throws -> URL {
@@ -180,6 +311,7 @@ struct PrivateFileStore: Sendable {
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
             ofItemAtPath: destination.path
         )
+        try verifyWrittenItem(destination)
         return destination
     }
 

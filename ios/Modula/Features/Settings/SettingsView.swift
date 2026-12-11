@@ -4,6 +4,9 @@ import UIKit
 struct SettingsGroup<Content: View>: View {
     let title: String
     var subtitle: String? = nil
+    /// Search anchor for this group; it lands on the heading itself, so
+    /// VoiceOver reads the group name rather than an unlabelled container.
+    var anchor: String? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -11,6 +14,10 @@ struct SettingsGroup<Content: View>: View {
             if !title.isEmpty {
                 Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.8))
                     .textCase(.uppercase).padding(.leading, 14)
+                    // M05: a real heading, so the VoiceOver Headings rotor can
+                    // move group to group on a long Settings page.
+                    .accessibilityAddTraits(.isHeader)
+                    .settingsAnchor(ifPresent: anchor)
             }
             SettingsGlassCard { content }
                 .environment(\.settingsInsideCard, true)
@@ -148,6 +155,109 @@ struct SettingsRouteView: View {
     }
 }
 
+// MARK: - S12 root summaries (Battery & Data, bonded companion)
+
+/// One name for the folded battery, data and network page, used by the
+/// Settings root and the page itself. The registry already calls it
+/// "Battery & Data"; the root used to say "Power Saving" and show Data
+/// Saver's value, and the page called itself "Battery & Network", so one
+/// destination had three names and the root value belonged to a different
+/// control. The two switches are independent (the Low Power pause defaults
+/// on, Data Saver off), so the summary names each one rather than folding
+/// them into a single On or Off.
+enum SettingsBatteryDataSummary {
+    static let title = "Battery & Data"
+
+    static func subtitle(dataSaver: Bool, pauseAutoplayOnLowPower: Bool) -> String {
+        "Data saver \(dataSaver ? "on" : "off") · Low Power pause \(pauseAutoplayOnLowPower ? "on" : "off")"
+    }
+}
+
+/// What the Settings companion card may show. The card is about the acting
+/// identity's bonded Personal Moliboo (the server Genesis record), never
+/// the composer mascot: it used to read the composer kind, default to Pip,
+/// and put that name under "YOUR COMPANION" while the art fell back to Pip
+/// again for a premium kind without entitlement, so name and face could
+/// disagree and neither was the bonded Moliboo.
+struct SettingsCompanionCardPresentation: Equatable {
+    enum Action: Equatable { case signIn, retry, openMoliboo }
+
+    var eyebrow: String
+    var title: String
+    var subtitle: String
+    /// The companion's own character, only when the server record names
+    /// one this build can draw. A Genesis Personal is not a canon
+    /// character (the live record carries DNA, no character key), so this
+    /// is usually nil and no other character's face may stand in.
+    var kind: ModulaMascotKind?
+    /// The companion's DNA palette, in server order, malformed values
+    /// dropped. Empty when the record carries no palette: no colour is
+    /// invented for it.
+    var dnaPalette: [MolibooRGB]
+    var action: Action
+
+    var accessibilityHint: String {
+        switch action {
+        case .signIn: "Opens sign in"
+        case .retry: "Tries loading your companion again"
+        case .openMoliboo: "Opens Moliboo"
+        }
+    }
+}
+
+enum SettingsCompanionCard {
+    /// Resolves the card from the acting identity and that identity's
+    /// Genesis store. A store for any other account is ignored whole, so
+    /// a switch can never show the previous identity's companion while
+    /// the new one loads. A companion already loaded for this identity
+    /// stays on the card through a refresh or a failed refresh: it is the
+    /// last real record, and blanking it would be less true, not more.
+    static func presentation(
+        accountID: String?,
+        storeAccountID: String?,
+        phase: MolibooGenesisLoadPhase?,
+        companion: MolibooGenesisCompanion?
+    ) -> SettingsCompanionCardPresentation {
+        func plain(_ subtitle: String, _ action: SettingsCompanionCardPresentation.Action)
+            -> SettingsCompanionCardPresentation {
+            SettingsCompanionCardPresentation(
+                eyebrow: "MOLIBOO", title: "Your Moliboo", subtitle: subtitle,
+                kind: nil, dnaPalette: [], action: action)
+        }
+        guard let accountID, !accountID.isEmpty else {
+            return plain("Sign in to meet your companion", .signIn)
+        }
+        guard storeAccountID == accountID, let phase else {
+            return plain("Loading your companion…", .openMoliboo)
+        }
+        if let companion {
+            let dna = companion.dna
+            return SettingsCompanionCardPresentation(
+                eyebrow: "MOLIBOO · YOUR COMPANION",
+                title: companion.displayName,
+                subtitle: companion.isNamed
+                    ? "\(companion.displayFamilyLabel) · Studio, wardrobe and sounds"
+                    : "Not named yet · Meet them in Moliboo",
+                // The server key alone decides the face. The DNA body word
+                // is never mapped to a kind: a body called "puff" is a form,
+                // not the canon Puff. Entitlement is not consulted either,
+                // because a bonded Moliboo is not a premium mascot to unlock.
+                kind: companion.characterKey.flatMap { ModulaMascotKind(rawValue: $0) },
+                dnaPalette: [dna?.palettePrimary, dna?.paletteSecondary, dna?.paletteAccent]
+                    .compactMap { MolibooRGB(hex: $0) },
+                action: .openMoliboo)
+        }
+        switch phase {
+        case .idle, .loading:
+            return plain("Loading your companion…", .openMoliboo)
+        case .failed:
+            return plain("Couldn’t load your companion · Tap to try again", .retry)
+        case .notBorn, .loaded:
+            return plain("Not born yet", .openMoliboo)
+        }
+    }
+}
+
 struct SettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -168,6 +278,9 @@ struct SettingsView: View {
     @State private var showsQR = false
     @State private var intelligenceStatus = "Checking local providers"
     @State private var showsPrivacyDashboard = false
+    @State private var showsFinance = false
+    /// Route the Finance sheet asked for, opened only after it dismisses.
+    @State private var financePendingRoute: AppRoute?
     @State private var showsProfiles = false
     @State private var showsIdentities = false
     /// Pack 3.5.2: sign out asks first — the root sign-out row only arms this.
@@ -186,17 +299,183 @@ struct SettingsView: View {
     @AppStorage("settings.focus.hideBadges") private var hideBadges = false
     @AppStorage("settings.focus.allowMentions") private var allowMentions = true
     @AppStorage("settings.feed.defaultMode") private var feedMode = "following"
-    @AppStorage(ModulaMascotSettings.kindKey) private var molibooKindRaw = ModulaMascotKind.pip.rawValue
+    /// S12: the acting identity's Genesis store, loaded the same way World
+    /// loads it. Replaced whole on an identity switch; the card also
+    /// checks the store's account before showing anything from it.
+    @State private var genesisStore: MolibooGenesisStore?
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         SettingsScrollCanvas {
-                if isSearching {
+            settingsCanvasContent
+        }
+        .onScrollGeometryChange(for: CGFloat.self) {
+            // Only -280...150 drives anything (stretch / collapse), and it is
+            // snapped to 4 pt steps in the transform itself: scrollY is root
+            // @State, so every write re-runs the whole Settings body - that
+            // used to happen every 0.5 pt of the first screenful of scroll.
+            ModulaScrollProgress.quantised(offsetY: $0.contentOffset.y + $0.contentInsets.top,
+                                           step: 4, lower: -281, upper: 151)
+        } action: { _, y in
+            if y != scrollY { scrollY = y }
+        }
+        // Shared progressive blur instead of the system's opaque band (as on Profile / Discover):
+        // hidden at rest, fades in once rows start sliding under the search bar.
+        .modifier(SettingsTopEdgeEffectHidden())
+        .overlay(alignment: .top) {
+            ModulaEdgeBlur(
+                edge: .top,
+                tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
+                extendsIntoSafeArea: false,
+                solid: 0.45,
+                reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
+            )
+            .frame(height: ProfileFullBleedMetrics.windowSafeAreaTop + 44 + SettingsTopBlur.searchBarHeight + ModulaEdgeBlur.restingFade)
+            .ignoresSafeArea(edges: .top)
+            .opacity(Double(min(max(scrollY / 24, 0), 1)))
+        }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        // Login's Spectral Drape world, dimmed for the glass cards (static under Reduce Motion,
+        // solid under Reduce Transparency, paused off-screen by the drape itself).
+        .overlay {
+            if !isSearching {
+                IslandAvatarMerge(frame: avatarFrame, reduceMotion: reduceMotion) { heroAvatar(size: 100) }
+            }
+        }
+        // Title only once the hero header has collapsed: no cramped title between the buttons.
+        .navigationTitle(collapse > 0.6 ? "Settings" : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // Trailing, not leading: an invisible-but-present leading item sat in the same glass
+            // group as Back and soaked up taps meant for it once the header collapsed.
+            ToolbarItem(placement: .topBarTrailing) {
+                if collapse < 0.6 {
+                    Button { showsQR = true } label: { Image(systemName: "qrcode") }
+                        .accessibilityLabel("My QR code")
+                }
+            }
+            ToolbarItem(placement: .principal) {
+                Text(identityDisplayName)
+                    .font(.headline)
+                    .opacity(Double(max(0, (collapse - 0.6) / 0.4)))
+                    .offset(y: reduceMotion ? 0 : (1 - collapse) * 8)
+                    .accessibilityHidden(collapse < 0.6)
+            }
+            // No toolbar search icon: the pinned search bar is the one search affordance.
+        }
+        .sheet(isPresented: $showsChanged, onDismiss: refreshChangedCount) {
+            // Shared-sheet step 5.
+            ModulaSheet(sizing: .form) {
+                SettingsChangedDefaultsSheet()
+            }
+            .modulaSheetStyle()
+        }
+        .onAppear {
+            refreshChangedCount()
+            // Returning from Moliboo may mean a rename: re-read the record
+            // rather than keep showing the name this view first loaded.
+            Task { @MainActor in await loadCompanion() }
+        }
+        .task(id: app.auth.account?.accountId) { await loadCompanion() }
+        .sheet(isPresented: $showsProfiles) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        ProfileProfilesView()
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsIdentities) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        IdentitiesView()
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsFinance, onDismiss: {
+            if let route = financePendingRoute { financePendingRoute = nil; app.navigation.open(route) }
+        }) {
+            ModulaSheet(sizing: .form) {
+                FinanceDiscoverySheet { route in financePendingRoute = route; showsFinance = false }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsPrivacyDashboard) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    SettingsPrivacyDashboard()
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .fullScreenCover(isPresented: $showsQR) {
+            SettingsQRModal { showsQR = false }
+                .modulaPullDownToDismiss { showsQR = false }
+                .transition(.scale)
+        }
+        // Liquid Glass search capsule pinned under the nav bar (replaces the system `.searchable`
+        // field, which rendered as a flat grey rounded rect). Same query → same results.
+        .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented, onSubmit: openTopResult))
+        .onChange(of: query) { _, _ in scheduleSearchDebounce() }
+        .onChange(of: debouncedQuery) { _, q in searchGroups = groupedSearchItems(for: q) }
+        .task {
+            await refreshIntelligenceStatus()
+            guard app.auth.account != nil else { return }
+            await app.profile.loadIfNeeded(
+                .me,
+                handleHint: nil,
+                accountHandle: app.auth.account?.primaryHandle,
+                catalogue: app.catalogue.products
+            )
+        }
+        #if DEBUG
+        // Screenshot hooks: `--debug-settings-query <text>` prefills search,
+        // `--debug-settings-scroll <y>` parks the page at an offset.
+        .scrollPosition($debugScroll)
+        .task {
+            let args = ProcessInfo.processInfo.arguments
+            func value(_ flag: String) -> String? {
+                guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+                return args[i + 1]
+            }
+            try? await Task.sleep(for: .seconds(1))
+            if let q = value("--debug-settings-query") { query = q }
+            if let y = value("--debug-settings-scroll").flatMap(Double.init) { debugScroll.scrollTo(y: y) }
+        }
+        #endif
+        .accessibilityIdentifier("settings.root")
+    }
+
+    // Build repair: the canvas content is split into opaque ViewBuilder
+    // stages because the compiler could not type-check the whole body
+    // expression in reasonable time. Same views, same order; ViewBuilder
+    // stages keep the LazyVStack children flat.
+    @ViewBuilder
+    private var settingsCanvasContent: some View {
+        if isSearching {
+            settingsSearchResults
+        } else if searchPresented {
+            suggestedSearches
+        } else {
+            settingsHomeTop
+            settingsHomeMiddle
+            settingsHomeBottom
+        }
+    }
+
+    @ViewBuilder
+    private var settingsSearchResults: some View {
                     // Atlas v5 09.002: grouped matches, each with its breadcrumb; unavailable
                     // destinations say so instead of looking like working settings.
                     // Speed: one registry search per render (it ran twice: once for isEmpty, once to group).
-                    let groups = searchGroups
+                    let groups: [(category: String, items: [SettingsSearchItem])] = searchGroups
                     if groups.isEmpty {
                         SettingsGroup(title: "Results") {
                             ModulaEmptyState(title: "No settings for “\(debouncedQuery)”", message: "Try a broader word, like privacy or theme.", symbol: "magnifyingglass")
@@ -222,9 +501,10 @@ struct SettingsView: View {
                             .modulaAppear(delay: Double(min(gi, 5)) * 0.04)
                         }
                     }
-                } else if searchPresented {
-                    suggestedSearches
-                } else {
+    }
+
+    @ViewBuilder
+    private var settingsHomeTop: some View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Settings")
                             .font(.largeTitle.bold())
@@ -284,7 +564,10 @@ struct SettingsView: View {
                             SettingsDivider()
                             SettingsTileRow(title: "Language", symbol: "globe") { app.navigation.open(.settings(.language(.root))) }
                     }
+    }
 
+    @ViewBuilder
+    private var settingsHomeMiddle: some View {
                     SettingsGroup(title: "Notifications & Communication") {
                         SettingsTileRow(title: "Notifications and Sounds", symbol: "bell.fill") { app.navigation.open(.settings(.notifications(.root))) }
                         SettingsDivider()
@@ -298,9 +581,11 @@ struct SettingsView: View {
                         SettingsDivider()
                         SettingsTileRow(title: "Security Center", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
                             .accessibilityIdentifier("settings.security-center.open")
-                        SettingsDivider()
-                        SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
-                            .accessibilityIdentifier("settings.family-centre.open")
+                        if SettingsEligibility.decision(forRoute: .family(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
+                                .accessibilityIdentifier("settings.family-centre.open")
+                        }
                         SettingsDivider()
                         SettingsTileRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill") { showsPrivacyDashboard = true }
                             .accessibilityIdentifier("settings.privacy-dashboard.open")
@@ -309,7 +594,7 @@ struct SettingsView: View {
                     SettingsGroup(title: "Content, Social & Activity") {
                         SettingsTileRow(title: "Saved", symbol: "bookmark.fill") { app.navigation.open(.saved(.root)) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount > 0 ? "\(app.activity.state(for: .all).unreadCount) new" : nil, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
+                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount.flatMap { $0 > 0 ? "\($0) new" : nil }, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
                         SettingsDivider()
                         SettingsTileRow(title: "Feed", value: feedValue, symbol: "rectangle.stack.fill") { app.navigation.open(.settings(.feed(.root))) }
                         SettingsDivider()
@@ -321,6 +606,14 @@ struct SettingsView: View {
                     SettingsGroup(title: "Modules & Intelligence") {
                         SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
                         SettingsDivider()
+                        SettingsTileRow(title: "Finance",
+                                        value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed"
+                                            : app.catalogue.product(FinanceBridge.moduleID) != nil ? "In Product Hub"
+                                            : app.catalogue.loaded ? "Not yet available" : nil,
+                                        symbol: "banknote.fill") { showsFinance = true }
+                            .accessibilityHint("Creator earnings, invoices and bookkeeping. Opens an explanation; nothing is installed from here unless Finance is a real catalogue product.")
+                            .accessibilityIdentifier("settings.finance")
+                        SettingsDivider()
                         SettingsTileRow(title: "Intelligence", value: intelligenceStatus, symbol: "brain") { app.navigation.open(.settings(.intelligence(.root))) }
                     }
 
@@ -331,14 +624,21 @@ struct SettingsView: View {
                         SettingsDivider()
                         SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Power Saving", value: dataSaver ? "On" : "Off", symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
-                        SettingsDivider()
+                        SettingsTileRow(title: SettingsBatteryDataSummary.title, subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
+                            .accessibilityIdentifier("settings.battery-data.open")
                         // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
-                        SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
-                            .accessibilityHint("Move your account to another GreenField node. Explanation only for now.")
-                            .accessibilityIdentifier("settings.migration")
+                        // Listable as an honest explanation, never a working command.
+                        if SettingsEligibility.decision(forRoute: .migration(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
+                                .accessibilityHint("Explanation only. Moving your account to another GreenField node is not available yet.")
+                                .accessibilityIdentifier("settings.migration")
+                        }
                     }
+    }
 
+    @ViewBuilder
+    private var settingsHomeBottom: some View {
                     SettingsGroup(title: "Help, Legal & About") {
                         SettingsTileRow(title: "Help and Status", symbol: "questionmark.bubble.fill") { app.navigation.open(.settings(.help(.root))) }
                         SettingsDivider()
@@ -411,130 +711,6 @@ struct SettingsView: View {
                             } label: { Label("Copy version", systemImage: "doc.on.doc") }
                         }
                         .accessibilityIdentifier("settings.footer.version")
-                }
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
-            // Only -280…150 drives anything (stretch / collapse); past that, stop re-rendering.
-            let clamped = min(max(y, -281), 151)
-            if abs(clamped - scrollY) >= 0.5 { scrollY = clamped }
-        }
-        // Shared progressive blur instead of the system's opaque band (as on Profile / Discover):
-        // hidden at rest, fades in once rows start sliding under the search bar.
-        .modifier(SettingsTopEdgeEffectHidden())
-        .overlay(alignment: .top) {
-            ModulaEdgeBlur(
-                edge: .top,
-                tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
-                extendsIntoSafeArea: false,
-                solid: 0.45,
-                reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
-            )
-            .frame(height: ProfileFullBleedMetrics.windowSafeAreaTop + 44 + SettingsTopBlur.searchBarHeight + ModulaEdgeBlur.restingFade)
-            .ignoresSafeArea(edges: .top)
-            .opacity(Double(min(max(scrollY / 24, 0), 1)))
-        }
-        .toolbarBackground(.hidden, for: .navigationBar)
-        // Login's Spectral Drape world, dimmed for the glass cards (static under Reduce Motion,
-        // solid under Reduce Transparency, paused off-screen by the drape itself).
-        .overlay {
-            if !isSearching {
-                IslandAvatarMerge(frame: avatarFrame, reduceMotion: reduceMotion) { heroAvatar(size: 100) }
-            }
-        }
-        // Title only once the hero header has collapsed: no cramped title between the buttons.
-        .navigationTitle(collapse > 0.6 ? "Settings" : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            // Trailing, not leading: an invisible-but-present leading item sat in the same glass
-            // group as Back and soaked up taps meant for it once the header collapsed.
-            ToolbarItem(placement: .topBarTrailing) {
-                if collapse < 0.6 {
-                    Button { showsQR = true } label: { Image(systemName: "qrcode") }
-                        .accessibilityLabel("My QR code")
-                }
-            }
-            ToolbarItem(placement: .principal) {
-                Text(identityDisplayName)
-                    .font(.headline)
-                    .opacity(Double(max(0, (collapse - 0.6) / 0.4)))
-                    .offset(y: reduceMotion ? 0 : (1 - collapse) * 8)
-                    .accessibilityHidden(collapse < 0.6)
-            }
-            // No toolbar search icon: the pinned search bar is the one search affordance.
-        }
-        .sheet(isPresented: $showsChanged, onDismiss: refreshChangedCount) {
-            // Shared-sheet step 5.
-            ModulaSheet(sizing: .form) {
-                SettingsChangedDefaultsSheet()
-            }
-            .modulaSheetStyle()
-        }
-        .onAppear(perform: refreshChangedCount)
-        .sheet(isPresented: $showsProfiles) {
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        ProfileProfilesView()
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(isPresented: $showsIdentities) {
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        IdentitiesView()
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(isPresented: $showsPrivacyDashboard) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .full) {
-                    SettingsPrivacyDashboard()
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .fullScreenCover(isPresented: $showsQR) {
-            SettingsQRModal { showsQR = false }
-                .modulaPullDownToDismiss { showsQR = false }
-                .transition(.scale)
-        }
-        // Liquid Glass search capsule pinned under the nav bar (replaces the system `.searchable`
-        // field, which rendered as a flat grey rounded rect). Same query → same results.
-        .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented, onSubmit: openTopResult))
-        .onChange(of: query) { _, _ in scheduleSearchDebounce() }
-        .onChange(of: debouncedQuery) { _, q in searchGroups = groupedSearchItems(for: q) }
-        .task {
-            await refreshIntelligenceStatus()
-            guard app.auth.account != nil else { return }
-            await app.profile.loadIfNeeded(
-                .me,
-                handleHint: nil,
-                accountHandle: app.auth.account?.primaryHandle,
-                catalogue: app.catalogue.products
-            )
-        }
-        #if DEBUG
-        // Screenshot hooks: `--debug-settings-query <text>` prefills search,
-        // `--debug-settings-scroll <y>` parks the page at an offset.
-        .scrollPosition($debugScroll)
-        .task {
-            let args = ProcessInfo.processInfo.arguments
-            func value(_ flag: String) -> String? {
-                guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
-                return args[i + 1]
-            }
-            try? await Task.sleep(for: .seconds(1))
-            if let q = value("--debug-settings-query") { query = q }
-            if let y = value("--debug-settings-scroll").flatMap(Double.init) { debugScroll.scrollTo(y: y) }
-        }
-        #endif
-        .accessibilityIdentifier("settings.root")
     }
 
     /// 0 → 1 as the hero name scrolls under the nav bar.
@@ -711,26 +887,16 @@ struct SettingsView: View {
     }
 
     private func searchItems(for query: String) -> [SettingsSearchItem] {
-        var items = SettingsRegistry.search(query: query, includeDeveloper: {
-            #if DEBUG
-            true
-            #else
-            false
-            #endif
-        }()).filter { entry in
-            #if DEBUG
-            return true
-            #else
-            return !SettingsAudit.previewOnly(entry.route)
-            #endif
-        }.map {
-            SettingsSearchItem($0.title, $0.subtitle, $0.symbol, $0.route, $0.anchor, unavailable: $0.availability == .capabilityUnavailable)
+        // Eligibility (developer-only, preview, unavailable) is decided
+        // once in SettingsEligibility, inside the registry search.
+        var items = SettingsRegistry.search(query: query, includeDeveloper: SettingsEligibility.currentDeveloperMode).map {
+            SettingsSearchItem($0.title, $0.subtitle, $0.symbol, $0.route, $0.anchor, unavailable: SettingsEligibility.decision(for: $0, developerMode: SettingsEligibility.currentDeveloperMode) == .unavailable)
         }
         // Saved and Recent Activity are root rows, not settings pages, so the registry
         // never covers them — without these, "saved" and "activity" found nothing.
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.count >= 3, "saved".contains(q) {
-            items.append(SettingsSearchItem(appRoute: .saved(.root), title: "Saved", subtitle: "Posts, modules and links you kept", symbol: "bookmark.fill", category: "Content, Social & Activity"))
+            items.append(SettingsSearchItem(appRoute: .saved(.root), title: "Saved", subtitle: "Posts you kept", symbol: "bookmark.fill", category: "Content, Social & Activity"))
         }
         if q.count >= 3, ("recent activity".contains(q) || "activity".contains(q)) {
             items.append(SettingsSearchItem(appRoute: .activity(.all), title: "Recent Activity", subtitle: "Likes, follows, comments and mentions", symbol: "clock.fill", category: "Content, Social & Activity"))
@@ -840,35 +1006,66 @@ struct SettingsView: View {
             .padding(.leading, 4)
     }
 
-    /// Pinned first-party 2D companion card (Atlas v5 S5-03). Opens the existing Moliboo settings directly.
+    /// Loads (or re-reads) the acting identity's Genesis record. The store
+    /// is replaced whole when the identity changes, and its own load guard
+    /// makes the appear and identity tasks collapse into one read. This is
+    /// the same server read World and the Genesis banner already make.
+    @MainActor
+    private func loadCompanion() async {
+        guard let accountID = app.auth.account?.accountId, !accountID.isEmpty else {
+            genesisStore = nil
+            return
+        }
+        if genesisStore?.accountID != accountID {
+            genesisStore = MolibooGenesisStore(client: app.client, accountID: accountID)
+        }
+        await genesisStore?.load()
+    }
+
+    /// Pinned companion card (Atlas v5 S5-03, identity fixed in S12): the
+    /// acting identity's bonded Personal Moliboo from the server Genesis
+    /// record, or an honest loading, failed, not-born or signed-out state.
+    /// Never the composer mascot and never a default Pip.
     private var molibooHero: some View {
-        let kind = ModulaMascotKind(rawValue: molibooKindRaw) ?? .pip
+        let card = SettingsCompanionCard.presentation(
+            accountID: app.auth.account?.accountId,
+            storeAccountID: genesisStore?.accountID,
+            phase: genesisStore?.phase,
+            companion: genesisStore?.genesis)
         return Button {
             HapticEngine.shared.play(.selection)
-            app.navigation.open(.settings(.moliboo))
+            switch card.action {
+            case .signIn:
+                app.navigation.open(.auth(.login))
+            case .retry:
+                Task { @MainActor in await loadCompanion() }
+            case .openMoliboo:
+                app.navigation.open(.settings(.moliboo))
+            }
         } label: {
             HStack(spacing: 14) {
-                MolibooEmptyArt(mood: .happy, size: 58, animated: !reduceMotion)
+                companionArt(card)
                     .frame(width: 72, height: 72)
-                    .background(app.appearance.liveAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background((card.dnaPalette.first?.color ?? app.appearance.liveAccent).opacity(0.16),
+                                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("MOLIBOO · YOUR COMPANION")
+                    Text(card.eyebrow)
                         .font(.caption2.weight(.bold))
                         .tracking(0.6)
                         // Secondary label colour: the accent (dark red on dark glass) failed contrast.
                         .foregroundStyle(.secondary)
-                    Text(kind.name)
+                    Text(card.title)
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.primary)
-                    Text("Studio, wardrobe, where it appears and sounds")
+                    Text(card.subtitle)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 6)
-                Image(systemName: "chevron.right")
+                Image(systemName: card.action == .retry ? "arrow.clockwise" : "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
@@ -879,9 +1076,35 @@ struct SettingsView: View {
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Moliboo, your companion: \(kind.name)")
-        .accessibilityHint("Opens Moliboo settings")
+        .accessibilityLabel("\(card.title). \(card.subtitle)")
+        .accessibilityHint(card.accessibilityHint)
         .accessibilityIdentifier("settings.moliboo.hero")
+    }
+
+    /// The companion's own face when the server record names a character
+    /// this build can draw, drawn directly so premium entitlement can never
+    /// swap a bonded Moliboo for Pip, and with no wardrobe, so the face and
+    /// colours are the record's own. A Genesis Personal has no canon face
+    /// in this build, so it shows its DNA colours, the same identity the
+    /// reveal shows, rather than another character. No record, no art.
+    @ViewBuilder
+    private func companionArt(_ card: SettingsCompanionCardPresentation) -> some View {
+        if let kind = card.kind {
+            ModulaMascotFigure(kind: kind, pose: .still(.happy), size: 32)
+        } else if !card.dnaPalette.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(Array(card.dnaPalette.enumerated()), id: \.offset) { _, colour in
+                    Circle()
+                        .fill(colour.color)
+                        .frame(width: 18, height: 18)
+                        .overlay { Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1) }
+                }
+            }
+        } else {
+            Image(systemName: "pawprint.fill")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+        }
     }
 
     /// Shown while the search field is focused and empty (Atlas v5 09.002 "suggested searches").
@@ -902,18 +1125,30 @@ struct SettingsView: View {
         .accessibilityIdentifier("settings.search.suggested")
     }
 
-    private static let suggestions: [(String, String)] = [
-        ("Privacy", "lock.fill"), ("Notifications", "bell.fill"), ("Appearance", "paintbrush.fill"),
-        ("Moliboo", "pawprint.fill"), ("Storage", "internaldrive.fill"), ("Accessibility", "accessibility")
-    ]
+    /// Each suggestion names the destination it searches for, so a
+    /// suggestion is only offered while that destination is available.
+    private static var suggestions: [(String, String)] {
+        let all: [(String, String, SettingsRoute)] = [
+            ("Privacy", "lock.fill", .privacy(.root)), ("Notifications", "bell.fill", .notifications(.root)),
+            ("Appearance", "paintbrush.fill", .appearance(.root)), ("Moliboo", "pawprint.fill", .moliboo),
+            ("Storage", "internaldrive.fill", .dataStorage(.root)), ("Accessibility", "accessibility", .accessibility(.root))
+        ]
+        return all.filter {
+            SettingsEligibility.decision(forRoute: $0.2, developerMode: SettingsEligibility.currentDeveloperMode) == .available
+        }.map { ($0.0, $0.1) }
+    }
 
     /// Opens a search result: a top-level route for Saved / Recent Activity, else the
     /// settings page (with the focus anchor when the destination can scroll to it).
     private func openSearchResult(_ item: SettingsSearchItem) {
         if let appRoute = item.appRoute {
+            // Saved and Recent Activity are not Settings pages: no anchor
+            // may survive into whatever Settings page comes next.
+            app.navigation.settingsFocusAnchor = nil
             app.navigation.open(appRoute)
         } else if let route = item.route {
-            app.navigation.settingsFocusAnchor = item.anchor
+            app.navigation.settingsFocusAnchor = SettingsAnchorResolver.anchor(
+                for: route, registered: item.anchor, query: debouncedQuery)
             app.navigation.open(.settings(route))
         }
     }
@@ -1412,7 +1647,7 @@ struct AppearanceSettingsView: View {
                 AppearanceLivePreview(scheme: previewScheme(store))
                 SettingsGroup(title: "Colour") {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Theme").font(.subheadline.weight(.semibold))
+                        Text("Theme").font(.subheadline.weight(.semibold)).settingsAnchor("appearance.theme")
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 8) {
                                 AppearanceChoice(title: "System", symbol: "circle.lefthalf.filled", value: .system, selection: $store.theme)
@@ -1434,7 +1669,7 @@ struct AppearanceSettingsView: View {
                             }
                         }
                         Divider()
-                        Text("Accent").font(.subheadline.weight(.semibold))
+                        Text("Accent").font(.subheadline.weight(.semibold)).settingsAnchor("appearance.accent")
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12)], spacing: 12) {
                             ForEach(AppearanceStore.Accent.allCases) { accent in
                                 Button {
@@ -1456,7 +1691,7 @@ struct AppearanceSettingsView: View {
                             }
                         }
                         Divider()
-                        AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display)
+                        AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display).settingsAnchor("appearance.contrastTransparency")
                     }
                 }
                 SettingsGroup(title: "Logo", subtitle: "Shown at the top of Home. Both follow your theme and accent.") {
@@ -1469,11 +1704,11 @@ struct AppearanceSettingsView: View {
                         }
                     }
                 }
-                SettingsGroup(title: "Typography", subtitle: "Every sample responds to Dynamic Type.") {
+                SettingsGroup(title: "Typography", subtitle: "Every sample responds to Dynamic Type.", anchor: "appearance.typography") {
                     VStack(spacing: 0) {
-                        AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: display)
+                        AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: display).settingsAnchor("appearance.fontFamily")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display)
+                        AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display).settingsAnchor("appearance.textSize")
                         Divider().padding(.vertical, 12)
                         TypographyPreviewCard(family: store.fontFamily)
                     }
@@ -1482,21 +1717,21 @@ struct AppearanceSettingsView: View {
                     VStack(spacing: 0) {
                         GlassIntensityRow()
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display)
+                        AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display).settingsAnchor("appearance.density")
                         SettingsDivider()
                         MediaGridSizeSettingsRow()
                         SettingsDivider()
                         ReadableWidthSettingsRow()
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display)
+                        AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display).settingsAnchor("appearance.motion")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Haptics", symbol: "hand.tap", selection: $store.haptics, options: AppearanceStore.HapticIntensity.allCases, label: display)
+                        AppearanceMenuRow(title: "Haptics", symbol: "hand.tap", selection: $store.haptics, options: AppearanceStore.HapticIntensity.allCases, label: display).settingsAnchor("appearance.haptics")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display)
+                        AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display).settingsAnchor("appearance.iconStyle")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display)
+                        AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display).settingsAnchor("appearance.interfaceShape")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display)
+                        AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display).settingsAnchor("appearance.moduleBranding")
                     }
                 }
                 SettingsGroup(title: "Preview & Defaults") {
@@ -1519,6 +1754,7 @@ struct AppearanceSettingsView: View {
             .padding(.top, 10)
             .padding(.bottom, 28)
         }
+        .settingsAnchorScrolling()
         .modulaSoftScrollEdge()
         .modulaCanvas()
         .navigationTitle(display(focus.rawValue))
@@ -2206,6 +2442,7 @@ private struct SettingsGlassSearchBar: View {
     var onSubmit: () -> Void = {}
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
 
     private var active: Bool { focused || !text.isEmpty }
 
@@ -2250,12 +2487,12 @@ private struct SettingsGlassSearchBar: View {
                     .buttonStyle(.plain)
                     .modulaGlass(in: Capsule(), interactive: true)
                     .accessibilityIdentifier("settings.search.cancel")
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
+                    .transition(motionPolicy.transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading))))
                 }
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: active)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: text.isEmpty)
+        .animation(motionPolicy.animation(.snappy(duration: 0.25)), value: active)
+        .animation(motionPolicy.animation(.easeOut(duration: 0.15)), value: text.isEmpty)
         // The collapsed-header magnifying glass still "presents" search: focus the field.
         .onChange(of: presented) { _, isPresented in
             if isPresented != focused { focused = isPresented }
@@ -2306,6 +2543,7 @@ enum SettingsV5Category {
 struct CustomNavigationSettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var notice: String?
     @State private var noticeToken = 0
     @State private var editingTab: AppTab?
@@ -2327,7 +2565,7 @@ struct CustomNavigationSettingsView: View {
             } header: {
                 Text("Preview")
             } footer: {
-                Text("Profile is always a swipe from the right edge.")
+                Text("Identity is always the circle beside the bar.")
             }
 
             Section {
@@ -2352,6 +2590,7 @@ struct CustomNavigationSettingsView: View {
                 }
             }
 
+            accessorySection
             lookSection
             behaviourSection
 
@@ -2365,8 +2604,8 @@ struct CustomNavigationSettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .modulaGlass(in: Capsule(), interactive: true)
-                .disabled(bar == AppTab.defaultBar && !custom.isCustomised)
-                .opacity(bar == AppTab.defaultBar && !custom.isCustomised ? 0.5 : 1)
+                .disabled(bar == AppTab.defaultBar && !custom.isCustomised && app.appearance.accessoryBar == .default)
+                .opacity(bar == AppTab.defaultBar && !custom.isCustomised && app.appearance.accessoryBar == .default ? 0.5 : 1)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .accessibilityIdentifier("custom-navigation.restore")
@@ -2397,7 +2636,7 @@ struct CustomNavigationSettingsView: View {
                 .padding(.vertical, 10)
                 .modulaGlass(in: Capsule(), interactive: false)
                 .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(motionPolicy.transition(.move(edge: .bottom).combined(with: .opacity)))
         }
     }
 
@@ -2519,15 +2758,118 @@ struct CustomNavigationSettingsView: View {
         .moveDisabled(true)
     }
 
+    /// Tab bar v2: the visible accessory bar and its panel, edited over
+    /// the same versioned value the bar reads — every control here changes
+    /// the real bar immediately. Hold identity joined when the gesture
+    /// did; no tab-scrub toggle, because scrub was not built (the Modules
+    /// summon outranks it) and a toggle for a gesture that does not exist
+    /// would be a fake row.
+    @ViewBuilder private var accessorySection: some View {
+        let bar = app.appearance.accessoryBar
+        // Enabled contexts in the user's order, then the rest, so one
+        // reorderable list edits order and enablement together.
+        let display = bar.contexts + AccessoryBarContext.allCases.filter { !bar.contexts.contains($0) }
+        Section {
+            optionRow("Accessory bar") {
+                ModulaSegmentedControl(
+                    segments: AccessoryBarVisibility.allCases.map { .init(id: $0, title: $0.title) },
+                    selection: animated(Binding(
+                        get: { app.appearance.accessoryBar.visibility },
+                        set: { app.appearance.accessoryBar.visibility = $0 })))
+            }
+            ForEach(display) { context in
+                accessoryContextRow(context, bar: bar)
+                    .listRowBackground(CustomNavigationRowGlass())
+            }
+            .onMove { from, to in moveAccessoryContexts(display: display, from: from, to: to) }
+            Picker("Hold identity", selection: Binding(
+                get: { app.appearance.accessoryBar.identityLongPress },
+                set: { app.appearance.accessoryBar.identityLongPress = $0 })) {
+                ForEach(IdentityLongPressAction.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .tint(.primary)
+            .listRowBackground(CustomNavigationRowGlass())
+            .accessibilityIdentifier("custom-navigation.identity-long-press")
+            .moveDisabled(true)
+        } header: {
+            Text("Accessory bar & panels")
+        } footer: {
+            Text("The first context is the one the bar rests on. Drag to reorder. On the bar you can swipe sideways to change context and up to show everything — or always tap the context name and the chevron. Tools lives on Home; other tabs show Modules and Quick. Swipe up on your identity for its panel, hold it for the choice above, and swipe a panel's header down to close it — you can always tap outside instead.")
+        }
+    }
+
+    private func accessoryContextRow(_ context: AccessoryBarContext,
+                                     bar: AccessoryBarCustomization) -> some View {
+        let enabled = bar.contexts.contains(context)
+        return HStack(spacing: 12) {
+            Image(systemName: context.symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(enabled ? Color.primary : Color.secondary)
+                .frame(width: 40, height: 40)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: false)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(context.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                    if bar.contexts.first == context {
+                        Text("First")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(context.blurb)
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Toggle(context.title, isOn: Binding(
+                get: { app.appearance.accessoryBar.contexts.contains(context) },
+                set: { setAccessoryContext(context, enabled: $0) }))
+                .labelsHidden()
+                .accessibilityLabel("Show \(context.title)")
+                .accessibilityIdentifier("custom-navigation.accessory.\(context.rawValue)")
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func setAccessoryContext(_ context: AccessoryBarContext, enabled: Bool) {
+        var contexts = app.appearance.accessoryBar.contexts
+        if enabled {
+            guard !contexts.contains(context) else { return }
+            contexts.append(context)
+        } else {
+            guard contexts.count > 1 else {
+                flash("Keep at least one context, or turn the accessory bar off")
+                return
+            }
+            contexts.removeAll { $0 == context }
+        }
+        if custom.haptics { HapticEngine.shared.play(.selection) }
+        withAnimation(motionPolicy.animation(.snappy)) {
+            app.appearance.accessoryBar.contexts = contexts
+        }
+    }
+
+    private func moveAccessoryContexts(display: [AccessoryBarContext],
+                                       from source: IndexSet, to destination: Int) {
+        var ordered = display
+        ordered.move(fromOffsets: source, toOffset: destination)
+        let enabled = app.appearance.accessoryBar.contexts
+        if custom.haptics { HapticEngine.shared.play(.selection) }
+        app.appearance.accessoryBar.contexts = ordered.filter { enabled.contains($0) }
+    }
+
     @ViewBuilder private var lookSection: some View {
         @Bindable var custom = TabBarCustomization.shared
         Section {
             optionRow("Icons") {
                 ModulaSegmentedControl(segments: TabIconStyle.allCases.map { .init(id: $0, title: $0.title) }, selection: animated($custom.iconStyle))
             }
-            optionRow("Tab bar size") {
-                ModulaSegmentedControl(segments: TabBarSize.allCases.map { .init(id: $0, title: $0.title) }, selection: animated($custom.size))
-            }
+            // No tab-bar-size row: the live bar never honoured it (and
+            // compact-on-scroll exists nowhere), so the row is gone rather
+            // than lying. The stored field stays for a slice that builds
+            // size with its metrics; labels, tint and haptics are live.
             optionRow("Badges") {
                 ModulaSegmentedControl(segments: TabBadgeStyle.allCases.map { .init(id: $0, title: $0.title) }, selection: animated($custom.badgeStyle))
             }
@@ -2536,27 +2878,28 @@ struct CustomNavigationSettingsView: View {
         } header: {
             Text("Look")
         } footer: {
-            Text("Compact shrinks the bar while you scroll; Regular keeps it full size.")
+            Text("Labels off keeps the same bar and the same touch targets, icons only.")
         }
     }
 
     @ViewBuilder private var behaviourSection: some View {
         @Bindable var custom = TabBarCustomization.shared
         Section {
-            Picker("Double-tap a tab", selection: $custom.reselect) {
+            Picker("Tap the tab you are on", selection: $custom.reselect) {
                 ForEach(TabReselectAction.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.menu)
             .tint(.primary)
             .listRowBackground(CustomNavigationRowGlass())
-            Toggle("Long-press quick menu", isOn: $custom.longPressMenu)
-                .listRowBackground(CustomNavigationRowGlass())
+            // No long-press-menu toggle: the live bar has no per-tab menu
+            // to switch. Home long-press shows all tools; the rest is
+            // reserved until each tab has real actions to offer.
             Toggle("Haptics", isOn: $custom.haptics)
                 .listRowBackground(CustomNavigationRowGlass())
         } header: {
             Text("Behaviour")
         } footer: {
-            Text("Double-tap the tab you're on. Refresh reloads that tab's screen. The long-press menu works in Modula's own tab bar.")
+            Text("Tapping the tab you are on pops it to its start, or does this. Haptics cover tab taps, context changes and panels.")
         }
     }
 
@@ -2570,7 +2913,7 @@ struct CustomNavigationSettingsView: View {
     }
 
     private func animated<Value>(_ binding: Binding<Value>) -> Binding<Value> {
-        reduceMotion ? binding : binding.animation(.snappy)
+        binding.animation(motionPolicy.animation(.snappy))
     }
 
     private func add(_ tab: AppTab) {
@@ -2613,23 +2956,26 @@ struct CustomNavigationSettingsView: View {
     private func restore() {
         if custom.haptics { HapticEngine.shared.play(.selection) }
         custom.reset()
+        app.appearance.accessoryBar = .default
         commit(AppTab.defaultBar)
     }
 
     private func commit(_ bar: [AppTab]) {
         let clean = AppTab.sanitizedBar(bar)
-        if reduceMotion { app.appearance.tabBar = clean } else { withAnimation(.snappy) { app.appearance.tabBar = clean } }
+        withAnimation(motionPolicy.animation(.snappy)) { app.appearance.tabBar = clean }
     }
 
     private func flash(_ message: String) {
         if custom.haptics { HapticEngine.shared.play(.warning) }
         noticeToken += 1
         let token = noticeToken
-        withAnimation(reduceMotion ? nil : .snappy) { notice = message }
+        withAnimation(motionPolicy.animation(.snappy)) { notice = message }
         UIAccessibility.post(notification: .announcement, argument: message)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             guard token == noticeToken else { return }
-            withAnimation(.snappy) { notice = nil }
+            // The automatic dismissal follows the same policy as the
+            // entrance (M03): it used to slide out unconditionally.
+            withAnimation(motionPolicy.animation(.snappy)) { notice = nil }
         }
     }
 }
@@ -2637,6 +2983,7 @@ struct CustomNavigationSettingsView: View {
 /// Per-tab icon + colour picker (Custom navigation → tap a tab).
 private struct TabAppearanceSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     let tab: AppTab
     @Environment(\.dismiss) private var dismiss
     private var custom: TabBarCustomization { TabBarCustomization.shared }
@@ -2653,7 +3000,7 @@ private struct TabAppearanceSheet: View {
                             .foregroundStyle(tint ?? Color.primary)
                             .frame(width: 76, height: 76)
                             .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(motionPolicy.symbolContentTransition)
                         Text(tab.title).font(.headline)
                     }
                     .frame(maxWidth: .infinity)
@@ -2665,7 +3012,7 @@ private struct TabAppearanceSheet: View {
                             let on = custom.iconIndex(for: tab) == index
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(reduceMotion ? nil : .snappy) { custom.setIconIndex(index, for: tab) }
+                                withAnimation(motionPolicy.animation(.snappy)) { custom.setIconIndex(index, for: tab) }
                             } label: {
                                 Image(systemName: on ? choice.filled : choice.outline)
                                     .font(.system(size: 22, weight: .semibold))
@@ -2689,7 +3036,7 @@ private struct TabAppearanceSheet: View {
                             let on = custom.tint(for: tab) == option
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(reduceMotion ? nil : .snappy) { custom.setTint(option, for: tab) }
+                                withAnimation(motionPolicy.animation(.snappy)) { custom.setTint(option, for: tab) }
                             } label: {
                                 VStack(spacing: 6) {
                                     swatch(option)
@@ -2741,6 +3088,8 @@ private struct CustomNavigationRowGlass: View {
 /// Live, non-interactive copy of the bottom bar for the Custom navigation page.
 private struct CustomNavigationPreviewBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     let tabs: [AppTab]
 
     var body: some View {
@@ -2752,7 +3101,7 @@ private struct CustomNavigationPreviewBar: View {
                     Image(systemName: custom.symbol(for: tab, selected: selected))
                         .font(.system(size: custom.showLabels ? 18 : 21, weight: selected ? .semibold : .medium))
                         .foregroundStyle(custom.tint(for: tab).color ?? (selected ? Color.primary : Color.secondary))
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(motionPolicy.symbolContentTransition)
                     if custom.showLabels {
                         Text(tab.title)
                             .font(.caption2.weight(selected ? .semibold : .medium))
@@ -2761,8 +3110,8 @@ private struct CustomNavigationPreviewBar: View {
                             .minimumScaleFactor(0.7)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: custom.size == .compact ? 44 : 54)
-                .transition(.scale.combined(with: .opacity))
+                .frame(maxWidth: .infinity, minHeight: ShellTabBarMetrics.barHeight(for: dynamicTypeSize))
+                .transition(motionPolicy.transition(.scale.combined(with: .opacity)))
             }
         }
         .padding(.horizontal, 8)
@@ -2887,5 +3236,76 @@ struct SettingsRecentSearchesGroup: View {
             .transition(.opacity.combined(with: .move(edge: .top)))
             .accessibilityIdentifier("settings.search.recent")
         }
+    }
+}
+
+/// Finance discovery. Bundled code is not an installation: this sheet reads
+/// the live catalogue and only ever offers what is real — open it when the
+/// account has a runnable installation, go to Product Hub when a published
+/// product exists (the one installer), or say plainly that it is not
+/// available yet. No local installed flag, no invented price or version.
+/// Debug builds additionally offer the zero-grant UI preview.
+struct FinanceDiscoverySheet: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let go: (AppRoute) -> Void
+
+    private var installed: Bool {
+        app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true
+    }
+    private var published: Bool { app.catalogue.product(FinanceBridge.moduleID) != nil }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Finance").font(.largeTitle.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("What you earned on Modula, what is still pending, and your own bookkeeping beside it — invoices, expenses and receipts. Finance, not a bank: Modula holds no client money, and money only counts when the server confirms it.")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Overview — creator earnings, in and out, invoices due", systemImage: "chart.bar")
+                    Label("Activity & Receipts — every row labelled by its source", systemImage: "list.bullet.rectangle")
+                    Label("Get Paid — drafts, sent, overdue and paid invoices", systemImage: "doc.richtext")
+                    Label("Amount-first keypad, tap to hide amounts, optional Face ID", systemImage: "lock")
+                }
+                .font(.subheadline)
+                if !app.catalogue.loaded {
+                    Text("Couldn’t check the catalogue yet, so this doesn’t guess whether Finance is available.")
+                        .foregroundStyle(.secondary)
+                    Button("Check again") { Task { await app.catalogue.load() } }
+                        .buttonStyle(.modulaSecondary)
+                } else if installed {
+                    Button("Open Finance") { go(.module(FinanceBridge.moduleID, localPath: nil)) }
+                        .buttonStyle(.modulaPrimary)
+                        .accessibilityIdentifier("settings.finance.open")
+                } else if published {
+                    Text("Finance is in Product Hub. Installing there shows its permissions first — seeing your Modula earnings, and keeping your invoices and expenses.")
+                        .foregroundStyle(.secondary)
+                    Button("View in Product Hub") {
+                        go(.productHub(.module(FinanceBridge.moduleID, .overview)))
+                    }
+                    .buttonStyle(.modulaPrimary)
+                    .accessibilityIdentifier("settings.finance.productHub")
+                } else {
+                    Text("Finance isn’t available to install yet. It needs its server side live and a real published catalogue product first — there is no install button until then, and no data is invented in the meantime.")
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.finance.unavailable")
+                }
+                #if DEBUG
+                if !installed {
+                    Button("Preview the UI (Debug, no data)") {
+                        go(.module(FinanceBridge.moduleID, localPath: FinanceBridge.previewPath))
+                    }
+                    .buttonStyle(.modulaSecondary)
+                    .accessibilityHint("Looks at the bundled Finance screens with no installation, no server connection and no data.")
+                    .accessibilityIdentifier("settings.finance.preview")
+                }
+                #endif
+                Button("Done") { dismiss() }
+                    .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+            }
+            .padding(20)
+        }
+        .task { if !app.catalogue.loaded { await app.catalogue.load() } }
     }
 }

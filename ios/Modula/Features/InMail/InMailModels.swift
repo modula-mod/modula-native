@@ -348,13 +348,26 @@ struct InMailMessage: Identifiable, Hashable, Sendable {
 /// thread, and Retry re-sends this payload with this key. That is the
 /// native half only: the server honours the key on the external reply
 /// path, but the internal path ignores it today, so no lost-response
-/// dedupe is claimed for internal In-Mail until the separate server
-/// prerequisite lands. Attempts are memory-only in this
+/// dedupe and no exactly-once delivery is claimed for internal In-Mail
+/// until server #439 lands and deploys. Until then an ambiguous outcome
+/// is `unknown`, never a false "couldn't send": the person checks the
+/// authoritative thread first and only then may explicitly send again,
+/// always with this same key. Attempts are memory-only in this
 /// change; durable reply drafts are the next, separate piece of work. A
 /// server message that failed external delivery is not an attempt and
 /// never gains this local Retry.
 struct InMailReplyAttempt: Identifiable, Equatable, Sendable {
-    enum State: Equatable, Sendable { case sending, failed }
+    enum State: Equatable, Sendable {
+        case sending
+        /// Definitively not executed (for example a 4xx refusal other
+        /// than 408/409), so Retry cannot duplicate a committed reply.
+        case failed
+        /// The outcome could not be confirmed: the reply may have sent.
+        /// `checked` becomes true only after the thread itself has been
+        /// reloaded successfully for this card; no body or time matching
+        /// is ever used to guess whether it landed.
+        case unknown(checked: Bool)
+    }
 
     let id: String
     let threadID: InMailThreadID

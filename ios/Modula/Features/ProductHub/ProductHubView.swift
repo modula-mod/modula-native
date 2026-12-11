@@ -2353,7 +2353,8 @@ struct ProductHubView: View {
     }
 
     private func open(_ product: CatalogueProduct) {
-        ProductHubRecents.note(product.id)
+        // A store-page view is not a launch: recents are noted only by
+        // AppEnvironment.openInstalledModule and the detail launch.
         app.navigation.open(.productHub(.module(product.id, .overview)))
     }
 }

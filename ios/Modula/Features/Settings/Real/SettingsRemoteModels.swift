@@ -179,3 +179,50 @@ enum SettingsRemoteError {
         return fallback
     }
 }
+
+// MARK: - Durable settings saves (audit S03)
+
+/// Transport for the settings preference models, injectable so refresh,
+/// conflict and failure behaviour is testable without a network.
+typealias SettingsTransport = @MainActor (String, String, JSONValue?) async throws -> JSONValue
+
+extension GreenfieldClient {
+    nonisolated var settingsTransport: SettingsTransport {
+        let transport: SettingsTransport = { method, path, body in
+            try await self.authenticatedJSON(method, path: path, body: body)
+        }
+        return transport
+    }
+}
+
+enum SettingsPatch {
+    /// Merges `incoming` over `base`, key by key. Nested objects merge
+    /// per key too, so a categories or quiet-hours change never drops a
+    /// sibling change that is still waiting to sync; the newer value
+    /// wins only for the exact key it names. Every settings endpoint
+    /// here is a partial PATCH on the server (verified in modula-latest:
+    /// push preferences, notification preferences scalars, and the
+    /// app-preferences merge), so a merged intent can be re-applied
+    /// onto a fresher server state after a refresh or a 409.
+    nonisolated static func merging(_ base: [String: JSONValue], _ incoming: [String: JSONValue]) -> [String: JSONValue] {
+        var result = base
+        for (key, value) in incoming {
+            if case .object(let existing)? = result[key], case .object(let next) = value {
+                result[key] = .object(merging(existing, next))
+            } else {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
+    nonisolated static func isConflict(_ error: Error) -> Bool {
+        if case APIError.rejected(409, _)? = error as? APIError { return true }
+        return false
+    }
+
+    /// Bounded 409 retries: refetch and re-apply the same intent, but
+    /// never loop forever against a server that keeps moving.
+    static let conflictRetries = 3
+    static let unsyncedMessage = "Couldn’t save yet — your change is kept here and is not synced. Check your connection and try again."
+}

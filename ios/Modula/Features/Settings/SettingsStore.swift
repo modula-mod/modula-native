@@ -53,6 +53,10 @@ final class AppearanceStore {
     var edgePicker: EdgePickerPreferences { didSet { save() } }
     /// Custom navigation: bottom tab bar destinations, in order (Home always first, 2…5).
     var tabBar: [AppTab] { didSet { save() } }
+    /// Tab bar v2: the visible accessory bar above the tab capsule —
+    /// where it shows and which real contexts it carries, in order.
+    /// Same store (and same scoping) as the tab set it sits beside.
+    var accessoryBar: AccessoryBarCustomization { didSet { save() } }
 
     var colorScheme: ColorScheme? { switch theme { case .system: nil; case .light: .light; case .dark: .dark } }
     /// Named swatch, or the wheel colour when one is stored.
@@ -132,6 +136,7 @@ final class AppearanceStore {
         customAccentHex = saved?.customAccentHex.flatMap(Self.normalizedHex)
         edgePicker = saved?.edgePicker ?? .default
         tabBar = AppTab.sanitizedBar((saved?.tabBar ?? []).compactMap(AppTab.init(rawValue:)))
+        accessoryBar = (saved?.accessoryBar ?? .default).sanitized
         if saved == nil, let legacy = LegacyAppearance(rawValue: defaults.string(forKey: "modula.native.appearance.v1") ?? "") { appearance = legacy }
     }
 
@@ -144,12 +149,14 @@ final class AppearanceStore {
         customAccentHex = nil
         edgePicker = .default
         tabBar = AppTab.defaultBar
+        accessoryBar = .default
         flushPendingSave()
     }
 
     /// Custom navigation › Restore to default.
     func resetTabBar() {
         tabBar = AppTab.defaultBar
+        accessoryBar = .default
         flushPendingSave()
     }
 
@@ -190,7 +197,7 @@ final class AppearanceStore {
             contrastTransparency: contrastTransparency, iconStyle: iconStyle,
             interfaceShape: interfaceShape, moduleBranding: moduleBranding,
             brandWordmark: brandWordmark, customAccentHex: customAccentHex, edgePicker: edgePicker,
-            tabBar: tabBar.map(\.rawValue)
+            tabBar: tabBar.map(\.rawValue), accessoryBar: accessoryBar
         )
         defaults.set(try? JSONEncoder().encode(value), forKey: key)
     }
@@ -207,13 +214,15 @@ final class AppearanceStore {
         var edgePicker: EdgePickerPreferences?
         /// Optional so older blobs decode to the default bar.
         var tabBar: [String]?
+        /// Optional so blobs written before tab bar v2 decode to its defaults.
+        var accessoryBar: AccessoryBarCustomization?
 
         init(
             theme: Theme, darkStyle: DarkStyle, accent: Accent, fontFamily: FontFamily, textSize: TextSize,
             appIcon: AppIcon, density: Density, motion: MotionPersonality, haptics: HapticIntensity,
             contrastTransparency: ContrastTransparency, iconStyle: IconStyle, interfaceShape: InterfaceShape,
             moduleBranding: ModuleBranding, brandWordmark: BrandWordmark, customAccentHex: String?, edgePicker: EdgePickerPreferences,
-            tabBar: [String]? = nil
+            tabBar: [String]? = nil, accessoryBar: AccessoryBarCustomization? = nil
         ) {
             self.theme = theme; self.darkStyle = darkStyle; self.accent = accent
             self.fontFamily = fontFamily; self.textSize = textSize; self.appIcon = appIcon
@@ -223,6 +232,7 @@ final class AppearanceStore {
             self.customAccentHex = customAccentHex
             self.edgePicker = edgePicker
             self.tabBar = tabBar
+            self.accessoryBar = accessoryBar
         }
     }
 }
@@ -328,6 +338,195 @@ extension AppTab {
     }
 }
 
+// MARK: - Accessory bar customisation (tab bar v2)
+
+/// Where the slim accessory bar above the tab capsule shows. `ShellChromePolicy`
+/// still decides whether the chrome exists at all; this only chooses, inside
+/// bar-visible routes, whether the accessory layer is there.
+enum AccessoryBarVisibility: String, CaseIterable, Codable, Identifiable, Sendable {
+    case homeOnly, allTabs, off
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .homeOnly: "Home only"
+        case .allTabs: "All tabs"
+        case .off: "Off"
+        }
+    }
+}
+
+/// One real context the accessory bar can show. The actions behind each
+/// case are the tray's existing, wired actions (`ShellAccessoryActions`) —
+/// a context exists here only because those actions do.
+enum AccessoryBarContext: String, CaseIterable, Codable, Identifiable, Sendable {
+    case tools, modules, quick
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .tools: "Tools"
+        case .modules: "Modules"
+        case .quick: "Quick"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .tools: "wrench.and.screwdriver"
+        case .modules: "square.grid.3x3"
+        case .quick: "bolt"
+        }
+    }
+    /// What the context actually holds, for Settings. Home's Tools are the
+    /// only route tools verified live; off Home the bar offers Modules and
+    /// Quick only, and this copy says so rather than promising route tools
+    /// the audit found unreachable and duplicative.
+    var blurb: String {
+        switch self {
+        case .tools: "Feeds, Summary and Refresh, on Home"
+        case .modules: "Product Hub, Modules Dock and Updates"
+        case .quick: "Search, Command Center, Saved and Drafts"
+        }
+    }
+}
+
+/// What holding the identity circle does (tab bar v2). Named,
+/// pre-arbitrated choices only — never free-form gesture assignment, and
+/// no choice strands anything: swipe up on the circle always opens the
+/// panel, and VoiceOver always carries both named actions.
+enum IdentityLongPressAction: String, CaseIterable, Codable, Identifiable, Sendable {
+    case focus, panel, off
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .focus: "Focus"
+        case .panel: "Identity panel"
+        case .off: "Off"
+        }
+    }
+}
+
+/// The user's accessory bar, versioned and sanitised on load exactly as the
+/// tab set is. Order is the default: the first enabled context that the
+/// current route can perform is the resting one, so there is no separate
+/// default setting to disagree with the order.
+///
+/// v2 of this value adds the identity long-press choice, now that the
+/// gesture exists; a v1 snapshot simply has no key and defaults to Focus.
+/// Deliberately still absent: a tab-scrub toggle. Scrub was not built —
+/// the Modules summon's recogniser re-decides engagement on every change
+/// and judges Reduce Motion / spatial-off only on release, so locking a
+/// horizontal owner at 16 pt would change the loved summon, and the
+/// design gate says Modules wins. A stored setting for a gesture that
+/// does not exist would be a fake knob.
+struct AccessoryBarCustomization: Equatable, Sendable {
+    static let currentVersion = 2
+    var version: Int
+    var visibility: AccessoryBarVisibility
+    /// Enabled contexts, in the user's order. Never empty after sanitising:
+    /// a bar with no contexts is `.off`, said plainly in Settings, not an
+    /// empty capsule.
+    var contexts: [AccessoryBarContext]
+    /// Hold identity: Focus direct by default, the panel, or off.
+    var identityLongPress: IdentityLongPressAction
+
+    static let `default` = AccessoryBarCustomization(
+        visibility: .homeOnly, contexts: AccessoryBarContext.allCases)
+
+    init(version: Int = AccessoryBarCustomization.currentVersion,
+         visibility: AccessoryBarVisibility,
+         contexts: [AccessoryBarContext],
+         identityLongPress: IdentityLongPressAction = .focus) {
+        self.version = version
+        self.visibility = visibility
+        self.contexts = contexts
+        self.identityLongPress = identityLongPress
+    }
+
+    /// Unknown ids and duplicates dropped, empty falls back to all three.
+    static func sanitizedContexts(_ ids: [String]) -> [AccessoryBarContext] {
+        var out: [AccessoryBarContext] = []
+        for id in ids {
+            guard let context = AccessoryBarContext(rawValue: id), !out.contains(context) else { continue }
+            out.append(context)
+        }
+        return out.isEmpty ? AccessoryBarContext.allCases : out
+    }
+
+    var sanitized: AccessoryBarCustomization {
+        AccessoryBarCustomization(
+            version: Self.currentVersion,
+            visibility: visibility,
+            contexts: Self.sanitizedContexts(contexts.map(\.rawValue)),
+            identityLongPress: identityLongPress)
+    }
+
+    /// The contexts this route can actually perform, in the user's order.
+    /// Tools is Home's (Feeds / Summary / Refresh); navigation never
+    /// rewrites the stored setting, it just does not render what it cannot do.
+    func availableContexts(isHome: Bool) -> [AccessoryBarContext] {
+        sanitized.contexts.filter { isHome || $0 != .tools }
+    }
+
+    /// Whether the accessory bar is on screen. Policy rules first: where
+    /// `ShellChromePolicy` hides the tab bar, this is gone with it.
+    func showsBar(bottomBarVisible: Bool, isHome: Bool) -> Bool {
+        guard bottomBarVisible else { return false }
+        switch visibility {
+        case .off: return false
+        case .homeOnly: guard isHome else { return false }
+        case .allTabs: break
+        }
+        return !availableContexts(isHome: isHome).isEmpty
+    }
+
+    /// The context button's tap: the next available context, wrapping.
+    static func cycled(after current: AccessoryBarContext,
+                       in available: [AccessoryBarContext]) -> AccessoryBarContext? {
+        guard let index = available.firstIndex(of: current), available.count > 1 else { return nil }
+        return available[(index + 1) % available.count]
+    }
+
+    /// A horizontal swipe's step: one context, no wrap-around — swiping
+    /// past the end does nothing rather than teleporting to the start.
+    static func neighbour(of current: AccessoryBarContext, step: Int,
+                          in available: [AccessoryBarContext]) -> AccessoryBarContext? {
+        guard let index = available.firstIndex(of: current) else { return nil }
+        let target = index + step
+        return available.indices.contains(target) ? available[target] : nil
+    }
+}
+
+extension AccessoryBarCustomization: Codable {
+    private enum CodingKeys: String, CodingKey { case version, visibility, contexts, identityLongPress }
+
+    /// Hand-decoded from raw strings so a context or visibility this build
+    /// does not know is dropped/defaulted, never a failed decode that would
+    /// take the whole appearance snapshot down with it.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let visibility = (try? container.decodeIfPresent(String.self, forKey: .visibility))
+            .flatMap { $0 }
+            .flatMap(AccessoryBarVisibility.init(rawValue:)) ?? .homeOnly
+        let ids = (try? container.decodeIfPresent([String].self, forKey: .contexts)) ?? nil
+        // Absent in a v1 snapshot, unknown in a future one: either way
+        // Focus, the default, never a failed decode.
+        let identityLongPress = (try? container.decodeIfPresent(String.self, forKey: .identityLongPress))
+            .flatMap { $0 }
+            .flatMap(IdentityLongPressAction.init(rawValue:)) ?? .focus
+        self.init(version: Self.currentVersion,
+                  visibility: visibility,
+                  contexts: Self.sanitizedContexts(ids ?? []),
+                  identityLongPress: identityLongPress)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.currentVersion, forKey: .version)
+        try container.encode(visibility.rawValue, forKey: .visibility)
+        try container.encode(contexts.map(\.rawValue), forKey: .contexts)
+        try container.encode(identityLongPress.rawValue, forKey: .identityLongPress)
+    }
+}
+
 /// One-tap tab bar presets (Custom navigation).
 enum TabBarPreset: String, CaseIterable, Identifiable {
     case social, creator, messenger, minimal
@@ -342,11 +541,17 @@ enum TabBarPreset: String, CaseIterable, Identifiable {
         }
     }
     var tabs: [AppTab] {
+        // Every preset carries Accessories (tab bar v2 audit): all four
+        // used to omit it, so one tap on a preset silently removed the
+        // Modules Dock's visible, tappable door. Removing it by hand in
+        // the editor still wins — customisation is the user's — and the
+        // capsule swipe-up plus the accessory bar's Modules context
+        // remain doors either way; a preset just never strands the Dock.
         switch self {
-        case .social: [.home, .discover, .reels, .messages, .activity]
-        case .creator: [.home, .reels, .drafts, .modules, .activity]
-        case .messenger: [.home, .messages, .phone, .inMail, .activity]
-        case .minimal: [.home, .search, .activity]
+        case .social: [.home, .discover, .messages, .accessories, .activity]
+        case .creator: [.home, .reels, .drafts, .accessories, .activity]
+        case .messenger: [.home, .messages, .phone, .accessories, .activity]
+        case .minimal: [.home, .accessories, .activity]
         }
     }
 }
