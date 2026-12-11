@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Modula
 
@@ -454,5 +456,158 @@ final class CreationAccessibilityModelTests: XCTestCase {
 
     func testAppIntentStillOpensComposerOnly() {
         XCTAssertEqual(ModulaAppIntentBridge.route(for: "create.post", parameter: nil), .compose(.post))
+    }
+}
+
+
+/// I03: paste can trigger Send. Send must be the Return event, never a
+/// text value ending in a newline. The deleted text observer has no unit
+/// seam (its absence is the fix, read in ModulaComposer); these cover the
+/// policy and the real editor delegate that replaced it.
+final class ComposerReturnToSendTests: XCTestCase {
+    private func policy(
+        _ replacement: String,
+        returnSends: Bool = true,
+        pasting: Bool = false,
+        marked: Bool = false,
+        hardwareNewline: Bool = false
+    ) -> Bool {
+        ModulaComposerReturnPolicy.shouldSend(
+            replacement: replacement,
+            returnSends: returnSends,
+            isPasting: pasting,
+            hasMarkedText: marked,
+            isHardwareNewline: hardwareNewline
+        )
+    }
+
+    func testOnlyExplicitReturnSends() {
+        XCTAssertTrue(policy("\n"))
+        // A multi-line paste ending in a newline, the reported bug.
+        XCTAssertFalse(policy("first\nsecond\n", pasting: true))
+        // The same text arriving any other way is still not one Return.
+        XCTAssertFalse(policy("first\nsecond\n"))
+        XCTAssertFalse(policy("restored draft\n"))
+        // A pasted single newline is a paste, not a Return press.
+        XCTAssertFalse(policy("\n", pasting: true))
+        // IME: Return commits the composition, it does not send.
+        XCTAssertFalse(policy("\n", marked: true))
+        // Hardware Shift/Option-Return means new line.
+        XCTAssertFalse(policy("\n", hardwareNewline: true))
+        // Opt-in off: Return is a newline, as before.
+        XCTAssertFalse(policy("\n", returnSends: false))
+        XCTAssertFalse(policy("a"))
+        XCTAssertFalse(policy(""))
+        XCTAssertFalse(policy("\n\n"))
+    }
+
+    @MainActor
+    func testEditorDelegateSendsOnReturnAndNeverOnPaste() {
+        var sends = 0
+        let editor = ModulaRichTextEditor(
+            text: .constant("hello"),
+            isFocused: .constant(true),
+            controller: ModulaRichEditorController(),
+            returnSends: true,
+            richText: false,
+            onReturn: { sends += 1 }
+        )
+        let coordinator = ModulaRichTextEditor.Coordinator(editor)
+        let field = ModulaComposerTextView()
+        field.text = "hello"
+        let end = NSRange(location: 5, length: 0)
+
+        // Multi-line paste ending in a newline: allowed through untouched.
+        field.isPasting = true
+        XCTAssertTrue(coordinator.textView(field, shouldChangeTextIn: end, replacementText: " one\ntwo\n"))
+        // Even a paste of exactly one newline never sends.
+        XCTAssertTrue(coordinator.textView(field, shouldChangeTextIn: end, replacementText: "\n"))
+        field.isPasting = false
+        XCTAssertEqual(sends, 0)
+
+        // Hardware Shift/Option-Return inserts its newline.
+        field.isHardwareNewline = true
+        XCTAssertTrue(coordinator.textView(field, shouldChangeTextIn: end, replacementText: "\n"))
+        field.isHardwareNewline = false
+        XCTAssertEqual(sends, 0)
+
+        // Return itself sends once and inserts nothing.
+        XCTAssertFalse(coordinator.textView(field, shouldChangeTextIn: end, replacementText: "\n"))
+        XCTAssertEqual(sends, 1)
+        // Ordinary typing is untouched.
+        XCTAssertTrue(coordinator.textView(field, shouldChangeTextIn: end, replacementText: "!"))
+        XCTAssertEqual(sends, 1)
+    }
+
+    @MainActor
+    func testReturnIsANewlineWhenTheSettingIsOffAndPasteKeepsListsVerbatim() {
+        var sends = 0
+        let editor = ModulaRichTextEditor(
+            text: .constant("- item"),
+            isFocused: .constant(true),
+            controller: ModulaRichEditorController(),
+            returnSends: false,
+            onReturn: { sends += 1 }
+        )
+        let coordinator = ModulaRichTextEditor.Coordinator(editor)
+        let field = ModulaComposerTextView()
+        field.text = "- item"
+        let end = NSRange(location: 6, length: 0)
+        // A pasted newline inside a list is not rewritten into a list item.
+        field.isPasting = true
+        XCTAssertTrue(coordinator.textView(field, shouldChangeTextIn: end, replacementText: "\n"))
+        XCTAssertEqual(field.text, "- item")
+        field.isPasting = false
+        XCTAssertEqual(sends, 0)
+    }
+}
+
+/// I05: "Start New" deleted the previous draft, media and synced copy
+/// included. It now keeps it, and the new draft cannot overwrite it.
+final class CreationStartNewTests: XCTestCase {
+    @MainActor
+    func testStartNewKeepsTheLatestDraftAndWritesBesideIt() {
+        let account = "acct-i05-\(UUID().uuidString)"
+        let drafts = DraftStore(autosaveMilliseconds: 1)
+        drafts.setAccountID(account)
+        var kept = CreationDraft.fresh(kind: .post, accountID: account, audience: .everyone)
+        kept.text = "Latest work"
+        kept.media = [CreationMedia(id: "i05-photo", kind: .image, filename: "i05-photo", altText: "", pixelWidth: nil, pixelHeight: nil, byteCount: nil, duration: nil, sensitive: false)]
+        drafts.upsertCreation(kept, debounce: false)
+
+        let store = CreationStudioStore(
+            kind: .post,
+            accountID: account,
+            originPath: nil,
+            drafts: drafts,
+            mediaStore: DraftMediaStore(),
+            publisher: MockPublishingRepository(behavior: .failure),
+            uploader: DisabledMediaUploader(),
+            capabilities: .production
+        )
+        store.start()
+        XCTAssertTrue(store.showRestorePrompt)
+        XCTAssertEqual(store.restoreCandidate?.id, kept.id)
+
+        store.startNew()
+        XCTAssertNil(store.restoreCandidate)
+        XCTAssertFalse(store.showRestorePrompt)
+        XCTAssertNotEqual(store.draft.id, kept.id)
+        XCTAssertFalse(store.draft.hasContent)
+        // The whole point: text and media are still there.
+        XCTAssertEqual(drafts.creationDraft(id: kept.id)?.text, "Latest work")
+        XCTAssertEqual(drafts.creationDraft(id: kept.id)?.media.map(\.id), ["i05-photo"])
+
+        // Writing the new draft lands beside it, never over it, and the new
+        // one becomes the latest the prompt would offer.
+        store.draft.text = "Something else"
+        store.persist(debounce: false)
+        XCTAssertEqual(drafts.creationDraft(id: kept.id)?.text, "Latest work")
+        XCTAssertEqual(drafts.creationDraft(id: store.draft.id)?.text, "Something else")
+        XCTAssertEqual(drafts.countsByKind[.post], 2)
+        XCTAssertEqual(drafts.latestPostDraft()?.id, store.draft.id)
+
+        drafts.discardPost(id: kept.id)
+        drafts.discardPost(id: store.draft.id)
     }
 }

@@ -541,6 +541,68 @@ final class ModulaRichEditorController {
     }
 }
 
+// MARK: - Return-to-send (I03)
+
+/// Send is an input EVENT, never a property of the text value. The composer
+/// used to observe its text and send whenever the value ended in a newline,
+/// so a multi-line paste ending in one, an external draft restore, or a
+/// translation could send a message nobody asked to send. The only thing
+/// that sends now is the editor delegate seeing Return itself: the keyboard
+/// replacing the selection with exactly one newline, outside a paste, with
+/// no IME marked text on screen, and not a hardware Shift/Option-Return
+/// (which means "new line" even when Return sends).
+enum ModulaComposerReturnPolicy {
+    static func shouldSend(
+        replacement: String,
+        returnSends: Bool,
+        isPasting: Bool,
+        hasMarkedText: Bool,
+        isHardwareNewline: Bool
+    ) -> Bool {
+        returnSends
+            && replacement == "\n"
+            && !isPasting
+            && !hasMarkedText
+            && !isHardwareNewline
+    }
+}
+
+/// The composer's text view. It exists so the delegate can tell Return apart
+/// from the other ways a newline can arrive: a paste (even of a single
+/// newline, which is otherwise indistinguishable from Return in
+/// shouldChangeTextIn) and a hardware Shift/Option-Return.
+final class ModulaComposerTextView: UITextView {
+    /// True only for the synchronous duration of super.paste, which is when
+    /// the delegate is asked about the pasted text.
+    var isPasting = false
+    var isHardwareNewline = false
+    var returnSends = false
+
+    override func paste(_ sender: Any?) {
+        isPasting = true
+        defer { isPasting = false }
+        super.paste(sender)
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        // Only claim these when Return would otherwise send, and never while
+        // an IME composition is on screen: the input method owns the keys
+        // until it commits.
+        guard returnSends, markedTextRange == nil else { return super.keyCommands }
+        return (super.keyCommands ?? []) + [
+            UIKeyCommand(title: "New Line", action: #selector(insertHardwareNewline), input: "\r", modifierFlags: .shift),
+            UIKeyCommand(title: "New Line", action: #selector(insertHardwareNewline), input: "\r", modifierFlags: .alternate),
+        ]
+    }
+
+    @objc private func insertHardwareNewline() {
+        guard markedTextRange == nil else { return }
+        isHardwareNewline = true
+        defer { isHardwareNewline = false }
+        insertText("\n")
+    }
+}
+
 // MARK: - Live editor (UITextView)
 
 struct ModulaRichTextEditor: UIViewRepresentable {
@@ -551,13 +613,19 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     var spellCheck = true
     var autocapitalize = true
     var returnSends = false
+    /// False is the plain composer field: no markup highlighting, no list
+    /// continuation, smart quotes left alone. The plain field comes through
+    /// this editor only when Return sends, because a vertical SwiftUI
+    /// TextField reports no Return event at all — the newline simply appears
+    /// in the binding, which is what made paste look like Send (I03).
+    var richText = true
     var maxLines: CGFloat = 6
     var onReturn: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UITextView {
-        let tv = UITextView()
+    func makeUIView(context: Context) -> ModulaComposerTextView {
+        let tv = ModulaComposerTextView()
         tv.delegate = context.coordinator
         tv.backgroundColor = .clear
         tv.font = UIFont.preferredFont(forTextStyle: .body)
@@ -567,24 +635,29 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         tv.isScrollEnabled = false
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.text = text
-        tv.accessibilityIdentifier = "composer.richfield"
+        tv.accessibilityIdentifier = richText ? "composer.richfield" : "composer.plainfield"
         controller.textView = tv
         controller.commit = { [weak coordinator = context.coordinator] value in coordinator?.push(value) }
         context.coordinator.rehighlight(tv)
         return tv
     }
 
-    func updateUIView(_ tv: UITextView, context: Context) {
+    func updateUIView(_ tv: ModulaComposerTextView, context: Context) {
         context.coordinator.parent = self
         tv.isEditable = enabled
         tv.autocorrectionType = spellCheck ? .default : .no
         tv.spellCheckingType = spellCheck ? .default : .no
         tv.autocapitalizationType = autocapitalize ? .sentences : .none
         tv.returnKeyType = returnSends ? .send : .default
+        tv.returnSends = returnSends
         // Smart quotes/dashes would break HTML attributes like title="…".
-        tv.smartQuotesType = .no
-        tv.smartDashesType = .no
-        if tv.text != text {
+        tv.smartQuotesType = richText ? .no : .default
+        tv.smartDashesType = richText ? .no : .default
+        // Never overwrite an IME composition in progress: an external write
+        // landing mid-composition would destroy the marked text. The
+        // composition owns the field until it commits, and textViewDidChange
+        // then pushes what the person actually typed.
+        if tv.text != text, tv.markedTextRange == nil {
             tv.text = text
             context.coordinator.rehighlight(tv)
             tv.selectedRange = NSRange(location: (text as NSString).length, length: 0)
@@ -596,7 +669,7 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ModulaComposerTextView, context: Context) -> CGSize? {
         let width = proposal.width ?? 240
         // Layout passes re-ask often; only re-measure text when the text or width changed.
         if let cached = context.coordinator.cachedSize(width: width, text: uiView.text) { return cached }
@@ -632,6 +705,10 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         func storeSize(_ size: CGSize, width: CGFloat, text: String) { sizeCache = (width, text, size) }
 
         func rehighlight(_ tv: UITextView) {
+            // Rewriting attributes under marked text can break the IME
+            // composition; the commit runs textViewDidChange again and the
+            // highlight catches up then.
+            guard parent.richText, tv.markedTextRange == nil else { return }
             let hasMarkup = tv.text.unicodeScalars.contains { Self.markupChars.contains($0) }
             defer { hadMarkup = hasMarkup }
             guard hasMarkup || hadMarkup else { return }
@@ -653,9 +730,27 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         func textViewDidEndEditing(_ tv: UITextView) { if parent.isFocused { parent.isFocused = false } }
 
         func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            if text == "\n", parent.returnSends { parent.onReturn(); return false }
-            // Continue lists on Return.
-            if text == "\n" {
+            let field = tv as? ModulaComposerTextView
+            if ModulaComposerReturnPolicy.shouldSend(
+                replacement: text,
+                returnSends: parent.returnSends,
+                isPasting: field?.isPasting ?? false,
+                hasMarkedText: tv.markedTextRange != nil,
+                isHardwareNewline: field?.isHardwareNewline ?? false
+            ) {
+                // Return itself, and nothing else. onReturn is the composer's
+                // send(), which re-checks canSend, so Return on an empty,
+                // over-limit or in-flight composer sends nothing and inserts
+                // nothing, exactly as the old observer behaved.
+                parent.onReturn()
+                return false
+            }
+            // An IME composition owns its keystrokes, Return included: let
+            // the input method commit or cancel it.
+            if tv.markedTextRange != nil { return true }
+            // Continue lists on Return. A paste is the person's text as they
+            // copied it, so it is never rewritten into a list item either.
+            if text == "\n", parent.richText, field?.isPasting != true {
                 let ns = tv.text as NSString
                 let line = ns.substring(with: ns.lineRange(for: NSRange(location: range.location, length: 0))).trimmingCharacters(in: .newlines)
                 for prefix in ["- [ ] ", "- [x] ", "- ", "* ", "> "] where line.hasPrefix(prefix) {

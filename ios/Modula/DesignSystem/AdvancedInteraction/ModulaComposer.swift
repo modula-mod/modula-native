@@ -230,10 +230,15 @@ struct ModulaComposer: View {
     @State private var richFocused = false
     @State private var rich = ModulaRichEditorController()
     @State private var linkSheet: ModulaLinkInsertSheet.Mode?
-    /// Focus of whichever field is showing (rich WYSIWYG editor when formatting is enabled).
+    /// The UIKit editor shows for formatting, and also for the plain field
+    /// when Return sends: only its delegate can see Return as an event and
+    /// tell it apart from a paste or an IME commit (I03). Every other plain
+    /// composer keeps the SwiftUI TextField it always had.
+    private var usesEditorField: Bool { showsFormatting || returnSends }
+    /// Focus of whichever field is showing.
     private var focused: Bool {
-        get { showsFormatting ? richFocused : plainFocused }
-        nonmutating set { if showsFormatting { richFocused = newValue } else { plainFocused = newValue } }
+        get { usesEditorField ? richFocused : plainFocused }
+        nonmutating set { if usesEditorField { richFocused = newValue } else { plainFocused = newValue } }
     }
     @State private var attachMenuOpen = false
     @StateObject private var dictation = NodusDictation()
@@ -373,11 +378,11 @@ struct ModulaComposer: View {
             .modulaSheetStyle()
         }
         .onChange(of: text) { _, value in
+            // Queries only. Send is never inferred from the text value: a
+            // paste, a restored draft or a translation ending in a newline
+            // is text, not a Return press (I03). Return reaches send()
+            // through the editor delegate, as an event.
             scheduleQueries(value)
-            // A vertical TextField inserts "\n" for Return; treat a trailing newline as Send.
-            guard returnSends, value.hasSuffix("\n") else { return }
-            text = String(value.dropLast())
-            send()
         }
         .onChange(of: focused) { wasFocused, value in
             externalFocus?.wrappedValue = value
@@ -580,7 +585,7 @@ struct ModulaComposer: View {
                 ModulaRecordingPill(recorder: recorder, cancelProgress: min(cancelDrag / 110, 1))
                     .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
                     .transition(.opacity)
-            } else if showsFormatting {
+            } else if usesEditorField {
                 ModulaRichTextEditor(
                     text: $text,
                     isFocused: $richFocused,
@@ -589,6 +594,7 @@ struct ModulaComposer: View {
                     spellCheck: spellCheck,
                     autocapitalize: ModulaPreferences.composerAutoCapitalise,
                     returnSends: returnSends,
+                    richText: showsFormatting,
                     onReturn: send
                 )
                 .overlay(alignment: .topLeading) {
@@ -601,7 +607,7 @@ struct ModulaComposer: View {
                 ModulaComposerTextField(prompt: prompt, text: $text, enabled: enabled, focused: $plainFocused)
                     .autocorrectionDisabled(!spellCheck)
                     .textInputAutocapitalization(ModulaPreferences.composerAutoCapitalise ? .sentences : .never)
-                    .submitLabel(returnSends ? .send : .return)
+                    .submitLabel(.return)
             }
             if let characterLimit, text.count > characterLimit / 2, !recorder.isRecording {
                 ModulaCharacterLimitRing(count: text.count, limit: characterLimit)
