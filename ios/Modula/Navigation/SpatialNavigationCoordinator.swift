@@ -269,10 +269,11 @@ final class SpatialNavigationCoordinator {
     }
 
     /// Converts the bottom-bar summon drag into dock progress: 0 while the
-    /// finger is at rest, 1 once it has travelled the full container height.
-    /// `translation` is the gesture's height value (negative = up). The
-    /// release decision itself is the shared `settlesOpen` rule — the drag
-    /// settles the dock open or closed, never at an intermediate height.
+    /// finger is at rest, 1 once it has travelled the panel interaction
+    /// distance (`FullBodyPanelMath.interactionDistance`, passed as
+    /// `container` — a focus change, not a full-screen slab, so the finger
+    /// never has to cross the whole phone). The release decision itself is
+    /// the shared `settlesOpen` rule — open or closed, nothing between.
     nonisolated static func dockDragProgress(translation: CGFloat, container: CGFloat) -> CGFloat {
         guard container > 0 else { return 0 }
         return min(max(-translation / container, 0), 1)
@@ -281,62 +282,81 @@ final class SpatialNavigationCoordinator {
 
 // MARK: - Modules Dock geometry
 
-/// The Modules Dock is a full-body panel (Andrei, 2026-12-06): settled, it
-/// covers the whole screen — the same full rect the Search panel settles to —
-/// and it slides up from the bottom edge, so at progress 0 it is parked
-/// exactly below the screen. There are no intermediate heights.
+/// The Modules Dock is full body at every progress (Andrei, 2026-12-06 and
+/// 2026-12-11): the frosted backdrop covers the whole screen from the first
+/// frame and only its opacity changes. Progress never moves or resizes a
+/// rectangle, so there is no leading edge, inset or detent to read as a sheet.
 enum SpatialDockGeometry {
     static func panelRect(containerWidth: CGFloat, containerHeight: CGFloat, progress: CGFloat) -> CGRect {
-        let clamped = min(max(progress, 0), 1)
-        return CGRect(x: 0, y: (1 - clamped) * containerHeight,
-                      width: containerWidth, height: containerHeight)
+        _ = progress
+        return CGRect(x: 0, y: 0, width: containerWidth, height: containerHeight)
     }
-
 }
 
 // MARK: - Full-body panel math (Modules up, Search down)
 
-/// Which screen edge a full-body panel lives on: Modules slides up from the
-/// bottom, Search slides down from the top (Andrei, 2026-12-06). One math
-/// for both, mirrored — the feel must be identical in either direction.
+/// Which screen edge a full-body panel's content arrives from: Modules
+/// rises from the bottom, Search descends from the top (Andrei, 2026-12-06).
+/// One math for both, mirrored — the feel must be identical either way.
 enum FullBodyPanelEdge: Sendable {
     case bottom, top
 }
 
-/// Pure drag / settle / behind-content math for the two full-body panels.
-/// Progress is the single number everything reads: 0 = parked off screen,
-/// 1 = settled full body, a little over 1 while a dismiss drag rubber-bands
-/// past the settled edge. Views turn it into transforms only (offset, scale,
-/// opacity) — the panel is laid out once at its settled size and never
-/// reflows, blurs or re-rasterises while it moves.
+/// Pure drag / settle / focus math for the two full-body panels. Progress is
+/// the single number everything reads: 0 = the app sharp and alone, 1 = the
+/// app frosted in place behind a sharp panel, a little over 1 while a
+/// dismiss drag rubber-bands past settled. The backdrop is always the whole
+/// screen; progress only cross-fades one system material and moves / fades /
+/// sharpens the content over it. The app behind never scales, shifts or
+/// reflows — the current place goes out of focus, it is not pushed away.
 enum FullBodyPanelMath {
     /// A release faster than this (pt/s, either way) is a flick and wins over
     /// distance: a short fast swipe dismisses, a long slow drag let go
     /// gently can still come back.
     static let flickVelocity: CGFloat = 450
-    /// Slow-drag distance rules, with hysteresis. A full-screen panel must
-    /// not demand half the screen: dragging a settled panel more than 28 %
-    /// of the way out dismisses it, and a summon drag that brings more than
-    /// 22 % of it in opens it.
+    /// Slow-drag distance rules, with hysteresis, as fractions of
+    /// `interactionDistance`: dragging a settled panel more than 28 % of
+    /// that distance out dismisses it, a summon drag past 22 % opens it.
     static let dismissProgress: CGFloat = 0.72
     static let openProgress: CGFloat = 0.22
-    /// The screen behind, at progress 1: scaled down a touch, dimmed, and
-    /// shifted away from the panel's edge, so the panel reads as a surface
-    /// arriving over a place that is still there (the ChatGPT sidebar feel,
-    /// turned vertical). Subtle on purpose — no blur, no card corners.
-    static let behindScaleDrop: CGFloat = 0.035
-    static let behindDim: Double = 0.22
-    static let behindShift: CGFloat = 18
+    /// How far the content itself travels while it comes into focus. Modest
+    /// on purpose: direction is legible, but no slab crosses the screen and
+    /// no hard edge ever crosses sharp UI.
+    static let contentTravel: CGFloat = 64
+    /// Content blur at progress 0, gone at 1. Small and transition-only
+    /// (radius 0 at rest); the expensive full-screen frosting behind it is
+    /// a system material, never a SwiftUI blur over the app hierarchy.
+    static let maxContentBlur: CGFloat = 8
     /// Rubber band past the settled edge never gives more than this.
     static let rubberBandLimit: CGFloat = 48
 
     static func clamped(_ progress: CGFloat) -> CGFloat { min(max(progress, 0), 1) }
 
-    /// Panel offset from its settled place. Progress over 1 (rubber band)
-    /// carries it a few points past settled; 0 parks it exactly off screen.
-    static func offset(progress: CGFloat, height: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
-        let away = (1 - max(progress, 0)) * height
+    /// Finger distance that maps to the whole focus change. Shorter than
+    /// the screen — the panel is not a slab being hauled its own height —
+    /// but long enough that blur, tint and content track the finger with
+    /// room to change your mind. Bounded so iPad and landscape feel alike.
+    static func interactionDistance(containerHeight: CGFloat) -> CGFloat {
+        min(360, max(220, containerHeight * 0.42))
+    }
+
+    /// Content offset from its settled place: Modules a little below,
+    /// Search a little above, exactly settled at 1. Progress over 1
+    /// (rubber band) carries it a few points past settled.
+    static func contentOffset(progress: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
+        let away = (1 - max(progress, 0)) * contentTravel
         return edge == .bottom ? away : -away
+    }
+
+    /// The full-screen frosted material, cross-faded over the sharp app:
+    /// opacity is what ramps the blur, so the GPU composites one material
+    /// layer instead of re-rasterising the app at a new radius every frame.
+    static func backdropOpacity(progress: CGFloat) -> Double { Double(clamped(progress)) }
+
+    static func contentOpacity(progress: CGFloat) -> Double { Double(clamped(progress)) }
+
+    static func contentBlurRadius(progress: CGFloat) -> CGFloat {
+        maxContentBlur * (1 - clamped(progress))
     }
 
     /// Resistance past the settled edge: the first points give almost
@@ -350,12 +370,12 @@ enum FullBodyPanelMath {
     /// Progress while a settled panel is dragged. `translation` is the
     /// gesture's height value (positive = finger moving down), already
     /// anchored where the drag engaged, so the panel follows the finger
-    /// 1:1 towards closed and rubber-bands the other way.
-    static func dismissProgress(translation: CGFloat, height: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
-        guard height > 0 else { return 1 }
+    /// continuously towards closed and rubber-bands the other way.
+    static func dismissProgress(translation: CGFloat, distance: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
+        guard distance > 0 else { return 1 }
         let towardClosed = edge == .bottom ? translation : -translation
-        if towardClosed >= 0 { return max(0, 1 - towardClosed / height) }
-        return 1 + rubberBandedOvershoot(-towardClosed) / height
+        if towardClosed >= 0 { return max(0, 1 - towardClosed / distance) }
+        return 1 + rubberBandedOvershoot(-towardClosed) / distance
     }
 
     /// Whether a released drag settles open. `velocity` is the gesture's
@@ -371,10 +391,10 @@ enum FullBodyPanelMath {
 
     /// Gesture velocity (pt/s) as progress per second, for a settle spring
     /// that leaves at the speed the finger left it.
-    static func progressVelocity(velocity: CGFloat, height: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
-        guard height > 0 else { return 0 }
+    static func progressVelocity(velocity: CGFloat, distance: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
+        guard distance > 0 else { return 0 }
         let towardClosed = edge == .bottom ? velocity : -velocity
-        return min(max(-towardClosed / height, -4), 4)
+        return min(max(-towardClosed / distance, -4), 4)
     }
 
     /// Progress velocity in the units `interpolatingSpring` actually takes:
@@ -390,20 +410,6 @@ enum FullBodyPanelMath {
         return min(max(progressVelocity / distance, -8), 8)
     }
 
-    static func behindScale(progress: CGFloat) -> CGFloat {
-        1 - behindScaleDrop * clamped(progress)
-    }
-
-    static func behindDimOpacity(progress: CGFloat) -> Double {
-        behindDim * Double(clamped(progress))
-    }
-
-    /// The screen behind drifts away from the arriving panel: up a little
-    /// under Modules, down a little under Search.
-    static func behindShift(progress: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
-        let shift = behindShift * clamped(progress)
-        return edge == .bottom ? -shift : shift
-    }
 }
 
 // MARK: - Layout tokens
@@ -425,9 +431,8 @@ enum SpatialSheetMetrics {
 
     /// Quick and crisp, no bounce at rest; same curve as the sidebar so both sheets feel alike.
     static var settleSpring: Animation { .spring(duration: 0.3, bounce: 0) }
-    /// A full-body panel opened or closed by a tap: one surface travelling
-    /// the whole screen, so a little slower than the sheets and damped
-    /// enough never to bounce past the edge and show the screen behind.
+    /// A full-body panel opened or closed by a tap: the app losing focus
+    /// while the content gains it, damped enough never to bounce.
     static var panelSpring: Animation { .spring(response: 0.38, dampingFraction: 0.94) }
     /// The same panel released from a drag, leaving at the finger's speed.
     /// Mass 1, stiffness (2pi/0.38)^2 and damping 2 * 0.94 * 2pi/0.38 are

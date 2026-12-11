@@ -1200,9 +1200,9 @@ struct AccessoryModulesLift: ViewModifier {
                         }
                         var transaction = Transaction()
                         transaction.disablesAnimations = true
-                        // Anchored at the gesture's minimum distance, so the
-                        // panel's edge arrives under the finger instead of
-                        // jumping the first 16 pt into the screen.
+                        // Anchored at the gesture's minimum distance, so
+                        // the frosting starts from nothing under the finger
+                        // instead of jumping the first 16 pt.
                         withTransaction(transaction) { app.navigation.spatial.liveDockDrag = min(0, dy + 16) }
                     }
                     .onEnded { value in
@@ -1223,9 +1223,14 @@ struct AccessoryModulesLift: ViewModifier {
                             }
                             let tracked = summonEngaged
                             summonEngaged = false
-                            let container = UIScreen.main.bounds.height
+                            // Same interaction distance the layer tracks
+                            // with, so the release judges the progress the
+                            // finger actually saw.
+                            let container = FullBodyPanelMath.interactionDistance(
+                                containerHeight: UIScreen.main.bounds.height)
                             // Binary settle on the shared panel rule: a flick
-                            // wins, otherwise a fifth of the screen is enough
+                            // wins, otherwise a fifth of the interaction
+                            // distance is enough
                             // — no intermediate height exists. The layer owns
                             // the animation and consumes the release velocity,
                             // so the panel keeps the finger's speed either way.
@@ -1481,6 +1486,11 @@ struct InstalledModulesPanel: View {
                 .fullBodyPanelScroll()
                 .scrollDismissesKeyboard(.immediately)
             }
+            // Dock-hosted, the navigation container must paint nothing:
+            // its default opaque background would cover the frosted
+            // backdrop and bring the white page straight back. The central
+            // sheet path keeps its own presentation background.
+            .fullBodyPanelClearContainer(dockState != nil)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ModulaCloseButton(style: .toolbar) { closePanel() }
@@ -1587,11 +1597,11 @@ struct InstalledModulesPanel: View {
                 .submitLabel(.search)
             ModulaClearFieldButton(isVisible: !query.isEmpty) { query = "" }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 40)
-        // A plain well, not glass: the panel is one surface.
-        .background(Color.primary.opacity(0.06),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        // The one control surface in the panel: a glass capsule on the
+        // frosting (material fallback pre-iOS 26 / Reduce Transparency).
+        .modulaGlass(in: Capsule(), interactive: false)
         .accessibilityIdentifier("accessory.modules.search")
     }
 
