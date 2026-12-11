@@ -278,6 +278,9 @@ struct SettingsView: View {
     @State private var showsQR = false
     @State private var intelligenceStatus = "Checking local providers"
     @State private var showsPrivacyDashboard = false
+    @State private var showsFinance = false
+    /// Route the Finance sheet asked for, opened only after it dismisses.
+    @State private var financePendingRoute: AppRoute?
     @State private var showsProfiles = false
     @State private var showsIdentities = false
     /// Pack 3.5.2: sign out asks first — the root sign-out row only arms this.
@@ -387,6 +390,14 @@ struct SettingsView: View {
                         IdentitiesView()
                     }
                 }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsFinance, onDismiss: {
+            if let route = financePendingRoute { financePendingRoute = nil; app.navigation.open(route) }
+        }) {
+            ModulaSheet(sizing: .form) {
+                FinanceDiscoverySheet { route in financePendingRoute = route; showsFinance = false }
             }
             .modulaSheetStyle()
         }
@@ -589,6 +600,14 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Modules & Intelligence") {
                         SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Finance",
+                                        value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed"
+                                            : app.catalogue.product(FinanceBridge.moduleID) != nil ? "In Product Hub"
+                                            : app.catalogue.loaded ? "Not yet available" : nil,
+                                        symbol: "banknote.fill") { showsFinance = true }
+                            .accessibilityHint("Creator earnings, invoices and bookkeeping. Opens an explanation; nothing is installed from here unless Finance is a real catalogue product.")
+                            .accessibilityIdentifier("settings.finance")
                         SettingsDivider()
                         SettingsTileRow(title: "Intelligence", value: intelligenceStatus, symbol: "brain") { app.navigation.open(.settings(.intelligence(.root))) }
                     }
@@ -3105,5 +3124,76 @@ struct SettingsRecentSearchesGroup: View {
             .transition(.opacity.combined(with: .move(edge: .top)))
             .accessibilityIdentifier("settings.search.recent")
         }
+    }
+}
+
+/// Finance discovery. Bundled code is not an installation: this sheet reads
+/// the live catalogue and only ever offers what is real — open it when the
+/// account has a runnable installation, go to Product Hub when a published
+/// product exists (the one installer), or say plainly that it is not
+/// available yet. No local installed flag, no invented price or version.
+/// Debug builds additionally offer the zero-grant UI preview.
+struct FinanceDiscoverySheet: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let go: (AppRoute) -> Void
+
+    private var installed: Bool {
+        app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true
+    }
+    private var published: Bool { app.catalogue.product(FinanceBridge.moduleID) != nil }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Finance").font(.largeTitle.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("What you earned on Modula, what is still pending, and your own bookkeeping beside it — invoices, expenses and receipts. Finance, not a bank: Modula holds no client money, and money only counts when the server confirms it.")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Overview — creator earnings, in and out, invoices due", systemImage: "chart.bar")
+                    Label("Activity & Receipts — every row labelled by its source", systemImage: "list.bullet.rectangle")
+                    Label("Get Paid — drafts, sent, overdue and paid invoices", systemImage: "doc.richtext")
+                    Label("Amount-first keypad, tap to hide amounts, optional Face ID", systemImage: "lock")
+                }
+                .font(.subheadline)
+                if !app.catalogue.loaded {
+                    Text("Couldn’t check the catalogue yet, so this doesn’t guess whether Finance is available.")
+                        .foregroundStyle(.secondary)
+                    Button("Check again") { Task { await app.catalogue.load() } }
+                        .buttonStyle(.modulaSecondary)
+                } else if installed {
+                    Button("Open Finance") { go(.module(FinanceBridge.moduleID, localPath: nil)) }
+                        .buttonStyle(.modulaPrimary)
+                        .accessibilityIdentifier("settings.finance.open")
+                } else if published {
+                    Text("Finance is in Product Hub. Installing there shows its permissions first — seeing your Modula earnings, and keeping your invoices and expenses.")
+                        .foregroundStyle(.secondary)
+                    Button("View in Product Hub") {
+                        go(.productHub(.module(FinanceBridge.moduleID, .overview)))
+                    }
+                    .buttonStyle(.modulaPrimary)
+                    .accessibilityIdentifier("settings.finance.productHub")
+                } else {
+                    Text("Finance isn’t available to install yet. It needs its server side live and a real published catalogue product first — there is no install button until then, and no data is invented in the meantime.")
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.finance.unavailable")
+                }
+                #if DEBUG
+                if !installed {
+                    Button("Preview the UI (Debug, no data)") {
+                        go(.module(FinanceBridge.moduleID, localPath: FinanceBridge.previewPath))
+                    }
+                    .buttonStyle(.modulaSecondary)
+                    .accessibilityHint("Looks at the bundled Finance screens with no installation, no server connection and no data.")
+                    .accessibilityIdentifier("settings.finance.preview")
+                }
+                #endif
+                Button("Done") { dismiss() }
+                    .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+            }
+            .padding(20)
+        }
+        .task { if !app.catalogue.loaded { await app.catalogue.load() } }
     }
 }
