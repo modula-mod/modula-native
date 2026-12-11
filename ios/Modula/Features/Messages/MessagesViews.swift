@@ -3495,6 +3495,8 @@ struct ConversationComposerDock: View {
     @State private var panelTabRequest: ModulaComposerMediaPanel.Tab? = nil
     @State private var recent = MessageRecentTokenStore.load()
     @State private var saveTask: Task<Void, Never>?
+    /// Owned here so panel picks insert at the caret, not the end (I12).
+    @State private var editor = ModulaRichEditorController()
     @State private var mentionQuery: String?
     @State private var schedulingText: String?
     @State private var showsScheduled = false
@@ -3700,7 +3702,11 @@ struct ConversationComposerDock: View {
         }
     }
 
+    /// Emoji, GIF URLs, sticker emoji and recent tokens, at the caret and
+    /// kept clear of the words on either side (I12). Appending is only the
+    /// no-editor fallback, and never happens over an IME composition.
     private func insert(_ piece: String) {
+        guard !editor.insert(piece, separated: true), !editor.hasMarkedText else { return }
         if text.isEmpty {
             text = piece
         } else {
@@ -3766,6 +3772,7 @@ struct ConversationComposerDock: View {
             onPickSticker: { addSticker($0) },
             onPickGif: { pickGif($0) },
             requestedPanelTab: $panelTabRequest,
+            editorController: editor,
             onSend: flushAndSend
         )
     }
@@ -4482,7 +4489,7 @@ struct MessageComposer: View {
     var showsMascot = true
     /// Sticker drawer open or recording (host hides suggestion rows and floating buttons).
     var onBusyChange: ((Bool) -> Void)? = nil
-    /// Panel picks. Emoji and GIF default to appending to the field (literal
+    /// Panel picks. Emoji and GIF default to inserting at the caret (literal
     /// text); a sticker pick with no host stays out of the panel (the Stickers
     /// tab hides), so a sticker can never fall back to a raw token in the draft.
     var onPickEmoji: ((String) -> Void)? = nil
@@ -4490,8 +4497,14 @@ struct MessageComposer: View {
     var onPickGif: ((ModulaGif) -> Void)? = nil
     /// One-shot panel tab request from the host (accessory GIF button).
     var requestedPanelTab: Binding<ModulaComposerMediaPanel.Tab?> = .constant(nil)
+    /// The host's editor controller when it inserts from outside the field;
+    /// nil keeps this composer's own, so its panel picks are caret-aware
+    /// either way (I12).
+    var editorController: ModulaRichEditorController? = nil
     var onSend: () -> Void
     @State private var recording = false
+    @State private var ownEditor = ModulaRichEditorController()
+    private var editor: ModulaRichEditorController { editorController ?? ownEditor }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("settings.chats.enterToSend") private var enterToSend = false
     @AppStorage("settings.chats.spellCheck") private var spellCheck = true
@@ -4545,6 +4558,7 @@ struct MessageComposer: View {
                 hidesMascot: !showsMascot,
                 onSchedule: onSchedule,
                 onRecordingChange: { recording = $0 },
+                editorController: editor,
                 onSend: onSend
             )
             if showStickers {
@@ -4587,9 +4601,12 @@ struct MessageComposer: View {
         .accessibilityIdentifier("messages.composer")
     }
 
-    /// Literal text into the field (emoji, GIF URLs). Stickers never come
-    /// through here: they go to the host pending strip via onPickSticker.
+    /// Literal text into the field (emoji, GIF URLs), at the caret (I12).
+    /// Stickers never come through here: they go to the host pending strip
+    /// via onPickSticker. Appending is only the no-editor fallback, and
+    /// never happens over an IME composition.
     private func insertText(_ piece: String) {
+        guard !editor.insert(piece, separated: true), !editor.hasMarkedText else { return }
         if text.isEmpty {
             text = piece
         } else {
@@ -5335,6 +5352,8 @@ struct DirectMessageView: View {
     @State private var composerFocused = false
     @State private var pendingStickers: [PendingChatSticker] = []
     @State private var panelTabRequest: ModulaComposerMediaPanel.Tab? = nil
+    /// Owned here so a server-pack sticker lands at the caret (I12).
+    @State private var editor = ModulaRichEditorController()
 
     private var handle: String { person.trimmingCharacters(in: CharacterSet(charactersIn: "@")) }
     private var key: ConversationID { MessagingStore.pendingDirectKey(handle) }
@@ -5415,6 +5434,7 @@ struct DirectMessageView: View {
                 onAttachmentOption: handleNewChatAttachmentOption,
                 onPickSticker: { addSticker($0) },
                 requestedPanelTab: $panelTabRequest,
+                editorController: editor
             ) {
                 flushPendingStickers()
                 // Audit I02: the draft and its stickers change hands now,
@@ -5467,7 +5487,9 @@ struct DirectMessageView: View {
             pendingStickers.append(PendingChatSticker(sticker: sticker))
             flushPendingStickers()
             HapticEngine.shared.play(.selection)
-        } else {
+        } else if !editor.insert(sticker.emoji, separated: true), !editor.hasMarkedText {
+            // No editor to insert into: the stored draft is the only text
+            // there is, so the emoji joins its end as it always did.
             let current = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
             let next = current.isEmpty ? sticker.emoji : current + (current.hasSuffix(" ") ? "" : " ") + sticker.emoji
             app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: next, stickers: pendingStickers)
