@@ -106,7 +106,7 @@ final class DiscoverStore {
     /// never overwrite, append to or fail fresher results.
     private var searchGeneration = 0
 
-    init(client: GreenfieldClient) {
+    convenience init(client: GreenfieldClient) {
         self.init(repository: GreenfieldDiscoverRepository(client: client))
     }
 
