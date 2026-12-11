@@ -53,8 +53,6 @@ struct HomeView: View {
     /// Header bottom edge in global space: the scroll view's top + its top safe-area inset (the
     /// nav bar with search/bell/chat). Passed to post cards so their action rail stays below it.
     @State private var topChromeBottom: CGFloat = 0
-    /// Bottom safe-area inset the system reserves for the scroll view (tab bar etc.).
-    @State private var scrollBottomSafeArea: CGFloat = 0
     /// Clock tick for the hero (refreshed once a minute by the .task on
     /// greetingHero) so the greeting, the Moliboo's mood and the briefing
     /// follow the day instead of freezing at first render.
@@ -147,7 +145,6 @@ struct HomeView: View {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 (proxy.frame(in: .global).minY + proxy.safeAreaInsets.top).rounded()
             } action: { topChromeBottom = $0 }
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom.rounded() } action: { scrollBottomSafeArea = $0 }
             .onScrollGeometryChange(for: Bool.self) { [storyTrayFolded] geometry in
                 // Bool output keeps this cheap: the action only runs when the
                 // fold state flips. Hysteresis stops the toolbar swap flickering
@@ -1096,9 +1093,9 @@ struct HomeView: View {
                     }
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 20)
-                    // End of feed sits fully above the tab bar + Following/For You accessory: add
-                    // whatever the bottom safe area doesn't already reserve for that chrome.
-                    .padding(.bottom, 20 + max(0, shellChromeMetrics.occupiedBottomHeight - scrollBottomSafeArea))
+                    // RootView reserves the tab bar + Tools row as scroll content
+                    // margins, so the end of the feed needs no chrome maths here.
+                    .padding(.bottom, 20)
                 }
                 if state.loadState == .loadingMore {
                     // Enhancements-50: a post-shaped skeleton holds the slot the next page fills.

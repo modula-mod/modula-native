@@ -507,6 +507,11 @@ struct ExpandableBottomChrome: View {
         .padding(.horizontal, ModulaSpacing.xs)
         .padding(.bottom, ModulaSpacing.xxs)
         .padding(.top, ModulaSpacing.hairline)
+        // Scroll content still passes behind the floating glass mid-scroll;
+        // without a backdrop its text stayed legible through both bars
+        // (2026-12-11 video: "Your modules" readable inside the Tools row).
+        // The shared bottom edge blur fades it out before it reaches them.
+        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.82).padding(.top, -24) }
     }
 }
 
@@ -670,9 +675,13 @@ struct ExpandableTabBar: View {
             HStack(spacing: 4) {
                 Image(systemName: "square.grid.2x2")
                     .font(.system(size: 16, weight: .medium))
-                // Glyph-only when compressed (panel open) or at large
-                // Dynamic Type sizes, rather than squeezing tab targets.
-                if !expanded, !dynamicTypeSize.isAccessibilitySize, let active {
+                // Glyph-only when compressed (panel open), at large Dynamic
+                // Type sizes, or once the bar carries four or more tabs: the
+                // space name was taking the width the selected tab's label
+                // needed, so both truncated ("Andrei mil…" beside "Mod…").
+                // The name stays in the accessibility label and the switcher.
+                if !expanded, navigation.visibleTabs.count <= 3,
+                   !dynamicTypeSize.isAccessibilitySize, let active {
                     Text(active.name)
                         .font(.footnote.weight(.medium))
                         .lineLimit(1)
@@ -748,11 +757,16 @@ struct ExpandableTabBar: View {
                         Text(tab.title)
                             .font(.footnote.weight(.semibold))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .foregroundStyle(selected ? app.appearance.liveAccent : .secondary)
-                .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                // Equal shares truncated the one tab carrying a label: the
+                // selected tab takes its intrinsic width and the icon-only
+                // tabs share what is left. No tab is removed to make room.
+                .frame(maxWidth: selected && !expanded ? nil : .infinity,
+                       minHeight: ModulaLayout.minimumTouch)
+                .layoutPriority(selected && !expanded ? 1 : 0)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
