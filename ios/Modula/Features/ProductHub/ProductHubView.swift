@@ -2098,7 +2098,7 @@ struct ProductHubView: View {
         ModulaSegmentedControl(
             "Product Hub",
             selection: Binding(get: { session.place }, set: { place in
-                withAnimation(reduceMotion ? nil : .snappy) { session.place = place }
+                withAnimation(reduceMotion ? nil : .snappy) { session.select(place) }
             }),
             segments: [
                 (ProductHubPlace.discover, "Discover"),
@@ -2168,28 +2168,61 @@ struct ProductHubView: View {
         } else if let error = app.catalogue.error, all.isEmpty {
             ModulaErrorState(message: error) { Task { await reload() } }
         } else {
-            let scoped = session.waitingOnly ? all.filter { !$0.state.isBrowsable } : all
+            let scoped = session.isWaiting ? all.filter { !$0.state.isBrowsable } : all
             let sections = ProductHubSections.make(
                 items: scoped, place: session.place, kind: session.kind,
                 query: session.query, sort: session.sort,
                 recents: ProductHubRecents.load(), saved: ProductHubSaved.load())
             if sections.isEmpty {
                 emptyState
+                    .modifier(placeSwipe)
+                    .transition(contentTransition)
             } else {
                 ForEach(sections) { section in
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ModulaSectionHeader(title: section.title, subtitle: section.subtitle)
                         ForEach(section.items) { item in
                             ProductHubItemCard(item: item, launches: section.launches,
-                                               gubicStore: gubic, onOpen: open)
+                                               gubicStore: gubic, showsActions: true, onOpen: open)
                         }
                     }
                     .accessibilityIdentifier("product-hub.section.\(section.id)")
+                    // Content only, never chrome or the kind rail; see
+                    // the conflict map in ProductHubLayouts.
+                    .modifier(placeSwipe)
+                    .transition(contentTransition)
                 }
             }
             sourceNotes
             doors
         }
+    }
+
+    private var placeSwipe: ProductHubPlaceSwipe {
+        ProductHubPlaceSwipe(place: session.place, enabled: !isSearchPresented) { session.select($0) }
+    }
+
+    /// Crossfade with a small rise; Reduce Motion is the fade alone.
+    private var contentTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8))
+    }
+
+    /// A source that did not arrive: failed, not deployed, or signed out
+    /// while an account is present (a 401 is not an empty library).
+    private func sourceMissing(_ state: GubicLoadState?) -> Bool {
+        switch state {
+        case .failed, .notDeployed: true
+        case .signedOut: app.auth.account != nil
+        default: false
+        }
+    }
+
+    private var viewSourceFailed: Bool {
+        ProductHubEmptyContent.sourceFailed(
+            catalogue: app.catalogue.error != nil,
+            games: sourceMissing(gubic?.discoverState),
+            library: app.auth.account != nil && sourceMissing(gubic?.libraryState),
+            place: session.place, kind: session.kind)
     }
 
     /// Partial failure is never dressed as completeness (review #604.4):
@@ -2252,7 +2285,7 @@ struct ProductHubView: View {
     /// The real doors at the end of Discover: Gubic itself when games are in
     /// view, Apps, and the work threshold. Quiet rows, not shelves.
     @ViewBuilder private var doors: some View {
-        if session.place == .discover, session.query.isEmpty, !session.waitingOnly {
+        if session.place == .discover, session.query.isEmpty, !session.isWaiting {
             if session.kind == "game", GubicFeature.enabled() {
                 NavigationLink {
                     GubicHubView(client: app.client)
@@ -2299,9 +2332,28 @@ struct ProductHubView: View {
         .contentShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
     }
 
+    /// Failure and filter first (ProductHubEmptyContent): no confident
+    /// headline over a list that never fully arrived, and Coming soon
+    /// with nothing waiting says exactly that.
     @ViewBuilder private var emptyState: some View {
         let query = session.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
+        switch ProductHubEmptyContent.resolve(
+            place: session.place, kind: session.kind, query: session.query,
+            waitingOnly: session.isWaiting, sourceFailed: viewSourceFailed) {
+        case .sourceFailed:
+            VStack(spacing: 14) {
+                ModulaEmptyState(
+                    title: "This list couldn’t be loaded",
+                    message: "Part of the Hub is missing, so Modula can’t say whether anything is here yet.",
+                    symbol: "exclamationmark.triangle")
+                Button("Try again") { Task { await reload() } }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("product-hub.incomplete.retry")
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("product-hub.incomplete.empty")
+        case .noMatches:
             // Filtered to nothing is not an empty catalogue, and says so.
             VStack(spacing: 14) {
                 ModulaEmptyState(
@@ -2315,33 +2367,49 @@ struct ProductHubView: View {
             }
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("product-hub.search.empty")
-        } else if session.place == .updates {
+        case .nothingWaiting:
+            VStack(spacing: 14) {
+                ModulaEmptyState(
+                    title: "Nothing waiting",
+                    message: session.kind.map {
+                        "No \(ProductHubKinds.plural($0).lowercased()) are waiting to become available right now."
+                    } ?? "Nothing is waiting to become available right now. What is published is in the Hub.",
+                    symbol: "clock")
+                Button("Browse the Hub") {
+                    withAnimation(reduceMotion ? nil : .snappy) { session.waitingOnly = false }
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("product-hub.waiting.empty")
+        case .updates:
             ModulaEmptyState(
                 title: "No updates offered",
                 message: "Nothing in this view has a newer version on offer right now. Products whose version is unknown, and games without update information, are not counted here.",
                 symbol: "checkmark.circle")
             .accessibilityIdentifier("product-hub.updates.empty")
-        } else if session.place == .yours {
+        case .yours:
             VStack(spacing: 14) {
                 ModulaEmptyState(
                     title: session.kind.map { "No \(ProductHubKinds.plural($0).lowercased()) of yours yet" } ?? "Nothing of yours yet",
                     message: "What you install will live here, on your version, under your control.",
                     symbol: "square.and.arrow.down")
                 Button("Browse the Hub") {
-                    withAnimation(reduceMotion ? nil : .snappy) { session.place = .discover }
+                    withAnimation(reduceMotion ? nil : .snappy) { session.select(.discover) }
                 }
                 .font(.subheadline.weight(.semibold))
                 .frame(minHeight: 44)
             }
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("product-hub.yours.empty")
-        } else if let kind = session.kind {
+        case .kind(let kind):
             ModulaEmptyState(
                 title: "No \(ProductHubKinds.plural(kind).lowercased()) yet",
                 message: ProductHubKinds.emptyMessage(kind),
                 symbol: ProductHubKinds.symbol(kind))
             .accessibilityIdentifier("product-hub.kind.empty.\(kind)")
-        } else {
+        case .hub:
             VStack(spacing: 14) {
                 ModulaEmptyState(
                     title: "The Hub is empty",

@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import UIKit
 
 // MARK: - Product Hub core (overhaul 2026-12-11)
 //
@@ -65,8 +66,19 @@ final class ProductHubSession {
     var kind: String?
     var query = ""
     var sort = ProductHubSort.name
-    /// The Coming soon collection route: only records that cannot be had yet.
+    /// The Coming soon collection route: only records that cannot be had
+    /// yet. A Discover-only layer (review 6307658573 B): it is never
+    /// effective in Yours or Updates, and a manual place change clears
+    /// it, so it cannot scope another place to not-available records or
+    /// resurrect when you come back.
     var waitingOnly = false
+    var isWaiting: Bool { waitingOnly && place == .discover }
+
+    /// The one manual place change (segment, swipe, empty-state button).
+    func select(_ newPlace: ProductHubPlace) {
+        if newPlace != place { waitingOnly = false }
+        place = newPlace
+    }
     private var accountID: String?
     private var adopted = false
 
@@ -131,7 +143,7 @@ final class ProductHubSession {
     }
 
     var hasFilters: Bool {
-        waitingOnly || kind != nil || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sort != .name
+        isWaiting || kind != nil || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sort != .name
     }
 
     func clearFilters() {
@@ -542,7 +554,7 @@ enum ProductHubSections {
     /// derive from this, so they cannot disagree.
     static func counted(_ items: [ProductHubItem], place: ProductHubPlace, query: String, waitingOnly: Bool) -> [ProductHubItem] {
         let scoped: [ProductHubItem]
-        if waitingOnly {
+        if waitingOnly, place == .discover {
             scoped = items.filter { !$0.state.isBrowsable }
         } else {
             switch place {
@@ -651,6 +663,179 @@ enum ProductHubSections {
     }
 }
 
+// MARK: Empty states — filter and failure first
+
+/// What an empty Hub may say (review 6307658573 B). A failed source that
+/// affects the view outranks every confident sentence: Modula cannot say
+/// nothing is published, nothing matches or nothing is yours when part of
+/// the list never arrived. Then the active filter (search, then the
+/// Discover-only waiting layer), and only then place, kind and Hub.
+enum ProductHubEmptyContent: Equatable {
+    case sourceFailed, noMatches, nothingWaiting, updates, yours, kind(String), hub
+
+    /// Whether a failed source affects this exact view. The catalogue
+    /// carries every kind, so it always does. Games and the library only
+    /// touch All/Games, and never Updates, which no game can enter.
+    static func sourceFailed(catalogue: Bool, games: Bool, library: Bool,
+                             place: ProductHubPlace, kind: String?) -> Bool {
+        if catalogue { return true }
+        guard kind == nil || kind == "game", place != .updates else { return false }
+        return games || library
+    }
+
+    static func resolve(place: ProductHubPlace, kind: String?, query: String,
+                        waitingOnly: Bool, sourceFailed: Bool) -> ProductHubEmptyContent {
+        if sourceFailed { return .sourceFailed }
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .noMatches }
+        if waitingOnly, place == .discover { return .nothingWaiting }
+        switch place {
+        case .updates: return .updates
+        case .yours: return .yours
+        case .discover: return kind.map(ProductHubEmptyContent.kind) ?? .hub
+        }
+    }
+}
+
+// MARK: Gestures and motion
+//
+// Conflict map, checked against the shell before adding anything:
+//   * Left edge 22pt is the sidebar at a tab root and the system Back
+//     gesture when pushed; right edge 28pt is the profile strip. The Hub
+//     swipe refuses 44pt at both edges, and those strips sit above the
+//     content anyway, so an edge finger is never ours.
+//   * Modules (up), Search (down), pull actions and ordinary scrolling
+//     are vertical. This pan only begins when horizontal velocity beats
+//     vertical by 1.8x, decided once by the recogniser delegate (the
+//     ActivityHorizontalPan pattern), so a scroll or a pull that turns
+//     sideways late never becomes a place change. Pull actions also need
+//     over 36pt of downward travel, which a horizontal pan cannot give.
+//   * The kind rail is a horizontal scroll view in the chrome; the swipe
+//     is attached only to content sections and the empty state, never to
+//     chrome, the rail, the segment or the tab capsule above it. Kinds
+//     therefore stay a tap on a visible chip — a second horizontal swipe
+//     axis for kinds would fight both the rail and this one.
+//   * A recognised pan cancels touches in the card under it, so a swipe
+//     ending inside a wide card cannot also tap it. Long-press is the
+//     system context menu, which scroll and tap already arbitrate.
+//   * Every gesture is an accelerator: the segment changes place, a tap
+//     opens a card, and the visible ellipsis menu carries the same
+//     actions as the long-press. Search being presented disables swipe.
+//
+// Performance budget: during a swipe one section moves by a damped
+// transform and at most 12% opacity — no layout, blur, shadow or material
+// is animated, laziness is preserved (no container forces the list to
+// realise), and the offset state lives in the modifier, so a drag frame
+// never recomputes the catalogue in the Hub body. Place/kind changes
+// crossfade with an 8pt rise; Reduce Motion keeps the swipe's outcome
+// with no tracking, no rise and no spring.
+
+enum ProductHubGesture {
+    static let edgeExclusion: CGFloat = 44
+    static let commitDistance: CGFloat = 64
+
+    static func shouldBegin(startX: CGFloat, windowWidth: CGFloat, velocity: CGSize) -> Bool {
+        startX >= edgeExclusion && startX <= windowWidth - edgeExclusion
+            && abs(velocity.width) > abs(velocity.height) * 1.8
+    }
+
+    /// Left is the next place, right the previous, never wrapping: at
+    /// Updates a left swipe resists and stays. A clear flick in the same
+    /// direction commits shorter; a flick back against the travel does not.
+    static func destination(from place: ProductHubPlace, translationX: CGFloat,
+                            velocityX: CGFloat) -> ProductHubPlace? {
+        let flick = abs(translationX) >= 28 && abs(velocityX) >= 700
+            && (translationX < 0) == (velocityX < 0)
+        guard abs(translationX) >= commitDistance || flick else { return nil }
+        let places = ProductHubPlace.allCases
+        guard let index = places.firstIndex(of: place) else { return nil }
+        let next = index + (translationX < 0 ? 1 : -1)
+        return places.indices.contains(next) ? places[next] : nil
+    }
+
+    static func canMove(from place: ProductHubPlace, translationX: CGFloat) -> Bool {
+        translationX < 0 ? place != .updates : place != .discover
+    }
+
+    /// Finger-following but bounded, with firmer resistance at an end.
+    static func damped(_ translationX: CGFloat, canMove: Bool) -> CGFloat {
+        let limit: CGFloat = canMove ? 56 : 20
+        return max(-limit, min(limit, translationX * 0.45))
+    }
+}
+
+/// Direction-locked pan, the ActivityHorizontalPan shape: the delegate
+/// decides once, so vertical scroll keeps every vertical finger.
+struct ProductHubHorizontalPan: UIGestureRecognizerRepresentable {
+    var onChange: (CGFloat) -> Void
+    var onEnd: (CGFloat, CGFloat) -> Void
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .changed: onChange(pan.translation(in: pan.view).x)
+        case .ended: onEnd(pan.translation(in: pan.view).x, pan.velocity(in: pan.view).x)
+        case .cancelled, .failed: onEnd(0, 0)
+        default: break
+        }
+    }
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer, let window = pan.view?.window
+            else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return ProductHubGesture.shouldBegin(
+                startX: pan.location(in: window).x, windowWidth: window.bounds.width,
+                velocity: CGSize(width: velocity.x, height: velocity.y))
+        }
+    }
+}
+
+struct ProductHubPlaceSwipe: ViewModifier {
+    let place: ProductHubPlace
+    let enabled: Bool
+    var select: (ProductHubPlace) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offset: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .offset(x: reduceMotion ? 0 : offset)
+                .opacity(reduceMotion ? 1 : 1 - min(abs(offset) / 56, 1) * 0.12)
+                .gesture(ProductHubHorizontalPan(onChange: changed, onEnd: ended))
+        } else {
+            content
+        }
+    }
+
+    private func changed(_ dx: CGFloat) {
+        guard !reduceMotion else { return }
+        offset = ProductHubGesture.damped(dx, canMove: ProductHubGesture.canMove(from: place, translationX: dx))
+    }
+
+    private func ended(_ dx: CGFloat, _ velocity: CGFloat) {
+        guard let destination = ProductHubGesture.destination(
+            from: place, translationX: dx, velocityX: velocity) else {
+            withAnimation(reduceMotion ? nil : .snappy) { offset = 0 }
+            return
+        }
+        HapticEngine.shared.play(.selection)
+        if reduceMotion {
+            offset = 0
+            select(destination)
+        } else {
+            withAnimation(.snappy) {
+                select(destination)
+                offset = 0
+            }
+        }
+    }
+}
+
 // MARK: Kind rail
 
 /// Flat chips on canvas — glass belongs to chrome, and a rail of glass
@@ -663,6 +848,7 @@ struct ProductHubKindRail: View {
     let selected: String?
     var onSelect: (String?) -> Void
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -699,6 +885,9 @@ struct ProductHubKindRail: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        // Transform only, and only the chip that changed.
+        .scaleEffect(reduceMotion || isSelected ? 1 : 0.98)
+        .animation(reduceMotion ? nil : .snappy, value: isSelected)
         .accessibilityIdentifier("producthub.kind.\(kind ?? "all")")
         .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -716,12 +905,64 @@ struct ProductHubItemCard: View {
     let item: ProductHubItem
     var launches = false
     var gubicStore: GubicStore?
+    /// Hub cards carry a visible ellipsis menu and the same actions on
+    /// long-press, with the cell itself as the preview. Cards borrowed by
+    /// Search, Discover and publisher keep their plain tap.
+    var showsActions = false
     var onOpen: (CatalogueProduct) -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
     @Environment(\.modulaHeroScope) private var heroScope
+    @State private var savedOverride: Bool?
+
+    private var isSaved: Bool { savedOverride ?? ProductHubSaved.contains(item.id) }
 
     var body: some View {
+        if showsActions {
+            core
+                .overlay(alignment: .trailing) {
+                    Menu {
+                        cardActions
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Actions for \(item.name)")
+                    .accessibilityIdentifier("product.actions.\(item.id)")
+                }
+                .contextMenu {
+                    cardActions
+                } preview: {
+                    // The real cell at a fixed readable width: one cell,
+                    // no extra fetch, no invented detail.
+                    cell.frame(width: 320)
+                }
+        } else {
+            core
+        }
+    }
+
+    /// One action list for the button and the long-press, so they cannot
+    /// drift. Opening stays the card tap itself for a Gubic-only game;
+    /// saving is the real on-device Saved list the Yours section renders.
+    @ViewBuilder private var cardActions: some View {
+        if let product = item.product {
+            if launches {
+                Button("Open", systemImage: "play") { app.openInstalledModule(product.id) }
+            }
+            Button("View details", systemImage: "info.circle") { onOpen(product) }
+        }
+        Button(isSaved ? "Remove from Saved" : "Save",
+               systemImage: isSaved ? "bookmark.slash" : "bookmark") {
+            savedOverride = ProductHubSaved.toggle(item.id)
+            HapticEngine.shared.play(.selection)
+        }
+    }
+
+    private var core: some View {
         Group {
             if let product = item.product {
                 Button {
@@ -786,10 +1027,20 @@ struct ProductHubItemCard: View {
                 }
             }
             Spacer(minLength: 6)
-            Image(systemName: launches ? "play.fill" : "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            if showsActions {
+                // Room for the 44pt ellipsis button overlaid above, so
+                // text never runs under it. The card tap still opens.
+                if launches {
+                    Image(systemName: "play.fill").font(.caption.weight(.bold))
+                        .foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+                Color.clear.frame(width: 36, height: 1).accessibilityHidden(true)
+            } else {
+                Image(systemName: launches ? "play.fill" : "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
