@@ -31,7 +31,7 @@ enum SettingsSearchSuggest {
     static func vocabulary(developerMode: Bool) -> [String] {
         var seen = Set<String>()
         var words: [String] = []
-        for d in SettingsRegistry.destinations where SettingsEligibility.decision(for: d, developerMode: developerMode) != .hidden {
+        for d in SettingsRegistry.destinations where SettingsEligibility.decision(for: d, developerMode: developerMode).isOffered {
             for phrase in [d.title] + d.searchTerms {
                 for w in phrase.lowercased().split(whereSeparator: { !$0.isLetter }) where w.count >= 3 {
                     let s = String(w)
