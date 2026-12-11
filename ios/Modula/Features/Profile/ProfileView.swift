@@ -1743,7 +1743,7 @@ struct ProfileView: View {
             sectionHero(profile)
             LazyVStack(alignment: .leading, spacing: 0) {
                 switch collection.loadState {
-                case .loading where collection.items.isEmpty:
+                case .idle where collection.items.isEmpty, .loading where collection.items.isEmpty:
                     // Enhancements-50: people-shaped skeleton instead of a spinner.
                     ModulaSkeletonList(title: "Loading people", rows: 5, showsMedia: false)
                         .padding(.horizontal, ModulaLayout.contentInset)
@@ -1781,9 +1781,72 @@ struct ProfileView: View {
                         .modulaScrollReveal()
                         Divider().opacity(0.3)
                     }
+                    peopleFooter(
+                        ProfilePeopleFooter.resolve([collection]),
+                        partialNote: nil,
+                        loadMore: {
+                            if kind == .followers {
+                                await app.profile.loadMoreFollowers(identity, handle: profile.handle)
+                            } else {
+                                await app.profile.loadMoreFollowing(identity, handle: profile.handle)
+                            }
+                        },
+                        refresh: {
+                            if kind == .followers {
+                                await app.profile.refreshFollowers(identity, handle: profile.handle)
+                            } else {
+                                await app.profile.refreshFollowing(identity, handle: profile.handle)
+                            }
+                        }
+                    )
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
+        }
+    }
+
+    /// Shared people-list footer (audit 7): a spinner only while a request is
+    /// in flight, a retry when one failed, and the next page when the server
+    /// says there is one. `partialNote` says out loud that the list above is
+    /// not the whole list yet.
+    @ViewBuilder
+    private func peopleFooter(
+        _ footer: ProfilePeopleFooter,
+        partialNote: String?,
+        loadMore: @escaping () async -> Void,
+        refresh: @escaping () async -> Void
+    ) -> some View {
+        if footer != .none {
+            VStack(alignment: .leading, spacing: 10) {
+                if let partialNote {
+                    Text(partialNote)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                switch footer {
+                case .none:
+                    EmptyView()
+                case .loading:
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("Loading more people")
+                case .loadMore:
+                    Button("Load more people") { Task { await loadMore() } }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                case .retryPage(let message):
+                    Text(message).font(.footnote).foregroundStyle(.red)
+                    Button("Try again") { Task { await loadMore() } }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                case .retryRefresh(let message):
+                    Text(message).font(.footnote).foregroundStyle(.red)
+                    Button("Try again") { Task { await refresh() } }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+            }
+            .padding(.vertical, 16)
         }
     }
 
@@ -1825,38 +1888,97 @@ struct ProfileView: View {
     /// "Followed by \u2026" line, computed by `mutualFollowers`).
     private func connectionsSection(_ profile: ModulaProfile) -> some View {
         let people = connectionPeople(profile)
+        let sources = connectionSources
+        let presentation = ProfileConnectionsPresentation.resolve(sources)
         return VStack(alignment: .leading, spacing: 0) {
             sectionHero(profile)
             LazyVStack(alignment: .leading, spacing: 0) {
-                if connectionListsLoading, people.isEmpty {
-                    ModulaSkeletonList(title: "Loading connections", rows: 5, showsMedia: false)
-                        .padding(.horizontal, ModulaLayout.contentInset)
-                } else if people.isEmpty {
+                if !isOwnProfile, (accountHandle ?? "").isEmpty {
+                    // No signed-in identity means no "people you follow" list
+                    // to intersect; that is not an empty result.
                     ModulaEmptyState(
-                        title: "No connections yet",
-                        message: isOwnProfile
-                            ? "When someone you follow follows you back, they’ll show up here."
-                            : "People you follow who also follow this profile will show up here.",
+                        title: "Sign in to see connections",
+                        message: "Connections are the people you follow who also follow this profile.",
                         symbol: "person.2"
                     )
                     .padding(.top, 20)
+                } else if presentation == .loading, people.isEmpty {
+                    ModulaSkeletonList(title: "Loading connections", rows: 5, showsMedia: false)
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                } else if presentation == .failed, people.isEmpty {
+                    // One source list never loaded, so the intersection is
+                    // unknown — never "No connections yet".
+                    ModulaErrorState(message: sources.compactMap(\.lastError).first ?? "Unable to load connections.") {
+                        Task { await refreshConnectionSources(profile) }
+                    }
+                    .padding(.top, 28)
                 } else {
-                    ForEach(people) { person in
-                        ProfilePeopleRow(
-                            person: person,
-                            followBusy: followBusyIDs.contains(person.routeID),
-                            showsFollow: !isSameAsViewer(person),
-                            onOpen: { openPerson(person) },
-                            onFollow: {
-                                Task { await toggleFollow(person) }
-                            }
+                    if people.isEmpty, presentation == .complete {
+                        ModulaEmptyState(
+                            title: "No connections yet",
+                            message: isOwnProfile
+                                ? "When someone you follow follows you back, they’ll show up here."
+                                : "People you follow who also follow this profile will show up here.",
+                            symbol: "person.2"
                         )
-                        .modulaScrollReveal()
-                        Divider().opacity(0.3)
+                        .padding(.top, 20)
+                    } else if people.isEmpty {
+                        Text("No connections in the people loaded so far.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 20)
+                    } else {
+                        ForEach(people) { person in
+                            ProfilePeopleRow(
+                                person: person,
+                                followBusy: followBusyIDs.contains(person.routeID),
+                                showsFollow: !isSameAsViewer(person),
+                                onOpen: { openPerson(person) },
+                                onFollow: {
+                                    Task { await toggleFollow(person) }
+                                }
+                            )
+                            .modulaScrollReveal()
+                            Divider().opacity(0.3)
+                        }
+                    }
+                    if presentation == .partial || presentation == .failed {
+                        peopleFooter(
+                            ProfilePeopleFooter.resolve(sources),
+                            partialNote: "This list is not complete yet — more people may still be loaded.",
+                            loadMore: { await loadMoreConnectionSources(profile) },
+                            refresh: { await refreshConnectionSources(profile) }
+                        )
                     }
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
+        }
+    }
+
+    /// The two lists Connections intersects: your followers and following on
+    /// your own profile; their followers and the people you follow on theirs.
+    private var connectionSources: [ProfileCollectionState<ModulaProfile>] {
+        if isOwnProfile { return [session.followers, session.following] }
+        return [session.followers, app.profile.session(for: .me, handleHint: accountHandle).following]
+    }
+
+    private func refreshConnectionSources(_ profile: ModulaProfile) async {
+        await app.profile.refreshFollowers(identity, handle: profile.handle)
+        if isOwnProfile {
+            await app.profile.refreshFollowing(identity, handle: profile.handle)
+        } else if let accountHandle {
+            await app.profile.refreshFollowing(.me, handle: accountHandle)
+        }
+    }
+
+    private func loadMoreConnectionSources(_ profile: ModulaProfile) async {
+        // Each call no-ops when its list has no later page.
+        await app.profile.loadMoreFollowers(identity, handle: profile.handle)
+        if isOwnProfile {
+            await app.profile.loadMoreFollowing(identity, handle: profile.handle)
+        } else if let accountHandle {
+            await app.profile.loadMoreFollowing(.me, handle: accountHandle)
         }
     }
 
@@ -1869,12 +1991,6 @@ struct ProfileView: View {
             }
         }
         return mutualFollowers(profile)
-    }
-
-    private var connectionListsLoading: Bool {
-        if session.followers.loadState == .loading { return true }
-        if isOwnProfile { return session.following.loadState == .loading }
-        return app.profile.session(for: .me, handleHint: accountHandle).following.loadState == .loading
     }
 
     private func sectionHero(_ profile: ModulaProfile) -> some View {
