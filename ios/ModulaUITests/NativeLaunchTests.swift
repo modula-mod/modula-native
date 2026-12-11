@@ -1765,25 +1765,22 @@ final class N3AActivityAuthUITests: XCTestCase {
         scrubEdgePicker(app, to: "/activity/all", forward: false)
 
         // ShellChromePolicy: the accessory is Home-only — Activity has no
-        // handle and no tray. The More menu is reached via Home.
+        // handle and no tray.
         XCTAssertFalse(app.buttons["tabbar.toolsHandle"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["tab.accessory"].exists)
         selectTab(app, "Home")
         showAccessoryToolsPage(app)
-        XCTAssertTrue(app.descendants(matching: .any)["accessory.more"].waitForExistence(timeout: 5))
 
-        app.descendants(matching: .any)["accessory.more"].firstMatch.tap()
-        let account = app.buttons["Account"].firstMatch
-        XCTAssertTrue(account.waitForExistence(timeout: 3))
-        account.tap()
+        // The tray Home can actually show: Feeds / Summary / Refresh.
+        // Home's configuration is showsMore: false and no tray page renders
+        // the More menu, so there is no More/Account leg to assert here —
+        // More exists only on routes whose accessory the policy hides.
+        XCTAssertTrue(app.descendants(matching: .any)["tab.accessory"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["accessory.feeds"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["accessory.more"].exists)
 
-        // Account settings should be reachable from the tray More menu.
-        XCTAssertTrue(
-            app.descendants(matching: .any)["settings.account.root"].waitForExistence(timeout: 5)
-                || app.navigationBars.matching(NSPredicate(format: "identifier CONTAINS %@ OR label CONTAINS %@", "Account", "Account")).firstMatch.waitForExistence(timeout: 3)
-        )
-
-        attachScreenshot(app, name: "n3a-account-chrome-hidden")
+        attachScreenshot(app, name: "n3a-home-tools-tray")
+        closeToolsTray(app)
     }
 
     private func attachScreenshot(_ app: XCUIApplication, name: String) {
