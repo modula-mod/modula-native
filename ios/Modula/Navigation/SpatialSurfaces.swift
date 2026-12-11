@@ -486,7 +486,6 @@ private struct SpatialSearchLayer: View {
     private var shape: Rectangle { Rectangle() }
     /// Content fades/scales in with the morph, like the toast's content.
     private var contentOpacity: Double { Double(searchMorphSmoothstep(0.6, 0.92, m)) }
-    private var contentBlur: CGFloat { (1 - searchMorphSmoothstep(0.6, 0.95, m)) * 6 }
     private var contentScale: CGFloat { 0.88 + 0.12 * searchMorphSmoothstep(0.5, 1, m) }
     /// The real panel background hands over from the entrance silhouette.
     private var backgroundOpacity: Double { Double(searchMorphSmoothstep(0.8, 1, m)) }
@@ -516,7 +515,9 @@ private struct SpatialSearchLayer: View {
                                     }
                                 ))
                     .opacity(contentOpacity)
-                    .blur(radius: contentBlur)
+                    // No animated blur here: blurring the whole SearchScreen
+                    // re-rasterised it every morph frame (the same cost the
+                    // profile sheet already removed). Opacity + scale carry it.
                     .scaleEffect(contentScale, anchor: .top)
                 }
                 .padding(.top, contentTopInset)

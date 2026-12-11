@@ -307,10 +307,15 @@ struct SettingsView: View {
         SettingsScrollCanvas {
             settingsCanvasContent
         }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
-            // Only -280…150 drives anything (stretch / collapse); past that, stop re-rendering.
-            let clamped = min(max(y, -281), 151)
-            if abs(clamped - scrollY) >= 0.5 { scrollY = clamped }
+        .onScrollGeometryChange(for: CGFloat.self) {
+            // Only -280...150 drives anything (stretch / collapse), and it is
+            // snapped to 4 pt steps in the transform itself: scrollY is root
+            // @State, so every write re-runs the whole Settings body - that
+            // used to happen every 0.5 pt of the first screenful of scroll.
+            ModulaScrollProgress.quantised(offsetY: $0.contentOffset.y + $0.contentInsets.top,
+                                           step: 4, lower: -281, upper: 151)
+        } action: { _, y in
+            if y != scrollY { scrollY = y }
         }
         // Shared progressive blur instead of the system's opaque band (as on Profile / Discover):
         // hidden at rest, fades in once rows start sliding under the search bar.

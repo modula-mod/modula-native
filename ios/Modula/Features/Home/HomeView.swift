@@ -229,13 +229,17 @@ struct HomeView: View {
             homeToolbar
         }
         .task(id: feedID) {
-            await app.feeds.loadMyFeedsIfNeeded()
+            // Independent reads go out together: the feed list, the feed
+            // itself and the story tray used to queue behind each other, so
+            // first paint paid three round trips in series.
+            async let feedList: Void = app.feeds.loadMyFeedsIfNeeded()
+            async let storyTray: Void = app.stories.loadIfNeeded()
             if isServerFeed {
                 await app.feeds.loadFeedIfNeeded(feedID)
             } else {
                 await app.home.loadIfNeeded(mode, signedIn: app.auth.isSignedIn)
             }
-            await app.stories.loadIfNeeded()
+            _ = await (feedList, storyTray)
         }
         .onChange(of: feedID) { old, new in
             // Feed switch, from anywhere (segment, pill swipe, sheet card,

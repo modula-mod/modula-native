@@ -12,6 +12,17 @@ enum ModulaScrollProgress {
         return clamp(offsetY / collapseDistance)
     }
 
+    /// Clamps a scroll offset to the band that drives chrome and snaps it to
+    /// a step, for use INSIDE an onScrollGeometryChange transform: the action
+    /// then fires once per step instead of once per scroll frame, so a root
+    /// view holding the offset in @State does not re-run its whole body for
+    /// every point scrolled. The band ends stay reachable exactly.
+    static func quantised(offsetY: CGFloat, step: CGFloat = 4, lower: CGFloat, upper: CGFloat) -> CGFloat {
+        let clamped = min(max(offsetY, lower), upper)
+        guard step > 0, clamped > lower, clamped < upper else { return clamped }
+        return min(max((clamped / step).rounded() * step, lower), upper)
+    }
+
     /// Which top-edge dissolve path is active for acceptance recording.
     static var softEdgePathLabel: String {
         if #available(iOS 26.0, *) {

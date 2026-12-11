@@ -320,7 +320,13 @@ struct ProfileView: View {
         ZStack(alignment: .top) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ModulaScrollProgressReader()
+                    // Zero-height anchor for tab-reselect scroll-to-top only. The
+                    // GeometryReader preference reader that used to sit here
+                    // published the offset on every scroll frame and wrote
+                    // headerProgress a second time, duplicating (and defeating
+                    // the saturation gate of) the onScrollGeometryChange below.
+                    Color.clear
+                        .frame(height: 0)
                         .modulaScrollsToTopOnReselect(.profile)
                     // Crash fix (30 Nov logs): type-erased so the chrome's concrete view type stays shallow.
                     AnyView(content)
@@ -329,7 +335,6 @@ struct ProfileView: View {
                         .padding(.bottom, shellChromeMetrics.contentBottomInset + 64)
                 }
             }
-            .modulaScrollProgressTracking(collapseDistance: 96, progress: $headerProgress)
             .modulaSoftScrollEdge()
             .modulaFreezesScrollDuringReactions()
             // Round 13: Back to top once you're a couple of screens into the posts.
