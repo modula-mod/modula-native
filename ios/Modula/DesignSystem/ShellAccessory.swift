@@ -1774,9 +1774,13 @@ struct InstalledModulesPanel: View {
     @State private var newFolderFor: String?
     @State private var newFolderName = ""
     private var folders: [ModulesDockFolder] { ModulesDockPrefs.decodeFolders(foldersRaw) }
-    /// Drag-to-arrange only where the order on screen is the custom order.
-    private var canArrange: Bool {
-        sort == .standard && query.isEmpty && (installed.count < ModulesDockSectionData.largeThreshold || {
+    /// The custom-order grids (All, a folder, a small library's rest)
+    /// arrange only where the order on screen is the custom order. Pinned
+    /// is not gated by this: pin order is what it always shows, whatever
+    /// the sort or filter, so its drag reorders pins and nothing else.
+    /// Search is ranked, so it never arranges.
+    private var canArrangeCustom: Bool {
+        sort == .standard && !isSearching && (installed.count < ModulesDockSectionData.largeThreshold || {
             if case .folder = filter { return true }
             return filter == .all
         }())
@@ -1861,23 +1865,24 @@ struct InstalledModulesPanel: View {
         HapticEngine.shared.play(.selection)
     }
 
-    /// Drop `dragged` onto `target`: it takes the target's place in the custom order.
-    private func arrange(_ dragged: String, onto target: String) {
-        guard dragged != target else { return }
-        let visible = shown.map(\.moduleId)
-        var order = ModulesDockPrefs.decode(orderRaw).filter { !visible.contains($0) }
-        var ids = visible
-        guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: target) else { return }
-        ids.remove(at: from)
-        ids.insert(dragged, at: to)
-        order = ids + order
-        orderRaw = ModulesDockPrefs.encode(order)
-        // Pins keep their own order but follow a drag between pinned modules.
+    /// Drop `dragged` onto `target` in one named section: a Pinned drop
+    /// reorders pins only, a custom-grid drop the custom order only —
+    /// never both, so neither order can silently reset the other. False
+    /// when either module is not in that section (an unpinned tile
+    /// dropped on Pinned, a pinned tile outside the folder on screen),
+    /// so the drop is refused instead of accepted and ignored.
+    private func arrange(_ dragged: String, onto target: String,
+                         in section: ModulesDockArrangeSection) -> Bool {
         let pins = pinned
-        if pins.contains(dragged), pins.contains(target) {
-            pinnedRaw = ModulesDockPrefs.encode(ids.filter(pins.contains))
-        }
+        let order = ModulesDockPrefs.decode(orderRaw)
+        guard let result = ModulesDockPrefs.arrange(section: section, dragged: dragged,
+                                                     onto: target, pins: pins, order: order,
+                                                     installed: installed.map(\.moduleId))
+        else { return false }
+        if result.pins != pins { pinnedRaw = ModulesDockPrefs.encode(result.pins) }
+        if result.order != order { orderRaw = ModulesDockPrefs.encode(result.order) }
         HapticEngine.shared.play(.selection)
+        return true
     }
 
     private func addToFolder(_ moduleID: String, folderID: String) {
@@ -2154,11 +2159,11 @@ struct InstalledModulesPanel: View {
                 let rest = shown.filter { !pinnedIDs.contains($0.moduleId) }
                 if !rest.isEmpty {
                     PanelSectionTitle(title: "Your modules", identifier: "accessory.modules.yours.title")
-                    moduleGrid(rest)
+                    moduleGrid(rest, arrangeable: canArrangeCustom)
                 }
             } else {
                 PanelSectionTitle(title: "Your modules", identifier: "accessory.modules.yours.title")
-                moduleGrid(shown)
+                moduleGrid(shown, arrangeable: canArrangeCustom)
             }
         }
     }
@@ -2180,7 +2185,7 @@ struct InstalledModulesPanel: View {
             }
             ModulesDockGrid {
                 ForEach(visible) { product in
-                    moduleTile(product, identifier: "accessory.modules.pinned.\(product.moduleId)")
+                    moduleTile(product, identifier: "accessory.modules.pinned.\(product.moduleId)", section: .pinned)
                 }
             }
         }
@@ -2236,7 +2241,7 @@ struct InstalledModulesPanel: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             } else {
-                moduleGrid(products)
+                moduleGrid(products, arrangeable: canArrangeCustom)
             }
         }
     }
@@ -2272,10 +2277,16 @@ struct InstalledModulesPanel: View {
         .accessibilityIdentifier("accessory.modules.category.menu")
     }
 
-    private func moduleGrid(_ products: [CatalogueProduct]) -> some View {
-        ModulesDockGrid {
+    private func moduleGrid(_ products: [CatalogueProduct], arrangeable: Bool) -> some View {
+        // The ids actually on screen in this grid, captured once: a drop
+        // here arranges exactly these, in this order — a folder's members
+        // or a small library's unpinned rest, never a list nobody saw.
+        let section: ModulesDockArrangeSection? = arrangeable
+            ? .custom(visible: products.map(\.moduleId)) : nil
+        return ModulesDockGrid {
             ForEach(products) { product in
-                moduleTile(product, identifier: "accessory.module.\(product.moduleId)")
+                moduleTile(product, identifier: "accessory.module.\(product.moduleId)",
+                           section: section)
             }
         }
     }
@@ -2325,7 +2336,7 @@ struct InstalledModulesPanel: View {
             VStack(alignment: .leading, spacing: 0) {
                 if !results.yours.isEmpty {
                     PanelSectionTitle(title: "Your modules", identifier: "accessory.modules.search.yours.title")
-                    moduleGrid(results.yours)
+                    moduleGrid(results.yours, arrangeable: false)
                 }
                 if !results.available.isEmpty {
                     PanelSectionTitle(title: "Available", identifier: "accessory.modules.search.available.title")
@@ -2445,24 +2456,35 @@ struct InstalledModulesPanel: View {
     }
 
     /// One installed tile, everywhere in the grids: long-press manage
-    /// menu with preview, and drag-to-arrange where the order on screen is
-    /// the custom order (the existing canArrange rule).
-    private func moduleTile(_ product: CatalogueProduct, identifier: String) -> some View {
-        ModulesDockTile(product: product,
-                        hasUpdate: hasUpdate(product),
-                        installation: app.catalogue.installations[product.moduleId],
-                        identifier: identifier) {
+    /// menu with preview, and drag-to-arrange only in a named section
+    /// (Pinned, or a custom-order grid). No section — search, a ranked
+    /// or sorted grid — means no drag and no drop target at all.
+    @ViewBuilder
+    private func moduleTile(_ product: CatalogueProduct, identifier: String,
+                            section: ModulesDockArrangeSection?) -> some View {
+        let tile = ModulesDockTile(product: product,
+                                   hasUpdate: hasUpdate(product),
+                                   installation: app.catalogue.installations[product.moduleId],
+                                   identifier: identifier) {
             openModule(product)
         }
         .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
-        .draggable(product.moduleId) {
-            ProductArtwork(product: product, size: 56)
-                .environment(app)
-        }
-        .dropDestination(for: String.self) { items, _ in
-            guard canArrange, let dragged = items.first else { return false }
-            withAnimation(.snappy(duration: 0.22)) { arrange(dragged, onto: product.moduleId) }
-            return true
+        if let section {
+            tile
+                .draggable(product.moduleId) {
+                    ProductArtwork(product: product, size: 56)
+                        .environment(app)
+                }
+                .dropDestination(for: String.self) { items, _ in
+                    guard let dragged = items.first else { return false }
+                    var accepted = false
+                    withAnimation(.snappy(duration: 0.22)) {
+                        accepted = arrange(dragged, onto: product.moduleId, in: section)
+                    }
+                    return accepted
+                }
+        } else {
+            tile
         }
     }
 
@@ -2536,6 +2558,15 @@ enum ModulesDockSort: String, CaseIterable {
     }
 }
 
+/// Which section a drag landed in. The section, not the module, decides
+/// what a drop may reorder: the same module can sit in Pinned and in All
+/// at once, under two different orders the user made separately.
+enum ModulesDockArrangeSection: Equatable {
+    case pinned
+    /// A custom-order grid and the ids it was showing, in screen order.
+    case custom(visible: [String])
+}
+
 /// Pinned dock modules: an ordered list of registry module IDs (no module special cases).
 enum ModulesDockPrefs {
     static let pinnedKey = "modules.dock.pinned.v1"
@@ -2571,6 +2602,54 @@ enum ModulesDockPrefs {
         copy.remove(at: index)
         copy.insert(id, at: target)
         return copy
+    }
+
+    /// One section-aware drag, pure. Pinned reorders the pin list alone
+    /// and hands the custom order back untouched; a custom grid reorders
+    /// the ids it showed and hands the pins back untouched, splicing the
+    /// result into the slots those ids already held in the full custom
+    /// order — so a folder or a small library's rest moves nothing that
+    /// was not on screen, and pins interleaved in the full order keep
+    /// their places. Nil when either id is not in the section dropped on,
+    /// or a tile is dropped on itself: the drop is refused, never
+    /// accepted and ignored. Saved order ids no longer installed keep
+    /// their trailing places rather than being dropped by a drag.
+    static func arrange(section: ModulesDockArrangeSection, dragged: String, onto target: String,
+                        pins: [String], order: [String], installed: [String])
+        -> (pins: [String], order: [String])? {
+        guard dragged != target else { return nil }
+        switch section {
+        case .pinned:
+            guard let reordered = moving(uniqued(pins), dragged: dragged, onto: target)
+            else { return nil }
+            return (reordered, order)
+        case .custom(let visible):
+            let shownIDs = uniqued(visible)
+            guard let reordered = moving(shownIDs, dragged: dragged, onto: target)
+            else { return nil }
+            let full = pinnedFirst(uniqued(installed), pins: order, id: { $0 })
+            let installedSet = Set(full)
+            guard shownIDs.allSatisfy(installedSet.contains) else { return nil }
+            let shownSet = Set(shownIDs)
+            var next = reordered.makeIterator()
+            let spliced = full.map { shownSet.contains($0) ? (next.next() ?? $0) : $0 }
+            return (pins, spliced + uniqued(order).filter { !installedSet.contains($0) })
+        }
+    }
+
+    /// `dragged` takes `target`'s place; nil unless both are in the list.
+    private static func moving(_ ids: [String], dragged: String, onto target: String) -> [String]? {
+        guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: target)
+        else { return nil }
+        var copy = ids
+        copy.remove(at: from)
+        copy.insert(dragged, at: to)
+        return copy
+    }
+
+    private static func uniqued(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }
     }
 
     static func pinnedFirst<T>(_ items: [T], pins: [String], id: (T) -> String) -> [T] {

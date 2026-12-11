@@ -180,4 +180,60 @@ final class ModulesDockTests: XCTestCase {
         XCTAssertNil(caption("somethingNew"))
         XCTAssertNil(ModulesDockLaunch.statusCaption(installation: nil))
     }
+
+    // MARK: Section-aware drag-to-arrange (review B1)
+
+    /// The B1 regression: pin order and the All custom order disagree, and
+    /// one drag in the Pinned grid used to reset the whole pin order to
+    /// the All order. A pinned drag reorders pins from the pin order on
+    /// screen, and leaves the custom order exactly as it was.
+    func testPinnedDragReordersPinsOnlyNeverResetsToAllOrder() {
+        let pins = ["m3", "m0", "m2"]
+        let order = ["m0", "m1", "m2", "m3", "m4"]
+        let result = ModulesDockPrefs.arrange(section: .pinned, dragged: "m3", onto: "m0",
+                                              pins: pins, order: order, installed: order)
+        XCTAssertEqual(result?.pins, ["m0", "m3", "m2"])
+        XCTAssertNotEqual(result?.pins, order.filter(pins.contains),
+                          "pin order reset to the All custom order")
+        XCTAssertEqual(result?.order, order, "a Pinned drag touched the custom order")
+    }
+
+    /// The mirror: dragging between two pinned modules in All is a custom-order
+    /// drag. The pin order the user made stays theirs.
+    func testCustomDragBetweenPinnedModulesLeavesPinOrderUntouched() {
+        let pins = ["m3", "m0", "m2"]
+        let order = ["m0", "m1", "m2", "m3", "m4"]
+        let result = ModulesDockPrefs.arrange(section: .custom(visible: order),
+                                              dragged: "m3", onto: "m0",
+                                              pins: pins, order: order, installed: order)
+        XCTAssertEqual(result?.order, ["m3", "m0", "m1", "m2", "m4"])
+        XCTAssertEqual(result?.pins, pins, "an All drag rewrote the pin order")
+    }
+
+    /// A folder, or a small library's unpinned rest: only the ids on
+    /// screen move, into the slots they already held. Modules nobody saw
+    /// — pins included — keep their places in the full custom order.
+    func testPartialGridDragArrangesOnlyWhatIsShown() {
+        let result = ModulesDockPrefs.arrange(
+            section: .custom(visible: ["b", "d"]), dragged: "d", onto: "b",
+            pins: ["a", "c"], order: ["a", "b", "c", "d", "e", "gone"],
+            installed: ["a", "b", "c", "d", "e"])
+        XCTAssertEqual(result?.order, ["a", "d", "c", "b", "e", "gone"])
+        XCTAssertEqual(result?.pins, ["a", "c"])
+    }
+
+    /// A drop the section cannot honour is refused, not accepted and
+    /// ignored: an unpinned tile on Pinned, a pinned tile outside the
+    /// folder on screen, a tile on itself.
+    func testDropOutsideItsSectionIsRefused() {
+        let pins = ["a", "c"]
+        let order = ["a", "b", "c", "d"]
+        XCTAssertNil(ModulesDockPrefs.arrange(section: .pinned, dragged: "b", onto: "a",
+                                              pins: pins, order: order, installed: order))
+        XCTAssertNil(ModulesDockPrefs.arrange(section: .custom(visible: ["b", "d"]),
+                                              dragged: "a", onto: "b",
+                                              pins: pins, order: order, installed: order))
+        XCTAssertNil(ModulesDockPrefs.arrange(section: .pinned, dragged: "a", onto: "a",
+                                              pins: pins, order: order, installed: order))
+    }
 }
