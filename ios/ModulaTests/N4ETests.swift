@@ -215,6 +215,50 @@ final class SettingsRouteTests: XCTestCase {
         XCTAssertFalse(SettingsRegistry.destination(for: .migration(.root))?.subtitle.hasPrefix("Move your account") ?? true)
     }
 
+    // Audit 12: the atlas positions are categorical where they are settled and
+    // open where they are not. These pin both directions, so a later copy tidy
+    // cannot soften a guarantee or invent a repurchase answer.
+    func testMigrationLicencesDoNotTransferAndRepurchaseIsUndecided() {
+        let copy = MigrationCopy.moduleLicences
+        XCTAssertTrue(copy.hasPrefix("Module licences do not transfer."))
+        XCTAssertTrue(copy.contains("installed afresh"))
+        XCTAssertTrue(copy.contains("fresh permission review"))
+        XCTAssertTrue(copy.contains("has not been decided yet"))
+        XCTAssertTrue(copy.contains("neither is promised"))
+        // Neither side of the open question may be stated as the outcome.
+        XCTAssertFalse(copy.contains("you will need to buy"))
+        XCTAssertFalse(copy.contains("will be reissued"))
+        XCTAssertFalse(copy.contains("may have limits"))
+    }
+
+    func testMigrationAddressContinuityIsGuaranteed() {
+        XCTAssertTrue(MigrationCopy.addressContinuity.contains("@modula.digital"))
+        XCTAssertTrue(MigrationCopy.addressContinuity.contains("guaranteed to stay the same"))
+        XCTAssertTrue(MigrationCopy.addressContinuity.contains("independent of your home node"))
+        XCTAssertFalse(MigrationCopy.addressContinuity.contains("may"))
+    }
+
+    func testMigrationMailboxNeedsSeparateApproval() {
+        let copy = MigrationCopy.mailbox
+        XCTAssertTrue(copy.contains("not part of an automatic move"))
+        XCTAssertTrue(copy.contains("contents and attachments"))
+        XCTAssertTrue(copy.contains("explicit, separate approval"))
+        XCTAssertTrue(copy.contains("never transfer automatically"))
+    }
+
+    func testMigrationDataRowsCarryMailAndLicencesInIdentityLanguage() {
+        let rows = Dictionary(uniqueKeysWithValues: MigrationCopy.dataRows)
+        XCTAssertEqual(rows.count, MigrationCopy.dataRows.count, "row titles are ForEach identities")
+        XCTAssertEqual(rows["Your @modula.digital address"], MigrationCopy.addressContinuity)
+        XCTAssertEqual(rows["Mailbox contents & attachments"], MigrationCopy.mailbox)
+        XCTAssertEqual(rows["Module licences"], MigrationCopy.moduleLicences)
+        for (title, detail) in MigrationCopy.dataRows {
+            XCTAssertFalse(title.lowercased().contains("profile"), title)
+            XCTAssertFalse(detail.lowercased().contains("profile"), title)
+            XCTAssertFalse(detail.contains("license"), title)
+        }
+    }
+
     // MARK: M08 route dispositions (written on the VPS, unexecuted)
 
     func testEveryFiniteRouteHasExactlyOneDisposition() {
