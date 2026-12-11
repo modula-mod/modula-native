@@ -42,7 +42,7 @@ enum ProfileContextActions {
                 items.append(.init(id: "preview-visitor", title: "Preview as Visitor", systemImage: "eye"))
             }
             if capabilities.canOpenSettings {
-                items.append(.init(id: "settings", title: "Profile Settings", systemImage: "gearshape"))
+                items.append(.init(id: "settings", title: "Identity Settings", systemImage: "gearshape"))
             }
             if capabilities.canEdit {
                 items.append(.init(id: "edit", title: "Edit Profile", systemImage: "pencil"))

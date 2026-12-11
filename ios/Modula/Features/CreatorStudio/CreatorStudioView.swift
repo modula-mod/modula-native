@@ -84,10 +84,18 @@ struct CreatorStudioView: View {
     }
 
     private var nextUpSubtitle: String {
-        guard let replies else { return "Create, reply, grow" }
-        if replies.waiting == 0 { return "Nothing waiting — create something" }
-        let count = replies.hasMore ? "\(replies.waiting)+" : "\(replies.waiting)"
-        return "\(count) \(replies.waiting == 1 ? "reply" : "replies") waiting"
+        // Drafts are waiting too: the card listed "Drafts — 1 waiting"
+        // directly above "Nothing waiting" because this counted replies only.
+        var parts: [String] = []
+        if draftCount > 0 {
+            parts.append("\(draftCount) \(draftCount == 1 ? "draft" : "drafts")")
+        }
+        if let replies, replies.waiting > 0 {
+            let count = replies.hasMore ? "\(replies.waiting)+" : "\(replies.waiting)"
+            parts.append("\(count) \(replies.waiting == 1 ? "reply" : "replies")")
+        }
+        if parts.isEmpty { return replies == nil ? "Create, reply, grow" : "Nothing waiting — create something" }
+        return parts.joined(separator: " · ") + " waiting"
     }
 
     private var draftCount: Int {
