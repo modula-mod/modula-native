@@ -489,16 +489,34 @@ struct ModuleSettingsHost: View {
     }
 }
 
+/// Installed-version resolution for Settings, Modules (Addition-1 Step M
+/// correctness fix, adapted to main). The catalogue latest version is NEVER
+/// an installed version: it belongs on the Updates section only. Main showed
+/// product.latestVersion as "Version", so an out-of-date module read as
+/// up to date. Order: the account installation (authoritative on main),
+/// then the active verified cached release, then the bundled manifest.
+enum ModuleInstalledVersion {
+    static func installed(installationVersion: String?,
+                          activeReleaseVersion: String?,
+                          manifestVersion: String?) -> String? {
+        for candidate in [installationVersion, activeReleaseVersion, manifestVersion] {
+            if let candidate, !candidate.isEmpty { return candidate }
+        }
+        return nil
+    }
+}
+
 private struct ModuleInstalledList: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
         SettingsScrollCanvas {
             SettingsGroup(title: "") {
                 SettingsToggleCard {
-                    ForEach(app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) || bundled($0.id) }) { product in
-                        SettingsTileRow(title: product.name, symbol: "shippingbox") {
+                    ForEach(visibleProducts) { product in
+                        SettingsTileRow(title: product.name, subtitle: versionLine(for: product), symbol: "shippingbox") {
                             app.navigation.open(.settings(.modules(.module(product.id, .general))))
                         }
+                        .accessibilityIdentifier("settings.modules.installed.\(product.id)")
                     }
                     if app.catalogue.installedIDs.isEmpty && app.runtime.manifests.isEmpty {
                         Text("No modules are installed on this account.")
@@ -513,6 +531,47 @@ private struct ModuleInstalledList: View {
 
     private func bundled(_ id: String) -> Bool {
         app.runtime.manifests.contains { $0.id == id }
+    }
+
+    /// Installed or bundled modules, alphabetical by name (Step M), in
+    /// main's canonical Settings row rather than the Dec-4 List.
+    private var visibleProducts: [CatalogueProduct] {
+        app.catalogue.products
+            .filter { app.catalogue.installedIDs.contains($0.id) || bundled($0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private func versionLine(for product: CatalogueProduct) -> String {
+        let manifest = app.runtime.manifests.first { $0.id == product.id }
+        let isInstalled = app.catalogue.installedIDs.contains(product.id)
+        let version = app.installedModuleVersion(moduleID: product.id,
+                                                 isInstalled: isInstalled,
+                                                 manifestVersion: manifest?.version)
+        var line = version ?? "Version unknown"
+        if !isInstalled { line += " · Bundled only" }
+        return line
+    }
+}
+
+extension AppEnvironment {
+    /// See ModuleInstalledVersion. A bundled-only module reports its bundled
+    /// manifest version and nothing else: a stale cached release or a gone
+    /// installation must not speak for it. The cached release is read only
+    /// when the account installation carries no version.
+    func installedModuleVersion(moduleID: String, isInstalled: Bool, manifestVersion: String?) -> String? {
+        guard isInstalled else {
+            return ModuleInstalledVersion.installed(installationVersion: nil,
+                                                    activeReleaseVersion: nil,
+                                                    manifestVersion: manifestVersion)
+        }
+        let installation = catalogue.installations[moduleID]?.version
+        let active = (installation?.isEmpty ?? true)
+            ? moduleActivation.active(accountID: runtime.accountID ?? auth.account?.accountId,
+                                      moduleId: moduleID)?.version
+            : nil
+        return ModuleInstalledVersion.installed(installationVersion: installation,
+                                                activeReleaseVersion: active,
+                                                manifestVersion: manifestVersion)
     }
 }
 
@@ -546,13 +605,18 @@ private struct InstalledModuleSettings: View {
     var body: some View {
         let product = app.catalogue.product(moduleID)
         let manifest = app.runtime.manifests.first { $0.id == moduleID }
+        // Step M: never the catalogue latest version (see ModuleInstalledVersion).
+        let installedVersion = app.installedModuleVersion(
+            moduleID: moduleID,
+            isInstalled: app.catalogue.installedIDs.contains(moduleID),
+            manifestVersion: manifest?.version)
         SettingsScrollCanvas {
             SettingsGroup(title: "") {
 
             switch section {
             case .general:
                 LabeledContent("Name", value: product?.name ?? manifest?.name ?? moduleID)
-                LabeledContent("Version", value: product?.latestVersion ?? manifest?.version ?? "—")
+                LabeledContent("Version", value: installedVersion ?? "—")
                 LabeledContent("Installed", value: app.catalogue.installedIDs.contains(moduleID) ? "Yes" : "Bundled only")
             case .permissions:
                 if let manifest, !manifest.permissions.isEmpty {
@@ -572,7 +636,7 @@ private struct InstalledModuleSettings: View {
                 Text("Data saved by this module isn’t removed when you clear the cache.")
                     .foregroundStyle(.secondary)
             case .updates:
-                LabeledContent("Installed version", value: manifest?.version ?? "Not installed")
+                LabeledContent("Installed version", value: app.catalogue.installedIDs.contains(moduleID) ? (installedVersion ?? "Version unknown") : "Not installed")
                 LabeledContent("Latest version", value: product?.latestVersion ?? "Not published")
             case .diagnostics:
                 LabeledContent("Runtime", value: manifest?.runtime ?? "—")
