@@ -1908,11 +1908,9 @@ struct ProductCard: View {
     @Environment(\.modulaHeroScope) private var heroScope
 
     var body: some View {
-        let item = ProductHubCatalogue.items(
-            products: [product], games: [],
-            installations: installed ? [product.id: app.catalogue.installations[product.id]
-                ?? ModuleInstallation(moduleId: product.id, status: "enabled", version: nil)] : [:],
-            libraryIDs: []).first
+        let item = ProductHubCatalogue.cardItem(
+            product, installed: installed,
+            installation: app.catalogue.installations[product.id])
         if let item {
             ProductHubItemCard(item: item, onOpen: { _ in action() })
         }
@@ -1992,7 +1990,8 @@ struct ProductHero: View {
 /// this view never unmounts underneath.
 ///
 /// Registry products and Gubic games render from one deduped item list, so
-/// shelves, search and counts agree by construction. Sections earn their
+/// shelves, search and counts read the same loaded list, and a failed or
+/// truncated source is said where it affects the surface. Sections earn their
 /// place (`ProductHubSections`): today's small catalogue is one honest list,
 /// each product once — no Featured, no Recommended, no hero carousel.
 struct ProductHubView: View {
@@ -2000,18 +1999,26 @@ struct ProductHubView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var session = ProductHubSession.shared
+    @State private var session: ProductHubSession
     @State private var gubic: GubicStore?
     @State private var gubicAccount: String??
     @State private var isSearchPresented = false
     @State private var appliedRoute = false
 
-    init(route: ProductHubRoute) { self.route = route }
+    init(route: ProductHubRoute) {
+        self.route = route
+        // Only the tab's own Hub shares the session that remembers where you
+        // left it. A pushed Hub (Installed, a kind, search) gets its own, so
+        // it can never mutate the Hub underneath or need restoring.
+        _session = State(initialValue: route == .featured ? .shared : ProductHubSession())
+    }
 
     private var items: [ProductHubItem] {
         ProductHubCatalogue.items(
             products: app.catalogue.products,
-            games: gubic?.allGames ?? [],
+            // Library games ride along too: a game past the discover
+            // page is still yours, and dedupe by id keeps it one item.
+            games: (gubic?.allGames ?? []) + (gubic?.library ?? []).compactMap(\.game),
             installations: app.catalogue.installations,
             libraryIDs: Set((gubic?.library ?? []).map(\.gameId)))
     }
@@ -2076,9 +2083,9 @@ struct ProductHubView: View {
         }
         .accessibilityIdentifier("product-hub")
         .modulaCanvas()
-        .onAppear { applyRouteOnce() }
+        .onAppear { prepare() }
         .task(id: app.auth.account?.accountId) {
-            session.adopt(accountID: app.auth.account?.accountId)
+            prepare()
             await loadGubic()
         }
     }
@@ -2086,8 +2093,8 @@ struct ProductHubView: View {
     // MARK: Chrome — stays put while content changes
 
     @ViewBuilder private func chrome(_ all: [ProductHubItem]) -> some View {
-        let yours = all.filter { $0.state.isYours }.count
-        let updates = all.filter { $0.state == .updateOffered }.count
+        let yours = ProductHubSections.counted(all, place: .yours, query: "", waitingOnly: false).count
+        let updates = ProductHubSections.counted(all, place: .updates, query: "", waitingOnly: false).count
         ModulaSegmentedControl(
             "Product Hub",
             selection: Binding(get: { session.place }, set: { place in
@@ -2124,7 +2131,7 @@ struct ProductHubView: View {
                 } label: {
                     Label("Sort: \(session.sort.title)", systemImage: "arrow.up.arrow.down")
                         .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 36)
+                        .frame(minHeight: 44)
                         .contentShape(Capsule())
                 }
                 .accessibilityIdentifier("product-hub.sort")
@@ -2135,7 +2142,7 @@ struct ProductHubView: View {
                         HapticEngine.shared.play(.selection)
                     }
                     .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("product-hub.clear-filters")
                 }
             }
@@ -2143,17 +2150,13 @@ struct ProductHubView: View {
         }
     }
 
-    /// The collection the current place describes — rail counts and shelves
-    /// both derive from it.
+    /// The collection counts describe: this place, under the active query
+    /// and waiting filter (`ProductHubSections.counted`). Saved bookmarks
+    /// and not-available records are shown in their labelled sections but
+    /// never counted as yours or as catalogue.
     private func placeItems(_ all: [ProductHubItem]) -> [ProductHubItem] {
-        let scoped = session.waitingOnly ? all.filter { !$0.state.isBrowsable } : all
-        switch session.place {
-        case .discover: return scoped
-        case .yours:
-            let saved = Set(ProductHubSaved.load())
-            return scoped.filter { $0.state.isYours || saved.contains($0.id) }
-        case .updates: return scoped.filter { $0.state == .updateOffered }
-        }
+        ProductHubSections.counted(all, place: session.place, query: session.query,
+                                   waitingOnly: session.waitingOnly)
     }
 
     // MARK: Content
@@ -2184,35 +2187,66 @@ struct ProductHubView: View {
                     .accessibilityIdentifier("product-hub.section.\(section.id)")
                 }
             }
-            gubicNote
+            sourceNotes
             doors
         }
     }
 
-    /// Gubic's own state, said where games are being looked at — a failed or
-    /// undeployed games route is never dressed as an empty catalogue.
-    @ViewBuilder private var gubicNote: some View {
-        if session.kind == "game", let gubic {
+    /// Partial failure is never dressed as completeness (review #604.4):
+    /// every source that affects this surface says so where it affects it —
+    /// a catalogue error even when games loaded, games missing from All /
+    /// search / Yours (not only the Games kind), a failed library making
+    /// Yours uncertain, and the discover page limit. Each with a retry.
+    @ViewBuilder private var sourceNotes: some View {
+        if let error = app.catalogue.error {
+            sourceNote("Part of the Hub couldn’t be loaded, so this may be incomplete. \(error)",
+                       identifier: "product-hub.catalogue.incomplete") { await reload() }
+        }
+        if session.kind == nil || session.kind == "game", let gubic {
             switch gubic.discoverState {
             case .notDeployed:
-                Text("Gubic isn't live on this server yet, so games cannot be listed.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                sourceNote("Gubic isn’t live on this server yet, so games are missing from this list.",
+                           identifier: "product-hub.games.not-deployed") { await gubic.loadDiscover() }
             case .failed(let message):
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Games couldn't be loaded. \(message)")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    Button("Try again") { Task { await gubic.loadDiscover() } }
-                        .font(.subheadline.weight(.semibold))
-                }
+                sourceNote("Games couldn’t be loaded, so this list may be incomplete. \(message)",
+                           identifier: "product-hub.games.incomplete") { await gubic.loadDiscover() }
             case .loading:
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Loading games…").font(.subheadline).foregroundStyle(.secondary)
                 }
+            case .loaded where gubic.allGames.count >= 100:
+                Text("Showing the first 100 games the server sent; there may be more.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("product-hub.games.truncated")
             default:
                 EmptyView()
             }
+            if app.auth.account != nil {
+                switch gubic.libraryState {
+                case .failed(let message):
+                    sourceNote("Your games library couldn’t be loaded, so what is yours may be incomplete. \(message)",
+                               identifier: "product-hub.library.incomplete") { await gubic.loadLibrary() }
+                case .notDeployed:
+                    sourceNote("Your games library isn’t live on this server yet.",
+                               identifier: "product-hub.library.not-deployed") { await gubic.loadLibrary() }
+                default:
+                    EmptyView()
+                }
+            }
         }
+    }
+
+    private func sourceNote(_ message: String, identifier: String, retry: @escaping () async -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try again") { Task { await retry() } }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        }
+        .accessibilityIdentifier(identifier)
     }
 
     /// The real doors at the end of Discover: Gubic itself when games are in
@@ -2284,7 +2318,7 @@ struct ProductHubView: View {
         } else if session.place == .updates {
             ModulaEmptyState(
                 title: "No updates offered",
-                message: "Everything of yours is on the newest version published — or on the version you chose to keep.",
+                message: "Nothing in this view has a newer version on offer right now. Products whose version is unknown, and games without update information, are not counted here.",
                 symbol: "checkmark.circle")
             .accessibilityIdentifier("product-hub.updates.empty")
         } else if session.place == .yours {
@@ -2334,38 +2368,17 @@ struct ProductHubView: View {
 
     // MARK: Routing and loading
 
-    /// A specific route sets the session's layers once; the tab's own route
-    /// leaves the session exactly as you left it. Collection routes that
-    /// used to render the same unfiltered Hub (tools, plugins, widgets…)
-    /// now land on their kind, honest empty state included.
-    private func applyRouteOnce() {
+    /// Identity first, then route (review #604.5): adopting a different
+    /// account resets the session, so the route is applied on the clean
+    /// session — never wiped by the adopt that follows it. Every specific
+    /// route defines every layer (`ProductHubSession.apply`).
+    private func prepare() {
+        if session.adopt(accountID: app.auth.account?.accountId) {
+            appliedRoute = false
+        }
         guard !appliedRoute else { return }
         appliedRoute = true
-        switch route {
-        case .collection(.installed): session.place = .yours
-        case .collection(.updates): session.place = .updates
-        case .collection(.comingSoon):
-            session.place = .discover
-            session.waitingOnly = true
-        case .collection(.modules): land(kind: "module")
-        case .collection(.tools): land(kind: "tool")
-        case .collection(.functions): land(kind: "function")
-        case .collection(.plugins): land(kind: "plugin")
-        case .collection(.connections): land(kind: "connector")
-        case .collection(.widgets): land(kind: "widget")
-        case .collection(.featured), .collection(.developer), .gubic, .publisher, .module:
-            break
-        case .category(let id): land(kind: ProductHubKinds.normalize(id))
-        case .search(let text):
-            if let text, !text.isEmpty { session.query = text }
-            isSearchPresented = true
-        }
-    }
-
-    private func land(kind: String) {
-        session.place = .discover
-        session.kind = kind
-        session.waitingOnly = false
+        if session.apply(route) { isSearchPresented = true }
     }
 
     /// Gubic data for the unified list, respecting the existing feature
@@ -2379,8 +2392,13 @@ struct ProductHubView: View {
             gubicAccount = account
         }
         guard let gubic else { return }
-        async let discover: Void = gubic.discoverState == .idle ? await gubic.loadDiscover() : ()
-        async let library: Void = account != nil && gubic.libraryState == .idle ? await gubic.loadLibrary() : ()
+        // Idle OR failed: revisiting the Hub retries a failed source
+        // instead of keeping the failure for the session.
+        func needsLoad(_ state: GubicLoadState) -> Bool {
+            switch state { case .idle, .failed, .notDeployed: true; default: false }
+        }
+        async let discover: Void = needsLoad(gubic.discoverState) ? await gubic.loadDiscover() : ()
+        async let library: Void = account != nil && needsLoad(gubic.libraryState) ? await gubic.loadLibrary() : ()
         await discover
         await library
     }

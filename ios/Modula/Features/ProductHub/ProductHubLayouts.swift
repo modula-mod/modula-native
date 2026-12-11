@@ -10,7 +10,8 @@ import SwiftUI
 // All of that is gone. What remains is the model the single Hub renders:
 //
 //   * registry products and Gubic games as ONE deduped item list, so search,
-//     kind shelves and counts can never disagree about what exists;
+//     kind shelves and counts read the same loaded list (a missing
+//     source is said out loud, never passed off as complete);
 //   * sections that earn their place — at today's catalogue size the Hub is
 //     one honest list with each product exactly once, and kind shelves only
 //     appear when there is enough to shelve;
@@ -71,15 +72,54 @@ final class ProductHubSession {
 
     /// Identity scope: a different account starts with a clean Hub. Nothing
     /// of the previous identity's filters or place lingers.
-    func adopt(accountID: String?) {
+    /// Returns true when the identity actually changed (and the session was
+    /// reset), so the caller can re-apply its route on the clean session.
+    @discardableResult
+    func adopt(accountID: String?) -> Bool {
         guard adopted else {
             adopted = true
             self.accountID = accountID
-            return
+            return false
         }
-        guard accountID != self.accountID else { return }
+        guard accountID != self.accountID else { return false }
         self.accountID = accountID
         reset()
+        return true
+    }
+
+    /// One specific route, every layer defined. A route never inherits a
+    /// kind, query, sort or waiting filter from wherever the Hub was before,
+    /// so Coming soon followed by Installed cannot show an empty Yours.
+    /// Returns true when the route wants the search field presented. The
+    /// tab's own route (featured) and routes other surfaces own leave the
+    /// session as it is.
+    @discardableResult
+    func apply(_ route: ProductHubRoute) -> Bool {
+        func land(_ place: ProductHubPlace, kind: String? = nil, query: String = "", waitingOnly: Bool = false) {
+            self.place = place
+            self.kind = kind
+            self.query = query
+            self.sort = .name
+            self.waitingOnly = waitingOnly
+        }
+        switch route {
+        case .collection(.installed): land(.yours)
+        case .collection(.updates): land(.updates)
+        case .collection(.comingSoon): land(.discover, waitingOnly: true)
+        case .collection(.modules): land(.discover, kind: "module")
+        case .collection(.tools): land(.discover, kind: "tool")
+        case .collection(.functions): land(.discover, kind: "function")
+        case .collection(.plugins): land(.discover, kind: "plugin")
+        case .collection(.connections): land(.discover, kind: "connector")
+        case .collection(.widgets): land(.discover, kind: "widget")
+        case .category(let id): land(.discover, kind: ProductHubKinds.normalize(id))
+        case .search(let text):
+            land(.discover, query: text ?? "")
+            return true
+        case .collection(.featured), .collection(.developer), .gubic, .publisher, .module:
+            break
+        }
+        return false
     }
 
     func reset() {
@@ -184,8 +224,8 @@ enum ProductHubKinds {
     static func emptyMessage(_ kind: String) -> String {
         switch kind {
         case "game": "No games are published yet. The first ones will live here, inside the Hub."
-        case "panel": "No panels are published yet. When they are, you will be able to try each one here before installing it."
-        case "tool": "No Power-Ups are published yet. They will add abilities to modules you already have."
+        case "panel": "No panels are published yet."
+        case "tool": "No Power-Ups are published yet."
         case "plugin": "No plugins are available yet."
         case "extension": "No browser extensions are published yet."
         case "widget": "No widgets are published yet."
@@ -257,6 +297,9 @@ struct ProductHubItem: Identifiable, Equatable, Sendable {
         case updateOffered
         /// A real record that cannot be had yet, with the plain reason.
         case notAvailable(String)
+        /// A caller said installed but no installation row verifies it.
+        /// Never dressed as enabled, available or yours.
+        case unknown
 
         var isYours: Bool { self == .yours || self == .updateOffered }
         var isBrowsable: Bool { if case .notAvailable = self { false } else { true } }
@@ -288,10 +331,11 @@ struct ProductHubItem: Identifiable, Equatable, Sendable {
     var stateLine: String? {
         switch state {
         case .available: nil
-        case .yours: yourVersion.map { "Yours · version \($0)" } ?? (game != nil && product == nil ? "In your library" : "Yours")
+        case .yours: yourVersion.map { "Yours · version \($0)" } ?? (game != nil ? "In your library" : "Yours")
         case .updateOffered:
             if let latestVersion { "Version \(latestVersion) is available" } else { "An update is available" }
         case .notAvailable(let reason): reason
+        case .unknown: "Installation state couldn’t be verified"
         }
     }
 }
@@ -363,8 +407,15 @@ enum ProductHubCatalogue {
     // MARK: The unified list
 
     /// Registry + Gubic, deduped by id, with account state resolved once.
-    /// Every Hub surface renders from this list, so a count is always the
-    /// collection it describes.
+    /// Dedupe by id is the server contract, not an assumption: Gubic's
+    /// catalogue is built from registry releases and emits
+    /// `gameId: resolveCanonicalModuleId(item.moduleId)`
+    /// (gubic-service.ts), and library game ids are canonicalised the same
+    /// way, so a game and its registry product share one canonical id.
+    /// State resolves BOTH sources: a registry game in the Gubic library
+    /// is yours even with no module installation row, and a game Gubic
+    /// says is unavailable is never offered as available on the registry
+    /// copy's word alone.
     static func items(
         products: [CatalogueProduct],
         games: [GubicGame],
@@ -378,9 +429,16 @@ enum ProductHubCatalogue {
             let game = gamesByID[product.id]
             let installation = installations[product.id]
             let installed = installation?.isPresent == true
+            let inLibrary = libraryIDs.contains(product.id)
             let state: ProductHubItem.State
             if installed {
                 state = hasUpdate(product, installations: installations) ? .updateOffered : .yours
+            } else if inLibrary {
+                // Yours through Gubic. No installation row means no verified
+                // version, so no update is claimed either.
+                state = .yours
+            } else if let game, game.availability != "available" {
+                state = .notAvailable(gameUnavailableReason(game.availability))
             } else if product.installable {
                 state = .available
             } else {
@@ -426,6 +484,20 @@ enum ProductHubCatalogue {
         return out
     }
 
+    /// A card outside the Hub. When the caller says installed but the store
+    /// has no installation row, the state is explicitly unknown — an
+    /// enabled installation is never fabricated to make the card render.
+    static func cardItem(_ product: CatalogueProduct, installed: Bool, installation: ModuleInstallation?) -> ProductHubItem? {
+        guard let item = items(products: [product], games: [],
+                               installations: installation.map { [product.id: $0] } ?? [:],
+                               libraryIDs: []).first else { return nil }
+        guard installed, installation?.isPresent != true else { return item }
+        return ProductHubItem(id: item.id, kind: item.kind, name: item.name, summary: item.summary,
+                              publisher: item.publisher, publisherVerified: item.publisherVerified,
+                              state: .unknown, yourVersion: nil, latestVersion: item.latestVersion,
+                              product: item.product, game: item.game)
+    }
+
     /// Plain words for the server's installability, never its reason codes.
     static func unavailableReason(_ product: CatalogueProduct) -> String {
         switch product.installability?.status.lowercased() {
@@ -461,6 +533,27 @@ enum ProductHubSections {
     /// Below this many browsable products, Discover is one list — no hero,
     /// no shelves, no product twice. Small is designed, not padded.
     static let shelfThreshold = 9
+
+    /// The collection counts describe, for one place under the active
+    /// query: Discover counts only what can be had (not-available records
+    /// are a labelled section, not a number), Yours counts only yours
+    /// (Saved bookmarks are shown, never counted as yours), and the
+    /// waiting view counts only waiting records. Segment and rail both
+    /// derive from this, so they cannot disagree.
+    static func counted(_ items: [ProductHubItem], place: ProductHubPlace, query: String, waitingOnly: Bool) -> [ProductHubItem] {
+        let scoped: [ProductHubItem]
+        if waitingOnly {
+            scoped = items.filter { !$0.state.isBrowsable }
+        } else {
+            switch place {
+            case .discover: scoped = items.filter { $0.state.isBrowsable }
+            case .yours: scoped = items.filter { $0.state.isYours }
+            case .updates: scoped = items.filter { $0.state == .updateOffered }
+            }
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? scoped : ProductHubSearch.rank(scoped, query: trimmed)
+    }
 
     static func make(
         items: [ProductHubItem],
@@ -601,7 +694,7 @@ struct ProductHubKindRail: View {
             }
             .foregroundStyle(isSelected ? Color.modulaOnPrimary : .primary)
             .padding(.horizontal, 14)
-            .frame(minHeight: 38)
+            .frame(minHeight: 44)
             .background(isSelected ? app.appearance.liveAccent : Color.primary.opacity(0.06), in: Capsule())
             .contentShape(Capsule())
         }
@@ -642,17 +735,20 @@ struct ProductHubItemCard: View {
                     }
                 } label: { cell.modulaHeroSource("product", key: product.id) }
                 .buttonStyle(.modulaPress)
+                .accessibilityLabel(accessibilityText)
             } else if let game = item.game, let gubicStore {
                 NavigationLink {
                     GubicGameDetailView(gameId: game.id, initial: game, store: gubicStore)
                 } label: { cell }
                 .buttonStyle(.modulaPress)
+                .accessibilityLabel(accessibilityText)
             } else {
+                // No action to take: one combined, non-interactive element.
                 cell
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(accessibilityText)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText)
         .accessibilityIdentifier("product.\(item.id)")
     }
 

@@ -211,10 +211,101 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertTrue(session.query.isEmpty, "nothing of the previous identity lingers")
     }
 
-    private func game(_ id: String, title: String, genre: String = "") -> GubicGame {
+    // MARK: Review 6307555667 fixes
+
+    func testGrantSummaryIsFailClosed() {
+        typealias L = ProductHubPermissionLanguage
+        XCTAssertEqual(L.grantSummary(installed: true, declared: ["a"], verifiedGrants: nil, failed: false), .checking)
+        XCTAssertEqual(L.grantSummary(installed: true, declared: ["a"], verifiedGrants: nil, failed: true), .unverified)
+        XCTAssertEqual(L.grantSummary(installed: true, declared: ["a", "b"], verifiedGrants: ["a"], failed: false),
+                       .partial(missing: 1, total: 2, lastVerifiedOnly: false))
+        XCTAssertEqual(L.grantSummary(installed: true, declared: ["a"], verifiedGrants: ["a"], failed: true),
+                       .allGranted(lastVerifiedOnly: true))
+        XCTAssertEqual(L.grantSummary(installed: false, declared: ["a"], verifiedGrants: ["a"], failed: false), .notInstalled)
+    }
+
+    func testSingleCapabilityLinesNeverOverclaim() {
+        func line(_ id: String) -> String {
+            ProductHubPermissionLanguage.groups(
+                [ModuleListing.Permission(permission: id, risk: "low", reason: "")]).first?.line ?? ""
+        }
+        XCTAssertEqual(line("finance.invoices.delete"), "Delete invoices.")
+        XCTAssertEqual(line("finance.preferences.get"), "Read Finance preferences on this iPhone.")
+        XCTAssertEqual(line("finance.biometric.confirm"), "Ask you to confirm with Face ID or Touch ID.")
+        XCTAssertEqual(line("haptics.selection"), "Use a gentle selection haptic.")
+        XCTAssertEqual(line("diagnostics.fail"), "Tell Modula something failed.")
+        XCTAssertEqual(line("notifications"), "Notify you about its activity.")
+        XCTAssertEqual(line("secureStorage"), "Store secrets for it in the Keychain.")
+        for unknown in ["finance.crypto.trade", "browser.pages.rewrite", "backend.records.export",
+                        "network.fetch", "media.library.all", "ai.completion"] {
+            XCTAssertTrue(line(unknown).contains("can't describe yet"), "\(unknown) must fail honest, not by prefix")
+        }
+    }
+
+    func testRegistryGameResolvesLibraryAndAvailability() {
+        let inLibrary = product("g1", name: "One", kind: "game", installable: false)
+        let restricted = product("g2", name: "Two", kind: "game", installable: true)
+        let items = ProductHubCatalogue.items(
+            products: [inLibrary, restricted],
+            games: [game("g1", title: "One"), game("g2", title: "Two", availability: "region-restricted")],
+            installations: [:], libraryIDs: ["g1"])
+        XCTAssertEqual(items[0].state, .yours, "library game is yours without a module installation")
+        XCTAssertNil(items[0].yourVersion)
+        XCTAssertFalse(items[1].state.isBrowsable, "Gubic unavailability wins over registry installable")
+    }
+
+    func testCardWithoutInstallationRowIsUnknownNotEnabled() {
+        let item = ProductHubCatalogue.cardItem(product("a", name: "A"), installed: true, installation: nil)
+        XCTAssertEqual(item?.state, .unknown)
+    }
+
+    func testCountsExcludeSavedAndWaitingAndFollowQuery() {
+        let items = ProductHubCatalogue.items(
+            products: [product("notes", name: "Vault Notes"), product("echo", name: "Basic Echo"),
+                       product("crm", name: "CRM", installable: false, version: nil)],
+            games: [], installations: ["notes": ModuleInstallation(moduleId: "notes", status: "enabled", version: "1.0.0")],
+            libraryIDs: [])
+        XCTAssertEqual(ProductHubSections.counted(items, place: .discover, query: "", waitingOnly: false).map(\.id).sorted(),
+                       ["echo", "notes"], "not-available is not a catalogue count")
+        XCTAssertEqual(ProductHubSections.counted(items, place: .yours, query: "", waitingOnly: false).map(\.id), ["notes"])
+        XCTAssertEqual(ProductHubSections.counted(items, place: .discover, query: "vault", waitingOnly: false).map(\.id), ["notes"],
+                       "rail counts follow the active query")
+        XCTAssertEqual(ProductHubSections.counted(items, place: .discover, query: "", waitingOnly: true).map(\.id), ["crm"])
+    }
+
+    @MainActor
+    func testEveryRouteDefinesEveryLayer() {
+        let session = ProductHubSession()
+        session.adopt(accountID: "a")
+        session.apply(.collection(.comingSoon))
+        XCTAssertTrue(session.waitingOnly)
+        session.apply(.collection(.installed))
+        XCTAssertEqual(session.place, .yours)
+        XCTAssertFalse(session.waitingOnly, "Coming soon then Installed must not show an empty Yours")
+        XCTAssertNil(session.kind)
+        XCTAssertTrue(session.query.isEmpty)
+        session.apply(.collection(.tools))
+        session.query = "stale"
+        XCTAssertTrue(session.apply(.search("orbit")))
+        XCTAssertEqual(session.place, .discover)
+        XCTAssertNil(session.kind)
+        XCTAssertEqual(session.query, "orbit")
+        XCTAssertFalse(session.waitingOnly)
+        session.apply(.collection(.updates))
+        XCTAssertEqual(session.place, .updates)
+        XCTAssertTrue(session.query.isEmpty)
+        // Identity change resets, reports it, and the route reapplies clean.
+        XCTAssertTrue(session.adopt(accountID: "b"))
+        XCTAssertEqual(session.place, .discover)
+        session.apply(.collection(.installed))
+        XCTAssertEqual(session.place, .yours)
+        XCTAssertFalse(session.adopt(accountID: "b"))
+    }
+
+    private func game(_ id: String, title: String, genre: String = "", availability: String = "available") -> GubicGame {
         GubicGame(json: .object([
             "gameId": .string(id), "title": .string(title), "genre": .string(genre),
-            "availability": .string("available"),
+            "availability": .string(availability),
             "publisher": .object(["displayName": .string("Studio"), "verified": .bool(true)]),
         ]))!
     }

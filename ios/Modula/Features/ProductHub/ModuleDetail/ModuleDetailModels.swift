@@ -566,94 +566,158 @@ enum ProductHubPermissionLanguage {
         var hasHighRisk: Bool { permissions.contains { ["high", "restricted"].contains($0.risk.lowercased()) } }
     }
 
-    private struct Bucket {
-        let id: String
+    /// Verified grant state for the detail page, fail-closed. "Granted" is
+    /// said only when a verified grant list covers the declared set;
+    /// loading, failed-with-nothing-verified, failed-with-last-verified
+    /// and partial are distinct states, and none of them guesses.
+    enum GrantSummary: Equatable {
+        case notInstalled
+        case checking
+        /// Fetch failed and nothing was ever verified.
+        case unverified
+        case allGranted(lastVerifiedOnly: Bool)
+        case partial(missing: Int, total: Int, lastVerifiedOnly: Bool)
+    }
+
+    static func grantSummary(installed: Bool, declared: [String], verifiedGrants: [String]?, failed: Bool) -> GrantSummary {
+        guard installed else { return .notInstalled }
+        guard let verifiedGrants else { return failed ? .unverified : .checking }
+        let missing = declared.filter { !verifiedGrants.contains($0) }.count
+        return missing == 0
+            ? .allGranted(lastVerifiedOnly: failed)
+            : .partial(missing: missing, total: declared.count, lastVerifiedOnly: failed)
+    }
+
+    private struct Known {
+        let group: String
         let title: String
         let symbol: String
+        /// Exactly this capability, no more. Records capabilities share a
+        /// verb-aggregated line instead (see `recordsLine`).
         let line: String
+    }
+
+    /// The exact capabilities this build can describe: the bridge cases in
+    /// ModuleBackendRequest / FinanceBackendRequest / ModulaBridge and the
+    /// host permissions in `ModuleHostPermissions`. Anything else — an
+    /// unknown finance, browser or records capability included — is honest
+    /// unknown. This is consent UI, so no line is ever inferred from a
+    /// prefix or substring: `finance.invoices.delete` alone says only that
+    /// it can delete invoices.
+    private static let known: [String: Known] = [
+        "backend.records.list": records, "backend.records.get": records,
+        "backend.records.create": records, "backend.records.update": records,
+        "backend.records.delete": records, "storage:records": records,
+
+        "finance.overview": finance("See your Finance overview."),
+        "finance.activity.list": finance("See your Finance activity."),
+        "finance.creator.get": finance("See your creator Finance summary."),
+        "finance.creator.entries": finance("See your creator Finance entries."),
+        "finance.settings.get": finance("Read your Finance settings."),
+        "finance.settings.update": finance("Change your Finance settings."),
+        "finance.entries.get": finance("Read a Finance entry."),
+        "finance.entries.create": finance("Create Finance entries."),
+        "finance.entries.update": finance("Change Finance entries."),
+        "finance.entries.delete": finance("Delete Finance entries."),
+        "finance.invoices.list": finance("List your invoices."),
+        "finance.invoices.get": finance("Read an invoice."),
+        "finance.invoices.create": finance("Create invoices."),
+        "finance.invoices.update": finance("Change invoices."),
+        "finance.invoices.delete": finance("Delete invoices."),
+        "finance.invoices.markSent": finance("Mark invoices as sent."),
+        "finance.invoices.void": finance("Void invoices."),
+        "finance.invoices.recordPayment": finance("Record payments on invoices."),
+        "finance.invoices.voidPayment": finance("Void payments recorded on invoices."),
+        "finance.invoices.share": finance("Create share links for invoices."),
+        "finance.invoices.shareRevoke": finance("Revoke invoice share links."),
+        "finance.preferences.get": finance("Read Finance preferences on this iPhone."),
+        "finance.preferences.update": finance("Change Finance preferences on this iPhone."),
+        "finance.biometric.confirm": Known(group: "security", title: "Security on this iPhone", symbol: "faceid",
+                                           line: "Ask you to confirm with Face ID or Touch ID."),
+
+        "settings:register": Known(group: "settings", title: "Its settings", symbol: "gearshape",
+                                   line: "Register its own settings screens. This does not allow reading or writing settings values."),
+        "settings:read": Known(group: "settings", title: "Its settings", symbol: "gearshape",
+                               line: "Read its own settings."),
+        "settings:write": Known(group: "settings", title: "Its settings", symbol: "gearshape",
+                                line: "Change its own settings."),
+        "notifications": Known(group: "notifications", title: "Notifications", symbol: "bell",
+                               line: "Notify you about its activity."),
+        "mediaPicker": Known(group: "files", title: "Files and photos", symbol: "photo.on.rectangle",
+                             line: "Open the system photo or file picker."),
+        "share": Known(group: "sharing", title: "Sharing", symbol: "square.and.arrow.up",
+                       line: "Open the system share sheet."),
+        "biometrics": Known(group: "security", title: "Security on this iPhone", symbol: "faceid",
+                            line: "Use Face ID or Touch ID."),
+        "secureStorage": Known(group: "security", title: "Security on this iPhone", symbol: "faceid",
+                               line: "Store secrets for it in the Keychain."),
+        "localIntelligence": Known(group: "intelligence", title: "On-device intelligence", symbol: "brain",
+                                   line: "Use on-device Nodus. Content marked local-only never leaves this iPhone."),
+        "backgroundTask": Known(group: "background", title: "In the background", symbol: "moon",
+                                line: "Run a short background task."),
+
+        "navigation.open": inside("Open screens inside Modula."),
+        "haptics.selection": inside("Use a gentle selection haptic."),
+        "haptics.confirmation": inside("Use a confirmation haptic."),
+        "diagnostics.ready": inside("Tell Modula it loaded."),
+        "diagnostics.dataReady": inside("Tell Modula its data is ready."),
+        "diagnostics.fail": inside("Tell Modula something failed."),
+    ]
+
+    private static let records = Known(group: "records", title: "Data in your account", symbol: "tray.full", line: "")
+    private static func finance(_ line: String) -> Known {
+        Known(group: "finance", title: "Your Finance", symbol: "banknote", line: line)
+    }
+    private static func inside(_ line: String) -> Known {
+        Known(group: "inside", title: "Inside Modula", symbol: "square.grid.2x2", line: line)
     }
 
     static func groups(_ permissions: [ModuleListing.Permission]) -> [Group] {
         var order: [String] = []
-        var buckets: [String: (Bucket, [ModuleListing.Permission])] = [:]
+        var buckets: [String: (title: String, symbol: String, items: [ModuleListing.Permission])] = [:]
         for permission in permissions {
-            let bucket = bucket(for: permission.permission)
-            if buckets[bucket.id] == nil { order.append(bucket.id) }
-            buckets[bucket.id, default: (bucket, [])].1.append(permission)
+            let entry = known[permission.permission]
+            let id = entry?.group ?? "other"
+            if buckets[id] == nil {
+                order.append(id)
+                buckets[id] = (entry?.title ?? "Other capabilities",
+                               entry?.symbol ?? "questionmark.circle", [])
+            }
+            buckets[id]?.items.append(permission)
         }
         return order.compactMap { id in
-            guard let (bucket, items) = buckets[id] else { return nil }
-            return Group(id: bucket.id, title: bucket.title, symbol: bucket.symbol,
-                         line: id == "records" ? recordsLine(items) : bucket.line,
-                         permissions: items)
+            guard let bucket = buckets[id] else { return nil }
+            let line: String
+            switch id {
+            case "records": line = recordsLine(bucket.items)
+            case "other":
+                line = bucket.items.count == 1
+                    ? "A capability Modula can't describe yet. The exact identifier is in Technical details."
+                    : "Capabilities Modula can't describe yet. The exact identifiers are in Technical details."
+            default:
+                // Each declared capability's own exact line, once.
+                var seen = Set<String>()
+                line = bucket.items.compactMap { known[$0.permission]?.line }
+                    .filter { seen.insert($0).inserted }
+                    .joined(separator: " ")
+            }
+            return Group(id: id, title: bucket.title, symbol: bucket.symbol,
+                         line: line, permissions: bucket.items)
         }
     }
 
-    /// Verbs from what is actually declared: a read-only product never
-    /// claims it can delete.
+    /// Verbs from the exact records capabilities declared: a read-only
+    /// product never claims it can delete.
     private static func recordsLine(_ items: [ModuleListing.Permission]) -> String {
-        let ids = items.map { $0.permission.lowercased() }
+        let ids = Set(items.map(\.permission))
         var verbs: [String] = []
-        if ids.contains(where: { $0.contains("list") || $0.contains("get") || $0.contains("read") || $0.contains("records") && !$0.contains(".") }) { verbs.append("read") }
-        if ids.contains(where: { $0.contains("create") }) { verbs.append("create") }
-        if ids.contains(where: { $0.contains("update") || $0.contains("write") }) { verbs.append("change") }
-        if ids.contains(where: { $0.contains("delete") }) { verbs.append("delete") }
-        guard !verbs.isEmpty else { return "Work with the data it stores in your account." }
+        if !ids.isDisjoint(with: ["backend.records.list", "backend.records.get", "storage:records"]) { verbs.append("read") }
+        if ids.contains("backend.records.create") { verbs.append("create") }
+        if ids.contains("backend.records.update") { verbs.append("change") }
+        if ids.contains("backend.records.delete") { verbs.append("delete") }
+        guard !verbs.isEmpty else { return "A capability Modula can't describe yet." }
         let joined = verbs.count == 1 ? verbs[0]
             : verbs.dropLast().joined(separator: ", ") + " and " + verbs[verbs.count - 1]
         return "\(joined.prefix(1).uppercased())\(joined.dropFirst()) the data it stores in your account."
-    }
-
-    private static func bucket(for raw: String) -> Bucket {
-        let id = raw.lowercased()
-        if id.hasPrefix("backend.records") || id.hasPrefix("storage:records") || id.hasPrefix("records") {
-            return Bucket(id: "records", title: "Data in your account", symbol: "tray.full", line: "")
-        }
-        if id.hasPrefix("finance") {
-            return Bucket(id: "finance", title: "Your Finance", symbol: "banknote",
-                          line: "See and work with your Finance overview, entries and invoices.")
-        }
-        if id.contains("notification") {
-            return Bucket(id: "notifications", title: "Notifications", symbol: "bell",
-                          line: "Send you notifications.")
-        }
-        if id.hasPrefix("network") || id.hasPrefix("http") || id.contains("fetch") {
-            return Bucket(id: "network", title: "Network", symbol: "network",
-                          line: "Talk to services outside Modula.")
-        }
-        if id.contains("media") || id.contains("photo") || id.contains("file") {
-            return Bucket(id: "files", title: "Files and photos", symbol: "photo.on.rectangle",
-                          line: "Use files and photos you choose.")
-        }
-        if id.hasPrefix("settings") {
-            return Bucket(id: "settings", title: "Its settings", symbol: "gearshape",
-                          line: "Keep its own settings screens and choices.")
-        }
-        if id.contains("biometric") || id.contains("securestorage") || id.contains("keychain") {
-            return Bucket(id: "security", title: "Security on this iPhone", symbol: "faceid",
-                          line: "Use Face ID or Touch ID, and keep secrets in the Keychain.")
-        }
-        if id.contains("localintelligence") || id.hasPrefix("nodus") || id.hasPrefix("ai.") {
-            return Bucket(id: "intelligence", title: "On-device intelligence", symbol: "brain",
-                          line: "Use Nodus on this iPhone. Content marked local-only never leaves it.")
-        }
-        if id.contains("share") {
-            return Bucket(id: "sharing", title: "Sharing", symbol: "square.and.arrow.up",
-                          line: "Open the system share sheet when you ask.")
-        }
-        if id.contains("background") {
-            return Bucket(id: "background", title: "In the background", symbol: "moon",
-                          line: "Run short tasks while you are not looking at it.")
-        }
-        if id.hasPrefix("browser") || id.contains("website") {
-            return Bucket(id: "websites", title: "Websites", symbol: "safari",
-                          line: "Change pages on sites you approve. Never sign-in or payment pages.")
-        }
-        if id.hasPrefix("navigation") || id.hasPrefix("haptics") || id.hasPrefix("diagnostics") {
-            return Bucket(id: "inside", title: "Inside Modula", symbol: "square.grid.2x2",
-                          line: "Open screens, use gentle haptics, and tell Modula it loaded — or that something failed.")
-        }
-        return Bucket(id: "other", title: "Other capabilities", symbol: "questionmark.circle",
-                      line: "A capability Modula can't describe yet. The exact identifiers are in Technical details.")
     }
 }

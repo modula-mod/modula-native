@@ -240,11 +240,12 @@ struct ModuleDetailV2View: View {
         let art = app.moduleArtwork(moduleID)
         return ScrollViewReader { proxy in
             ScrollView {
-                // Lazy: sections below the fold are not built until they are
-                // scrolled to, and nothing writes scroll position to state
-                // per frame (the old collapsing hero re-ran this whole body
-                // on every scroll frame).
-                LazyVStack(alignment: .leading, spacing: 24) {
+                // Deliberately NOT lazy: this is a finite set of sections,
+                // and a lazy stack has not realised a deep-link anchor below
+                // the fold, so scrollTo silently went nowhere. Nothing here
+                // writes scroll position to state per frame (the old
+                // collapsing hero re-ran this whole body on every frame).
+                VStack(alignment: .leading, spacing: 24) {
                     header(product, state: state, art: art)
                     if let message = app.catalogue.lifecycleErrors[moduleID] {
                         lifecycleNotice(message)
@@ -288,27 +289,38 @@ struct ModuleDetailV2View: View {
             .task(id: listing?.dependencies.isEmpty == false) {
                 await loadDependencyResolution()
             }
-            .task(id: section) {
-                guard let anchor = anchor(for: section) else { return }
+            // Keyed to the RESOLVED anchor: a section that only exists once
+            // the listing lands (dependencies) scrolls when it appears, and
+            // an absent section resolves to nil and stays at the top rather
+            // than scrolling to an id nothing rendered.
+            .task(id: anchor(for: section, product: product, art: art)) {
+                guard let anchor = anchor(for: section, product: product, art: art) else { return }
                 try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
                 withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(anchor, anchor: .top) }
             }
         }
         .modulaCanvas()
-        // One title, in the content. The nav bar used to repeat it, the hero
-        // repeated it again, and the info card a third time.
-        .navigationTitle("")
+        // The product's name for the navigation bar, VoiceOver and the back
+        // button of anything pushed from here — inline, so the content
+        // header stays the one large title.
+        .navigationTitle(product.name)
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityElement(children: .contain)
     }
 
-    private func anchor(for section: ModuleDetailSection) -> ModuleDetailSection? {
+    /// Only sections actually rendered right now. A deep link to absent
+    /// screenshots, What's New or dependencies stays at the top instead of
+    /// targeting an id that was never rendered.
+    private func anchor(for section: ModuleDetailSection, product: CatalogueProduct, art: ModuleArtwork) -> ModuleDetailSection? {
         switch section {
         case .overview: nil
-        case .whatsNew: .whatsNew
-        case .versionHistory: installed ? .versionHistory : .whatsNew
-        case .screenshots: .screenshots
+        case .whatsNew: product.latestVersion != nil ? .whatsNew : nil
+        case .versionHistory:
+            installed ? .versionHistory : (product.latestVersion != nil ? .whatsNew : nil)
+        case .screenshots: art.screenshots.isEmpty ? nil : .screenshots
         case .permissions: .permissions
-        case .dependencies: .dependencies
+        case .dependencies: (listing?.dependencies.isEmpty == false) ? .dependencies : nil
         case .privacy: .privacy
         case .information, .compatibility, .publisher, .support, .configure: .information
         }
@@ -428,15 +440,18 @@ struct ModuleDetailV2View: View {
     /// What this kind is, only where the kind needs a sentence. Modules are
     /// the familiar case and get none.
     private func kindNote(_ kind: String) -> String? {
+        // Only what the kind IS. No promised behaviour (host installs,
+        // per-site approval, data-flow tables, accessibility guarantees)
+        // until the surface that does it is real and data-gated.
         switch kind {
-        case "game": "A Gubic game, inside the Hub — the same install, versions and permissions as everything else."
-        case "panel": "A panel: a quick utility that lives inside another surface."
-        case "tool": "A Power-Up: it adds abilities to the module it is for, and installs under that module."
-        case "plugin": "A plugin: it works automatically inside its host. It has no screen of its own."
-        case "extension": "A browser extension: declarative rules, no code, and you approve each site."
-        case "widget": "A widget for your Board."
-        case "connector": "A connector to an outside service. What leaves Modula and what returns is below."
-        case "theme": "A theme. It can change colours and type — never your accessibility settings."
+        case "game": "A Gubic game."
+        case "panel": "A panel."
+        case "tool": "A Power-Up for another product."
+        case "plugin": "A plugin for another product."
+        case "extension": "A browser extension."
+        case "widget": "A widget."
+        case "connector": "A connector to an outside service."
+        case "theme": "A theme."
         case "addon": "An add-on for another product."
         default: nil
         }
@@ -449,13 +464,17 @@ struct ModuleDetailV2View: View {
     @ViewBuilder private func facts(_ product: CatalogueProduct) -> some View {
         let items = factItems(product)
         if !items.isEmpty {
-            HStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { Divider().frame(height: 36) }
+            // Wraps instead of shrinking: at accessibility text sizes the
+            // facts take more rows, never smaller type.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
+                ForEach(items) { item in
                     VStack(spacing: 2) {
-                        Text(item.value).font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                        Text(item.value).font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.center)
                         Text(item.caption).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                            .lineLimit(2).multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 4)
@@ -770,7 +789,6 @@ struct ModuleDetailV2View: View {
         let server = listing?.permissions ?? []
         let declared = server.isEmpty ? app.catalogue.requestedLocalPermissions(moduleID) : server
         let host = ModuleHostPermissions.records(from: manifest)
-        let missing = declared.filter { installationGrants?.contains($0.permission) == false }
         let groups = ProductHubPermissionLanguage.groups(declared)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -789,32 +807,48 @@ struct ModuleDetailV2View: View {
                     isLoading: grantFetch.isLoading(for: moduleID)
                 ) { Task { await loadPermissionGrants() } }
             }
-            // No count and no Allow button while the grants are unverified:
-            // the rows keep the last verified state, a mutation waits for a
-            // fresh one. The server review gate itself is unchanged.
-            if !grantFetch.failed(for: moduleID), !missing.isEmpty {
-                Text("\(missing.count) of \(declared.count) permissions are not granted for this installation.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Button {
-                    Task { await allowRemaining(declared.map(\.permission)) }
-                } label: {
-                    Text(allowingPermissions ? "Allowing…" : "Allow the \(missing.count) remaining")
-                        .font(.subheadline.weight(.bold))
-                        .padding(.horizontal, ModulaSpacing.lg)
-                        .frame(minHeight: ModulaLayout.minimumTouch)
-                        .contentShape(Capsule())
+            // Fail-closed (review #604.1): "granted" is said only when a
+            // verified grant list covers the declared set. Loading, failed
+            // and partial are their own states; the failure notice above
+            // carries the retry. No Allow button on unverified grants.
+            if !declared.isEmpty {
+                switch ProductHubPermissionLanguage.grantSummary(
+                    installed: installed, declared: declared.map(\.permission),
+                    verifiedGrants: installationGrants,
+                    failed: grantFetch.failed(for: moduleID)) {
+                case .notInstalled:
+                    Text("Installing will ask you to confirm these.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                case .checking:
+                    Text("Checking which permissions are granted…")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                case .unverified:
+                    EmptyView()
+                case .allGranted(let lastVerifiedOnly):
+                    Text(lastVerifiedOnly
+                         ? "Last verified: every declared permission was granted."
+                         : "Every declared permission is currently granted.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                case .partial(let missingCount, let total, let lastVerifiedOnly):
+                    Text("\(missingCount) of \(total) permissions are not granted for this installation.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if !lastVerifiedOnly {
+                        Button {
+                            Task { await allowRemaining(declared.map(\.permission)) }
+                        } label: {
+                            Text(allowingPermissions ? "Allowing…" : "Allow the \(missingCount) remaining")
+                                .font(.subheadline.weight(.bold))
+                                .padding(.horizontal, ModulaSpacing.lg)
+                                .frame(minHeight: ModulaLayout.minimumTouch)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .modulaPrimaryCTA()
+                        .disabled(allowingPermissions)
+                        .accessibilityIdentifier("module.permissions.allow-remaining")
+                    }
                 }
-                .buttonStyle(.plain)
-                .modulaPrimaryCTA()
-                .disabled(allowingPermissions)
-                .accessibilityIdentifier("module.permissions.allow-remaining")
-            } else if !declared.isEmpty {
-                Text(installed
-                     ? "You allowed this when you installed it. Removing the product ends it."
-                     : "Nothing is granted until you install it and confirm.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
             if declared.isEmpty && host.isEmpty {
                 Text("This product declares no permissions.").foregroundStyle(.secondary)
