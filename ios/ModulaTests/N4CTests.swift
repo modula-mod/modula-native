@@ -2753,7 +2753,7 @@ final class InMailDomainTests: XCTestCase {
             "providerReference": .string("mail-andrei"),
             "forwarding": .object([
                 "enabled": .bool(true),
-                "destination": .string("msjoy.andre@gmail.com"),
+                "destination": .string("forwarding@example.com"),
                 "keepLocalCopy": .bool(true)
             ]),
             "quotaBytes": .number(5_368_709_120),
@@ -2768,8 +2768,8 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(identity?.status.label, "Active")
         XCTAssertEqual(identity?.provider, "hestia")
         XCTAssertEqual(identity?.forwarding.enabled, true)
-        XCTAssertEqual(identity?.forwarding.destination, "msjoy.andre@gmail.com")
-        XCTAssertEqual(identity?.forwardingSummary, "Forwards to msjoy.andre@gmail.com · keeps a copy")
+        XCTAssertEqual(identity?.forwarding.destination, "forwarding@example.com")
+        XCTAssertEqual(identity?.forwardingSummary, "Forwards to forwarding@example.com · keeps a copy")
         XCTAssertNotNil(identity?.storageSummary)
         XCTAssertEqual(identity?.requiresOperatorAdoption, false)
         XCTAssertNotNil(identity?.activatedAt)
@@ -2810,22 +2810,22 @@ final class InMailDomainTests: XCTestCase {
 
     func testStoreLoadsMailIdentity() async {
         let fake = FakeInMailRepository()
-        fake.mailIdentity = InMailFixtures.mailIdentity
+        fake.mailIdentityResult = InMailFixtures.mailIdentity
         let store = InMailStore(repository: fake)
         await store.loadMailIdentityIfNeeded()
         XCTAssertEqual(store.mailIdentity?.address, "you@modula.digital")
         XCTAssertEqual(store.mailIdentityState, .loaded)
-        let calls = await fake.mailIdentityCalls
+        let calls = fake.mailIdentityCalls
         XCTAssertEqual(calls, 1)
         // Second load is a no-op: the identity is fetched once per store.
         await store.loadMailIdentityIfNeeded()
-        let callsAfter = await fake.mailIdentityCalls
+        let callsAfter = fake.mailIdentityCalls
         XCTAssertEqual(callsAfter, 1)
     }
 
     func testStoreMailIdentityNilWhenNoMailbox() async {
         let fake = FakeInMailRepository()
-        fake.mailIdentity = nil
+        fake.mailIdentityResult = nil
         let store = InMailStore(repository: fake)
         await store.loadMailIdentity()
         XCTAssertNil(store.mailIdentity)
@@ -2848,17 +2848,17 @@ final class InMailDomainTests: XCTestCase {
     /// mailbox blocks, and only external mode reads the gate.
     func testMailboxGateActiveMissingPendingFailedAndUnloaded() async {
         let fake = FakeInMailRepository()
-        fake.mailIdentity = InMailFixtures.mailIdentity
+        fake.mailIdentityResult = InMailFixtures.mailIdentity
         let store = InMailStore(repository: fake)
         XCTAssertFalse(store.externalSendBlockedByMailbox, "unloaded: the server stays authoritative")
         await store.loadMailIdentityIfNeeded()
         XCTAssertFalse(store.externalSendBlockedByMailbox, "active mailbox")
 
-        fake.mailIdentity = nil
+        fake.mailIdentityResult = nil
         await store.loadMailIdentity()
         XCTAssertTrue(store.externalSendBlockedByMailbox, "loaded, no mailbox")
 
-        fake.mailIdentity = InMailMailIdentity(
+        fake.mailIdentityResult = InMailMailIdentity(
             id: "mi-pending", address: "you@modula.digital", localPart: "you",
             domain: "modula.digital", status: .provisioning, provider: nil,
             providerReference: nil,
@@ -2879,7 +2879,7 @@ final class InMailDomainTests: XCTestCase {
     /// clears it, and a slow load publishes nothing afterwards.
     func testMailIdentityDoesNotCrossAccounts() async {
         let fake = FakeInMailRepository()
-        fake.mailIdentity = InMailFixtures.mailIdentity
+        fake.mailIdentityResult = InMailFixtures.mailIdentity
         let store = InMailStore(repository: fake)
         await store.loadMailIdentity()
         XCTAssertNotNil(store.mailIdentity)
@@ -3690,7 +3690,7 @@ final class FakeInMailRepository: InMailRepository {
         return InMailMessage(id: replyMessageID, subject: nil, body: body, sender: MessagingFixtures.me, createdAt: replyCreatedAt ?? Date(), isOwn: true)
     }
 
-    var mailIdentity: InMailMailIdentity?
+    var mailIdentityResult: InMailMailIdentity?
     var mailIdentityError: Error?
     var mailIdentityCalls = 0
     var mailIdentityDelayNanoseconds: UInt64 = 0
@@ -3699,7 +3699,7 @@ final class FakeInMailRepository: InMailRepository {
         mailIdentityCalls += 1
         if mailIdentityDelayNanoseconds > 0 { try? await Task.sleep(nanoseconds: mailIdentityDelayNanoseconds) }
         if let mailIdentityError { throw mailIdentityError }
-        return mailIdentity
+        return mailIdentityResult
     }
 
     func folders() async throws -> InMailFolderList {
