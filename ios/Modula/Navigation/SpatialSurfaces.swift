@@ -446,12 +446,14 @@ private struct FullBodyPanelScrollModifier: ViewModifier {
         content
             // Static, never toggled (2026-12-11 snap): the dismiss drag
             // only ever takes a pull this scroll view cannot use — at its
-            // edge, or on the fixed header outside it — so with bounce off
-            // the list simply cannot move under that finger, and no
+            // edge, or on the fixed header outside it. SwiftUI has no
+            // bounce-never case; basedOnSize is the closest static one
+            // (content that fits never bounces; a longer list may still
+            // rubber-band at its edge, a phone check), and no
             // mid-gesture state flip can re-lay the panel out. The old
             // `.scrollDisabled(dragEngaged)` was the snap: one extra top
             // safe-area inset, applied and removed with no animation.
-            .scrollBounceBehavior(state == nil ? .automatic : .never)
+            .scrollBounceBehavior(state == nil ? .automatic : .basedOnSize)
             .onScrollGeometryChange(for: Edges.self) { geometry in
                 Edges(
                     atTop: geometry.contentOffset.y + geometry.contentInsets.top <= 1,
@@ -490,7 +492,8 @@ private struct FullBodyPanelClearContainerModifier: ViewModifier {
 
 extension View {
     /// A full-body panel's scroll view: reports its edges to the panel drag
-    /// and never bounces, so an edge pull is the panel's alone. Outside a
+    /// and bounces only when its content is longer than the panel
+    /// (SwiftUI offers no bounce-never). Outside a
     /// panel both are a no-op (the same screen pushed, or in a system
     /// sheet, bounces as usual; the state is present or not for the whole
     /// mount, so this never flips under a finger).
