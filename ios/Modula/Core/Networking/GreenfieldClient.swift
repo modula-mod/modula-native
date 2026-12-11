@@ -345,6 +345,11 @@ actor GreenfieldClient {
     private var tokens: SessionTokens?
     private var refreshTask: Task<SessionTokens, Error>?
     private var epoch = 0
+    /// Which account revalidation started last. Only that one may write the
+    /// account id and the offline cache: a slow read that a newer revalidation
+    /// has superseded can land after it, carrying a state the server no longer
+    /// holds (for example the username from before a change this device made).
+    private var accountRevalidationSequence = 0
     private var accountID: String?
     private var sessionInvalidated: (@Sendable () -> Void)?
     private var authFailureDetails: [String: GreenfieldFailureDetails] = [:]
@@ -424,14 +429,30 @@ actor GreenfieldClient {
 
     func currentAccountID() -> String? { accountID }
 
-    /// Background check after `cachedRestore()`. Uses the live token state (no keychain
+    /// Background check after `cachedRestore()`, and the network-only refresh
+    /// after an account change. Uses the live token state (no keychain
     /// re-read), so it can't race a token refresh that is already in flight.
+    ///
+    /// The read never joins a coalesced GET that is already in flight
+    /// (`coalesceGET: false`): identical concurrent GETs normally share one
+    /// round trip, so a slow `/v1/accounts/me` started before a username
+    /// change — processed by the server before the POST committed, delivered
+    /// after it — would otherwise be handed to the post-change refresh as a
+    /// proven network read, and the pre-change handle would outrank the one
+    /// the server just confirmed. A revalidation therefore always starts its
+    /// own request, when it is called. Only the revalidation that started
+    /// last writes the account id and the offline cache, so that slow earlier
+    /// read cannot write the stale account back when it finally lands either.
     func revalidateAccount() async throws -> GreenfieldAccount {
-        let account: GreenfieldAccount = try await authenticated("GET", path: "/v1/accounts/me")
+        accountRevalidationSequence += 1
+        let sequence = accountRevalidationSequence
+        let account: GreenfieldAccount = try await authenticated("GET", path: "/v1/accounts/me", coalesceGET: false)
         guard account.status == "active" else { throw APIError.unauthenticated }
-        accountID = account.accountId
-        if let current = tokens {
-            try? offlineAccountKeychain.save(JSONEncoder().encode(OfflineAccountRecord(sessionId: current.sessionId, account: account)))
+        if sequence == accountRevalidationSequence {
+            accountID = account.accountId
+            if let current = tokens {
+                try? offlineAccountKeychain.save(JSONEncoder().encode(OfflineAccountRecord(sessionId: current.sessionId, account: account)))
+            }
         }
         return account
     }
@@ -1130,12 +1151,13 @@ actor GreenfieldClient {
 
     private func authenticated<T: Decodable & Sendable>(
         _ method: String, path: String, body: JSONValue? = nil, timeout: TimeInterval = 20,
-        headers: [String: String] = [:], invalidatesOnRepeatedRejection: Bool = true
+        headers: [String: String] = [:], invalidatesOnRepeatedRejection: Bool = true,
+        coalesceGET: Bool = true
     ) async throws -> T {
         let generation = epoch
         let bearer = try await accessToken()
         do {
-            let result: T = try await send(method, path: path, body: body, bearer: bearer, timeout: timeout, headers: headers)
+            let result: T = try await send(method, path: path, body: body, bearer: bearer, timeout: timeout, headers: headers, coalesceGET: coalesceGET)
             guard generation == epoch else { throw APIError.accountChanged }
             return result
         } catch let error as APIError where error.requiresStepUp != nil && generation == epoch {
@@ -1148,7 +1170,7 @@ actor GreenfieldClient {
             // the session is gone. Concurrent callers share one in-flight refresh.
             let renewed = try await accessToken(forceRefresh: true, rejected: bearer)
             do {
-                let result: T = try await send(method, path: path, body: body, bearer: renewed, timeout: timeout, headers: headers)
+                let result: T = try await send(method, path: path, body: body, bearer: renewed, timeout: timeout, headers: headers, coalesceGET: coalesceGET)
                 guard generation == epoch else { throw APIError.accountChanged }
                 return result
             } catch let error as APIError where error.requiresStepUp != nil && generation == epoch {
@@ -1369,7 +1391,7 @@ actor GreenfieldClient {
 
     private func send<T: Decodable & Sendable>(
         _ method: String, path: String, body: JSONValue? = nil, bearer: String? = nil, timeout: TimeInterval = 20,
-        headers: [String: String] = [:]
+        headers: [String: String] = [:], coalesceGET: Bool = true
     ) async throws -> T {
         guard let baseURL, baseURL.scheme == "https", baseURL.user == nil, baseURL.password == nil,
               path.hasPrefix("/v1/"), !path.contains(".."), let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
@@ -1393,7 +1415,7 @@ actor GreenfieldClient {
                                                                     "\(method, privacy: .public) \(safeSignpostPath, privacy: .public)")
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await transfer(request, method: method, path: path, bearer: bearer)
+            (data, response) = try await transfer(request, method: method, path: path, bearer: bearer, coalesceGET: coalesceGET)
         } catch {
             ModulaSignpost.signposter.endInterval("Request", signpostState, "failed")
             throw error
@@ -1442,10 +1464,17 @@ actor GreenfieldClient {
     /// Writes are never coalesced.
     private var inFlightGETs: [String: Task<(Data, URLResponse), Error>] = [:]
 
-    private func transfer(_ request: URLRequest, method: String, path: String, bearer: String?) async throws -> (Data, URLResponse) {
+    private func transfer(_ request: URLRequest, method: String, path: String, bearer: String?,
+                          coalesceGET: Bool = true) async throws -> (Data, URLResponse) {
         guard method == "GET" else { return try await transport.data(for: request) }
         let key = "\(path)|\(bearer?.suffix(16) ?? "anon")"
-        if let existing = inFlightGETs[key] { return try await existing.value }
+        // A caller that must prove its read started now (account revalidation
+        // after a change) opts out: it never awaits a request begun earlier,
+        // and its own request replaces the in-flight entry below, so callers
+        // arriving after it join the fresh read rather than the older one.
+        // The older task still finishes for whoever started it; its `defer`
+        // can only clear the entry early, never hand its answer to anyone new.
+        if coalesceGET, let existing = inFlightGETs[key] { return try await existing.value }
         let transport = self.transport
         let task = Task { try await transport.data(for: request) }
         inFlightGETs[key] = task

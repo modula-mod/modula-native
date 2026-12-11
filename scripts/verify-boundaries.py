@@ -40,6 +40,24 @@ for p in (root / 'ios/Modula').rglob('*.swift'):
         for m in re.finditer(pattern, code):
             line = code.count('\n', 0, m.start()) + 1
             violations.append(f'Component unification: {label}: {p.relative_to(root)}:{line}')
+# M04 (native audit 2026-12-10): UIApplication.openSettingsURLString opens
+# Modula's own page in iOS Settings, and iOS offers no public link to
+# Accessibility. Copy must name that destination honestly and give the manual
+# Settings then Accessibility path; a private or undocumented settings URL is
+# never the fix. The exact old label is pinned so it cannot quietly return.
+ios_settings_rules = [
+    (r'App-Prefs\s*:', 'private iOS settings URL (App-Prefs)'),
+    (r'(?<![\w-])prefs:root\b', 'private iOS settings URL (prefs:root)'),
+    (r'settings-navigation\s*:', 'private iOS settings URL (settings-navigation)'),
+    (r'Open iOS Accessibility Settings', 'label promising iOS Accessibility, which no public iOS link opens'),
+]
+for p in (root / 'ios/Modula').rglob('*'):
+    if p.suffix not in {'.swift', '.h', '.m', '.mm'}: continue
+    code = '\n'.join('' if line.lstrip().startswith('//') else line for line in p.read_text().split('\n'))
+    for pattern, label in ios_settings_rules:
+        for m in re.finditer(pattern, code, re.IGNORECASE):
+            line = code.count('\n', 0, m.start()) + 1
+            violations.append(f'iOS settings honesty: {label}: {p.relative_to(root)}:{line}')
 # Shared bottom sheet, step 0 (plan: ~/workspace/modules-bottom-sheet/PLAN.md §4):
 # report-only sheet-boundary rules. These collect into `sheet_violations`
 # and are PRINTED, never added to `violations`, so they cannot fail the
