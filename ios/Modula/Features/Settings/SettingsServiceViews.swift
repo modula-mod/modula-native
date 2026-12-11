@@ -7,6 +7,7 @@ import UIKit
 struct HelpStatusView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = ServiceStatusModel()
     @State private var network = DeviceNetworkMonitor()
@@ -51,8 +52,8 @@ struct HelpStatusView: View {
                         Image(systemName: overall.symbol)
                             .font(.title2.weight(.semibold))
                             .foregroundStyle(radarTint)
-                            .contentTransition(.symbolEffect(.replace))
-                            .symbolEffect(.bounce, value: overall)
+                            .contentTransition(motionPolicy.symbolContentTransition)
+                            .symbolEffect(.bounce, value: motionPolicy.trigger(overall, still: .unknown))
                             .padding(10)
                             .background(.ultraThinMaterial, in: Circle())
                     }
@@ -68,7 +69,7 @@ struct HelpStatusView: View {
                         Label("\(ms) ms round trip", systemImage: "stopwatch")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .contentTransition(.numericText(value: Double(ms)))
+                            .contentTransition(motionPolicy.isReduced ? ContentTransition.identity : ContentTransition.numericText(value: Double(ms)))
                     }
                 }
                 Spacer(minLength: 0)
@@ -118,7 +119,7 @@ struct HelpStatusView: View {
                     }
                 }
             }
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .transition(motionPolicy.transition(.opacity.combined(with: .move(edge: .bottom))))
         } else if case .loading = model.phase {
             SettingsGroup(title: "Services") {
                 VStack(spacing: 0) {
@@ -174,6 +175,7 @@ private struct StatusComponentRow: View {
     let component: ServiceStatusComponent
     var index: Int = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var shown = false
 
     static var placeholder: some View {
@@ -197,14 +199,14 @@ private struct StatusComponentRow: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(component.state.tint.opacity(0.12), in: Capsule())
-                .symbolEffect(.pulse, options: .repeating, isActive: component.state == .degraded && !reduceMotion)
+                .symbolEffect(.pulse, options: .repeating, isActive: motionPolicy.isActive(component.state == .degraded))
         }
         .frame(minHeight: 52)
-        .opacity(shown || reduceMotion ? 1 : 0)
-        .offset(y: shown || reduceMotion ? 0 : 8)
+        .opacity(shown || motionPolicy.isReduced ? 1 : 0)
+        .offset(y: shown || motionPolicy.isReduced ? 0 : 8)
         .onAppear {
             guard !shown else { return }
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.2).delay(Double(index) * 0.05)) { shown = true }
+            withAnimation(motionPolicy.animation(.spring(duration: 0.42, bounce: 0.2).delay(Double(index) * 0.05))) { shown = true }
         }
         .accessibilityElement(children: .combine)
     }
@@ -215,13 +217,15 @@ private struct StatusFactRow: View {
     var value: String
     var symbol: String
     var tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
 
     var body: some View {
         HStack(spacing: 13) {
             Image(systemName: symbol)
                 .frame(width: 28)
                 .foregroundStyle(tint)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(motionPolicy.symbolContentTransition)
             Text(title).font(.body.weight(.medium))
             Spacer(minLength: 8)
             Text(value)
@@ -239,6 +243,8 @@ private struct StatusFactRow: View {
 struct HelpContactView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var contact: SupportContactInfo?
     @State private var contactError: String?
     @State private var cases: [SupportCaseSummary] = []
@@ -287,8 +293,8 @@ struct HelpContactView: View {
                     Label("Sent · \(lastOpened.reference)", systemImage: "checkmark.seal.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.green)
-                        .symbolEffect(.bounce, value: lastOpened.reference)
-                        .transition(.scale.combined(with: .opacity))
+                        .symbolEffect(.bounce, value: motionPolicy.trigger(lastOpened.reference, still: ""))
+                        .transition(motionPolicy.transition(.scale.combined(with: .opacity)))
                 }
                 if !app.auth.isSignedIn {
                     Text("Sign in to open a case from the app, or email support below.")
@@ -425,6 +431,7 @@ struct SupportCaseComposer: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var draft = SupportCaseDraft()
     @State private var network = DeviceNetworkMonitor()
@@ -442,7 +449,7 @@ struct SupportCaseComposer: View {
             Group {
                 if let opened {
                     confirmation(opened)
-                        .transition(.scale(scale: 0.94).combined(with: .opacity))
+                        .transition(motionPolicy.transition(.scale(scale: 0.94).combined(with: .opacity)))
                 } else {
                     form
                 }
@@ -503,7 +510,7 @@ struct SupportCaseComposer: View {
                                 .monospacedDigit()
             SettingsGroup(title: "", subtitle: "Device facts only: app version, iOS version, device model, network type, and display settings. No messages, contacts, location, or tokens.") {
                 SettingsToggleCard {
-                    Toggle("Attach diagnostics", isOn: $draft.attachDiagnostics.animation())
+                    Toggle("Attach diagnostics", isOn: $draft.attachDiagnostics.animation(motionPolicy.animation(.default)))
                     if draft.attachDiagnostics {
                         DisclosureGroup("Review what’s sent (\(diagnostics.count))") {
                             ForEach(diagnostics) { item in
@@ -537,7 +544,7 @@ struct SupportCaseComposer: View {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 64, weight: .semibold))
                 .foregroundStyle(.primary)
-                .symbolEffect(.bounce, value: opened.reference)
+                .symbolEffect(.bounce, value: motionPolicy.trigger(opened.reference, still: ""))
                 .modulaHeroSheen(intensity: 0.8)
             Text("We’ve got it")
                 .font(.title2.weight(.semibold))
@@ -592,7 +599,7 @@ struct SupportCaseComposer: View {
 
     private func send() async {
         guard draft.isValid else {
-            withAnimation { showProblems = true }
+            withAnimation(motionPolicy.animation(.default)) { showProblems = true }
             HapticEngine.shared.play(.warning)
             return
         }
@@ -655,6 +662,7 @@ struct SupportMailComposer: UIViewControllerRepresentable {
 struct AccountDataExportView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var model = AccountExportModel()
 
     var body: some View {
@@ -662,7 +670,7 @@ struct AccountDataExportView: View {
             SettingsHeroBanner(title: "Export your data", subtitle: "A machine-readable copy of your Modula account.", symbol: "square.and.arrow.up.on.square")
             SettingsGroup(title: "What’s included") {
                 VStack(spacing: 0) {
-                    includedRow("Account & profile", "Handle, display name, settings", "person.text.rectangle")
+                    includedRow("Account & identity", "Handle, display name, settings", "person.text.rectangle")
                     SettingsDivider()
                     includedRow("Your content", "Posts and activity stored by Modula", "square.stack")
                     SettingsDivider()
@@ -674,7 +682,7 @@ struct AccountDataExportView: View {
                     switch model.state {
                     case .idle:
                         if app.auth.isSignedIn {
-                            Text("Modula prepares the export now and hands you a JSON file you can save to Files or share.")
+                            Text("Modula prepares the export now and hands you a JSON file you can save to Files or share. If you leave this page, the same export is here when you come back.")
                                 .font(.subheadline).foregroundStyle(.secondary)
                             ModulaButton(title: "Prepare Export", symbol: "arrow.down.doc") {
                                 HapticEngine.shared.play(.selection)
@@ -691,34 +699,67 @@ struct AccountDataExportView: View {
                             Text(step).font(.subheadline.weight(.medium)).contentTransition(.opacity)
                         }
                         .frame(minHeight: 48)
+                    case .waiting:
+                        Label("Still waiting for some parts", systemImage: "clock")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Modula has collected everything it can collect itself. The remaining parts belong to services that have not answered yet, and nothing keeps this running in the background — come back and check again. The same export continues; a second one is not started.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        ModulaButton(title: "Check Again", symbol: "arrow.clockwise") {
+                            Task { await model.checkAgain(client: app.client) }
+                        }
+                    case .available(let expires):
+                        Label("Your export is ready", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                            .font(.subheadline.weight(.semibold))
+                        Text("You can download it until \(expires.formatted(date: .abbreviated, time: .shortened)). Nothing is saved to this device until you download it.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        ModulaButton(title: "Download Export", symbol: "arrow.down.doc") {
+                            Task { await model.download(client: app.client) }
+                        }
+                        Button("Prepare a New Export") {
+                            Task { await model.start(client: app.client, replacingExisting: true) }
+                        }
+                        .font(.subheadline)
                     case .ready(let url, let count, let bytes):
                         Label("Ready · \(count) part\(count == 1 ? "" : "s") · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
                             .font(.subheadline.weight(.semibold))
-                            .symbolEffect(.bounce, value: bytes)
-                        ShareLink(item: url) {
-                            Label("Save or Share", systemImage: "square.and.arrow.up")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 52)
+                            .symbolEffect(.bounce, value: motionPolicy.trigger(bytes, still: 0))
+                        Text("This copy is temporary. It is deleted from this device as soon as you finish sharing it or leave this page, so save it somewhere of your own.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        ModulaButton(title: "Save or Share", symbol: "square.and.arrow.up") {
+                            PostSharing.presentSystemSheet(items: [url]) {
+                                Task { @MainActor in model.shareFinished() }
+                            }
                         }
-                        .buttonStyle(ModulaPrimaryButtonStyle(fullWidth: true))
-                        Button("Prepare Again") { model.reset() }
+                        Button("Delete This Copy") { model.discardTemporaryFile() }
                             .font(.subheadline)
                     case .failed(let message):
                         Label(message, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                             .font(.subheadline)
-                        Button("Try Again") { Task { await model.start(client: app.client) } }
+                        ModulaButton(title: "Check Again", symbol: "arrow.clockwise") {
+                            Task { await model.checkAgain(client: app.client) }
+                        }
+                        Button("Prepare a New Export") {
+                            Task { await model.start(client: app.client, replacingExisting: true) }
+                        }
+                        .font(.subheadline)
                     }
                 }
                 .animation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion), value: model.state)
                 .padding(.vertical, 4)
             }
-            SettingsAPIFootnote(text: "Exports are generated for your account only and expire after 7 days on the server. The file stays on this device until you share it.")
+            SettingsAPIFootnote(text: "Exports are generated for your account only, and Modula stops offering a download 7 days after you request one. A downloaded copy stays on this device only until you finish sharing it or leave this page.")
         }
         .navigationTitle("Export")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.data.export")
+        .task(id: app.auth.account?.accountId) {
+            guard app.auth.isSignedIn else { return }
+            await model.restore(client: app.client)
+        }
+        .onDisappear { model.discardTemporaryFile() }
     }
 
     private func includedRow(_ title: String, _ subtitle: String, _ symbol: String) -> some View {

@@ -24,7 +24,7 @@ struct LiveViewerView: View {
     @State private var currentStream: LiveStream
     @State private var comments: [LiveChatMessage] = []
     @State private var hearts: [FloatingHeart] = []
-    @State private var draft = ""
+    @State private var chat = LiveChatSendState()
     @State private var viewerCount: Int?
     @State private var isFollowing: Bool?
     @State private var errorMessage: String?
@@ -226,25 +226,15 @@ struct LiveViewerView: View {
     }
 
     private var inputBar: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            TextField("Add a comment…", text: $draft)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .frame(height: 42)
-                .modulaGlass(in: Capsule(), interactive: false)
-                .submitLabel(.send)
-                .onSubmit(sendComment)
-                .disabled(currentStream.chatMode == .off)
-                .accessibilityIdentifier("live.viewer.comment.input")
-            if currentStream.chatMode == .off {
-                Text("Comments off")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-        }
-        .padding(.horizontal, ModulaSpacing.sm)
-        .padding(.bottom, 10)
-        .padding(.top, ModulaSpacing.xs)
+        LiveChatInputBar(
+            state: $chat,
+            enabled: currentStream.chatMode != .off,
+            showsCommentsOff: currentStream.chatMode == .off,
+            inputIdentifier: "live.viewer.comment.input",
+            sendIdentifier: "live.viewer.comment.send",
+            onSend: sendComment,
+            onSendAgain: sendCommentAgain
+        )
     }
 
     // MARK: - Ended
@@ -359,18 +349,33 @@ struct LiveViewerView: View {
     }
 
     private func sendComment() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
+        guard let attempt = chat.begin(streamId: currentStream.id) else { return }
+        HapticEngine.shared.play(.selection)
+        deliver(attempt)
+    }
+
+    private func sendCommentAgain(_ failedId: UUID) {
+        guard let attempt = chat.beginAgain(failedId: failedId) else { return }
+        HapticEngine.shared.play(.selection)
+        deliver(attempt)
+    }
+
+    /// I07: the attempt owns the words, so the outcome can only settle that
+    /// attempt. A failure holds the comment in the bar (no error string where
+    /// the text used to be) and nothing typed since is read or written.
+    private func deliver(_ attempt: LiveChatSendState.Attempt) {
         Task {
             do {
-                let message = try await repository.sendChat(id: currentStream.id, body: text)
-                merge(messages: [message])
+                let message = try await repository.sendChat(id: attempt.streamId, body: attempt.text)
+                if chat.succeed(attempt) { merge(messages: [message]) }
             } catch {
-                errorMessage = (error as? LiveError)?.userFacingMessage ?? "Couldn't send that comment."
+                let failure = (error as? LiveError) ?? .underlying(.invalidResponse)
+                if chat.fail(attempt, message: failure.chatUserFacingMessage,
+                             outcomeUnknown: failure.chatOutcomeUnknown) {
+                    HapticEngine.shared.play(.failure)
+                }
             }
         }
-        HapticEngine.shared.play(.selection)
     }
 
     private func sendReaction(_ emoji: String) {
@@ -432,5 +437,114 @@ enum LiveReportCategory: String, CaseIterable, Identifiable {
         case .privacy: "Privacy concern"
         case .other: "Something else"
         }
+    }
+}
+
+// MARK: - Live chat bar (I07, viewer and host)
+
+/// The one live-comment bar both rooms use: a field, a real tap Send beside
+/// the keyboard's, and a card for every comment that did not get an
+/// acknowledgement. The rules live in `LiveChatSendState`; this only draws
+/// them, so the viewer and the host cannot drift apart again. No attach tray
+/// and no dock: a live bar offering what live does not accept would be a lie.
+struct LiveChatInputBar: View {
+    @Binding var state: LiveChatSendState
+    /// False while comments are off: the field and both sends stop, but a held
+    /// comment stays readable and discardable.
+    var enabled: Bool
+    var showsCommentsOff = false
+    var inputIdentifier: String
+    var sendIdentifier: String
+    var onSend: () -> Void
+    var onSendAgain: (UUID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            ForEach(state.failed) { held in
+                failedCard(held)
+            }
+            HStack(spacing: ModulaSpacing.xs) {
+                TextField("Add a comment…", text: Binding(get: { state.draft }, set: { state.draft = $0 }))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    // A minimum, not the old fixed 42 pt: larger text grows the
+                    // field instead of clipping inside it.
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .modulaGlass(in: Capsule(), interactive: false)
+                    .submitLabel(.send)
+                    .onSubmit { if enabled { onSend() } }
+                    .disabled(!enabled)
+                    .accessibilityIdentifier(inputIdentifier)
+                if showsCommentsOff {
+                    Text("Comments off")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.7))
+                } else {
+                    sendButton
+                }
+            }
+        }
+        .padding(.horizontal, ModulaSpacing.sm)
+        .padding(.bottom, 10)
+        .padding(.top, ModulaSpacing.xs)
+    }
+
+    private var sendButton: some View {
+        Button(action: onSend) {
+            ZStack {
+                Circle().fill(Color.white.opacity(state.canSend && enabled ? 1 : 0.3))
+                if state.inFlight != nil {
+                    ProgressView().tint(.black).controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.black)
+                }
+            }
+            .frame(width: 36, height: 36)
+            .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled || !state.canSend)
+        .accessibilityLabel(state.inFlight != nil ? "Sending comment" : "Send comment")
+        .accessibilityIdentifier(sendIdentifier)
+    }
+
+    private func failedCard(_ held: LiveChatSendState.Failed) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+            Text(held.text)
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .textSelection(.enabled)
+            Text(held.message)
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.8))
+            HStack(spacing: ModulaSpacing.sm) {
+                if !held.outcomeUnknown {
+                    Button("Send again") { onSendAgain(held.id) }
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .disabled(!enabled || state.inFlight != nil)
+                    // Only into an empty field, so this can never be the tap
+                    // that loses the next comment.
+                    Button("Edit") { _ = state.restoreForEditing(failedId: held.id) }
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .disabled(!enabled || !state.trimmedDraft.isEmpty)
+                }
+                Button("Discard", role: .destructive) { state.discard(failedId: held.id) }
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                Spacer(minLength: 0)
+            }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, ModulaSpacing.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.comment.failed")
     }
 }

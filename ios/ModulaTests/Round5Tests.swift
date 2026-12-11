@@ -38,6 +38,8 @@ final class Round5Tests: XCTestCase {
 
     func testReadingPositionRoundTripsThroughDefaults() {
         let defaults = UserDefaults(suiteName: "round5.reading.\(UUID().uuidString)")!
+        // Reading positions are saved only while Keep browsing data is on.
+        defaults.set(true, forKey: ModulaBrowserRetention.defaultsKey)
         let url = URL(string: "https://example.com/long-read")!
         ModulaBrowserReadingPosition.save(url, offset: 2_400, contentHeight: 8_000, defaults)
         XCTAssertEqual(ModulaBrowserReadingPosition.entry(for: url, defaults)?.offset, 2_400)

@@ -164,6 +164,7 @@ final class AccountIsolationFilePurgeTests: XCTestCase {
         defaults.removePersistentDomain(forName: name)
     }
 
+    @MainActor
     func testCameraEffectSelectionsPurgeRemovesBothKeys() {
         let name = "camera.effects.purge.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -247,11 +248,103 @@ final class PrivateFileStoreBackupPolicyTests: XCTestCase {
         XCTAssertEqual(try exclusionFlag(of: memory), false)
 
         defaults.set(false, forKey: NodusBackupPreference.defaultsKey)
-        memory.applyBackupPolicy()
+        try memory.applyBackupPolicy()
         XCTAssertEqual(try exclusionFlag(of: memory), true, "Opt-out re-excludes directories that already exist")
 
         defaults.set(true, forKey: NodusBackupPreference.defaultsKey)
-        memory.applyBackupPolicy()
+        try memory.applyBackupPolicy()
         XCTAssertEqual(try exclusionFlag(of: memory), false, "Opting back in re-includes them")
+    }
+
+    // MARK: - S10 verified backup flags
+
+    private func flag(of url: URL) throws -> Bool? {
+        var mutable = url
+        mutable.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
+        return try mutable.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    }
+
+    func testSaveVerifiesTheFileAndItsSubdirectoriesNotOnlyTheDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = PrivateFileStore(domain: .collections, rootURL: root, defaults: makeDefaults())
+        try store.saveData(Data("c".utf8), filename: "nested/deeper/collections.json")
+        let file = store.url(filename: "nested/deeper/collections.json")
+        XCTAssertEqual(try flag(of: store.directoryURL), true)
+        XCTAssertEqual(try flag(of: file.deletingLastPathComponent()), true)
+        XCTAssertEqual(try flag(of: file.deletingLastPathComponent().deletingLastPathComponent()), true)
+        XCTAssertEqual(try flag(of: file), true, "The written file carries the excluded flag itself")
+    }
+
+    func testToggleMovesExistingNestedFilesAndReadsThemBack() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = makeDefaults()
+        let memory = PrivateFileStore(domain: .nodusMemory, rootURL: root, defaults: defaults)
+        try memory.saveData(Data("m".utf8), filename: "episodes/one.json")
+        let file = memory.url(filename: "episodes/one.json")
+        XCTAssertEqual(try flag(of: file), false)
+
+        try NodusBackupPreference.setIncluded(false, defaults: defaults, rootURL: root)
+        XCTAssertEqual(try flag(of: memory.directoryURL), true)
+        XCTAssertEqual(try flag(of: file.deletingLastPathComponent()), true)
+        XCTAssertEqual(try flag(of: file), true, "Opt-out reaches files written before the toggle")
+
+        try NodusBackupPreference.setIncluded(true, defaults: defaults, rootURL: root)
+        XCTAssertEqual(try flag(of: file), false, "Opting back in clears the file flag too")
+    }
+
+    func testAFailedFlagWriteThrowsInsteadOfBeingSwallowed() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = makeDefaults()
+        try PrivateFileStore(domain: .collections, rootURL: root, defaults: defaults)
+            .saveData(Data("c".utf8), filename: "collections.json")
+        struct WriteFailed: Error {}
+        let failing = PrivateFileStore(
+            domain: .collections, rootURL: root, defaults: defaults,
+            backupFlagAccess: .init(write: { _, _ in throw WriteFailed() }, read: { _ in nil })
+        )
+        XCTAssertThrowsError(try failing.applyBackupPolicy())
+    }
+
+    func testAFlagThatDoesNotReadBackAsWrittenThrows() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = makeDefaults()
+        try PrivateFileStore(domain: .collections, rootURL: root, defaults: defaults)
+            .saveData(Data("c".utf8), filename: "collections.json")
+        let lying = PrivateFileStore(
+            domain: .collections, rootURL: root, defaults: defaults,
+            backupFlagAccess: .init(write: { _, _ in }, read: { _ in false })
+        )
+        XCTAssertThrowsError(try lying.applyBackupPolicy()) { error in
+            XCTAssertEqual(
+                error as? PrivateFileStore.BackupPolicyError,
+                .verificationFailed(domain: "collections", expectedExcluded: true, actualExcluded: false)
+            )
+        }
+        let missing = PrivateFileStore(
+            domain: .collections, rootURL: root, defaults: defaults,
+            backupFlagAccess: .init(write: { _, _ in }, read: { _ in nil })
+        )
+        XCTAssertThrowsError(try missing.applyBackupPolicy(), "An absent flag is not a verified flag")
+    }
+
+    func testAFailedToggleKeepsTheRecordedPreference() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = makeDefaults()
+        try PrivateFileStore(domain: .nodusMemory, rootURL: root, defaults: defaults)
+            .saveData(Data("m".utf8), filename: "memory.json")
+        struct WriteFailed: Error {}
+        XCTAssertThrowsError(try NodusBackupPreference.setIncluded(
+            false, defaults: defaults, rootURL: root,
+            backupFlagAccess: .init(write: { _, _ in throw WriteFailed() }, read: { _ in nil })
+        ))
+        XCTAssertTrue(NodusBackupPreference.isIncluded(defaults: defaults),
+                      "A change the filesystem never verified is not recorded")
+    }
+
+    func testApplyOnAMissingDirectoryIsStillANoOp() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = PrivateFileStore(domain: .nodusLearning, rootURL: root, defaults: makeDefaults())
+        try store.applyBackupPolicy(includingExistingContents: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directoryURL.path))
     }
 }

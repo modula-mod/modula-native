@@ -47,8 +47,15 @@ enum ModulaMotion {
         case presentation, overlay, morph, interactiveGesture, dismissal
         case reveal, dismiss, railExpand, railCollapse, sheetPresent
     }
+    /// Timing only (M02/M03). Reduced -- iOS Reduce Motion or Modula's Extra
+    /// motion reduction, via ModulaMotionPolicy -- keeps a short ease-out for
+    /// opacity and colour, but it cannot rewrite a slide into a fade: a caller
+    /// whose change moves, scales or bounces must also choose its effect
+    /// through ModulaMotionPolicy, or the shortened motion still runs.
+    /// Motion personality (Calm, Standard, Expressive) applies only when
+    /// motion is permitted at all.
     static func animation(_ role: Role, personality: AppearanceStore.MotionPersonality, reduceMotion: Bool) -> Animation? {
-        guard !reduceMotion, !ModulaPreferences.extraMotionReduction else { return .easeOut(duration: 0.12) }
+        guard !ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isReduced else { return .easeOut(duration: 0.12) }
         switch personality {
         case .calm:
             return .easeOut(duration: role == .navigation || role == .presentation ? 0.2 : 0.14)
@@ -93,6 +100,25 @@ extension HapticSemantic {
     static let sheetDetentReached: Self = .dragThreshold
 }
 
+/// The one haptics decision (M01): Settings -> Haptics Off silences every
+/// path -- `HapticEngine.play`, textures and SwiftUI sensory feedback alike.
+/// Pure, so the gate is unit-tested without a Taptic Engine.
+enum HapticGate {
+    static func allows(_ intensity: AppearanceStore.HapticIntensity) -> Bool { intensity != .off }
+
+    /// Sensory-feedback triggers: the caller's own condition AND the setting.
+    static func shouldPlay(intensity: AppearanceStore.HapticIntensity, condition: Bool) -> Bool {
+        condition && allows(intensity)
+    }
+
+    /// A switch tick is for a real user flip only: a setter call that does not
+    /// change the value, or Off, stays silent. Programmatic refreshes never
+    /// reach this at all -- they do not go through the control's binding.
+    static func userToggleShouldTick(old: Bool, new: Bool, intensity: AppearanceStore.HapticIntensity) -> Bool {
+        old != new && allows(intensity)
+    }
+}
+
 @MainActor final class HapticEngine {
     static let shared = HapticEngine()
     var intensityProvider: () -> AppearanceStore.HapticIntensity = { .standard }
@@ -108,7 +134,7 @@ extension HapticSemantic {
 
     func play(_ semantic: HapticSemantic) {
         let intensity = intensityProvider()
-        guard intensity != .off else { return }
+        guard HapticGate.allows(intensity) else { return }
         switch semantic {
         case .selection, .reactionSelect:
             selection.selectionChanged()
@@ -133,6 +159,25 @@ extension HapticSemantic {
             notification.prepare()
         case .failure:
             ModulaHapticTexture.play(.error)
+        }
+    }
+}
+
+extension View {
+    /// SwiftUI sensory feedback behind the Settings haptics gate (M01). The
+    /// intensity is read when the trigger fires, not when the view is built,
+    /// so turning Haptics Off silences already-mounted views. Use this only
+    /// for explicit event ticks and user scroll/transition triggers; a bound
+    /// or selection value belongs in its user action via `HapticEngine`, so a
+    /// programmatic refresh can never tick. No other file may call SwiftUI's
+    /// `sensoryFeedback` directly.
+    func modulaSensoryFeedback<T: Equatable>(_ feedback: SensoryFeedback, trigger: T,
+                                             condition: @escaping @MainActor (T, T) -> Bool = { _, _ in true }) -> some View {
+        sensoryFeedback(feedback, trigger: trigger) { old, new in
+            // SwiftUI evaluates view modifiers on the main actor.
+            MainActor.assumeIsolated {
+                HapticGate.shouldPlay(intensity: HapticEngine.shared.intensityProvider(), condition: condition(old, new))
+            }
         }
     }
 }
@@ -164,7 +209,7 @@ enum ModulaHapticTexture: String, CaseIterable, Sendable {
 
     func play(_ texture: ModulaHapticTexture) {
         let setting = HapticEngine.shared.intensityProvider()
-        guard setting != .off else { return }
+        guard HapticGate.allows(setting) else { return }
         let scale: Float = setting == .strong ? 1 : (setting == .light ? 0.55 : 0.82)
         guard supportsHaptics, let engine = preparedEngine() else {
             fallback(texture, setting: setting)
