@@ -2181,6 +2181,10 @@ struct ProductHubView: View {
                 // stays reachable, it just no longer pushes the carousel down.
                 GubicProductHubEntry()
                 MiniAppsProductHubEntry()
+                // Handles (Builder E): one-line seam; the surface itself lives
+                // in Features/ProductHub/Handles/ and can be re-hosted as a
+                // Hub place without touching it.
+                HandlesProductHubEntry()
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.top, 10)

@@ -547,6 +547,9 @@
 		D98B000000000000000000B3 /* ProductHubLayouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98B000000000000000000A3 /* ProductHubLayouts.swift */; };
 		9CCBB402CE9F2951E4ADF545 /* ProductHubSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CB211969CCBB402CE9F2951 /* ProductHubSearch.swift */; };
 		D98B000000000000000000B4 /* ProductHubLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98B000000000000000000A4 /* ProductHubLayoutTests.swift */; };
+		HA1200000000000000000001 /* HandlesModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = HA1100000000000000000001 /* HandlesModels.swift */; };
+		HA1200000000000000000002 /* HandlesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = HA1100000000000000000002 /* HandlesView.swift */; };
+		HA1200000000000000000003 /* HandlesModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = HA1100000000000000000003 /* HandlesModelsTests.swift */; };
 		37A0D700A836919B30D8D080 /* GubicBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */; };
 		P90200000000000000000007 /* CameraEffectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = P90100000000000000000007 /* CameraEffectTests.swift */; };
 		E0D95AA46131E2250F52B55D /* NodusKnowledgeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC3695AE2813EB68FE1AE272 /* NodusKnowledgeModels.swift */; };
@@ -1407,6 +1410,9 @@
 		D98B000000000000000000A3 /* ProductHubLayouts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductHubLayouts.swift; path = Features/ProductHub/ProductHubLayouts.swift; sourceTree = "<group>"; };
 		9CB211969CCBB402CE9F2951 /* ProductHubSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductHubSearch.swift; path = Features/ProductHub/ProductHubSearch.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A4 /* ProductHubLayoutTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProductHubLayoutTests.swift; sourceTree = "<group>"; };
+		HA1100000000000000000001 /* HandlesModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HandlesModels.swift; path = Features/ProductHub/Handles/HandlesModels.swift; sourceTree = "<group>"; };
+		HA1100000000000000000002 /* HandlesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HandlesView.swift; path = Features/ProductHub/Handles/HandlesView.swift; sourceTree = "<group>"; };
+		HA1100000000000000000003 /* HandlesModelsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HandlesModelsTests.swift; path = HandlesModelsTests.swift; sourceTree = "<group>"; };
 		15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GubicBridgeTests.swift; sourceTree = "<group>"; };
 		P90100000000000000000007 /* CameraEffectTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CameraEffectTests.swift; sourceTree = "<group>"; };
 		DC4EF43E9E96C1202C4F7E36 /* Debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
@@ -1957,6 +1963,7 @@
 				6EAC580F296B687F88110CDC /* BrowserTimingTests.swift */,
 				F73D091503199E947761FF17 /* Round34Tests.swift */,
 				D98B000000000000000000A4 /* ProductHubLayoutTests.swift */,
+				HA1100000000000000000003 /* HandlesModelsTests.swift */,
 				15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */,
 				P90100000000000000000007 /* CameraEffectTests.swift */,
 				04756B524E52AA56A61D2E0D /* LocalizationCatalogTests.swift */,
@@ -2501,6 +2508,8 @@
 				DAE09CBC367DDAC2E39D358A /* ProductHubView.swift */,
 				D98B000000000000000000A3 /* ProductHubLayouts.swift */,
 				9CB211969CCBB402CE9F2951 /* ProductHubSearch.swift */,
+				HA1100000000000000000001 /* HandlesModels.swift */,
+				HA1100000000000000000002 /* HandlesView.swift */,
 				F00100000000000000000001 /* ProfileModels.swift */,
 				F00100000000000000000002 /* ProfileRepository.swift */,
 				F00100000000000000000003 /* ProfileStore.swift */,
@@ -3172,6 +3181,7 @@
 				2B4FB2AEA1950F3341173B51 /* BrowserTimingTests.swift in Sources */,
 				03199E947761FF178910EB1E /* Round34Tests.swift in Sources */,
 				D98B000000000000000000B4 /* ProductHubLayoutTests.swift in Sources */,
+				HA1200000000000000000003 /* HandlesModelsTests.swift in Sources */,
 				37A0D700A836919B30D8D080 /* GubicBridgeTests.swift in Sources */,
 				P90200000000000000000007 /* CameraEffectTests.swift in Sources */,
 				5900B968FE1D07B3EE4DAEA0 /* LocalizationCatalogTests.swift in Sources */,
@@ -3628,6 +3638,8 @@
 				DD2D9165C4BF6D11F9F01BC4 /* ProductHubView.swift in Sources */,
 				D98B000000000000000000B3 /* ProductHubLayouts.swift in Sources */,
 				9CCBB402CE9F2951E4ADF545 /* ProductHubSearch.swift in Sources */,
+				HA1200000000000000000001 /* HandlesModels.swift in Sources */,
+				HA1200000000000000000002 /* HandlesView.swift in Sources */,
 				F10100000000000000000001 /* ProfileModels.swift in Sources */,
 				F10100000000000000000002 /* ProfileRepository.swift in Sources */,
 				F10100000000000000000003 /* ProfileStore.swift in Sources */,
