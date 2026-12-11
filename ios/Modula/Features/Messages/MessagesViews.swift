@@ -3771,6 +3771,7 @@ struct ConversationComposerDock: View {
             onPickEmoji: { insert($0) },
             onPickSticker: { addSticker($0) },
             onPickGif: { pickGif($0) },
+            onPickMediaURL: { pickMediaURL($0) },
             requestedPanelTab: $panelTabRequest,
             editorController: editor,
             onSend: flushAndSend
@@ -3792,9 +3793,13 @@ struct ConversationComposerDock: View {
         }
     }
 
-    private func pickGif(_ gif: ModulaGif) {
-        insert(gif.url.absoluteString)
-        MessageRecentTokenStore.remember(gif.url.absoluteString)
+    private func pickGif(_ gif: ModulaGif) { pickMediaURL(gif.url) }
+
+    /// Chat has no photo-send pipeline: a GIF or module media pick lands
+    /// as its URL in the draft text, remembered in the recent strip.
+    private func pickMediaURL(_ url: URL) {
+        insert(url.absoluteString)
+        MessageRecentTokenStore.remember(url.absoluteString)
         recent = MessageRecentTokenStore.load()
     }
 
@@ -4495,6 +4500,9 @@ struct MessageComposer: View {
     var onPickEmoji: ((String) -> Void)? = nil
     var onPickSticker: ((ModulaSticker) -> Void)? = nil
     var onPickGif: ((ModulaGif) -> Void)? = nil
+    /// A module panel media pick: its URL as draft text (chat has no
+    /// photo-send pipeline), never a ModulaGif with a URL for a Giphy id.
+    var onPickMediaURL: ((URL) -> Void)? = nil
     /// One-shot panel tab request from the host (accessory GIF button).
     var requestedPanelTab: Binding<ModulaComposerMediaPanel.Tab?> = .constant(nil)
     /// The host's editor controller when it inserts from outside the field;
@@ -4578,7 +4586,24 @@ struct MessageComposer: View {
                             MessageRecentTokenStore.remember(gif.url.absoluteString)
                         }
                     },
-                    onSticker: onPickSticker
+                    onSticker: onPickSticker,
+                    surface: .chat,
+                    onPanelPick: { pick in
+                        switch pick {
+                        case .text(let piece):
+                            if let pickEmoji = onPickEmoji { pickEmoji(piece) } else { insertText(piece) }
+                        case .media(let url):
+                            // Chat has no photo-send pipeline (see the attach
+                            // tray): a GIF pick lands as URL text in the
+                            // draft, and a module media pick does exactly the
+                            // same, honestly. It is never dressed up as a
+                            // ModulaGif with the full URL as a Giphy id.
+                            if let onPickMediaURL { onPickMediaURL(url) } else {
+                                insertText(url.absoluteString)
+                                MessageRecentTokenStore.remember(url.absoluteString)
+                            }
+                        }
+                    }
                 )
                 .padding(.top, 8)
                 .accessibilityIdentifier("messages.mediaPanel")

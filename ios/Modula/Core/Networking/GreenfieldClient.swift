@@ -429,6 +429,32 @@ actor GreenfieldClient {
 
     func currentAccountID() -> String? { accountID }
 
+    /// The account and session epoch a piece of work belongs to,
+    /// captured together on the actor. Work that waits on something
+    /// unauthenticated first (a module media download, say) threads
+    /// this through to the authenticated write it ends in: the write
+    /// refuses, on the actor and before any request is built, if the
+    /// account changed or even the same account signed out and back
+    /// in meanwhile. Capturing the epoch only when the request
+    /// starts, as `authenticated` does on its own, would happily
+    /// adopt whoever is signed in by then.
+    struct AccountBinding: Equatable, Sendable {
+        var accountID: String
+        var epoch: Int
+    }
+
+    func currentAccountBinding() -> AccountBinding? {
+        accountID.map { AccountBinding(accountID: $0, epoch: epoch) }
+    }
+
+    func isCurrent(_ binding: AccountBinding) -> Bool {
+        accountID == binding.accountID && epoch == binding.epoch
+    }
+
+    private func requireCurrent(_ binding: AccountBinding?) throws {
+        if let binding, !isCurrent(binding) { throw APIError.accountChanged }
+    }
+
     /// Background check after `cachedRestore()`, and the network-only refresh
     /// after an account change. Uses the live token state (no keychain
     /// re-read), so it can't race a token refresh that is already in flight.
@@ -574,6 +600,19 @@ actor GreenfieldClient {
         }
     }
 
+    /// Contribution rows for this account (`GET /v1/modules/contributions`).
+    /// The envelope `data` is the row array; an `{items: [...]}` wrapper is
+    /// tolerated, like `installations(from:)` (server `contribution-service.ts`).
+    func moduleContributions() async throws -> [ModuleContribution] {
+        let value: JSONValue = try await authenticated("GET", path: "/v1/modules/contributions")
+        return Self.contributions(from: value)
+    }
+
+    nonisolated static func contributions(from value: JSONValue) -> [ModuleContribution] {
+        let items = value.array ?? value["items"]?.array ?? []
+        return items.compactMap { ModuleContribution(json: $0) }
+    }
+
     /// Public store listing for one module (`GET /v1/registry/modules/:id`).
     func moduleListing(_ moduleID: String) async throws -> ModuleListing {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
@@ -640,6 +679,19 @@ actor GreenfieldClient {
     func enableModule(_ moduleID: String, idempotencyKey: String) async throws {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
         let _: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/enable", body: .object(["idempotencyKey": .string(idempotencyKey)]))
+    }
+
+    /// Per-account, per-contribution toggle (server D6/S3, migration 139):
+    /// one panel tab off while its module stays on. The server upsert is
+    /// naturally idempotent, so no idempotency key is required.
+    func setContributionEnabled(moduleID: String, contributionKey: String, enabled: Bool) async throws {
+        guard let path = Self.modulePath(moduleID),
+              contributionKey.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$", options: .regularExpression) != nil
+        else { throw APIError.invalidResponse }
+        let _: JSONValue = try await authenticated(
+            "POST",
+            path: "/v1/modules/\(path)/contributions/\(contributionKey)/\(enabled ? "enable" : "disable")",
+            body: .object([:]))
     }
 
     /// Permissions the account has already approved for the installed release.
@@ -960,8 +1012,8 @@ actor GreenfieldClient {
     }
 
     /// Authenticated JSON fetch used by Activity and other native features.
-    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, timeout: TimeInterval = 20) async throws -> JSONValue {
-        try await authenticated(method, path: path, body: body, timeout: timeout)
+    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, timeout: TimeInterval = 20, expectedAccount: AccountBinding? = nil) async throws -> JSONValue {
+        try await authenticated(method, path: path, body: body, timeout: timeout, expectedAccount: expectedAccount)
     }
 
     /// Authenticated JSON with an `Idempotency-Key` header (account data requests, support cases).
@@ -1031,14 +1083,18 @@ actor GreenfieldClient {
     func authenticatedUpload(
         path: String,
         fileURL: URL,
+        expectedAccount: AccountBinding? = nil,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> JSONValue {
+        try requireCurrent(expectedAccount)
         guard let baseURL, baseURL.scheme == "https", baseURL.user == nil, baseURL.password == nil,
               path.hasPrefix("/v1/"), !path.contains(".."),
               let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
               url.host == baseURL.host else { throw APIError.unconfigured }
         let generation = epoch
         let bearer = try await accessToken()
+        guard generation == epoch else { throw APIError.accountChanged }
+        try requireCurrent(expectedAccount)
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.timeoutInterval = 300
@@ -1165,10 +1221,13 @@ actor GreenfieldClient {
     private func authenticated<T: Decodable & Sendable>(
         _ method: String, path: String, body: JSONValue? = nil, timeout: TimeInterval = 20,
         headers: [String: String] = [:], invalidatesOnRepeatedRejection: Bool = true,
-        coalesceGET: Bool = true
+        coalesceGET: Bool = true, expectedAccount: AccountBinding? = nil
     ) async throws -> T {
+        try requireCurrent(expectedAccount)
         let generation = epoch
         let bearer = try await accessToken()
+        guard generation == epoch else { throw APIError.accountChanged }
+        try requireCurrent(expectedAccount)
         do {
             let result: T = try await send(method, path: path, body: body, bearer: bearer, timeout: timeout, headers: headers, coalesceGET: coalesceGET)
             guard generation == epoch else { throw APIError.accountChanged }
@@ -1182,6 +1241,8 @@ actor GreenfieldClient {
             // wasn't processed, so refresh once and retry; if the refresh is rejected too,
             // the session is gone. Concurrent callers share one in-flight refresh.
             let renewed = try await accessToken(forceRefresh: true, rejected: bearer)
+            guard generation == epoch else { throw APIError.accountChanged }
+            try requireCurrent(expectedAccount)
             do {
                 let result: T = try await send(method, path: path, body: body, bearer: renewed, timeout: timeout, headers: headers, coalesceGET: coalesceGET)
                 guard generation == epoch else { throw APIError.accountChanged }

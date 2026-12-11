@@ -76,11 +76,17 @@ struct GubicGame: Identifiable, Hashable, Sendable {
     let availability: String
     let iconURL: URL?
     let coverURL: URL?
+    /// Bridge v1 capabilities the server granted this game (from the latest
+    /// APPROVED submission). Lifecycle-only when the server sends none:
+    /// fail closed, never assume score/achievements are available.
+    let bridgeCapabilities: Set<String>
 
     init?(json: JSONValue) {
         guard let id = json["gameId"]?.string, let title = json["title"]?.string else { return nil }
         self.id = id
         self.title = title
+        bridgeCapabilities = json["bridge"]?["capabilities"]?.array
+            .map { Set($0.compactMap(\.string)).intersection(WebGameHostBridge.knownCapabilities) } ?? ["lifecycle"]
         summary = json["description"]?.string ?? ""
         publisher = json["publisher"]?["displayName"]?.string ?? ""
         publisherVerified = json["publisher"]?["verified"]?.bool ?? false

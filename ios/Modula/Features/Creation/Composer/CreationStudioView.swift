@@ -1,3 +1,4 @@
+import ImageIO
 import LinkPresentation
 import Photos
 import PhotosUI
@@ -603,19 +604,7 @@ struct CreationStudioView: View {
                 .accessibilitySortPriority(40)
                 .modulaComposerMascot(.other, busy: store.draft.isPublishing, text: store.draft.text, attachmentCount: store.draft.media.count, slotted: true)
             if mediaPanelActive {
-                ModulaComposerMediaPanel(
-                    client: app.client,
-                    onEmoji: { insertText($0, store) },
-                    onGif: { gif in
-                        mediaPanelActive = false
-                        Task { await attachGif(gif, store) }
-                    },
-                    onSticker: { sticker in
-                        insertText(sticker.emoji, store)
-                        mediaPanelActive = false
-                    }
-                )
-                .accessibilityIdentifier("compose.media-panel")
+                composerMediaPanel(store)
             }
         }
         .animation(stageMotion, value: editorFocused)
@@ -727,6 +716,36 @@ struct CreationStudioView: View {
         store.handlePaste((store.draft.text as NSString).replacingCharacters(in: edit.range, with: edit.replacement))
         return true
     }
+    /// Composer media panel, extracted from `body`: the panel call (three
+    /// closures plus the surface argument) pushed the whole `body` expression
+    /// past the type-checker's time limit. Kept as a helper so `body` stays
+    /// checkable; `surface` is last, matching the panel's memberwise-init
+    /// declaration order.
+    private func composerMediaPanel(_ store: CreationStudioStore) -> some View {
+        ModulaComposerMediaPanel(
+            client: app.client,
+            onEmoji: { insertText($0, store) },
+            onGif: { gif in
+                mediaPanelActive = false
+                Task { await attachGif(gif, store) }
+            },
+            onSticker: { sticker in
+                insertText(sticker.emoji, store)
+                mediaPanelActive = false
+            },
+            surface: .creation,
+            onPanelPick: { pick in
+                switch pick {
+                case .text(let piece):
+                    insertText(piece, store)
+                case .media(let url):
+                    mediaPanelActive = false
+                    Task { await attachPanelMedia(url, store) }
+                }
+            }
+        )
+        .accessibilityIdentifier("compose.media-panel")
+    }
 
     private func insertText(_ value: String, _ store: CreationStudioStore) {
         if insertAtCaret(value, store, separated: false) {
@@ -744,6 +763,49 @@ struct CreationStudioView: View {
             HapticEngine.shared.play(.success)
         } catch {
             store.publishError = "Couldn't add that GIF. Your draft is safe."
+        }
+    }
+
+    /// A media pick from a module's panel tab. The URL is module-declared, so
+    /// it goes through the bounded, validated download — never the GIF path,
+    /// which trusts its first-party id as a filename — and every failure is
+    /// said plainly with the draft untouched.
+    /// Bound to the picking account, like comments: the download is
+    /// a long unauthenticated wait, and landing it afterwards would
+    /// import the image into the previous account's draft and persist
+    /// that whole draft — text included — into whoever is signed in
+    /// by then, where draft sync could push it under the new account.
+    /// The validated image attach below has no suspension of its own
+    /// (only audio and video load a duration), and DraftStore refuses
+    /// a draft that is not the current account's besides.
+    private func attachPanelMedia(_ url: URL, _ store: CreationStudioStore) async {
+        guard let pickingAccount = await app.client.currentAccountBinding(),
+              pickingAccount.accountID == store.draft.accountID else { return }
+        do {
+            let file = try await PanelExtensionMediaDownload.download(url)
+            guard await app.client.isCurrent(pickingAccount) else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            let before = store.draft.media.count
+            await store.attachFiles([file])
+            try? FileManager.default.removeItem(at: file)
+            if store.draft.media.count > before {
+                HapticEngine.shared.play(.success)
+            } else if store.publishError == nil {
+                store.publishError = "Couldn’t add that image. Your draft is safe."
+            }
+        } catch let failure as PanelExtensionMediaDownload.Failure {
+            switch failure {
+            case .tooLarge:
+                store.publishError = "That extension image is too large to add. Your draft is safe."
+            case .unsupportedType, .notAnImage:
+                store.publishError = "That extension image isn’t a supported image. Your draft is safe."
+            case .insecureURL, .badResponse:
+                store.publishError = "Couldn’t download that extension image. Your draft is safe."
+            }
+        } catch {
+            store.publishError = "Couldn’t download that extension image. Your draft is safe."
         }
     }
 
@@ -1423,5 +1485,193 @@ struct ComposerEmojiSuggestions: View {
         .background { if !list.isEmpty { Capsule().fill(.clear).modulaGlass(in: Capsule(), interactive: false) } }
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: list)
         .accessibilityIdentifier("composer.emojiSuggestions")
+    }
+}
+
+
+/// Bounded download for a media item a module declared in a composer panel
+/// tab. The URL is module-supplied, so nothing about it is trusted: https
+/// without credentials on the first request, every redirect and the final
+/// response; no cookies or cache; a timeout; only the image types creation
+/// accepts, capped at the creation policy's size while the bytes stream in
+/// (the task is cancelled the moment the cap is crossed, and a declared
+/// Content-Length over the cap is refused before any body is read); and the
+/// bytes must really decode as the declared image type, within sane
+/// dimensions, before they are written under a generated name. The declared
+/// URL never contributes a path component.
+enum PanelExtensionMediaDownload {
+    enum Failure: Error, Equatable {
+        case insecureURL, badResponse, unsupportedType, tooLarge, notAnImage
+    }
+
+    /// The image types `CreationAttachmentPolicy` accepts, with the file
+    /// extension each is written under. A GIF or anything else is refused
+    /// here rather than downloaded and rejected later by the attach path.
+    private static let fileExtensions: [String: String] = [
+        "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic",
+    ]
+
+    static func isSafeURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https"
+            && !(url.host ?? "").isEmpty
+            && url.user == nil && url.password == nil
+    }
+
+    /// Final-response gate, before any body is read: safe final URL, success
+    /// status, an accepted image Content-Type, and no declared length over
+    /// the cap. Returns the type and the streaming cap for the body.
+    static func validate(response: HTTPURLResponse, maximumBytes: Int? = nil) throws -> (mimeType: String, maximumBytes: Int) {
+        guard let url = response.url, isSafeURL(url) else { throw Failure.insecureURL }
+        guard (200...299).contains(response.statusCode) else { throw Failure.badResponse }
+        let mimeType = response.value(forHTTPHeaderField: "Content-Type")?
+            .split(separator: ";", maxSplits: 1).first
+            .map { String($0).trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+        guard fileExtensions[mimeType] != nil,
+              let policyMaximum = CreationAttachmentPolicy.maximumBytes(for: mimeType) else {
+            throw Failure.unsupportedType
+        }
+        let cap = min(policyMaximum, maximumBytes ?? policyMaximum)
+        guard response.expectedContentLength <= Int64(cap) else { throw Failure.tooLarge }
+        return (mimeType, cap)
+    }
+
+    /// The bytes must decode as the type the server declared — a header alone
+    /// proves nothing — and stay within sane dimensions, so a small file
+    /// cannot expand into an unbounded bitmap downstream.
+    static func validateImage(_ data: Data, mimeType: String) throws {
+        guard fileExtensions[mimeType] != nil, !data.isEmpty,
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) > 0,
+              let cfType = CGImageSourceGetType(source),
+              UTType(cfType as String)?.preferredMIMEType == mimeType,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              (1...12_000).contains(width), (1...12_000).contains(height),
+              width * height <= 50_000_000,
+              CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
+            throw Failure.notAnImage
+        }
+    }
+
+    /// Downloads, validates and writes the image to a generated temporary
+    /// file. `configuration` and `maximumBytes` are test seams; production
+    /// uses an ephemeral session and the creation policy's cap.
+    static func download(_ url: URL,
+                         configuration: URLSessionConfiguration = .ephemeral,
+                         maximumBytes: Int? = nil) async throws -> URL {
+        guard isSafeURL(url) else { throw Failure.insecureURL }
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 60
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.httpShouldHandleCookies = false
+        request.setValue(fileExtensions.keys.sorted().joined(separator: ", "), forHTTPHeaderField: "Accept")
+        let (data, mimeType) = try await Transfer(maximumBytes: maximumBytes).start(request: request, configuration: configuration)
+        try validateImage(data, mimeType: mimeType)
+        guard let fileExtension = fileExtensions[mimeType] else { throw Failure.unsupportedType }
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("panel-extension-\(UUID().uuidString).\(fileExtension)")
+        try data.write(to: file, options: .atomic)
+        return file
+    }
+
+    /// Streaming transfer: redirects and the response are gated as they
+    /// arrive, and the task is cancelled as soon as the body crosses the cap
+    /// instead of buffering an unbounded download and checking afterwards.
+    private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private let maximumBytes: Int?
+        private var received = Data()
+        private var mimeType: String?
+        private var cap = 0
+        private var failure: Failure?
+        private var continuation: CheckedContinuation<(Data, String), Error>?
+        private var session: URLSession?
+
+        init(maximumBytes: Int?) { self.maximumBytes = maximumBytes }
+
+        func start(request: URLRequest, configuration: URLSessionConfiguration) async throws -> (Data, String) {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.lock()
+                self.continuation = continuation
+                let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+                self.session = session
+                lock.unlock()
+                session.dataTask(with: request).resume()
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            guard let url = request.url, PanelExtensionMediaDownload.isSafeURL(url) else {
+                lock.lock(); failure = .insecureURL; lock.unlock()
+                completionHandler(nil)
+                return
+            }
+            var next = request
+            next.httpShouldHandleCookies = false
+            completionHandler(next)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                        didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            lock.lock()
+            let alreadyFailed = failure != nil
+            lock.unlock()
+            guard !alreadyFailed else { completionHandler(.cancel); return }
+            guard let http = response as? HTTPURLResponse else {
+                lock.lock(); failure = .badResponse; lock.unlock()
+                completionHandler(.cancel)
+                return
+            }
+            do {
+                let validated = try PanelExtensionMediaDownload.validate(response: http, maximumBytes: maximumBytes)
+                lock.lock(); mimeType = validated.mimeType; cap = validated.maximumBytes; lock.unlock()
+                completionHandler(.allow)
+            } catch {
+                lock.lock(); failure = error as? Failure ?? .badResponse; lock.unlock()
+                completionHandler(.cancel)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            lock.lock()
+            guard failure == nil else { lock.unlock(); return }
+            guard received.count + data.count <= cap else {
+                failure = .tooLarge
+                received = Data()
+                lock.unlock()
+                dataTask.cancel()
+                return
+            }
+            received.append(data)
+            lock.unlock()
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            lock.lock()
+            let continuation = self.continuation
+            self.continuation = nil
+            let failure = self.failure
+            let data = received
+            let mimeType = self.mimeType
+            self.session = nil
+            lock.unlock()
+            session.finishTasksAndInvalidate()
+            if let failure { continuation?.resume(throwing: failure); return }
+            if let error { continuation?.resume(throwing: error); return }
+            guard let mimeType, !data.isEmpty else {
+                continuation?.resume(throwing: Failure.badResponse)
+                return
+            }
+            continuation?.resume(returning: (data, mimeType))
+        }
     }
 }

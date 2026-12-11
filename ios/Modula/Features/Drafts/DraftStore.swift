@@ -667,9 +667,23 @@ final class DraftStore {
 
     // MARK: - Post / Creation
 
+    /// A draft that names an account may only land while that
+    /// account is the current one. A composer held across an account
+    /// change — a slow panel media download finishing after a
+    /// sign-out and sign-in, say — must not resurrect the previous
+    /// account's draft, text and media included, into the new
+    /// account's store (where sync would push it) or into the
+    /// signed-out legacy store (which the next sign-in migrates).
+    /// An unnamed draft is the local signed-out kind and still lands.
+    private func belongsToCurrentAccount(_ draftAccountID: String?) -> Bool {
+        guard let draftAccountID, !draftAccountID.isEmpty else { return true }
+        return draftAccountID == accountID
+    }
+
     func upsertPost(_ draft: PostDraft, debounce: Bool = true) {
         var scoped = draft
         scoped.accountID = scoped.accountID ?? accountID
+        guard belongsToCurrentAccount(scoped.accountID) else { return }
         guard scoped.hasContent else { return }
         if let existing = postDraft(id: scoped.id) {
             scoped.feed = existing.feed
@@ -1676,6 +1690,7 @@ final class DraftStore {
         var next = draft
         next.lastEdited = Date()
         if next.accountID == nil { next.accountID = accountID }
+        guard belongsToCurrentAccount(next.accountID) else { return }
         if let existing = posts.first(where: { $0.id == next.id }) {
             next.feed = existing.feed
             next.replyPermission = existing.replyPermission

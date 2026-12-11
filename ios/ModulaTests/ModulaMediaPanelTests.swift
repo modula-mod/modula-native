@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import XCTest
 @testable import Modula
 
@@ -63,6 +64,28 @@ final class ModulaMediaPanelTests: XCTestCase {
         XCTAssertEqual(a.hashValue, b.hashValue)
     }
 
+    func testReconciledSelectionFailsClosedWhenRefreshRemovesTheTab() {
+        typealias PanelTab = ModulaComposerMediaPanel.PanelTab
+        let ext = makeExtension()
+        let withExt: [PanelTab] = [.builtIn(.emoji), .builtIn(.kaomoji), .extensionTab(ext)]
+        let withoutExt: [PanelTab] = [.builtIn(.emoji), .builtIn(.kaomoji)]
+        // Still offered: the selection stands.
+        XCTAssertEqual(PanelTab.reconciled(.extensionTab(ext), available: withExt), .extensionTab(ext))
+        // Disabled, quarantined, toggled off or removed by a refresh: the
+        // stale tab can never render or insert; a built-in takes over.
+        XCTAssertEqual(PanelTab.reconciled(.extensionTab(ext), available: withoutExt), .builtIn(.emoji))
+        // Same id, fresh registration: the fresh tab wins, not the held
+        // copy with its stale items.
+        let fresh = PanelTab.reconciled(.extensionTab(makeExtension(title: "Old")),
+                                        available: [.builtIn(.emoji), .extensionTab(makeExtension(title: "New"))])
+        XCTAssertEqual(fresh.title, "New")
+        // A built-in this surface no longer offers fails closed too, and
+        // an empty list never invents an extension tab.
+        XCTAssertEqual(PanelTab.reconciled(.builtIn(.gifs), available: withoutExt), .builtIn(.emoji))
+        XCTAssertEqual(PanelTab.reconciled(.extensionTab(ext), available: []), .builtIn(.emoji))
+        XCTAssertEqual(PanelTab.reconciled(.builtIn(.kaomoji), available: withoutExt), .builtIn(.kaomoji))
+    }
+
     func testSegmentedControlDefaultsToGlassTrack() {
         let control = ModulaSegmentedControl("Tabs", selection: .constant("a"), segments: [("a", "A"), ("b", "B")])
         XCTAssertTrue(control.showsTrack, "The glass track is the default for every existing caller")
@@ -88,4 +111,568 @@ final class ModulaMediaPanelTests: XCTestCase {
         XCTAssertEqual(height - solid * height, 20, accuracy: 0.001)
         XCTAssertGreaterThan(height, 30)
     }
+}
+
+
+
+/// Panel-extension feed mapping (server rows → registry extensions).
+/// Pure mapping only — no network: `apply(_:)` takes decoded rows.
+@MainActor
+final class PanelExtensionFeedTests: XCTestCase {
+    private func row(_ overrides: [String: JSONValue] = [:]) -> ModuleContribution {
+        var base: [String: JSONValue] = [
+            "moduleId": .string("com.example.polls"),
+            "version": .string("1.0.0"),
+            "type": .string("composerPanel"),
+            "id": .string("polls"),
+            "manifest": .object([
+                "title": .string("Polls"),
+                "systemImage": .string("chart.bar"),
+                "surface": .string("chat"),
+                "capabilities": .array([.string("composer.insertText")]),
+                "items": .array([.object([
+                    "id": .string("yes"),
+                    "title": .string("Yes"),
+                    "kind": .string("text"),
+                    "text": .string("Yes"),
+                ])]),
+            ]),
+            "available": .bool(true),
+            "installationStatus": .string("enabled"),
+        ]
+        for (key, value) in overrides { base[key] = value }
+        return ModuleContribution(json: .object(base))!
+    }
+
+    private func commentsRow() -> ModuleContribution {
+        row([
+            "id": .string("comment-polls"),
+            "manifest": .object([
+                "title": .string("Comments Poll"),
+                "systemImage": .string("chart.bar"),
+                "surface": .string("comments"),
+                "capabilities": .array([.string("composer.insertText")]),
+                "items": .array([.object([
+                    "id": .string("yes"), "title": .string("Yes"),
+                    "kind": .string("text"), "text": .string("Yes"),
+                ])]),
+            ]),
+        ])
+    }
+
+    func testValidRowMapsToExtension() {
+        let ext = PanelExtensionFeedStore.panelExtension(from: row())
+        XCTAssertNotNil(ext)
+        XCTAssertEqual(ext?.id, "com.example.polls.polls")
+        XCTAssertEqual(ext?.title, "Polls")
+        XCTAssertEqual(ext?.systemImage, "chart.bar")
+        XCTAssertEqual(ext?.surfaces, [.chat])
+        XCTAssertEqual(ext?.capabilities, ["composer.insertText"])
+        XCTAssertEqual(ext?.items.count, 1)
+        XCTAssertEqual(ext?.moduleID, "com.example.polls")
+        XCTAssertEqual(ext?.moduleVersion, "1.0.0")
+    }
+
+    func testNonPanelOrUnavailableRowsAreSkipped() {
+        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["type": .string("widget")])))
+        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["available": .bool(false)])))
+        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["installationStatus": .string("disabled"), "available": .bool(false)])))
+        // The real server shape for a disabled module: composerPanel rows are
+        // stored with execution_required = false, so contribution-service
+        // reports available = true (and no disabledReason) while the
+        // installation is disabled. The tab must still stay out.
+        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row([
+            "installationStatus": .string("disabled"), "available": .bool(true), "enabled": .bool(true),
+        ])))
+        // Fail closed on every other server status and on a missing one.
+        for status in ["installedDisabled", "quarantined", "failed", "uninstalling", "updating", "removed", "notInstalled"] {
+            XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row([
+                "installationStatus": .string(status), "available": .bool(true), "enabled": .bool(true),
+            ])), status)
+        }
+        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row([
+            "installationStatus": .null, "available": .bool(true), "enabled": .bool(true),
+        ])))
+        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["enabled": .bool(false)])))
+        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["manifest": .object([
+            "systemImage": .string("chart.bar"),
+            "surface": .string("chat"),
+            "capabilities": .array([]),
+            "items": .array([]),
+        ])])))
+    }
+
+    func testUnsupportedCapabilitySkipsTheWholeContribution() {
+        let ext = PanelExtensionFeedStore.panelExtension(from: row(["manifest": .object([
+            "title": .string("Snoop"),
+            "surface": .string("chat"),
+            "capabilities": .array([.string("composer.readText")]),
+            "items": .array([]),
+        ])]))
+        XCTAssertNil(ext)
+    }
+
+    func testInvalidItemsAreSkippedNotGuessed() {
+        let ext = PanelExtensionFeedStore.panelExtension(from: row(["manifest": .object([
+            "title": .string("Mixed"),
+            "surface": .string("chat"),
+            "capabilities": .array([.string("composer.insertText")]),
+            "items": .array([
+                .object(["id": .string("ok"), "title": .string("OK"), "kind": .string("text"), "text": .string("OK")]),
+                .object(["id": .string("bad"), "title": .string("Bad"), "kind": .string("text")]),
+                .object(["id": .string("http"), "title": .string("HTTP"), "kind": .string("media"), "imageURL": .string("http://example.com/x.png")]),
+            ]),
+        ])]))
+        XCTAssertEqual(ext?.items.map(\.id), ["ok"])
+    }
+
+    func testApplyReplacesOnlyFedRowsAndFiltersBySurface() {
+        let store = PanelExtensionFeedStore()
+        let hand = ModulaMediaPanelExtension(id: "hand.made", title: "Hand", systemImage: "star") {
+            AnyView(Text("Hand"))
+        }
+        ModulaMediaPanelExtensionRegistry.register(hand)
+        store.apply([row(), commentsRow()])
+        XCTAssertEqual(Set(ModulaMediaPanelExtensionRegistry.extensions(for: .chat).map(\.id)),
+                       ["com.example.polls.polls", "hand.made"])
+        XCTAssertEqual(ModulaMediaPanelExtensionRegistry.extensions(for: .comments).map(\.id),
+                       ["com.example.polls.comment-polls"])
+        // Re-applying with only the chat row unregisters the comments tab
+        // and leaves the hand-registered extension alone.
+        store.apply([row()])
+        XCTAssertEqual(ModulaMediaPanelExtensionRegistry.extensions(for: .comments).map(\.id), [])
+        XCTAssertTrue(ModulaMediaPanelExtensionRegistry.extensions.contains(hand))
+        // Applying nothing clears fed rows only.
+        store.apply([])
+        XCTAssertEqual(ModulaMediaPanelExtensionRegistry.extensions.map(\.id), ["hand.made"])
+        ModulaMediaPanelExtensionRegistry.unregister(id: hand.id)
+        XCTAssertTrue(ModulaMediaPanelExtensionRegistry.extensions.isEmpty)
+    }
+
+    func testNonInsertCapabilityInvalidSurfaceAndEmptyItemsAreRefused() {
+        for manifest: [String: JSONValue] in [
+            ["title": .string("X"), "surface": .string("chat"),
+             "capabilities": .array([.string("composer.insertText"), .string("secureStorage")]),
+             "items": .array([.object(["id": .string("a"), "title": .string("A"), "kind": .string("text"), "text": .string("A")])])],
+            ["title": .string("X"), "surface": .string("everywhere"),
+             "capabilities": .array([.string("composer.insertText")]),
+             "items": .array([.object(["id": .string("a"), "title": .string("A"), "kind": .string("text"), "text": .string("A")])])],
+            ["title": .string("X"), "surface": .string("chat"),
+             "capabilities": .array([.string("composer.insertText")]), "items": .array([])],
+        ] {
+            XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["manifest": .object(manifest)])))
+        }
+    }
+
+    func testItemsNeedTheirMatchingInsertCapability() {
+        let ext = PanelExtensionFeedStore.panelExtension(from: row(["manifest": .object([
+            "title": .string("Mixed"), "surface": .string("chat"),
+            "capabilities": .array([.string("composer.insertText")]),
+            "items": .array([
+                .object(["id": .string("t"), "title": .string("T"), "kind": .string("text"), "text": .string("T")]),
+                .object(["id": .string("m"), "title": .string("M"), "kind": .string("media"),
+                         "imageURL": .string("https://example.com/x.png")]),
+            ]),
+        ])]))
+        XCTAssertEqual(ext?.items.map(\.id), ["t"])
+    }
+
+    /// A refresh in flight across an account reset applies nothing and does
+    /// not stamp the throttle, so the next panel open really refetches for
+    /// the new account instead of keeping the previous account's tabs.
+    func testResetDuringRefreshDropsThePreviousAccountsRows() async throws {
+        let store = PanelExtensionFeedStore()
+        let held = HeldPanelFetch()
+        let task = Task { try await store.refresh { try await held.fetch() } }
+        while !held.started { await Task.yield() }
+        store.resetForAccountChange()
+        held.release([row()])
+        try await task.value
+        XCTAssertTrue(store.contributions.isEmpty)
+        XCTAssertTrue(ModulaMediaPanelExtensionRegistry.extensions(for: .chat).isEmpty)
+        // The dropped refresh left no throttle stamp: refreshIfNeeded fetches.
+        await store.refreshIfNeeded { [self.commentsRow()] }
+        XCTAssertEqual(store.contributions.map(\.id), ["comment-polls"])
+        store.resetForAccountChange()
+    }
+
+    /// Concurrent refreshes resolve newest-wins: an older response landing
+    /// last cannot resurrect what the newer one removed.
+    func testConcurrentRefreshesResolveNewestWins() async throws {
+        let store = PanelExtensionFeedStore()
+        let held = HeldPanelFetch()
+        let stale = Task { try await store.refresh { try await held.fetch() } }
+        while !held.started { await Task.yield() }
+        try await store.refresh { [self.commentsRow()] }
+        held.release([row()])
+        try await stale.value
+        XCTAssertEqual(store.contributions.map(\.id), ["comment-polls"])
+        XCTAssertTrue(ModulaMediaPanelExtensionRegistry.extensions(for: .chat).isEmpty)
+        XCTAssertEqual(ModulaMediaPanelExtensionRegistry.extensions(for: .comments).map(\.id),
+                       ["com.example.polls.comment-polls"])
+        store.resetForAccountChange()
+    }
+
+    /// The + sheet and the tab row read the same filter: a declarative
+    /// stories tab with no pick handler is offered by neither, while a
+    /// hand-registered tab (its own content) stays.
+    func testDeclarativeTabNeedsAPickHandlerOnEverySurface() {
+        let store = PanelExtensionFeedStore()
+        store.apply([row(["manifest": .object([
+            "title": .string("Story Polls"), "surface": .string("stories"),
+            "capabilities": .array([.string("composer.insertText")]),
+            "items": .array([.object(["id": .string("a"), "title": .string("A"), "kind": .string("text"), "text": .string("A")])]),
+        ])])])
+        let hand = ModulaMediaPanelExtension(id: "hand.stories", title: "Hand", systemImage: "star",
+                                             content: { AnyView(Text("Hand")) }, surfaces: [.stories])
+        ModulaMediaPanelExtensionRegistry.register(hand)
+        XCTAssertEqual(ModulaMediaPanelExtensionRegistry.extensions(for: .stories, canPickDeclarative: false).map(\.id),
+                       ["hand.stories"])
+        XCTAssertEqual(Set(ModulaMediaPanelExtensionRegistry.extensions(for: .stories, canPickDeclarative: true).map(\.id)),
+                       ["hand.stories", "com.example.polls.polls"])
+        ModulaMediaPanelExtensionRegistry.unregister(id: hand.id)
+        store.resetForAccountChange()
+    }
+}
+
+/// A fetch the test holds open, so a refresh can be reset or superseded
+/// while it is genuinely in flight.
+@MainActor
+private final class HeldPanelFetch {
+    private(set) var started = false
+    private var continuation: CheckedContinuation<[ModuleContribution], Error>?
+
+    func fetch() async throws -> [ModuleContribution] {
+        started = true
+        return try await withCheckedThrowingContinuation { continuation = $0 }
+    }
+
+    func release(_ rows: [ModuleContribution]) {
+        continuation?.resume(returning: rows)
+        continuation = nil
+    }
+}
+
+/// The bounded download behind a creation media pick from a module's panel
+/// tab. A URLProtocol stub serves the bytes; no network is touched.
+final class PanelExtensionMediaDownloadTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        PanelMediaStubProtocol.status = 200
+        PanelMediaStubProtocol.contentType = "image/png"
+        PanelMediaStubProtocol.body = Data()
+    }
+
+    private func configuration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PanelMediaStubProtocol.self]
+        return configuration
+    }
+
+    private func png() -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in
+            UIColor.red.setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }.pngData()!
+    }
+
+    private func expect(_ expected: PanelExtensionMediaDownload.Failure,
+                        _ operation: () async throws -> URL) async {
+        do {
+            _ = try await operation()
+            XCTFail("expected \(expected)")
+        } catch {
+            XCTAssertEqual(error as? PanelExtensionMediaDownload.Failure, expected)
+        }
+    }
+
+    func testValidImageLandsUnderAGeneratedName() async throws {
+        PanelMediaStubProtocol.body = png()
+        // Scheme, slashes and a query in the declared URL contribute nothing
+        // to the filename.
+        let file = try await PanelExtensionMediaDownload.download(
+            URL(string: "https://example.com/deep/path/image.png?token=abc&x=1")!,
+            configuration: configuration())
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(file.lastPathComponent.hasPrefix("panel-extension-"))
+        XCTAssertEqual(file.pathExtension, "png")
+        XCTAssertFalse(file.lastPathComponent.contains("example"))
+        XCTAssertEqual(try Data(contentsOf: file), PanelMediaStubProtocol.body)
+    }
+
+    func testInsecureAndCredentialedURLsAreRefusedBeforeAnyRequest() async {
+        await expect(.insecureURL) {
+            try await PanelExtensionMediaDownload.download(URL(string: "http://example.com/x.png")!,
+                                                           configuration: self.configuration())
+        }
+        await expect(.insecureURL) {
+            try await PanelExtensionMediaDownload.download(URL(string: "https://user:secret@example.com/x.png")!,
+                                                           configuration: self.configuration())
+        }
+    }
+
+    func testFinalResponseGate() throws {
+        func response(_ url: String, status: Int = 200, type: String = "image/png",
+                      extra: [String: String] = [:]) -> HTTPURLResponse {
+            var headers = ["Content-Type": type]
+            for (key, value) in extra { headers[key] = value }
+            return HTTPURLResponse(url: URL(string: url)!, statusCode: status,
+                                   httpVersion: "HTTP/1.1", headerFields: headers)!
+        }
+        // A redirect that lands on http (the delegate also refuses each hop).
+        XCTAssertThrowsError(try PanelExtensionMediaDownload.validate(response: response("http://example.com/x.png"))) {
+            XCTAssertEqual($0 as? PanelExtensionMediaDownload.Failure, .insecureURL)
+        }
+        XCTAssertThrowsError(try PanelExtensionMediaDownload.validate(response: response("https://example.com/x.png", status: 404))) {
+            XCTAssertEqual($0 as? PanelExtensionMediaDownload.Failure, .badResponse)
+        }
+        XCTAssertThrowsError(try PanelExtensionMediaDownload.validate(response: response("https://example.com/x.gif", type: "image/gif"))) {
+            XCTAssertEqual($0 as? PanelExtensionMediaDownload.Failure, .unsupportedType)
+        }
+        XCTAssertThrowsError(try PanelExtensionMediaDownload.validate(
+            response: response("https://example.com/x.png", extra: ["Content-Length": "999999999"]))) {
+            XCTAssertEqual($0 as? PanelExtensionMediaDownload.Failure, .tooLarge)
+        }
+        let ok = try PanelExtensionMediaDownload.validate(response: response("https://example.com/x.png", type: "image/png; charset=binary"))
+        XCTAssertEqual(ok.mimeType, "image/png")
+        XCTAssertEqual(ok.maximumBytes, CreationAttachmentPolicy.maximumBytes(for: "image/png"))
+    }
+
+    func testStreamingCapCancelsAnUndeclaredOversizeBody() async {
+        // No Content-Length: the cap must trip on the bytes as they arrive.
+        PanelMediaStubProtocol.body = Data(repeating: 1, count: 4_096)
+        await expect(.tooLarge) {
+            try await PanelExtensionMediaDownload.download(URL(string: "https://example.com/x.png")!,
+                                                           configuration: self.configuration(),
+                                                           maximumBytes: 1_024)
+        }
+    }
+
+    func testBytesMustReallyBeTheDeclaredImage() async {
+        PanelMediaStubProtocol.body = Data("not an image".utf8)
+        await expect(.notAnImage) {
+            try await PanelExtensionMediaDownload.download(URL(string: "https://example.com/x.png")!,
+                                                           configuration: self.configuration())
+        }
+        // Real PNG bytes under a JPEG header are refused too.
+        PanelMediaStubProtocol.body = png()
+        PanelMediaStubProtocol.contentType = "image/jpeg"
+        await expect(.notAnImage) {
+            try await PanelExtensionMediaDownload.download(URL(string: "https://example.com/x.jpg")!,
+                                                           configuration: self.configuration())
+        }
+        PanelMediaStubProtocol.contentType = "text/html"
+        await expect(.unsupportedType) {
+            try await PanelExtensionMediaDownload.download(URL(string: "https://example.com/x.png")!,
+                                                           configuration: self.configuration())
+        }
+        PanelMediaStubProtocol.contentType = "image/png"
+        PanelMediaStubProtocol.status = 500
+        await expect(.badResponse) {
+            try await PanelExtensionMediaDownload.download(URL(string: "https://example.com/x.png")!,
+                                                           configuration: self.configuration())
+        }
+    }
+}
+
+/// A comments media pick from a module tab: bounded download, then the
+/// normal comment attachment upload. The server accepts a gif item only
+/// from a Giphy host with a short id, so the staged payload must be a
+/// real attachment, never the module URL dressed up as a Giphy item.
+@MainActor
+final class CommentPanelMediaTests: XCTestCase {
+    @MainActor
+    private final class Capture {
+        var uploaded: [PreparedMedia] = []
+        var binding: GreenfieldClient.AccountBinding? =
+            GreenfieldClient.AccountBinding(accountID: "acct-a", epoch: 1)
+        var tempFile: URL?
+    }
+
+    private func makeStore(_ capture: Capture,
+                           tempWriteOverride: (@MainActor (Data, URL) async -> Bool)? = nil) -> PostCommentsStore {
+        PostCommentsStore(
+            client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")),
+            postState: PostStateStore(),
+            postID: "post-\(UUID().uuidString)",
+            uploadOverride: { media in
+                capture.uploaded.append(media)
+                return "attachment-1"
+            },
+            tempWriteOverride: tempWriteOverride,
+            accountBindingOverride: { capture.binding }
+        )
+    }
+
+    func testModuleMediaStagesARealAttachmentNotAFakeGiphyItem() async throws {
+        let capture = Capture()
+        let store = makeStore(capture)
+        await store.addPanelMedia(URL(string: "https://modules.example.com/deep/path/cat.png?x=1")!) { _ in
+            // What the bounded download returns: a generated name whose
+            // extension is the validated type.
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("panel-extension-\(UUID().uuidString).png")
+            try Data([1, 2, 3]).write(to: file)
+            return file
+        }
+        XCTAssertEqual(capture.uploaded.count, 1)
+        XCTAssertEqual(capture.uploaded.first?.mimeType, "image/png")
+        XCTAssertEqual(capture.uploaded.first?.kind, .image)
+        XCTAssertTrue(capture.uploaded.first?.filename.hasPrefix("panel-extension-") == true)
+        XCTAssertFalse(capture.uploaded.first?.filename.contains("example") == true)
+        XCTAssertEqual(store.pendingMedia.count, 1)
+        XCTAssertEqual(store.pendingMedia.first?.kind, .image)
+        XCTAssertNil(store.pendingMedia.first?.gif)
+        XCTAssertTrue(store.pendingMedia.first?.isReady == true)
+        XCTAssertEqual(store.pendingMedia.first?.payload,
+                       .object(["type": .string("attachment"), "attachmentId": .string("attachment-1")]))
+        XCTAssertNil(store.composerError)
+    }
+
+    func testFailedModuleMediaDownloadReleasesTheSlotAndSaysWhy() async {
+        let capture = Capture()
+        let store = makeStore(capture)
+        await store.addPanelMedia(URL(string: "https://modules.example.com/huge.png")!) { _ in
+            throw PanelExtensionMediaDownload.Failure.tooLarge
+        }
+        XCTAssertTrue(store.pendingMedia.isEmpty, "no dead row is left staged")
+        XCTAssertTrue(capture.uploaded.isEmpty, "nothing uploads for a refused download")
+        XCTAssertEqual(store.composerError, "That extension image is too large to add.")
+        await store.addPanelMedia(URL(string: "https://modules.example.com/anim.gif")!) { _ in
+            throw PanelExtensionMediaDownload.Failure.unsupportedType
+        }
+        XCTAssertTrue(store.pendingMedia.isEmpty)
+        XCTAssertEqual(store.composerError, "That extension image isn’t a supported image.")
+    }
+
+    /// The download is a long unauthenticated wait in front of an
+    /// authenticated upload, and this store is not reset on an
+    /// account change: a switch during it must upload nothing.
+    func testAccountChangeDuringTheDownloadUploadsNothing() async throws {
+        let capture = Capture()
+        let store = makeStore(capture)
+        var downloaded: URL?
+        await store.addPanelMedia(URL(string: "https://modules.example.com/cat.png")!) { _ in
+            capture.binding = GreenfieldClient.AccountBinding(accountID: "acct-b", epoch: 2)
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("panel-extension-\(UUID().uuidString).png")
+            try Data([1, 2, 3]).write(to: file)
+            downloaded = file
+            return file
+        }
+        XCTAssertTrue(capture.uploaded.isEmpty, "the previous account's pick never uploads under the new one")
+        XCTAssertTrue(store.pendingMedia.isEmpty, "the slot is released, not left failed")
+        XCTAssertNil(store.composerError, "silently: the sheet it belonged to is gone")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(downloaded).path))
+    }
+
+    /// Not only a post-download check: the temp-file write awaits
+    /// too, so a change during it is still before the upload.
+    func testAccountChangeDuringTheTempWriteUploadsNothing() async throws {
+        let capture = Capture()
+        let store = makeStore(capture, tempWriteOverride: { data, url in
+            capture.binding = nil
+            capture.tempFile = url
+            return (try? data.write(to: url, options: .atomic)) != nil
+        })
+        await store.addPanelMedia(URL(string: "https://modules.example.com/cat.png")!) { _ in
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("panel-extension-\(UUID().uuidString).png")
+            try Data([1, 2, 3]).write(to: file)
+            return file
+        }
+        XCTAssertTrue(capture.uploaded.isEmpty)
+        XCTAssertTrue(store.pendingMedia.isEmpty)
+        XCTAssertNil(store.composerError)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(capture.tempFile).path),
+                       "the temp copy goes with the slot")
+    }
+
+    /// The same account signing out and back in is a different
+    /// session epoch, and the pick belonged to the old one.
+    func testSameAccountNewEpochUploadsNothing() async {
+        let capture = Capture()
+        let store = makeStore(capture)
+        await store.addPanelMedia(URL(string: "https://modules.example.com/cat.png")!) { _ in
+            capture.binding = GreenfieldClient.AccountBinding(accountID: "acct-a", epoch: 3)
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("panel-extension-\(UUID().uuidString).png")
+            try Data([1, 2, 3]).write(to: file)
+            return file
+        }
+        XCTAssertTrue(capture.uploaded.isEmpty)
+        XCTAssertTrue(store.pendingMedia.isEmpty)
+        XCTAssertNil(store.composerError)
+    }
+
+    /// The binding is enforced by the client itself, on its actor,
+    /// at upload-session creation and at the content PUT — a store
+    /// check alone would leave a change between check and request.
+    func testClientRefusesABoundUploadForAnotherSession() async {
+        let client = GreenfieldClient(baseURL: URL(string: "https://api.modula.digital"))
+        let stale = GreenfieldClient.AccountBinding(accountID: "acct-a", epoch: 1)
+        do {
+            _ = try await client.authenticatedJSON(
+                "POST", path: "/v1/attachments/uploads", body: .object([:]), expectedAccount: stale)
+            XCTFail("a stale binding must not create an upload session")
+        } catch {
+            XCTAssertEqual(error as? APIError, .accountChanged)
+        }
+        do {
+            _ = try await client.authenticatedUpload(
+                path: "/v1/attachments/uploads/upload-1/content",
+                fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("panel.png"),
+                expectedAccount: stale, progress: { _ in })
+            XCTFail("a stale binding must not PUT content")
+        } catch {
+            XCTAssertEqual(error as? APIError, .accountChanged)
+        }
+    }
+
+    /// Creation, same class: a draft held across an account change
+    /// cannot land in the new account's store, where sync would
+    /// push it, nor in the signed-out legacy store.
+    func testDraftStoreRefusesAnotherAccountsDraft() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = DraftStore(
+            capabilities: DraftBackendCapabilities(),
+            fileStore: PrivateFileStore(domain: .drafts, rootURL: root),
+            autosaveMilliseconds: 1
+        )
+        let previous = PostDraft(id: "panel-draft", accountID: "acct-a",
+                                 text: "Previous account draft", mediaReferences: [], lastEdited: Date())
+        store.setAccountID("acct-b")
+        store.upsertPost(previous, debounce: false)
+        XCTAssertTrue(store.posts.isEmpty)
+        XCTAssertNil(store.postDraft(id: "panel-draft"))
+        store.setAccountID(nil)
+        store.upsertPost(previous, debounce: false)
+        XCTAssertTrue(store.posts.isEmpty, "nor the legacy store the next sign-in migrates")
+        // The current account's own draft still lands.
+        store.setAccountID("acct-a")
+        store.upsertPost(previous, debounce: false)
+        XCTAssertEqual(store.postDraft(id: "panel-draft")?.text, "Previous account draft")
+    }
+}
+
+private final class PanelMediaStubProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var status = 200
+    nonisolated(unsafe) static var contentType = "image/png"
+    nonisolated(unsafe) static var body = Data()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        // Deliberately no Content-Length, and the body arrives in chunks, so
+        // the streaming cap is what has to stop an oversize download.
+        let response = HTTPURLResponse(url: request.url!, statusCode: Self.status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": Self.contentType])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let body = Self.body
+        let middle = body.count / 2
+        client?.urlProtocol(self, didLoad: body.prefix(middle))
+        client?.urlProtocol(self, didLoad: body.suffix(body.count - middle))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
