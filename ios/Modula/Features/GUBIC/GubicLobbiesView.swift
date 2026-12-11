@@ -253,7 +253,11 @@ enum GubicLobbyHonesty {
     /// Runs the leave request. Returns nil only when the server accepted it
     /// (the caller may dismiss); otherwise the message to show while the
     /// room stays open for a retry.
-    static func attemptLeave(isHost: Bool, _ work: () async throws -> Void) async -> String? {
+    // MainActor throughout: the caller is a SwiftUI view and GubicStore is
+    // main-actor isolated, so the work closure captures non-Sendable
+    // main-actor state and must not be sent to a nonisolated function.
+    @MainActor
+    static func attemptLeave(isHost: Bool, _ work: @MainActor () async throws -> Void) async -> String? {
         do {
             try await work()
             return nil
