@@ -296,13 +296,18 @@ enum SpatialDockGeometry {
 // MARK: - Full-body panel math (Modules up, Search down)
 
 /// Which screen edge a full-body panel's content arrives from: Modules
-/// rises from the bottom, Search descends from the top (Andrei, 2026-12-06).
-/// One math for both, mirrored — the feel must be identical either way.
+/// rises from the bottom, Search descends from the top (Andrei, 2026-12-06),
+/// the sidebar comes in from the left (2026-12-11, the whole sidebar redone
+/// the same blurry full-body way). One math for all three, mirrored — the
+/// feel must be identical whichever edge it is.
 enum FullBodyPanelEdge: Sendable {
-    case bottom, top
+    case bottom, top, leading
+
+    /// The sidebar travels and drags along x; Modules and Search along y.
+    var isHorizontal: Bool { self == .leading }
 }
 
-/// Pure drag / settle / focus math for the two full-body panels. Progress is
+/// Pure drag / settle / focus math for the full-body panels. Progress is
 /// the single number everything reads: 0 = the app sharp and alone, 1 = the
 /// app frosted in place behind a sharp panel, a little over 1 while a
 /// dismiss drag rubber-bands past settled. The backdrop is always the whole
@@ -337,12 +342,19 @@ enum FullBodyPanelMath {
     /// but long enough that blur, tint and content track the finger with
     /// room to change your mind. Bounded so iPad and landscape feel alike.
     static func interactionDistance(containerHeight: CGFloat) -> CGFloat {
-        min(360, max(220, containerHeight * 0.42))
+        interactionDistance(container: containerHeight)
     }
 
-    /// Content offset from its settled place: Modules a little below,
-    /// Search a little above, exactly settled at 1. Progress over 1
-    /// (rubber band) carries it a few points past settled.
+    /// The same distance along whichever axis the panel travels: the
+    /// sidebar passes its width, Modules and Search their height.
+    static func interactionDistance(container: CGFloat) -> CGFloat {
+        min(360, max(220, container * 0.42))
+    }
+
+    /// Content offset from its settled place, along the panel's axis:
+    /// Modules a little below, Search a little above, the sidebar a little
+    /// to the left, exactly settled at 1. Progress over 1 (rubber band)
+    /// carries it a few points past settled.
     static func contentOffset(progress: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
         let away = (1 - max(progress, 0)) * contentTravel
         return edge == .bottom ? away : -away
@@ -368,7 +380,8 @@ enum FullBodyPanelMath {
     }
 
     /// Progress while a settled panel is dragged. `translation` is the
-    /// gesture's height value (positive = finger moving down), already
+    /// gesture's value along the panel's axis (positive = finger moving
+    /// down, or right for the sidebar), already
     /// anchored where the drag engaged, so the panel follows the finger
     /// continuously towards closed and rubber-bands the other way.
     static func dismissProgress(translation: CGFloat, distance: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
@@ -379,7 +392,8 @@ enum FullBodyPanelMath {
     }
 
     /// Whether a released drag settles open. `velocity` is the gesture's
-    /// height velocity in pt/s (positive = moving down). A flick decides
+    /// velocity along the panel's axis in pt/s (positive = moving down, or
+    /// right for the sidebar). A flick decides
     /// first; otherwise the distance rules above, by where the drag started.
     static func settlesOpen(progress: CGFloat, velocity: CGFloat,
                             edge: FullBodyPanelEdge, startingOpen: Bool) -> Bool {
@@ -425,7 +439,7 @@ enum SpatialSheetMetrics {
     static let travelPadding: CGFloat = 36
 
     nonisolated static func sheetWidth(for total: CGFloat) -> CGFloat {
-        // Profile sheet and sidebar both cover 95% of the screen width.
+        // The profile sheet covers 95% of the screen width. (The sidebar is a full-body panel now.)
         max(total * 0.95, 0)
     }
 

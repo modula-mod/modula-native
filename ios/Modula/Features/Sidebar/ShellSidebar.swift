@@ -117,92 +117,48 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
     }
 }
 
-/// Overlay drawer. The main screen stays put at full size (no scale, no rounding); a floating
-/// glass card slides in from the left over it, with a light dim behind. Drag is interactive
-/// (edge swipe to open, drag the card or the dim to close) and only drives `offset`/`opacity`
-/// — render properties, never layout — so it tracks the finger at 120 Hz.
+/// The whole sidebar, redone the Modules/Search way (Andrei, 2026-12-11):
+/// a blurry full-body panel from the left edge, not a sheet. The app frosts
+/// in place over the whole screen — no card, no corners, no shadow, no
+/// grabber, no dim strip of Home left showing — while the list arrives a
+/// little from the left, faded and blurred, then sharpens. It is the same
+/// `FullBodyPanel` as Modules and Search with a leading edge, so it inherits
+/// their one-progress motion and their deterministic safe area (no state
+/// flip in a layout modifier, ever — that was the panels' snap). A left-edge
+/// swipe tracks the finger and hands its release velocity to the settle; a
+/// leftward drag anywhere on the open panel takes it back out; the close
+/// button and Escape do the same by tap and key.
 struct ShellSidebarContainer<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
-    @Environment(\.colorScheme) private var scheme
-    /// Live finger translation; resets on end *or cancel*, so the card can't park half-open.
-    @GestureState(resetTransaction: Transaction(animation: ShellSidebarContainer.settleSpring))
-    private var drag: CGFloat = 0
-    @GestureState private var dragging = false
+    /// The panel's one number: frosting, content offset, fade and de-blur.
+    @State private var progress: CGFloat = 0
+    /// A summon finger is still down, even at progress 0.
+    @State private var summonTracking = false
+    /// The summon drag's release velocity (pt/s), consumed once by the panel.
+    @State private var releaseVelocity: CGFloat = 0
 
-    /// Quick, crisp, critically damped (no bounce).
-    static var settleSpring: Animation { .spring(duration: 0.3, bounce: 0) }
-
-    /// Gap between the floating card and the screen edges.
-    static var cardInset: CGFloat { ModulaSpacing.xs }
-
-    /// Approximates the hardware display corner radius from the top safe-area inset (public API only):
-    /// Dynamic Island Pro/Air ≈ 62, Dynamic Island/notch ≈ 55, older notch ≈ 47, home-button ≈ 28 (soft card).
-    static func displayCornerRadius(safeTop: CGFloat) -> CGFloat {
-        switch safeTop {
-        case 59...: 62
-        case 50..<59: 55
-        case 44..<50: 47
-        default: 28
-        }
-    }
-
-    /// Concentric with the display: display radius minus the inset.
-    static func cardRadius(safeTop: CGFloat) -> CGFloat {
-        max(displayCornerRadius(safeTop: safeTop) - cardInset, ModulaRadius.large)
-    }
-
-    /// Gesture Navigation System: the sidebar is the mirrored twin of the profile sheet —
-    /// flush with the left edge, a narrow strip of Home on the right, rounded trailing corners.
-    private var spatialSheet: Bool { app.navigation.spatialEnabled }
     private var reduceTransparency: Bool {
         systemReduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
     }
 
     var body: some View {
         let presented = app.navigation.sidebarPresented
-        let sheetStyle = spatialSheet
         GeometryReader { geometry in
             let insets = geometry.safeAreaInsets
             let fullWidth = geometry.size.width + insets.leading + insets.trailing
-            let width = sheetStyle ? Self.sheetWidth(for: fullWidth) : Self.sidebarWidth(for: fullWidth)
-            let base: CGFloat = presented ? width : 0
-            let offset = min(max(base + drag, 0), width)
-            let progress = width > 0 ? offset / width : 0
-            let visible = presented || dragging || progress > 0.001
-            let radius = Self.cardRadius(safeTop: insets.top)
-            let inset = sheetStyle ? 0 : Self.cardInset
-            let travel = width + inset + 24 // fully off-screen including shadow
-            let shape = sheetStyle
-                ? AnyShape(RoundedRectangle(cornerRadius: SpatialSheetMetrics.cornerRadius, style: .continuous))
-                : AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            let dimBase: Double = sheetStyle
-                ? (reduceTransparency ? 0.5 : (scheme == .dark ? 0.42 : 0.26))
-                : (scheme == .dark ? 0.32 : 0.18)
+            let fullHeight = geometry.size.height + insets.top + insets.bottom
 
             ZStack(alignment: .topLeading) {
                 content
                     .coordinateSpace(.named(ShellChromeFreeze.cardSpace))
-                    // Sheet style: Home lightly frosted behind (opaque dim only under Reduce Transparency).
-                    // Speed: was `.blur(radius: 3 * progress)` on the whole app — SwiftUI re-rasterised
-                    // the entire Home tree into an offscreen buffer on every drag frame. A system material
-                    // backdrop whose *opacity* tracks the drag is composited by the GPU instead.
-                    .overlay {
-                        if sheetStyle, !reduceTransparency, !reduceMotion, !ModulaGlassSettings.shared.lighter, progress > 0.001 {
-                            Rectangle().fill(.ultraThinMaterial)
-                                .opacity(min(progress * 0.55, 0.55))
-                                .ignoresSafeArea()
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
+                    // Untouched behind the panel, exactly like Modules and
+                    // Search: no scale, no shift, no dim of our own. The
+                    // panel cross-fades one full-screen frosted material
+                    // over it in place.
                     .accessibilityHidden(presented)
-                    .onChange(of: dragging) { _, isDragging in
-                        ShellChromeFreeze.isSidebarDragging = isDragging
-                        if !isDragging, !app.navigation.sidebarPresented { ShellChromeFreeze.holdForSettle() }
-                    }
                     .onChange(of: app.navigation.selectedStackHasPushedViews) { _, pushed in
                         if pushed, app.navigation.sidebarPresented { close(haptic: false) }
                     }
@@ -216,142 +172,119 @@ struct ShellSidebarContainer<Content: View>: View {
                                 .frame(width: 22)
                                 .contentShape(Rectangle())
                                 .ignoresSafeArea(edges: .leading)
-                                .highPriorityGesture(openDrag(width: width))
+                                .highPriorityGesture(openDrag(width: fullWidth))
                                 .accessibilityHidden(true)
                         }
                     }
 
-                if visible {
-                    // Light dim over the untouched main screen; tap or drag it to close.
-                    Color.black
-                        .opacity(dimBase * progress)
-                        .contentShape(Rectangle())
-                        .ignoresSafeArea()
-                        .highPriorityGesture(closeDrag(width: width))
-                        .simultaneousGesture(TapGesture().onEnded { close(haptic: true) })
-                        .accessibilityLabel("Close sidebar")
-                        .accessibilityIdentifier("shell.sidebar.scrim")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityHidden(!presented)
-
-                    ShellSidebarView(width: width, onSelect: open, onClose: { close(haptic: true) })
-                        // Content respects the safe areas; the card itself floats concentric to the display.
-                        .padding(.top, sheetStyle ? ModulaSpacing.sm : max(insets.top - inset, ModulaSpacing.sm))
-                        .padding(.bottom, sheetStyle ? ModulaSpacing.sm : max(insets.bottom - inset, ModulaSpacing.sm))
-                        .padding(.leading, sheetStyle ? insets.leading : 0)
-                        .frame(width: width)
-                        .frame(maxHeight: .infinity)
-                        .background { ShellSidebarCardBackground(shape: shape) }
-                        .clipShape(shape)
-                        .overlay(alignment: .trailing) {
-                            if sheetStyle {
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.18))
-                                    .frame(width: 4, height: 44)
-                                    .padding(.trailing, ModulaSpacing.xxs)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .shadow(color: .black.opacity(0.18 * progress), radius: 28, x: 6, y: 0)
-                        .padding(inset)
-                        // Same floating gap as the profile sheet (top/bottom only).
-                        .padding(.top, sheetStyle ? insets.top + SpatialSheetMetrics.verticalGap : 0)
-                        .padding(.bottom, sheetStyle ? insets.bottom + SpatialSheetMetrics.verticalGap : 0)
-                        .ignoresSafeArea()
-                        .offset(x: reduceMotion ? 0 : (progress - 1) * travel)
-                        .opacity(reduceMotion ? progress : 1)
-                        .simultaneousGesture(closeDrag(width: width))
-                        .accessibilityAddTraits(.isModal)
-                        .accessibilityAction(.escape) { close(haptic: true) }
-                        .onKeyPress(.escape) {
-                            close(haptic: true)
-                            return .handled
-                        }
+                FullBodyPanel(edge: .leading, isOpen: presented, progress: $progress,
+                              containerHeight: fullHeight, containerWidth: fullWidth,
+                              topInset: insets.top, bottomInset: insets.bottom,
+                              reduceTransparency: reduceTransparency,
+                              identifier: "shell.sidebar.panel",
+                              close: { close(haptic: true) },
+                              consumeReleaseVelocity: {
+                                  let velocity = releaseVelocity
+                                  releaseVelocity = 0
+                                  return velocity
+                              },
+                              isSummonTracking: summonTracking,
+                              onDragEngagedChange: { engaged in
+                                  // The chrome freeze the old card drag held:
+                                  // feed geometry writers stay frozen for the
+                                  // drag and its settle, or they feed back
+                                  // into layout (the swipe-freeze regression).
+                                  ShellChromeFreeze.isSidebarDragging = engaged
+                                  if !engaged { ShellChromeFreeze.holdForSettle() }
+                              }) {
+                    // Full body, one readable column: the frost is the whole
+                    // screen at every size, the list itself stops growing
+                    // past a comfortable measure on iPad instead of
+                    // stretching rows across it. No card around it either way.
+                    ShellSidebarView(width: min(fullWidth, 560), onSelect: open,
+                                     onClose: { close(haptic: true) })
+                        // Landscape: the notch inset, carried by hand like
+                        // the panel's top and bottom (one inset source).
+                        .padding(.leading, insets.leading)
+                        .padding(.trailing, insets.trailing)
+                        .frame(maxWidth: 560, maxHeight: .infinity, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .animation(settle, value: presented)
     }
 
-    static func sidebarWidth(for total: CGFloat) -> CGFloat {
-        min(total * 0.82, 380)
-    }
-
-    /// Mirrored profile-sheet geometry on iPhone (10 pt Home strip); a comfortable column on iPad.
-    static func sheetWidth(for total: CGFloat) -> CGFloat {
-        total > 700 ? 420 : SpatialSheetMetrics.sheetWidth(for: total)
-    }
-
-    /// Velocity-aware decision used by both gestures: projected end beats raw distance.
-    static func shouldEndOpen(translation: CGFloat, predicted: CGFloat, startOpen: Bool, width: CGFloat) -> Bool {
-        let base: CGFloat = startOpen ? width : 0
-        let projected = base + predicted
-        let current = base + translation
-        if abs(predicted - translation) > width * 0.25 { return projected > width / 2 }
-        return current > width / 2
-    }
-
-    /// Reduce Motion: a short crossfade instead of the slide.
-    private var settle: Animation {
-        reduceMotion ? .easeInOut(duration: 0.2) : Self.settleSpring
-    }
-
+    /// The left-edge summon: progress tracks the finger continuously over the
+    /// panels' interaction distance, and the release settles by the same
+    /// flick-or-distance rule as Modules and Search — a short fast swipe
+    /// opens it, a long slow one let go gently can still fall back.
     private func openDrag(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .global)
-            .updating($dragging) { value, state, _ in
-                if value.startLocation.x < 30 { state = true; ShellChromeFreeze.isSidebarDragging = true }
-            }
-            .updating($drag) { value, state, transaction in
-                guard value.startLocation.x < 30 else { return }
+        let distance = FullBodyPanelMath.interactionDistance(container: width)
+        return DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { value in
+                // Reduce Motion never tracks a partial panel: the swipe
+                // opens like a tap on release, below (the Modules rule).
+                guard !reduceMotion, value.startLocation.x < 30,
+                      !app.navigation.sidebarPresented else { return }
+                if !summonTracking {
+                    // One decision per finger: rightward and horizontal, or
+                    // this edge drag is not the sidebar's at all.
+                    guard value.translation.width > 0,
+                          abs(value.translation.width) > abs(value.translation.height) * 1.2
+                    else { return }
+                    summonTracking = true
+                    ShellChromeFreeze.isSidebarDragging = true
+                }
+                var transaction = Transaction()
                 transaction.disablesAnimations = true
-                state = min(max(0, value.translation.width), width)
+                withTransaction(transaction) {
+                    // Anchored at the gesture's minimum distance, so the
+                    // frosting starts from nothing under the finger.
+                    progress = FullBodyPanelMath.clamped((value.translation.width - 8) / distance)
+                }
             }
             .onEnded { value in
                 ShellChromeFreeze.isSidebarDragging = false
-                guard value.startLocation.x < 30, !app.navigation.selectedStackHasPushedViews else { return }
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                let open = Self.shouldEndOpen(translation: value.translation.width,
-                                              predicted: value.predictedEndTranslation.width,
-                                              startOpen: false, width: width)
                 ShellChromeFreeze.holdForSettle()
-                withAnimation(settle) {
-                    if open { app.navigation.presentSidebar() } else { app.navigation.dismissSidebar() }
+                let tracked = summonTracking
+                summonTracking = false
+                guard !app.navigation.sidebarPresented else { return }
+                if reduceMotion {
+                    guard value.startLocation.x < 30, value.translation.width > 24,
+                          abs(value.translation.width) > abs(value.translation.height) * 1.2,
+                          !app.navigation.selectedStackHasPushedViews else { return }
+                    app.navigation.presentSidebar()
+                    HapticEngine.shared.play(.contextOpen)
+                    return
                 }
-                if open { HapticEngine.shared.play(.contextOpen) }
+                let velocity = value.velocity.width
+                let opens = tracked && !app.navigation.selectedStackHasPushedViews
+                    && FullBodyPanelMath.settlesOpen(progress: progress, velocity: velocity,
+                                                     edge: .leading, startingOpen: false)
+                if opens {
+                    // The panel animates the rest at the finger's speed.
+                    releaseVelocity = velocity
+                    app.navigation.presentSidebar()
+                    HapticEngine.shared.play(.contextOpen)
+                } else if progress > 0 {
+                    // Let go short, or the stack pushed under the finger:
+                    // settle closed, never park a half-frosted panel.
+                    withAnimation(SpatialSheetMetrics.panelSettle(
+                        progressVelocity: FullBodyPanelMath.progressVelocity(
+                            velocity: velocity, distance: distance, edge: .leading),
+                        progress: progress, target: 0)) {
+                        progress = 0
+                    }
+                }
             }
     }
 
-    private func closeDrag(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .global)
-            .updating($dragging) { value, state, _ in
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                state = true; ShellChromeFreeze.isSidebarDragging = true
-            }
-            .updating($drag) { value, state, transaction in
-                // Mostly-vertical drags belong to the sidebar's scroll view.
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                transaction.disablesAnimations = true
-                state = max(min(0, value.translation.width), -width)
-            }
-            .onEnded { value in
-                ShellChromeFreeze.isSidebarDragging = false
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                let open = Self.shouldEndOpen(translation: value.translation.width,
-                                              predicted: value.predictedEndTranslation.width,
-                                              startOpen: true, width: width)
-                ShellChromeFreeze.holdForSettle()
-                withAnimation(settle) {
-                    if open { app.navigation.presentSidebar() } else { app.navigation.dismissSidebar() }
-                }
-                if !open { HapticEngine.shared.play(.navigation) }
-            }
-    }
-
+    /// State only (plus its haptic): the panel owns the animation, so the
+    /// close button, Escape, a route change and a drag all move alike.
     private func close(haptic: Bool) {
         ShellChromeFreeze.holdForSettle()
-        withAnimation(settle) { app.navigation.dismissSidebar() }
+        app.navigation.dismissSidebar()
         if haptic { HapticEngine.shared.play(.navigation) }
     }
 
@@ -363,26 +296,6 @@ struct ShellSidebarContainer<Content: View>: View {
             app.navigation.open(route)
         }
         HapticEngine.shared.play(.navigation)
-    }
-}
-
-/// Floating card surface: modulaGlass, or an opaque design-token canvas under Reduce Transparency.
-private struct ShellSidebarCardBackground: View {
-    let shape: AnyShape
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        Group {
-            if reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency {
-                shape.fill(ModulaPalette.resolve(app.appearance, scheme: scheme).canvas)
-            } else {
-                shape.fill(.clear).modulaGlass(in: shape, interactive: false)
-            }
-        }
-        .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
-        .accessibilityHidden(true)
     }
 }
 
@@ -398,11 +311,17 @@ struct ShellSidebarItem: Identifiable {
     var keywords: String = ""
 }
 
-/// ChatGPT-density sidebar inside the floating glass card. Top to bottom: bold title + round search
-/// (filters destinations inline), tight primary rows, Library, Pinned and Recents chats from data the
-/// messaging store already holds (hidden when empty, never invented), a collapsed Developer group in
-/// debug builds, then a compact footer: profile chip, settings gear and a small floating New post pill.
-/// Plain fills only (no nested blur), so drag-to-open stays at display rate.
+/// The sidebar's list, floating on the panel's frosting exactly like
+/// Modules and Search (2026-12-11): one plain surface of clean rows — an
+/// icon in a fixed column, a name, a real badge when there is one — under
+/// quiet section titles. No card, no glass pill on the selected row, no
+/// chips, no staggered entrance of its own (the panel's fade and de-blur is
+/// the entrance). Contents unchanged: wordmark and search (filters
+/// destinations inline), primary rows, Library, Tools, recents, Pinned and
+/// Recents chats from data the messaging store already holds (hidden when
+/// empty, never invented), a collapsed Developer group in debug builds,
+/// then the footer: your identity, settings and New post. Plain fills only
+/// (no nested blur), so the edge drag stays at display rate.
 struct ShellSidebarView: View {
     var width: CGFloat = 320
     var onSelect: (AppRoute, Bool) -> Void
@@ -417,8 +336,9 @@ struct ShellSidebarView: View {
     @AppStorage("shell.sidebar.recentSearches") private var recentSearchesRaw = ""
     @State private var searching = false
     @FocusState private var searchFocused: Bool
-    /// Scales with Dynamic Type; 40pt at the default size (tighter than the old 46pt rows).
-    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 40
+    /// Scales with Dynamic Type; 50 pt at the default size, the panels' row
+    /// height (PanelNavRow) — the old 40 pt card rows were cramped targets.
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 50
     @ScaledMetric(relativeTo: .title) private var wordmarkScaled: CGFloat = 26
     private var wordmarkHeight: CGFloat { min(wordmarkScaled, 34) }
 
@@ -428,18 +348,18 @@ struct ShellSidebarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, ModulaSpacing.md)
-                .padding(.top, ModulaSpacing.xs)
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.top, ModulaSpacing.sm)
             if searching {
                 searchField
-                    .padding(.horizontal, ModulaSpacing.sm)
+                    .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, ModulaSpacing.xs)
                     .transition(.opacity)
             }
 
             let chats = chatLists
             ScrollView {
-                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     if isFiltering {
                         searchResults(chats: chats)
                     } else if searching, !recentSearches.isEmpty {
@@ -467,8 +387,11 @@ struct ShellSidebarView: View {
                         developerGroup
                     }
                 }
-                .padding(.horizontal, ModulaSpacing.xs)
-                .padding(.top, ModulaSpacing.sm)
+                // Rows carry their own inset, so their pressed and selected
+                // fills breathe around the icon while the icon column still
+                // lines up with the header and footer at the content inset.
+                .padding(.horizontal, ModulaLayout.contentInset - rowInset)
+                .padding(.top, ModulaSpacing.xs)
                 .padding(.bottom, ModulaSpacing.lg)
             }
             .scrollIndicators(.hidden)
@@ -476,9 +399,9 @@ struct ShellSidebarView: View {
             .modulaSoftScrollEdge()
 
             footer
-                .padding(.horizontal, ModulaSpacing.sm)
-                .padding(.bottom, ModulaSpacing.xs)
-                .padding(.top, ModulaSpacing.xxs)
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.bottom, ModulaSpacing.sm)
+                .padding(.top, ModulaSpacing.xs)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: searching)
@@ -514,7 +437,7 @@ struct ShellSidebarView: View {
                     case .moliboos: MoliboosWordmark(height: wordmarkHeight)
                     }
                 }
-                .frame(maxWidth: width - 120, alignment: .leading)
+                .frame(maxWidth: max(width - 176, 80), alignment: .leading)
                 .padding(.vertical, ModulaSpacing.xxs)
                 .accessibilityAddTraits(.isHeader)
                 if let mascot, app.auth.isSignedIn {
@@ -530,7 +453,7 @@ struct ShellSidebarView: View {
                 if searching { endSearch() } else { searching = true; searchFocused = true }
                 HapticEngine.shared.play(.selection)
             } label: {
-                Image(systemName: searching ? "xmark" : "magnifyingglass")
+                Image(systemName: "magnifyingglass")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)
                     .contentTransition(.symbolEffect(.replace))
@@ -542,6 +465,9 @@ struct ShellSidebarView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(searching ? "Close search" : "Search sidebar")
             .accessibilityIdentifier("shell.sidebar.search")
+            // Full body means no dim strip to tap: the way out by tap is a
+            // real button (a leftward drag and Escape do the same).
+            ModulaCloseButton(title: "Close sidebar", identifier: "shell.sidebar.close") { onClose() }
         }
     }
 
@@ -674,33 +600,6 @@ struct ShellSidebarView: View {
         return items
     }
 
-    /// A row for something with no screen or backend yet: visible, labelled, not tappable.
-    private func comingSoonRow(title: String, symbol: String) -> some View {
-        HStack(spacing: ModulaSpacing.sm) {
-            Image(systemName: symbol)
-                .font(.body)
-                .foregroundStyle(.tertiary)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            Text("Coming soon")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .modulaGlass(in: Capsule(), interactive: false)
-        }
-        .padding(.horizontal, rowInset)
-        .frame(minHeight: rowHeight)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title), coming soon")
-        .accessibilityIdentifier("shell.sidebar.soon.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
-    }
-
     /// Debug-build tools, collapsed by default.
     private var developerItems: [ShellSidebarItem] {
         #if DEBUG
@@ -713,7 +612,7 @@ struct ShellSidebarView: View {
         #endif
     }
 
-    /// Reachable from the footer gear and the profile chip menu; listed here so search finds them.
+    /// Reachable from the footer gear and the identity menu; listed here so search finds them.
     private var manageItems: [ShellSidebarItem] {
         ShellSidebarDestination.allCases
             .filter { $0.section == .manage }
@@ -756,44 +655,29 @@ struct ShellSidebarView: View {
     }
 
     private var recentSearchSection: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-            HStack {
-                Text("Recent searches")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: ModulaSpacing.xs) {
+                PanelSectionTitle(title: "Recent searches")
                 Button("Clear") { recentSearchesRaw = "" }
                     .font(.footnote.weight(.semibold))
                     .buttonStyle(.plain)
                     .foregroundStyle(.primary)
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("shell.sidebar.recent.clear")
             }
             .padding(.horizontal, rowInset)
-            ScrollView(.horizontal) {
-                HStack(spacing: ModulaSpacing.xs) {
-                    ForEach(recentSearches, id: \.self) { term in
-                        Button { query = term } label: {
-                            Label(term, systemImage: "clock.arrow.circlepath")
-                                .font(.subheadline)
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .frame(height: 30)
-                                .modulaGlass(in: Capsule(), interactive: true)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Search \(term)")
-                        .contextMenu {
-                            Button("Remove", systemImage: "xmark", role: .destructive) {
-                                recentSearchesRaw = recentSearches.filter { $0 != term }.joined(separator: "\n")
-                            }
-                        }
+            ForEach(recentSearches, id: \.self) { term in
+                Button { query = term } label: {
+                    rowLabel(symbol: "clock.arrow.circlepath", title: term)
+                }
+                .buttonStyle(.panelRow)
+                .accessibilityLabel("Search \(term)")
+                .contextMenu {
+                    Button("Remove", systemImage: "xmark", role: .destructive) {
+                        recentSearchesRaw = recentSearches.filter { $0 != term }.joined(separator: "\n")
                     }
                 }
-                .padding(.horizontal, rowInset)
             }
-            .modulaHorizontalRail()
-            .scrollIndicators(.hidden)
         }
     }
 
@@ -833,7 +717,7 @@ struct ShellSidebarView: View {
             } label: {
                 rowLabel(symbol: "magnifyingglass", title: "Search all of Modula")
             }
-            .buttonStyle(ShellSidebarRowStyle())
+            .buttonStyle(.panelRow)
             .accessibilityHint("Opens search and commands")
             .accessibilityIdentifier("shell.sidebar.search.all")
         }
@@ -844,29 +728,23 @@ struct ShellSidebarView: View {
     private func section<Rows: View>(_ title: String?, @ViewBuilder rows: () -> Rows) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let title {
-                Text(title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                PanelSectionTitle(title: title)
                     .padding(.horizontal, rowInset)
-                    .padding(.bottom, ModulaSpacing.xxs)
-                    .accessibilityAddTraits(.isHeader)
             }
             rows()
         }
-        // Sections slide in top to bottom when the sidebar opens (Reduce Motion: shown at once).
-        .modulaAppear(delay: Double(Self.sectionOrder.firstIndex(of: title ?? "") ?? 0) * 0.04,
-                      replayWhen: app.navigation.sidebarPresented)
+        // No entrance of its own: the sections used to slide in one by one
+        // over the card, and over a panel that is already fading and
+        // sharpening as one surface that read as the list reassembling.
     }
-
-    private static let sectionOrder = ["", "Library", "Tools", "Recent modules", "Recent", "Pinned", "Recents"]
 
     private func rowLabel(symbol: String, title: String, badge: Int = 0, selected: Bool = false) -> some View {
         HStack(spacing: ModulaSpacing.sm) {
             Image(systemName: symbol)
-                .font(.body.weight(selected ? .semibold : .regular))
+                .font(.system(size: 17, weight: selected ? .semibold : .regular))
                 .symbolRenderingMode(.monochrome)
-                .foregroundStyle(selected ? AnyShapeStyle(app.appearance.liveAccent) : AnyShapeStyle(Color.primary.opacity(0.78)))
-                .frame(width: 24)
+                .foregroundStyle(.primary)
+                .frame(width: 28)
                 .accessibilityHidden(true)
             Text(title)
                 .font(selected ? .body.weight(.semibold) : .body)
@@ -887,14 +765,14 @@ struct ShellSidebarView: View {
         .frame(minHeight: rowHeight)
         .background {
             if selected {
-                // Current destination: one tinted Liquid Glass pill.
-                let pill = RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
-                Color.clear
-                    .modulaGlass(in: pill, interactive: false, tint: app.appearance.liveAccent.opacity(0.4), specular: true)
-                    .padding(.horizontal, 6)
+                // Current destination: the quietest possible mark, a plain
+                // fill under a semibold name — not a glass pill floating
+                // on the frosting.
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.07))
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+        .contentShape(Rectangle())
     }
 
     private func row(_ item: ShellSidebarItem) -> some View {
@@ -903,7 +781,7 @@ struct ShellSidebarView: View {
             rowLabel(symbol: item.symbol, title: item.title, badge: item.badge, selected: selected)
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .buttonStyle(ShellSidebarRowStyle())
+        .buttonStyle(.panelRow)
         .accessibilityLabel(item.badge > 0 ? "\(item.title), \(item.badge) unread" : item.title)
         .accessibilityIdentifier("shell.sidebar.\(item.id)")
     }
@@ -932,9 +810,9 @@ struct ShellSidebarView: View {
             }
             .padding(.horizontal, rowInset)
             .frame(minHeight: rowHeight)
-            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(ShellSidebarRowStyle())
+        .buttonStyle(.panelRow)
         .accessibilityLabel(chat.isUnread ? "\(title), unread" : title)
         .accessibilityHint("Opens the chat")
         .accessibilityIdentifier("shell.sidebar.chat.\(chat.id)")
@@ -960,7 +838,7 @@ struct ShellSidebarView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, rowInset)
-                    .frame(minHeight: 32)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -983,7 +861,7 @@ struct ShellSidebarView: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: ModulaSpacing.xs))
                              : AnyLayout(HStackLayout(spacing: ModulaSpacing.xs))
         return layout {
-            profileChip
+            identityRow
             if !stacked { Spacer(minLength: 0) }
             HStack(spacing: ModulaSpacing.xs) {
                 settingsButton
@@ -993,17 +871,17 @@ struct ShellSidebarView: View {
     }
 
     @ViewBuilder
-    private var profileChip: some View {
+    private var identityRow: some View {
         if app.auth.isSignedIn {
             let profile = app.profile.ownProfile
             Button { onSelect(.me(.overview), true) } label: {
                 HStack(spacing: ModulaSpacing.xs) {
-                    ModulaAvatar(initials: profile?.initials ?? "", url: profile?.avatarURL, size: 32, name: profile?.displayName)
+                    ModulaAvatar(initials: profile?.initials ?? "", url: profile?.avatarURL, size: 36, name: profile?.displayName)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(profile?.displayName ?? "Profile")
+                        Text(profile?.displayName ?? "Your identity")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                            // One line in the capsule; shrink before truncating.
+                            // One line in the footer; shrink before truncating.
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                             .truncationMode(.tail)
@@ -1015,30 +893,26 @@ struct ShellSidebarView: View {
                         }
                     }
                 }
-                .padding(.leading, ModulaSpacing.xxs).padding(.trailing, ModulaSpacing.sm)
                 .frame(minHeight: 44)
-                .modulaGlass(in: Capsule(), interactive: true, specular: true)
-                .contentShape(Capsule())
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .contextMenu {
-                Button("Profile", systemImage: "person.crop.circle") { onSelect(.me(.overview), true) }
+                Button("Your identity", systemImage: "person.crop.circle") { onSelect(.me(.overview), true) }
                 Button("Settings", systemImage: "gearshape") { onSelect(.settings(.root), false) }
                 Button("Appearance", systemImage: "circle.lefthalf.filled") { onSelect(.settings(.appearance(.root)), false) }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(profile.map { "\($0.displayName), @\($0.handle)" } ?? "Profile")
-            .accessibilityHint("Opens your profile. Touch and hold for settings.")
+            .accessibilityLabel(profile.map { "\($0.displayName), @\($0.handle)" } ?? "Your identity")
+            .accessibilityHint("Opens your identity. Touch and hold for settings.")
             .accessibilityIdentifier("shell.sidebar.profile")
         } else {
             Button { onSelect(.auth(.login), false) } label: {
                 Label("Sign in", systemImage: "person.crop.circle")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .padding(.horizontal, ModulaSpacing.sm)
-                    .frame(minHeight: 40)
-                    .modulaGlass(in: Capsule(), interactive: false)
-                    .contentShape(Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityHint("Sign in to sync your library")
@@ -1051,8 +925,6 @@ struct ShellSidebarView: View {
             Image(systemName: "gearshape")
                 .font(.body.weight(.medium))
                 .foregroundStyle(.primary.opacity(0.8))
-                .frame(width: 40, height: 40)
-                .background(Color.primary.opacity(0.06), in: Circle())
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
@@ -1085,7 +957,6 @@ struct ShellSidebarView: View {
         }
         .buttonStyle(.plain)
         .modulaPrimaryCTA()
-        .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
         // Long-press: quick-create straight into a specific composer.
         .contextMenu {
             Button("Text post", systemImage: "text.alignleft") { quickCreate(.post) }
@@ -1111,15 +982,6 @@ struct ShellSidebarView: View {
             app.navigation.requestAuthentication(returningTo: .compose(route))
         }
         HapticEngine.shared.play(.contextOpen)
-    }
-}
-
-private struct ShellSidebarRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(Color.primary.opacity(configuration.isPressed ? 0.09 : 0),
-                        in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
 
@@ -1166,7 +1028,7 @@ extension View {
         modifier(SpatialSheetCloseModifier())
     }
 
-    /// Overlay drawer: a floating glass card slides in over the unscaled main screen.
+    /// The sidebar: a blurry full-body panel from the left edge, over the unscaled main screen.
     func modulaSidebarContainer() -> some View {
         ShellSidebarContainer { self }
     }
