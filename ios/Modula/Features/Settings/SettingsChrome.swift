@@ -248,33 +248,19 @@ struct SettingsDesignedUnavailableCanvas: View {
 
 struct SettingsScrollCanvas<Content: View>: View {
     @ViewBuilder var content: Content
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    content
-                }
-                .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.top, 10)
-                .padding(.bottom, SettingsInsets.bottom)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                content
             }
-            .onAppear { scroll(to: app.navigation.settingsFocusAnchor, proxy: proxy) }
-            .onChange(of: app.navigation.settingsFocusAnchor) { _, anchor in
-                scroll(to: anchor, proxy: proxy)
-            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 10)
+            .padding(.bottom, SettingsInsets.bottom)
         }
+        .settingsAnchorScrolling()
         .modulaSoftScrollEdge()
         .modulaCanvas()
-    }
-
-    private func scroll(to anchor: String?, proxy: ScrollViewProxy) {
-        guard let anchor else { return }
-        withAnimation(ModulaMotion.animation(.navigation, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-            proxy.scrollTo(anchor, anchor: .center)
-        }
     }
 }
 
@@ -843,7 +829,7 @@ struct GeneralBehaviourSettingsPage: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "Gestures") {
+            SettingsGroup(title: "Gestures", anchor: "behaviour.gestures") {
                 SettingsTileToggle(title: "Gesture Navigation", symbol: "hand.draw.fill", isOn: $gestureNavigation)
                     .accessibilityIdentifier("settings.gestures.spatial")
                     .onChange(of: gestureNavigation) { _, on in
@@ -854,13 +840,13 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsDivider()
                 SettingsTileToggle(title: "Edge swipe to go back", symbol: "hand.draw.fill", isOn: $edgeBack).settingsAnchor("gestures.edgeBack")
                 SettingsDivider()
-                SettingsTileToggle(title: "Shake to undo", symbol: "iphone.radiowaves.left.and.right", isOn: $shakeUndo)
+                SettingsTileToggle(title: "Shake to undo", symbol: "iphone.radiowaves.left.and.right", isOn: $shakeUndo).settingsAnchor("settings.gestures.shakeUndo")
                 SettingsDivider()
                 SettingsTileToggle(title: "Swipe posts to save or share", symbol: "arrow.left.arrow.right", isOn: $postSwipeActions).settingsAnchor("gestures.postSwipeActions")
                 SettingsDivider()
-                SettingsTileToggle(title: "Double-tap to like", symbol: "heart.fill", isOn: $doubleTapLike)
+                SettingsTileToggle(title: "Double-tap to like", symbol: "heart.fill", isOn: $doubleTapLike).settingsAnchor("settings.gestures.doubleTapLike")
                 SettingsDivider()
-                SettingsTileToggle(title: "Swipe to reply in chats", symbol: "arrowshape.turn.up.left.fill", isOn: $swipeReply)
+                SettingsTileToggle(title: "Swipe to reply in chats", symbol: "arrowshape.turn.up.left.fill", isOn: $swipeReply).settingsAnchor("settings.gestures.swipeReply")
                 SettingsDivider()
                 SettingsTileToggle(title: "Chat screen effects", symbol: "sparkles", isOn: $chatScreenEffects)
                 SettingsDivider()
@@ -912,34 +898,34 @@ struct GeneralBehaviourSettingsPage: View {
                 .frame(minHeight: 52)
                 .accessibilityIdentifier("settings.gestures.inboxSwipeLeft")
             }
-            SettingsGroup(title: "Typing") {
-                SettingsTileToggle(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect)
+            SettingsGroup(title: "Typing", anchor: "behaviour.typing") {
+                SettingsTileToggle(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect).settingsAnchor("settings.keyboard.periodShortcut")
                 SettingsDivider()
-                SettingsTileToggle(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps)
+                SettingsTileToggle(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps).settingsAnchor("settings.keyboard.capsLock")
             }
-            SettingsGroup(title: "Search") {
-                SettingsTileToggle(title: "Include modules in results", symbol: "magnifyingglass", isOn: $includeModules)
+            SettingsGroup(title: "Search", anchor: "behaviour.search") {
+                SettingsTileToggle(title: "Include modules in results", symbol: "magnifyingglass", isOn: $includeModules).settingsAnchor("settings.finder.includeModules")
                 SettingsDivider()
-                SettingsTileToggle(title: "Show people first", symbol: "person.2.fill", isOn: $peopleFirst)
+                SettingsTileToggle(title: "Show people first", symbol: "person.2.fill", isOn: $peopleFirst).settingsAnchor("settings.finder.peopleFirst")
             }
-            SettingsGroup(title: "Sharing") {
+            SettingsGroup(title: "Sharing", anchor: "behaviour.sharing") {
                 SettingsTileToggle(title: "Use the system share sheet", symbol: "square.and.arrow.up", isOn: $preferNative).settingsAnchor("sharing.sheet")
                 SettingsDivider()
-                SettingsTileToggle(title: "Include @handle in share text", symbol: "at", isOn: $includeHandle)
+                SettingsTileToggle(title: "Include @handle in share text", symbol: "at", isOn: $includeHandle).settingsAnchor("settings.sharing.includeHandle")
                 SettingsDivider()
-                SettingsTileToggle(title: "Copy link instead of opening sheet", symbol: "link", isOn: $copyAsLink)
+                SettingsTileToggle(title: "Copy link instead of opening sheet", symbol: "link", isOn: $copyAsLink).settingsAnchor("settings.sharing.copyAsLink")
             }
-            SettingsGroup(title: "Photos") {
-                SettingsTileToggle(title: "Save Stories you post to Photos", symbol: "photo.fill", isOn: $autoSaveStories)
+            SettingsGroup(title: "Photos", anchor: "behaviour.photos") {
+                SettingsTileToggle(title: "Save Stories you post to Photos", symbol: "photo.fill", isOn: $autoSaveStories).settingsAnchor("settings.photos.autoSaveStories")
                 SettingsDivider()
-                SettingsTileToggle(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint)
+                SettingsTileToggle(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint).settingsAnchor("settings.photos.limitedLibraryHint")
             }
-            SettingsGroup(title: "During iOS Focus") {
-                SettingsTileToggle(title: "Hide tab badges", symbol: "moon.fill", isOn: $hideBadges)
+            SettingsGroup(title: "During iOS Focus", anchor: "behaviour.focus") {
+                SettingsTileToggle(title: "Hide tab badges", symbol: "moon.fill", isOn: $hideBadges).settingsAnchor("settings.focus.hideBadges")
                 SettingsDivider()
                 SettingsTileToggle(title: "Dim Activity", symbol: "moon.stars.fill", isOn: $dimActivity).settingsAnchor("focus.dimActivity")
                 SettingsDivider()
-                SettingsTileToggle(title: "Still allow @mentions", symbol: "at.badge.plus", isOn: $allowMentions)
+                SettingsTileToggle(title: "Still allow @mentions", symbol: "at.badge.plus", isOn: $allowMentions).settingsAnchor("settings.focus.allowMentions")
             }
         }
         .navigationTitle("Gestures, Typing & Sharing")
@@ -964,12 +950,12 @@ struct BatteryNetworkSettingsPage: View {
                 SettingsDivider()
                 SettingsTileToggle(title: "Pause autoplay in Low Power Mode", symbol: "bolt.slash.fill", isOn: $pauseAutoplay).settingsAnchor("battery.lowPower")
                 SettingsDivider()
-                SettingsTileToggle(title: "Extra motion reduction", symbol: "waveform.path", isOn: $reduceMotionExtra)
+                SettingsTileToggle(title: "Extra motion reduction", symbol: "waveform.path", isOn: $reduceMotionExtra).settingsAnchor("settings.battery.reduceMotionExtra")
             }
-            SettingsGroup(title: "Network", subtitle: "Uploads over 25 MB wait for Wi‑Fi on cellular or Low Data Mode.") {
-                SettingsTileToggle(title: "Prefer Wi‑Fi for large uploads", symbol: "network", isOn: $preferWiFi)
+            SettingsGroup(title: "Network", subtitle: "Uploads over 25 MB wait for Wi‑Fi on cellular or Low Data Mode.", anchor: "battery.network") {
+                SettingsTileToggle(title: "Prefer Wi‑Fi for large uploads", symbol: "network", isOn: $preferWiFi).settingsAnchor("settings.network.preferWiFiUploads")
                 SettingsDivider()
-                SettingsTileToggle(title: "Preload feed media on Wi‑Fi", symbol: "arrow.down.circle.fill", isOn: $preload)
+                SettingsTileToggle(title: "Preload feed media on Wi‑Fi", symbol: "arrow.down.circle.fill", isOn: $preload).settingsAnchor("settings.network.preloadMedia")
                 SettingsDivider()
                 SettingsTileToggle(title: "Autoplay videos on cellular", symbol: "play.rectangle.on.rectangle", isOn: $autoplayCellular)
                     .settingsAnchor("network.autoplayCellular")
@@ -994,7 +980,7 @@ struct PrivacySafetySettingsPage: View {
     var body: some View {
         let lock = app.appLock
         SettingsScrollCanvas {
-            SettingsGroup(title: "Privacy", subtitle: "Your email and phone number are never shown on your profile.") {
+            SettingsGroup(title: "Privacy", subtitle: "Your email and phone number are never shown on your identity.", anchor: "privacy.privacy") {
                 SettingsTileRow(title: "Blocked Accounts", symbol: "nosign") { app.navigation.open(.settings(.privacy(.blocked))) }
                 SettingsDivider()
                 SettingsTileRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: "shield.checkered") { app.navigation.open(.settings(.safety(.root))) }
@@ -1016,6 +1002,7 @@ struct PrivacySafetySettingsPage: View {
                     }
                 ))
                 .accessibilityIdentifier("settings.applock.enable")
+                .settingsAnchor("privacy.appLock")
                 if lock.enabled, lock.isSlideOnly {
                     SettingsDivider()
                     Label("Slide to unlock is a privacy screen, not security: anyone holding your phone can open Modula. Add a passcode for real protection.", systemImage: "hand.draw")
@@ -1071,6 +1058,7 @@ struct PrivacySafetySettingsPage: View {
                     set: { lock.setBiometricsEnabled($0) }
                 ))
                 .disabled(!lock.biometricAvailability.isUsable)
+                .settingsAnchor("privacy.biometrics")
                 SettingsDivider()
                 SettingsTileToggle(title: "Hide in App Switcher", symbol: "eye.slash.fill", isOn: Binding(
                     get: { lock.settings.hideInAppSwitcher },
