@@ -128,4 +128,48 @@ final class ModulaInteractionFoundationTests: XCTestCase {
         XCTAssertEqual(ModulaTabIndicatorMath.indicatorX(progress: 0.5, tabWidth: 90), 45)
         XCTAssertEqual(ModulaTabIndicatorMath.indicatorX(progress: 3, tabWidth: 90), 270)
     }
+
+    func testTabPositionCrossesDisabledTabsWithoutSettlingOnThem() {
+        // Tabs 0, 2 and 3 are pages; tab 1 is disabled.
+        let enabled = [0, 2, 3]
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 0, enabledTabIndices: enabled), 0)
+        // Half way through the first swipe the indicator is over the disabled
+        // tab in transit, and settles exactly on the next enabled one.
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 0.5, enabledTabIndices: enabled), 1)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 1, enabledTabIndices: enabled), 2)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 1.5, enabledTabIndices: enabled), 2.5)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 2, enabledTabIndices: enabled), 3)
+        // Clamped, a lone enabled tab, and none at all.
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: -1, enabledTabIndices: enabled), 0)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 9, enabledTabIndices: enabled), 3)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 0, enabledTabIndices: [2]), 2)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 0, enabledTabIndices: []), 0)
+        // All enabled is the identity the bar had before disabled pages left.
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 1.5, enabledTabIndices: [0, 1, 2, 3]), 1.5)
+    }
+
+    func testResolvedSelectionHonoursDisabledTabs() {
+        func item(_ id: String, enabled: Bool = true) -> ModulaTabItem<String> {
+            ModulaTabItem(id: id, title: id, isEnabled: enabled)
+        }
+        let items = [item("a"), item("b", enabled: false), item("c"), item("d", enabled: false)]
+        // An enabled selection stays, wherever it came from.
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("c", in: items), "c")
+        // A disabled selection resolves to the nearest enabled tab, the
+        // earlier of two equally near; a disabled last tab falls back inward.
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("b", in: items), "a")
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("d", in: items), "c")
+        // A vanished selection takes the first enabled tab.
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("gone", in: items), "a")
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("gone", in: [item("a", enabled: false), item("b")]), "b")
+        // Nothing enabled resolves to nil, so the caller's binding is left alone.
+        XCTAssertNil(ModulaTabIndicatorMath.resolvedSelection("a", in: [item("a", enabled: false)]))
+        XCTAssertNil(ModulaTabIndicatorMath.resolvedSelection("a", in: [ModulaTabItem<String>]()))
+    }
+
+    func testBadgeAccessibilityValueMatchesSegmentedControl() {
+        XCTAssertEqual(ModulaTabIndicatorMath.badgeAccessibilityValue(count: 3), "3 new")
+        XCTAssertEqual(ModulaTabIndicatorMath.badgeAccessibilityValue(count: 0), "0 new")
+        XCTAssertEqual(ModulaTabIndicatorMath.badgeAccessibilityValue(count: nil), "")
+    }
 }

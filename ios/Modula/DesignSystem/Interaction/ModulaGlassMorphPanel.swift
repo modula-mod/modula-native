@@ -9,7 +9,10 @@ import SwiftUI
 /// so the morph is interruptible and reversible: tap outside, Escape, the close
 /// button, or the caller flipping the binding all close it. Reduced motion —
 /// through `ModulaEffectGate`, so Modula's Extra motion reduction counts too —
-/// is opacity only, no scale or offset.
+/// is opacity only, no scale or offset: the state change carries no animation
+/// and neither state claims the glass id, so there is no matched-geometry or
+/// Liquid Glass morph for a shortened timing to run; only the panel's own
+/// opacity transition animates.
 ///
 /// Honest limit: `glassEffectID` morphs only inside one GlassEffectContainer in
 /// one hierarchy. This cannot morph into a sheet, a navigation push or the
@@ -65,7 +68,7 @@ struct ModulaGlassMorphPanel<Trigger: View, Panel: View>: View {
                     }
                     .buttonStyle(.plain)
                     .modulaGlass(in: Capsule(), specular: true)
-                    .modulaGlassID("modula.morphPanel", in: glass)
+                    .modifier(ModulaMorphIdentity(active: !reduced, namespace: glass))
                     .accessibilityLabel(triggerLabel)
                     .accessibilityFocused($triggerFocused)
                 }
@@ -84,8 +87,12 @@ struct ModulaGlassMorphPanel<Trigger: View, Panel: View>: View {
                 }
             }
         }
-        .animation(ModulaMotion.animation(.morph, personality: app?.appearance.motion ?? .standard,
-                                          reduceMotion: reduceMotion),
+        // No state animation at all when reduced: ModulaMotion's shortened
+        // ease-out would still interpolate size and position. The fade lives
+        // on the panel's transition alone, so opacity is all that moves.
+        .animation(reduced ? nil
+                   : ModulaMotion.animation(.morph, personality: app?.appearance.motion ?? .standard,
+                                            reduceMotion: reduceMotion),
                    value: isPresented)
         .onChange(of: isPresented) { _, presented in
             // VoiceOver focus moves into the panel on open and back to the
@@ -107,8 +114,11 @@ struct ModulaGlassMorphPanel<Trigger: View, Panel: View>: View {
         .frame(maxHeight: maxPanelHeight)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
                      interactive: false)
-        .modulaGlassID("modula.morphPanel", in: glass)
-        .transition(reduced ? .opacity
+        .modifier(ModulaMorphIdentity(active: !reduced, namespace: glass))
+        .transition(reduced
+                    ? .opacity.animation(ModulaMotion.animation(.morph,
+                                                                 personality: app?.appearance.motion ?? .standard,
+                                                                 reduceMotion: reduceMotion))
                     : .opacity.combined(with: .scale(scale: 0.92, anchor: UnitPoint(alignment))))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(panelLabel)
@@ -124,6 +134,22 @@ struct ModulaGlassMorphPanel<Trigger: View, Panel: View>: View {
     private func close(haptics: Bool = true) {
         ModulaFeedback.play(.close, haptics: haptics)
         isPresented = false
+    }
+}
+
+/// The shared morph identity, claimed only when motion is permitted. Reduced
+/// motion drops it in both states, so no matched geometry (iOS 18–25) or
+/// Liquid Glass morph (iOS 26) exists to interpolate size or position.
+private struct ModulaMorphIdentity: ViewModifier {
+    var active: Bool
+    var namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if active {
+            content.modulaGlassID("modula.morphPanel", in: namespace)
+        } else {
+            content
+        }
     }
 }
 

@@ -26,7 +26,9 @@ enum ModulaPullRevealMath {
 /// (the X-UI gesture-discipline warning). The grabber is also a Button — tap
 /// toggles — so nothing essential is gesture-only. Detail expands in place
 /// (height and opacity; opacity only when motion is reduced, through
-/// `ModulaEffectGate` so Extra motion reduction counts). One material surface
+/// `ModulaEffectGate` so Extra motion reduction counts — the state change
+/// carries no animation, so the card's height lands still, and only the
+/// detail's own opacity transition animates). One material surface
 /// for the whole card, no per-row blur, so it stays cheap in a long list on an
 /// older device.
 struct ModulaPullToReveal<Front: View, Detail: View>: View {
@@ -45,7 +47,10 @@ struct ModulaPullToReveal<Front: View, Detail: View>: View {
             front()
             if isRevealed {
                 detail()
-                    .transition(reduced ? .opacity
+                    .transition(reduced
+                                ? .opacity.animation(ModulaMotion.animation(.reveal,
+                                                                             personality: app?.appearance.motion ?? .standard,
+                                                                             reduceMotion: reduceMotion))
                                 : .opacity.combined(with: .offset(y: -6)))
             }
             grabber
@@ -54,8 +59,12 @@ struct ModulaPullToReveal<Front: View, Detail: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .modulaMaterial(.content,
                         in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
-        .animation(ModulaMotion.animation(.reveal, personality: app?.appearance.motion ?? .standard,
-                                          reduceMotion: reduceMotion),
+        // No state animation at all when reduced: ModulaMotion's shortened
+        // ease-out would still animate the card's height. The fade lives on
+        // the detail's transition alone, so opacity is all that moves.
+        .animation(reduced ? nil
+                   : ModulaMotion.animation(.reveal, personality: app?.appearance.motion ?? .standard,
+                                            reduceMotion: reduceMotion),
                    value: isRevealed)
     }
 
