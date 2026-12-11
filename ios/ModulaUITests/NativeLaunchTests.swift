@@ -2,8 +2,22 @@ import XCTest
 import UIKit
 
 /// Following, For You, and Modules use the Feeds sheet. Other routes still scrub the Edge Picker.
+/// The open tools tray puts a full-content scrim up; close it before
+/// touching content (scrubs, segments), or the first tap only dismisses.
+@MainActor
+func closeToolsTray(_ app: XCUIApplication) {
+    let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
+    guard accessory.exists else { return }
+    let handle = app.buttons["tabbar.toolsHandle"].firstMatch
+    guard handle.exists else { return }
+    handle.tap()
+    _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(
+        predicate: NSPredicate(format: "exists == false"), object: accessory)], timeout: 5)
+}
+
 @MainActor
 private func scrubEdgePicker(_ app: XCUIApplication, to route: String, forward: Bool = true) {
+    closeToolsTray(app)
     if let mode = homeFeedMode(route) {
         selectHomeFeed(app, route: route, mode: mode)
         return
@@ -64,6 +78,7 @@ private func homeFeedMode(_ route: String) -> String? {
 
 @MainActor
 private func selectHomeFeed(_ app: XCUIApplication, route: String, mode: String) {
+    showAccessoryToolsPage(app)
     let feeds = app.buttons["accessory.feeds"].firstMatch
     XCTAssertTrue(feeds.waitForExistence(timeout: 5), "Feeds control is missing for \(route)")
     feeds.tap()
@@ -205,6 +220,7 @@ final class N2PolishAccessibilityUITests: XCTestCase {
         showAccessoryToolsPage(app)
         XCTAssertTrue(app.descendants(matching: .any)["accessory.feeds"].firstMatch.isHittable
             || app.descendants(matching: .any)["tab.accessory"].firstMatch.exists)
+        app.buttons["tabbar.toolsHandle"].firstMatch.tap() // tray closed: its scrim covers content
         XCTAssertTrue(app.tabBars.buttons["Home"].firstMatch.isHittable)
         XCTAssertTrue(app.descendants(matching: .any)["shell.edge-loop"].firstMatch.isHittable)
         scrubEdgePicker(app, to: "/home/for-you")
@@ -1748,22 +1764,23 @@ final class N3AActivityAuthUITests: XCTestCase {
         scrubEdgePicker(app, to: "/activity/mentions", forward: false)
         scrubEdgePicker(app, to: "/activity/all", forward: false)
 
-        // Accessory tools (when signed in) — Search must not be required on Activity.
-        XCTAssertTrue(app.descendants(matching: .any)["tab.accessory"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["accessory.more"].exists)
+        // ShellChromePolicy: the accessory is Home-only — Activity has no
+        // handle and no tray.
+        XCTAssertFalse(app.buttons["tabbar.toolsHandle"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["tab.accessory"].exists)
+        selectTab(app, "Home")
+        showAccessoryToolsPage(app)
 
-        app.descendants(matching: .any)["accessory.more"].firstMatch.tap()
-        let account = app.buttons["Account"].firstMatch
-        XCTAssertTrue(account.waitForExistence(timeout: 3))
-        account.tap()
+        // The tray Home can actually show: Feeds / Summary / Refresh.
+        // Home's configuration is showsMore: false and no tray page renders
+        // the More menu, so there is no More/Account leg to assert here —
+        // More exists only on routes whose accessory the policy hides.
+        XCTAssertTrue(app.descendants(matching: .any)["tab.accessory"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["accessory.feeds"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["accessory.more"].exists)
 
-        // Account settings should be reachable from the Activity More menu.
-        XCTAssertTrue(
-            app.descendants(matching: .any)["settings.account.root"].waitForExistence(timeout: 5)
-                || app.navigationBars.matching(NSPredicate(format: "identifier CONTAINS %@ OR label CONTAINS %@", "Account", "Account")).firstMatch.waitForExistence(timeout: 3)
-        )
-
-        attachScreenshot(app, name: "n3a-account-chrome-hidden")
+        attachScreenshot(app, name: "n3a-home-tools-tray")
+        closeToolsTray(app)
     }
 
     private func attachScreenshot(_ app: XCUIApplication, name: String) {
@@ -2065,6 +2082,7 @@ final class N3CHomeUITests: XCTestCase {
         scrubEdgePicker(app, to: "/home/for-you")
         XCTAssertEqual(app.descendants(matching: .any)["native.home"].firstMatch.value as? String, "/home/for-you")
 
+        showAccessoryToolsPage(app)
         let summary = app.buttons["accessory.summary"].firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 4))
         summary.tap()
@@ -2454,6 +2472,12 @@ final class POST03CatalogUITests: XCTestCase {
 /// accessibility action) until the tools are on screen.
 @MainActor
 func showAccessoryToolsPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    // The tools live in the tab capsule's tray now (2026-12-11): open it
+    // from the handle if it is not already open.
+    if !app.descendants(matching: .any)["tab.accessory"].firstMatch.exists {
+        let handle = app.buttons["tabbar.toolsHandle"].firstMatch
+        if handle.waitForExistence(timeout: 5) { handle.tap() }
+    }
     let feeds = app.descendants(matching: .any)["accessory.feeds"].firstMatch
     if feeds.exists && feeds.isHittable { return }
     let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
@@ -2992,6 +3016,7 @@ final class HomeFeedSwitcherShellUITests: XCTestCase {
         // unit tests. What Home can prove: the edge-loop swipe still
         // pages, paging does not change the feed, and the switcher still
         // switches feeds.
+        showAccessoryToolsPage(app)
         let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
         XCTAssertTrue(accessory.waitForExistence(timeout: 10), "Shell accessory is present")
         XCTAssertTrue(app.buttons["accessory.feeds"].waitForExistence(timeout: 10),
@@ -3002,6 +3027,7 @@ final class HomeFeedSwitcherShellUITests: XCTestCase {
         accessory.swipeRight()
         XCTAssertTrue(app.buttons["accessory.feeds"].waitForExistence(timeout: 5),
                       "Edge-loop swipe back returns to Tools")
+        closeToolsTray(app)
         segment(app, "for-you").tap()
         XCTAssertTrue(waitForRoute(app, "/home/for-you"), "Switcher still switches to For You")
         XCTAssertTrue(segment(app, "for-you").isSelected, "Control follows the tap to For You")

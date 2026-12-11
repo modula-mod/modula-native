@@ -99,7 +99,8 @@ final class CentralSheetsUITests: XCTestCase {
         // Tap the banner's upper area, not its centre: a centre tap at
         // tab-bar height selects a tab instead (seen: Discover opened and
         // no sheet appeared).
-        banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        // The shelf's Dock door (the card itself opens modules now).
+        app.buttons["home.modules.dock"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), "Central Modules sheet did not open")
         sleep(2) // Let the sheet settle on its detent.
         let screen = app.windows.firstMatch.frame

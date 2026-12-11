@@ -584,6 +584,12 @@ private final class TabAccessoryPlatterHook: UIView {
 struct ShellAccessoryHost: View {
     let route: AppRoute
     var nativeHosted = false
+    /// Inside the tab bar's capsule as its tools tray (2026-12-11 shell
+    /// redesign): no surface or grabber of its own — the capsule is the
+    /// surface — and every action carries its name, because a tray the
+    /// user opened on purpose has the width to say what things are. The
+    /// standalone form (Settings preview, system slot) is unchanged.
+    var embedded = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var iconPulse: [String: Int] = [:]
@@ -619,15 +625,15 @@ struct ShellAccessoryHost: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .frame(maxWidth: .infinity, minHeight: ShellIntelligenceChatMetrics.buttonSize)
+        .frame(maxWidth: .infinity, minHeight: embedded ? 58 : ShellIntelligenceChatMetrics.buttonSize)
         .modulaAccessorySurface(
-            nativeHosted: nativeHosted,
+            nativeHosted: nativeHosted || embedded,
             opaque: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
         )
         // Quick Access (U1): the pull-up cue — a small grabber at the top
         // centre of the bar, marking the swipe-up that opens the Modules
         // Dock. Visual only; the gesture keeps ownership.
-        .overlay(alignment: .top) { QuickAccessBarGrabber() }
+        .overlay(alignment: .top) { if !embedded { QuickAccessBarGrabber() } }
         .dynamicTypeSize(...DynamicTypeSize.large)
         .contentTransition(.interpolate)
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: page)
@@ -657,9 +663,38 @@ struct ShellAccessoryHost: View {
         }
         .accessibilityAction(named: "Open sidebar") { app.navigation.presentSidebar() }
         .accessibilityAction(named: "Command Center") { PresentationCoordinator.present(.commandCenter, in: app.navigation) }
+        // Embedded, the tray shows dots only — VoiceOver still gets the
+        // current page name.
+        .accessibilityValue(Self.pageTitles[page])
         .accessibilityIdentifier("tab.accessory")
         .onChange(of: route) { _, next in page = Self.defaultPage(for: next) }
         .onAppear { page = Self.defaultPage(for: route) }
+    }
+
+    /// One accessory action: icon-only in the standalone bar, icon over
+    /// its name in the capsule tray.
+    @ViewBuilder
+    private func itemLabel(_ symbol: String, title: String, pulse: Int) -> some View {
+        if embedded {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .symbolEffect(.bounce, value: pulse)
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+        } else {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .symbolEffect(.bounce, value: pulse)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
     }
 
     private var pageDots: some View {
@@ -703,21 +738,19 @@ struct ShellAccessoryHost: View {
 
     @ViewBuilder
     private func contextRow(_ page: Int) -> some View {
-        Text(Self.pageTitles[page])
-            .font(.system(size: 13, weight: .semibold))
-            .lineLimit(1)
-        Spacer(minLength: 6)
+        if !embedded {
+            Text(Self.pageTitles[page])
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+            Spacer(minLength: 6)
+        }
         ForEach(contextItems(page)) { item in
             Button {
                 iconPulse[item.id, default: 0] += 1
                 HapticEngine.shared.play(.navigation)
                 item.run()
             } label: {
-                Image(systemName: item.symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .symbolEffect(.bounce, value: iconPulse[item.id, default: 0])
-                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                    .contentShape(Rectangle())
+                itemLabel(item.symbol, title: item.title, pulse: iconPulse[item.id, default: 0])
             }
             .buttonStyle(.plain)
             .accessibilityLabel(item.title)
@@ -727,6 +760,7 @@ struct ShellAccessoryHost: View {
 
     @ViewBuilder
     private func toolsRow(_ config: ShellAccessoryConfiguration) -> some View {
+        if !embedded {
             Image(systemName: config.symbol)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
@@ -742,17 +776,14 @@ struct ShellAccessoryHost: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
+        }
             ForEach(config.actions) { action in
                 if action.enabled {
                     Button {
                         iconPulse[action.id, default: 0] += 1
                         perform(action)
                     } label: {
-                        Image(systemName: action.symbol)
-                            .font(.system(size: 15, weight: .semibold))
-                            .symbolEffect(.bounce, value: iconPulse[action.id, default: 0])
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                        itemLabel(action.symbol, title: action.title, pulse: iconPulse[action.id, default: 0])
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(action.title)
@@ -768,11 +799,7 @@ struct ShellAccessoryHost: View {
                     app.navigation.open(.search(.root(nil)))
                     HapticEngine.shared.play(.navigation)
                 } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .semibold))
-                        .symbolEffect(.bounce, value: iconPulse["search", default: 0])
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                    itemLabel("magnifyingglass", title: "Search", pulse: iconPulse["search", default: 0])
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search Modula")
@@ -833,11 +860,7 @@ struct ShellAccessoryHost: View {
             Button("Component Catalog", systemImage: "square.grid.3x3") { app.navigation.open(.developer(.components)) }
             #endif
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .bold))
-                .symbolEffect(.bounce, value: iconPulse["more", default: 0])
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            itemLabel("ellipsis", title: "More", pulse: iconPulse["more", default: 0])
         }
         .simultaneousGesture(TapGesture().onEnded {
             iconPulse["more", default: 0] += 1
@@ -1668,9 +1691,14 @@ struct InstalledModulesPanel: View {
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                sectionHeader("Installed", identifier: "accessory.modules.installed.title")
-                installedGrid(products: rest)
+            // No heading over nothing: when every installed module is already
+            // in Recently used (the common two-module case), `rest` is empty
+            // and the panel showed a bare "Installed" section.
+            if !rest.isEmpty {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    sectionHeader("Installed", identifier: "accessory.modules.installed.title")
+                    installedGrid(products: rest)
+                }
             }
             if !exploreProducts.isEmpty {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {

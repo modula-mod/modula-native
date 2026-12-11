@@ -44,7 +44,20 @@ final class PostSystemTests: XCTestCase {
         XCTAssertTrue(policy.bottomBarVisible)
         XCTAssertFalse(policy.shellAccessoryVisible)
         XCTAssertFalse(policy.contextRailVisible)
-        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 49)
+        // The custom bar (56 pt row + chrome padding), not the retired system bar.
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 62)
+    }
+
+    @MainActor
+    func testHomeChromeReservesHandleAndCapsuleOnce() {
+        let metrics = ShellChromeMetrics.resolve(policy: .policy(for: .home("following")))
+        // 62 pt capsule + 28 pt net tools handle (44 pt target): what RootView reserves inside
+        // each tab's stack, because the TabView ignores the outer safe-area
+        // inset. The permanent Tools row is gone; its tray expands inside
+        // the capsule and reserves nothing at rest.
+        XCTAssertEqual(metrics.occupiedBottomHeight, 90)
+        // Screens add optical clearance only; the handle is not counted twice.
+        XCTAssertEqual(metrics.contentBottomInset, 16)
     }
 
     func testDecodeUnknownKindDoesNotCrash() {

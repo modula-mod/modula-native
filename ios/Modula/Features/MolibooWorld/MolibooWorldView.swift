@@ -256,9 +256,13 @@ struct MolibooWorldView: View {
             // progressive bottom blur; the inset also pads the scroll content so nothing hides beneath it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if shows("composer") {
-                    // Floating field and buttons only: no bar or blur strip behind them.
                     composer
                         .padding(.horizontal, ModulaSpacing.md).padding(.top, 10).padding(.bottom, ModulaSpacing.xs)
+                        // The inset reserves the composer's height at the end of
+                        // the scroll, but mid-scroll the care and feeling cards
+                        // showed straight through the floating field. The shared
+                        // bottom edge blur fades them out behind it.
+                        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.72).padding(.top, -28) }
                 }
             }
             // Header (back · moliboos title · sparkle · more) is pinned below the safe area (never under

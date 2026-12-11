@@ -102,7 +102,15 @@ struct SearchScreen: View {
                 }
                 scrollContent(includeScopeChips: false)
             }
-            .onAppear { fieldFocused = true }
+            .onAppear {
+                // Focus once the panel has settled, not on the first morph
+                // frame: the keyboard used to rise over a panel that was
+                // still growing out of the Dynamic Island.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(reduceMotion ? 220 : 480))
+                    fieldFocused = true
+                }
+            }
             .onChange(of: app.navigation.spatial.searchFocusToken) { _, _ in
                 // A second entry while open refocuses the field (Search over
                 // Search replaces, never stacks).
