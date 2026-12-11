@@ -546,6 +546,14 @@ struct CreationStudioView: View {
                 .padding(.horizontal, 10)
                 .transition(.opacity)
             }
+            // I09: the same recorder as the composer, so the same strip: a
+            // recording that stopped by itself is added or discarded by hand,
+            // and a refused microphone says so instead of doing nothing.
+            ModulaVoiceRecorderStrip(recorder: recorder, useTitle: "Add voice note") { note in
+                HapticEngine.shared.play(.success)
+                Task { await store.attachFiles([note.fileURL]) }
+            }
+            .padding(.horizontal, 10)
             // P13: while a schedule is set, the chip shows when it goes out. Tapping
             // it reopens the picker; the cross clears the schedule (post now).
             if let scheduledAt = store.draft.scheduledAt {

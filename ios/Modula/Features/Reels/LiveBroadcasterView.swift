@@ -374,7 +374,7 @@ private struct LiveBroadcasterRoomView: View {
 
     @State private var comments: [LiveChatMessage] = []
     @State private var hearts: [FloatingHeart] = []
-    @State private var draft = ""
+    @State private var chat = LiveChatSendState()
     @State private var viewerCount: Int?
     @State private var peakViewers = 0
     @State private var confirmEnd = false
@@ -540,36 +540,49 @@ private struct LiveBroadcasterRoomView: View {
     }
 
     private var inputBar: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            TextField("Add a comment…", text: $draft)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .frame(height: 42)
-                .modulaGlass(in: Capsule(), interactive: false)
-                .submitLabel(.send)
-                .onSubmit(sendComment)
-                .disabled(chatMode == .off)
-                .accessibilityIdentifier("live.comment.input")
-        }
-        .padding(.horizontal, ModulaSpacing.sm)
-        .padding(.bottom, 10)
-        .padding(.top, ModulaSpacing.xs)
+        LiveChatInputBar(
+            state: $chat,
+            enabled: chatMode != .off,
+            showsCommentsOff: chatMode == .off,
+            inputIdentifier: "live.comment.input",
+            sendIdentifier: "live.comment.send",
+            onSend: sendComment,
+            onSendAgain: sendCommentAgain
+        )
     }
 
     private func sendComment() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
-        stats.comments += 1
+        guard let attempt = chat.begin(streamId: stream.id) else { return }
+        HapticEngine.shared.play(.selection)
+        deliver(attempt)
+    }
+
+    private func sendCommentAgain(_ failedId: UUID) {
+        guard let attempt = chat.beginAgain(failedId: failedId) else { return }
+        HapticEngine.shared.play(.selection)
+        deliver(attempt)
+    }
+
+    /// I07: the attempt owns the words, the summary counts the comment only
+    /// once the server has acknowledged it (it used to count at the tap and
+    /// never undo), and a failure holds the comment in the bar instead of
+    /// replacing it with an error string.
+    private func deliver(_ attempt: LiveChatSendState.Attempt) {
         Task {
             do {
-                let message = try await repository.sendChat(id: stream.id, body: text)
-                merge(messages: [message])
+                let message = try await repository.sendChat(id: attempt.streamId, body: attempt.text)
+                if chat.succeed(attempt) {
+                    stats.comments += 1
+                    merge(messages: [message])
+                }
             } catch {
-                modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't send that comment."
+                let failure = (error as? LiveError) ?? .underlying(.invalidResponse)
+                if chat.fail(attempt, message: failure.chatUserFacingMessage,
+                             outcomeUnknown: failure.chatOutcomeUnknown) {
+                    HapticEngine.shared.play(.failure)
+                }
             }
         }
-        HapticEngine.shared.play(.selection)
     }
 
     private func sendHeart() {
