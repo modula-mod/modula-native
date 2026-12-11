@@ -19,7 +19,12 @@ final class DigestsSettingsModel {
 
     private var pendingPatch: [String: JSONValue] = [:]
     private var inFlightPatch: [String: JSONValue]?
-    private var flushing = false
+    /// Token of the flush that owns the in-flight slot. Binding a
+    /// different account revokes it, so a late flush from the previous
+    /// account can neither mutate this account's state nor clear the
+    /// ownership of a flush this account started meanwhile.
+    private var flushOwner: UUID?
+    private var flushing: Bool { flushOwner != nil }
     private var flushTask: Task<Void, Never>?
     private var transport: SettingsTransport?
 
@@ -34,7 +39,7 @@ final class DigestsSettingsModel {
     private func bind(accountID: String?) {
         guard self.accountID != accountID else { return }
         flushTask?.cancel(); flushTask = nil
-        remote = nil; error = nil; pendingPatch = [:]; inFlightPatch = nil; flushing = false
+        remote = nil; error = nil; pendingPatch = [:]; inFlightPatch = nil; flushOwner = nil
         self.accountID = accountID
     }
 
@@ -77,23 +82,24 @@ final class DigestsSettingsModel {
 
     private func flush() async {
         guard !flushing, let transport else { return }
-        flushing = true
-        defer { flushing = false }
+        let owner = UUID()
+        flushOwner = owner
+        defer { if flushOwner == owner { flushOwner = nil } }
         let account = accountID
-        while !pendingPatch.isEmpty, account == accountID {
+        while !pendingPatch.isEmpty, account == accountID, flushOwner == owner {
             inFlightPatch = pendingPatch
             pendingPatch = [:]
             do {
                 // The server merges app preferences key by key under
                 // a row lock, so only the named keys are sent.
                 let value = try await transport("PATCH", Self.path, .object(["preferences": .object(inFlightPatch!)]))
-                guard account == accountID else { return }
+                guard account == accountID, flushOwner == owner else { return }
                 let decoded = try GreenfieldValueDecoder.decode(AppPreferencesResponse.self, from: value)
                 inFlightPatch = nil
                 if remote == nil || decoded.version >= remote!.version { remote = decoded }
                 error = nil
             } catch {
-                guard account == accountID else { return }
+                guard account == accountID, flushOwner == owner else { return }
                 pendingPatch = SettingsPatch.merging(inFlightPatch ?? [:], pendingPatch)
                 inFlightPatch = nil
                 self.error = SettingsRemoteError.message(error, fallback: SettingsPatch.unsyncedMessage)
@@ -111,57 +117,62 @@ struct DigestsSettingsView: View {
         SettingsScrollCanvas {
             SettingsHeroBanner(title: "Digests", subtitle: "A short email summary of what happened around you.", symbol: "envelope.open")
             SettingsSceneGraphic(style: .waves)
-            SettingsToggleCard {
-                Toggle("Weekly recap", isOn: binding(\.weekly, key: "digests.weekly"))
-                    .accessibilityHint("Emails a summary every Monday morning")
-                Toggle("Morning summary", isOn: binding(\.morning, key: "digests.morning"))
-                    .accessibilityHint("Emails a summary each morning when something happened")
-            }
-            .disabled(!model.loaded || model.accountID != app.auth.account?.accountId || !app.auth.isSignedIn)
-            if let digests = model.accountID == app.auth.account?.accountId ? model.remote?.digests : nil {
-                SettingsGroup(title: "Delivery") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledContent("Sent to", value: digests.deliveryEmail ?? "No email on this account")
-                        if digests.deliveryEmail != nil && !digests.emailVerified {
-                            Text("Verify your email to receive digests.").font(.caption).foregroundStyle(.orange)
-                        }
-                        LabeledContent("Time zone", value: model.timeZone)
-                        if model.timeZone != TimeZone.current.identifier {
-                            Button("Use this iPhone’s time zone (\(TimeZone.current.identifier))") {
-                                model.set(["digests.timeZone": .string(TimeZone.current.identifier)], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
-                            }
-                            .accessibilityIdentifier("settings.digests.useDeviceTimeZone")
-                        }
-                        Text("Morning: \(digests.schedule.morning.lowercasedFirst). Weekly: \(digests.schedule.weekly.lowercasedFirst).")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+            // Nothing of a previous account renders before the task
+            // below binds this one, exactly like the Push page: a
+            // disabled toggle still shows the previous choices.
+            if model.accountID == app.auth.account?.accountId {
+                SettingsToggleCard {
+                    Toggle("Weekly recap", isOn: binding(\.weekly, key: "digests.weekly"))
+                        .accessibilityHint("Emails a summary every Monday morning")
+                    Toggle("Morning summary", isOn: binding(\.morning, key: "digests.morning"))
+                        .accessibilityHint("Emails a summary each morning when something happened")
                 }
-                if !digests.recent.isEmpty {
-                    SettingsGroup(title: "Recent") {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(digests.recent) { delivery in
-                                HStack {
-                                    Image(systemName: delivery.outcome == "queued" ? "paperplane.fill" : "moon.zzz")
-                                        .foregroundStyle(delivery.outcome == "queued" ? AnyShapeStyle(app.appearance.liveAccent) : AnyShapeStyle(.secondary))
-                                        .frame(width: 28)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(delivery.kind == "weekly" ? "Weekly recap · \(delivery.period)" : "Morning summary · \(delivery.period)")
-                                            .font(.subheadline.weight(.medium))
-                                        Text(Self.outcomeLabel(delivery.outcome)).font(.caption).foregroundStyle(.secondary)
-                                    }
+                .disabled(!model.loaded || model.accountID != app.auth.account?.accountId || !app.auth.isSignedIn)
+                if let digests = model.accountID == app.auth.account?.accountId ? model.remote?.digests : nil {
+                    SettingsGroup(title: "Delivery") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            LabeledContent("Sent to", value: digests.deliveryEmail ?? "No email on this account")
+                            if digests.deliveryEmail != nil && !digests.emailVerified {
+                                Text("Verify your email to receive digests.").font(.caption).foregroundStyle(.orange)
+                            }
+                            LabeledContent("Time zone", value: model.timeZone)
+                            if model.timeZone != TimeZone.current.identifier {
+                                Button("Use this iPhone’s time zone (\(TimeZone.current.identifier))") {
+                                    model.set(["digests.timeZone": .string(TimeZone.current.identifier)], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
                                 }
-                                .padding(.vertical, 8)
-                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("settings.digests.useDeviceTimeZone")
+                            }
+                            Text("Morning: \(digests.schedule.morning.lowercasedFirst). Weekly: \(digests.schedule.weekly.lowercasedFirst).")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if !digests.recent.isEmpty {
+                        SettingsGroup(title: "Recent") {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(digests.recent) { delivery in
+                                    HStack {
+                                        Image(systemName: delivery.outcome == "queued" ? "paperplane.fill" : "moon.zzz")
+                                            .foregroundStyle(delivery.outcome == "queued" ? AnyShapeStyle(app.appearance.liveAccent) : AnyShapeStyle(.secondary))
+                                            .frame(width: 28)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(delivery.kind == "weekly" ? "Weekly recap · \(delivery.period)" : "Morning summary · \(delivery.period)")
+                                                .font(.subheadline.weight(.medium))
+                                            Text(Self.outcomeLabel(delivery.outcome)).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(.vertical, 8)
+                                    .accessibilityElement(children: .combine)
+                                }
                             }
                         }
                     }
                 }
-            }
-            if let error = model.error {
-                SettingsAPIFootnote(text: error)
-                Button("Try Again") { Task { await load() } }
-            } else {
-                SettingsAPIFootnote(text: "Saved to your account. Quiet periods with nothing new are skipped, so you won’t get an empty email.")
+                if let error = model.error {
+                    SettingsAPIFootnote(text: error)
+                    Button("Try Again") { Task { await load() } }
+                } else {
+                    SettingsAPIFootnote(text: "Saved to your account. Quiet periods with nothing new are skipped, so you won’t get an empty email.")
+                }
             }
         }
         .navigationTitle("Digests")

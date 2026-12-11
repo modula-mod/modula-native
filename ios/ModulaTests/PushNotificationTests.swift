@@ -126,23 +126,42 @@ private final class SettingsScript {
     var lastPatch: JSONValue? { patches.last ?? nil }
 }
 
+/// Holds one scripted request in flight until the test opens it, so
+/// flush ownership across an account bind is exercised deterministically.
+@MainActor
+private final class DurableSaveGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var opened = false
+
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func open() {
+        opened = true
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
 @MainActor
 final class NotificationDurableSaveTests: XCTestCase {
-    private func push(version: Int, likes: Bool = true, comments: Bool = true, timezone: String = "Europe/London") -> JSONValue {
+    private func push(version: Int, likes: Bool = true, comments: Bool = true, timezone: String = "Europe/London", quietStart: String = "22:00", quietEnd: String = "07:00") -> JSONValue {
         .object([
             "enabled": .bool(true),
             "categories": .object(["likes": .bool(likes), "comments": .bool(comments)]),
-            "quietHours": .object(["enabled": .bool(true), "start": .string("22:00"), "end": .string("07:00"), "timezone": .string(timezone)]),
+            "quietHours": .object(["enabled": .bool(true), "start": .string(quietStart), "end": .string(quietEnd), "timezone": .string(timezone)]),
             "version": .number(Double(version)), "updatedAt": .string("2026-12-11T00:00:00Z"),
         ])
     }
 
-    private func digests(version: Int, weekly: Bool = false, timeZone: String = "Europe/London") -> JSONValue {
+    private func digests(version: Int, weekly: Bool = false, morning: Bool = false, timeZone: String = "Europe/London") -> JSONValue {
         .object([
             "preferences": .object([:]), "version": .number(Double(version)),
             "digests": .object([
                 "deliveryEmail": .null, "emailVerified": .bool(false),
-                "weeklyEnabled": .bool(weekly), "morningEnabled": .bool(false),
+                "weeklyEnabled": .bool(weekly), "morningEnabled": .bool(morning),
                 "timeZone": .string(timeZone),
                 "schedule": .object(["morning": .string("Daily"), "weekly": .string("Mondays")]),
                 "recent": .array([]),
@@ -251,6 +270,182 @@ final class NotificationDurableSaveTests: XCTestCase {
         XCTAssertFalse(model.weekly)
         XCTAssertEqual(model.timeZone, "UTC")
         XCTAssertFalse(model.unsynced)
+    }
+
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<1_000 {
+            if condition() { return }
+            await Task.yield()
+        }
+        XCTFail("scripted request never arrived")
+    }
+
+    func testQuietHoursConflictReappliesOnlyTheChangedSubkey() async {
+        let script = SettingsScript()
+        let model = PushPreferencesModel()
+        model.defaults = UserDefaults(suiteName: "durable-\(UUID().uuidString)")!
+        script.handler = { [self] _, _ in push(version: 1) }
+        await model.load(transport: script.transport, accountID: "a")
+        // This iPhone changes only the end; another device has already
+        // moved the start to 23:00, so the first PATCH 409s.
+        model.patch(PushPreferencesModel.quietHoursPatch(end: "08:00"), transport: script.transport, accountID: "a")
+        var patchCount = 0
+        script.handler = { [self] method, _ in
+            if method == "GET" { return push(version: 2, quietStart: "23:00") }
+            patchCount += 1
+            if patchCount == 1 { throw APIError.rejected(409, "CONFLICT") }
+            return push(version: 3, quietStart: "23:00", quietEnd: "08:00")
+        }
+        await model.flushNow()
+        XCTAssertEqual(script.lastPatch?.objectBody?["quietHours"], .object(["end": .string("08:00")]),
+                       "the re-apply names only the changed subkey, never a stale enabled/start/end snapshot")
+        XCTAssertEqual(script.lastPatch?.objectBody?["expectedVersion"], .number(2))
+        XCTAssertEqual(model.preferences?.quietHours.start, "23:00", "the other device's start survives")
+        XCTAssertEqual(model.preferences?.quietHours.end, "08:00")
+        XCTAssertEqual(PushPreferencesModel.quietHoursPatch(enabled: false),
+                       ["quietHours": .object(["enabled": .bool(false)])])
+        XCTAssertEqual(PushPreferencesModel.quietHoursPatch(start: "21:30"),
+                       ["quietHours": .object(["start": .string("21:30")])])
+    }
+
+    func testCategoriesPatchSuccessNeverMovesConfirmedStateBackwards() async {
+        let script = SettingsScript()
+        let model = NotificationPreferencesModel()
+        script.handler = { _, _ in
+            .object(["likeEnabled": .bool(true), "commentEnabled": .bool(false), "version": .number(2)])
+        }
+        await model.load(transport: script.transport, accountID: "a")
+        model.set(["likeEnabled": .bool(false)], transport: script.transport, accountID: "a")
+        // An answer older than the confirmed state, as if a fresher
+        // load landed while the PATCH was in flight.
+        script.handler = { _, _ in
+            .object(["likeEnabled": .bool(false), "commentEnabled": .bool(true), "version": .number(1)])
+        }
+        await model.flushNow()
+        XCTAssertEqual(model.values["version"], .number(2))
+        XCTAssertFalse(model.bool("commentEnabled"), "the fresher confirmed state is kept")
+        XCTAssertFalse(model.unsynced)
+    }
+
+    func testPushFlushOwnershipSurvivesPreviousAccountLateReturn() async {
+        let model = PushPreferencesModel()
+        model.defaults = UserDefaults(suiteName: "durable-\(UUID().uuidString)")!
+        let gateA = DurableSaveGate()
+        let gateB = DurableSaveGate()
+        var getResponse = push(version: 1)
+        var patchCount = 0
+        let transport: SettingsTransport = { method, _, _ in
+            if method == "GET" { return getResponse }
+            patchCount += 1
+            switch patchCount {
+            case 1: await gateA.wait(); return self.push(version: 2, likes: false)
+            case 2: await gateB.wait(); return self.push(version: 6, comments: false)
+            default: return self.push(version: 7, likes: false, comments: false)
+            }
+        }
+        await model.load(transport: transport, accountID: "a")
+        model.patch(["categories": .object(["likes": .bool(false)])], transport: transport, accountID: "a")
+        let flushA = Task { await model.flushNow() }
+        await waitUntil { patchCount == 1 }
+        getResponse = push(version: 5)
+        await model.load(transport: transport, accountID: "b")
+        model.patch(["categories": .object(["comments": .bool(false)])], transport: transport, accountID: "b")
+        let flushB = Task { await model.flushNow() }
+        await waitUntil { patchCount == 2 }
+        gateA.open()
+        await flushA.value
+        // A's late return must not clear B's flush ownership: a further
+        // change queues behind B's in-flight PATCH instead of starting
+        // a second, concurrent flush.
+        model.patch(["categories": .object(["likes": .bool(false)])], transport: transport, accountID: "b")
+        await model.flushNow()
+        XCTAssertEqual(patchCount, 2, "no concurrent flush while account B's PATCH is in flight")
+        gateB.open()
+        await flushB.value
+        XCTAssertEqual(patchCount, 3, "B's own flush sends the queued change")
+        XCTAssertFalse(model.unsynced)
+        XCTAssertEqual(model.preferences?.version, 7)
+        XCTAssertEqual(model.preferences?.categories["likes"], false)
+        XCTAssertEqual(model.preferences?.categories["comments"], false)
+    }
+
+    func testCategoriesFlushOwnershipSurvivesPreviousAccountLateReturn() async {
+        let model = NotificationPreferencesModel()
+        let gateA = DurableSaveGate()
+        let gateB = DurableSaveGate()
+        func values(_ version: Int, like: Bool = true, comment: Bool = true) -> JSONValue {
+            .object(["likeEnabled": .bool(like), "commentEnabled": .bool(comment), "version": .number(Double(version))])
+        }
+        var getResponse = values(1)
+        var patchCount = 0
+        let transport: SettingsTransport = { method, _, _ in
+            if method == "GET" { return getResponse }
+            patchCount += 1
+            switch patchCount {
+            case 1: await gateA.wait(); return values(2, like: false)
+            case 2: await gateB.wait(); return values(6, comment: false)
+            default: return values(7, like: false, comment: false)
+            }
+        }
+        await model.load(transport: transport, accountID: "a")
+        model.set(["likeEnabled": .bool(false)], transport: transport, accountID: "a")
+        let flushA = Task { await model.flushNow() }
+        await waitUntil { patchCount == 1 }
+        getResponse = values(5)
+        await model.load(transport: transport, accountID: "b")
+        model.set(["commentEnabled": .bool(false)], transport: transport, accountID: "b")
+        let flushB = Task { await model.flushNow() }
+        await waitUntil { patchCount == 2 }
+        gateA.open()
+        await flushA.value
+        model.set(["likeEnabled": .bool(false)], transport: transport, accountID: "b")
+        await model.flushNow()
+        XCTAssertEqual(patchCount, 2, "no concurrent flush while account B's PATCH is in flight")
+        gateB.open()
+        await flushB.value
+        XCTAssertEqual(patchCount, 3, "B's own flush sends the queued change")
+        XCTAssertFalse(model.unsynced)
+        XCTAssertEqual(model.values["version"], .number(7))
+        XCTAssertFalse(model.bool("likeEnabled"))
+        XCTAssertFalse(model.bool("commentEnabled"))
+    }
+
+    func testDigestsFlushOwnershipSurvivesPreviousAccountLateReturn() async {
+        let model = DigestsSettingsModel()
+        let gateA = DurableSaveGate()
+        let gateB = DurableSaveGate()
+        var getResponse = digests(version: 1)
+        var patchCount = 0
+        let transport: SettingsTransport = { method, _, _ in
+            if method == "GET" { return getResponse }
+            patchCount += 1
+            switch patchCount {
+            case 1: await gateA.wait(); return self.digests(version: 2, weekly: true)
+            case 2: await gateB.wait(); return self.digests(version: 6, weekly: true)
+            default: return self.digests(version: 7, weekly: true, morning: true)
+            }
+        }
+        await model.load(transport: transport, accountID: "a")
+        model.set(["digests.weekly": .bool(true)], transport: transport, accountID: "a")
+        let flushA = Task { await model.flushNow() }
+        await waitUntil { patchCount == 1 }
+        getResponse = digests(version: 5)
+        await model.load(transport: transport, accountID: "b")
+        model.set(["digests.weekly": .bool(true)], transport: transport, accountID: "b")
+        let flushB = Task { await model.flushNow() }
+        await waitUntil { patchCount == 2 }
+        gateA.open()
+        await flushA.value
+        model.set(["digests.morning": .bool(true)], transport: transport, accountID: "b")
+        await model.flushNow()
+        XCTAssertEqual(patchCount, 2, "no concurrent flush while account B's PATCH is in flight")
+        gateB.open()
+        await flushB.value
+        XCTAssertEqual(patchCount, 3, "B's own flush sends the queued change")
+        XCTAssertFalse(model.unsynced)
+        XCTAssertTrue(model.weekly)
+        XCTAssertTrue(model.morning)
     }
 
     func testPatchMergeKeepsSiblingKeysAndNewerWins() {

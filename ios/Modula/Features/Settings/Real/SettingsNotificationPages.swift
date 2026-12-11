@@ -23,7 +23,12 @@ final class NotificationPreferencesModel {
     private var pendingPatch: [String: JSONValue] = [:]
     private var inFlightPatch: [String: JSONValue]?
     private var flushTask: Task<Void, Never>?
-    private var flushing = false
+    /// Token of the flush that owns the in-flight slot. Binding a
+    /// different account revokes it, so a late flush from the previous
+    /// account can neither mutate this account's state nor clear the
+    /// ownership of a flush this account started meanwhile.
+    private var flushOwner: UUID?
+    private var flushing: Bool { flushOwner != nil }
     private var transport: SettingsTransport?
 
     var unsynced: Bool { !pendingPatch.isEmpty || inFlightPatch != nil }
@@ -37,7 +42,7 @@ final class NotificationPreferencesModel {
         guard self.accountID != accountID else { return }
         flushTask?.cancel(); flushTask = nil
         values = [:]; confirmedValues = [:]; loaded = false; error = nil
-        pendingPatch = [:]; inFlightPatch = nil; flushing = false
+        pendingPatch = [:]; inFlightPatch = nil; flushOwner = nil
         self.accountID = accountID
     }
 
@@ -96,11 +101,12 @@ final class NotificationPreferencesModel {
 
     private func flush() async {
         guard !flushing, let transport else { return }
-        flushing = true
-        defer { flushing = false }
+        let owner = UUID()
+        flushOwner = owner
+        defer { if flushOwner == owner { flushOwner = nil } }
         let account = accountID
         var conflicts = 0
-        while !pendingPatch.isEmpty, loaded, account == accountID {
+        while !pendingPatch.isEmpty, loaded, account == accountID, flushOwner == owner {
             inFlightPatch = pendingPatch
             pendingPatch = [:]
             recompute()
@@ -112,13 +118,22 @@ final class NotificationPreferencesModel {
             }
             do {
                 let value = try await transport("PATCH", Self.path, .object(payload))
-                guard account == accountID else { return }
+                guard account == accountID, flushOwner == owner else { return }
                 inFlightPatch = nil
-                if case .object(let object) = value { confirmedValues = object; loaded = true }
+                if case .object(let object) = value {
+                    // Same guard as a GET: a PATCH answer older than
+                    // the confirmed state (a fresher load landed
+                    // while it was in flight) never moves it backwards.
+                    if let old = confirmedValues["version"]?.int, let new = object["version"]?.int, new < old {
+                        // Keep the fresher confirmed state.
+                    } else {
+                        confirmedValues = object; loaded = true
+                    }
+                }
                 error = nil
                 recompute()
             } catch {
-                guard account == accountID else { return }
+                guard account == accountID, flushOwner == owner else { return }
                 pendingPatch = SettingsPatch.merging(inFlightPatch ?? [:], pendingPatch)
                 inFlightPatch = nil
                 recompute()
@@ -169,31 +184,36 @@ struct NotificationCategoriesView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "", subtitle: "Saved to your account and applied on every device. A type that’s off is never created, so it won’t appear in Activity either.") {
-                SettingsToggleCard {
-                    ForEach(rows, id: \.key) { row in
-                        Toggle(isOn: Binding(
-                            get: { model.bool(row.key, default: row.fallback) },
-                            set: { value in
-                                HapticEngine.shared.play(.selection)
-                                model.set([row.key: .bool(value)], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                Text(row.title)
-                                Text(row.detail).font(.caption).foregroundStyle(.secondary)
+            // Nothing of a previous account renders before the task
+            // below binds this one, exactly like the Push page: a
+            // disabled toggle still shows the previous choices.
+            if model.accountID == app.auth.account?.accountId {
+                SettingsGroup(title: "", subtitle: "Saved to your account and applied on every device. A type that’s off is never created, so it won’t appear in Activity either.") {
+                    SettingsToggleCard {
+                        ForEach(rows, id: \.key) { row in
+                            Toggle(isOn: Binding(
+                                get: { model.bool(row.key, default: row.fallback) },
+                                set: { value in
+                                    HapticEngine.shared.play(.selection)
+                                    model.set([row.key: .bool(value)], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
+                                }
+                            )) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                    Text(row.title)
+                                    Text(row.detail).font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
+                    .disabled(!model.loaded || model.accountID != app.auth.account?.accountId || !app.auth.isSignedIn)
                 }
-                .disabled(!model.loaded || model.accountID != app.auth.account?.accountId || !app.auth.isSignedIn)
-            }
-            if let error = model.error {
-                SettingsGroup(title: "") {
-                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                        Button("Try Again") {
-                            Task { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) }
+                if let error = model.error {
+                    SettingsGroup(title: "") {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                            Text(error).font(.footnote).foregroundStyle(.red)
+                            Button("Try Again") {
+                                Task { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) }
+                            }
                         }
                     }
                 }
@@ -348,11 +368,11 @@ struct QuietHoursSettingsView: View {
                 Section {
                     Toggle("Quiet hours", isOn: Binding(
                         get: { prefs.quietHours.enabled },
-                        set: { value in save(prefs) { $0.enabled = value } }
+                        set: { value in save(PushPreferencesModel.quietHoursPatch(enabled: value)) }
                     ))
                     if prefs.quietHours.enabled {
-                        DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in save(prefs) { $0.start = clock } }, displayedComponents: .hourAndMinute)
-                        DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in save(prefs) { $0.end = clock } }, displayedComponents: .hourAndMinute)
+                        DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in save(PushPreferencesModel.quietHoursPatch(start: clock)) }, displayedComponents: .hourAndMinute)
+                        DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in save(PushPreferencesModel.quietHoursPatch(end: clock)) }, displayedComponents: .hourAndMinute)
                     }
                     if prefs.quietHours.timezone != TimeZone.current.identifier {
                         Button("Use this iPhone’s time zone (\(TimeZone.current.identifier))") {
@@ -385,16 +405,12 @@ struct QuietHoursSettingsView: View {
         .onDisappear { Task { await model.flushNow() } }
     }
 
-    private func save(_ prefs: PushPreferences, _ change: @escaping (inout PushPreferences.QuietHours) -> Void) {
-        var quiet = prefs.quietHours
-        change(&quiet)
-        // Audit S04: no device-zone restamp, and the manual fields
-        // are omitted so a live Do Not Disturb survives this edit.
-        model.patch(["quietHours": .object([
-            "enabled": .bool(quiet.enabled),
-            "start": .string(quiet.start),
-            "end": .string(quiet.end),
-        ])], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
+    private func save(_ body: [String: JSONValue]) {
+        // Only the changed quiet-hours subkey is in `body`
+        // (PushPreferencesModel.quietHoursPatch): no snapshot that
+        // could erase another device, no device-zone restamp, and
+        // the manual fields stay omitted.
+        model.patch(body, transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
     }
 
     private func timeBinding(_ clock: String, set: @escaping (String) -> Void) -> Binding<Date> {

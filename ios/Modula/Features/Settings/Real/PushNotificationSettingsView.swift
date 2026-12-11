@@ -25,7 +25,12 @@ final class PushPreferencesModel {
     private var pendingBody: [String: JSONValue] = [:]
     private var inFlightBody: [String: JSONValue]?
     private var flushTask: Task<Void, Never>?
-    private var flushing = false
+    /// Token of the flush that owns the in-flight slot. Binding a
+    /// different account revokes it, so a late flush from the previous
+    /// account can neither mutate this account's state nor clear the
+    /// ownership of a flush this account started meanwhile.
+    private var flushOwner: UUID?
+    private var flushing: Bool { flushOwner != nil }
     private var transport: SettingsTransport?
     /// Injectable so tests never mirror into the real defaults.
     var defaults: UserDefaults = .standard
@@ -36,7 +41,7 @@ final class PushPreferencesModel {
         guard self.accountID != accountID else { return }
         flushTask?.cancel(); flushTask = nil
         confirmed = nil; preferences = nil; error = nil
-        pendingBody = [:]; inFlightBody = nil; flushing = false
+        pendingBody = [:]; inFlightBody = nil; flushOwner = nil
         self.accountID = accountID
     }
 
@@ -105,11 +110,12 @@ final class PushPreferencesModel {
 
     private func flush() async {
         guard !flushing, let transport else { return }
-        flushing = true
-        defer { flushing = false }
+        let owner = UUID()
+        flushOwner = owner
+        defer { if flushOwner == owner { flushOwner = nil } }
         let account = accountID
         var conflicts = 0
-        while !pendingBody.isEmpty, let current = confirmed, account == accountID {
+        while !pendingBody.isEmpty, let current = confirmed, account == accountID, flushOwner == owner {
             inFlightBody = pendingBody
             pendingBody = [:]
             recompute()
@@ -117,7 +123,7 @@ final class PushPreferencesModel {
             payload["expectedVersion"] = .number(Double(current.version))
             do {
                 let value = try await transport("PATCH", PushAPI.preferences, .object(payload))
-                guard account == accountID else { return }
+                guard account == accountID, flushOwner == owner else { return }
                 let decoded = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
                 inFlightBody = nil
                 if confirmed == nil || decoded.version >= confirmed!.version {
@@ -127,7 +133,7 @@ final class PushPreferencesModel {
                 error = nil
                 recompute()
             } catch {
-                guard account == accountID else { return }
+                guard account == accountID, flushOwner == owner else { return }
                 // The failed intent goes back under anything newer the
                 // member changed while it was in flight.
                 pendingBody = SettingsPatch.merging(inFlightBody ?? [:], pendingBody)
@@ -153,6 +159,25 @@ final class PushPreferencesModel {
         if let inFlightBody { Self.apply(inFlightBody, to: &result) }
         Self.apply(pendingBody, to: &result)
         preferences = result
+    }
+
+    /// One Quiet Hours edit names only the subkey that changed
+    /// (review of #581). Sending an enabled+start+end snapshot would
+    /// let a 409 re-apply erase another device's fresher start or end
+    /// with this iPhone's stale copy; the server PATCH is partial per
+    /// quiet-hours subfield, and omitting the manual fields and the
+    /// saved zone leaves a live Do Not Disturb and the zone alone
+    /// (audit S04). Adopting this iPhone's zone is its own button.
+    nonisolated static func quietHoursPatch(enabled: Bool) -> [String: JSONValue] {
+        ["quietHours": .object(["enabled": .bool(enabled)])]
+    }
+
+    nonisolated static func quietHoursPatch(start: String) -> [String: JSONValue] {
+        ["quietHours": .object(["start": .string(start)])]
+    }
+
+    nonisolated static func quietHoursPatch(end: String) -> [String: JSONValue] {
+        ["quietHours": .object(["end": .string(end)])]
     }
 
     /// Overlays a partial PATCH body on confirmed preferences, the
@@ -394,16 +419,16 @@ struct PushNotificationSettingsView: View {
             SettingsToggleCard {
                 Toggle(isOn: Binding(
                     get: { prefs.quietHours.enabled },
-                    set: { value in saveQuiet(prefs) { $0.enabled = value } }
+                    set: { value in save(PushPreferencesModel.quietHoursPatch(enabled: value)) }
                 )) {
                     rowLabel("Quiet hours", "Hold push overnight", "moon.zzz")
                 }
                 .accessibilityIdentifier("settings.push.quietHours")
                 if prefs.quietHours.enabled {
                     SettingsDivider()
-                    DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in saveQuiet(prefs) { $0.start = clock } }, displayedComponents: .hourAndMinute)
+                    DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in save(PushPreferencesModel.quietHoursPatch(start: clock)) }, displayedComponents: .hourAndMinute)
                     SettingsDivider()
-                    DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in saveQuiet(prefs) { $0.end = clock } }, displayedComponents: .hourAndMinute)
+                    DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in save(PushPreferencesModel.quietHoursPatch(end: clock)) }, displayedComponents: .hourAndMinute)
                 }
                 if prefs.quietHours.timezone != TimeZone.current.identifier {
                     SettingsDivider()
@@ -432,20 +457,6 @@ struct PushNotificationSettingsView: View {
     private func save(_ body: [String: JSONValue]) {
         HapticEngine.shared.play(.selection)
         model.patch(body, transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
-    }
-
-    private func saveQuiet(_ prefs: PushPreferences, _ change: @escaping (inout PushPreferences.QuietHours) -> Void) {
-        var quiet = prefs.quietHours
-        change(&quiet)
-        // Audit S04: editing the window never restamps it with this
-        // iPhone's time zone, and omitting the manual fields leaves a
-        // live Do Not Disturb alone (the server PATCH is partial).
-        // Adopting this iPhone's zone is its own explicit button.
-        save(["quietHours": .object([
-            "enabled": .bool(quiet.enabled),
-            "start": .string(quiet.start),
-            "end": .string(quiet.end),
-        ])])
     }
 
     private func timeBinding(_ clock: String, set: @escaping (String) -> Void) -> Binding<Date> {
