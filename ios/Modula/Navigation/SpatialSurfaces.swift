@@ -222,7 +222,11 @@ struct SpatialSurfaceContainer<Content: View>: View {
     private var canOpenFromEdge: Bool {
         let navigation = app.navigation
         guard navigation.spatialEnabled, spatial.isHome, navigation.presented == nil,
-              navigation.isAtTabRoot else { return false }
+              navigation.isAtTabRoot, !navigation.sidebarPresented else { return false }
+        // The sidebar is inside content, before this strip, so unlike
+        // Modules and Search it cannot cover the strip itself: while it is
+        // open the strip would steal a leftward dismiss starting in the
+        // right edge and deaden the trailing edge of its rows.
         // The Edge Picker rail is gone, but its persisted side still defaults to `.right`; gating
         // on it disabled this edge (the Profile swipe) for every default install.
         // Profile tab root already is the profile.
@@ -406,8 +410,14 @@ private struct FullBodyPanelBackdrop: View {
 final class FullBodyPanelScrollState {
     var atTop = true
     var atBottom = true
-    /// True while the panel drag owns the finger; the scroll view holds still.
-    var dragEngaged = false
+    // No dragEngaged here on purpose (2026-12-11 snap): flipping
+    // `.scrollDisabled` when the dismiss drag engaged made SwiftUI
+    // re-propagate the top safe area into the panel on top of the manual
+    // inset — the whole panel, fixed header included, jumped one top inset
+    // in a single frame, in both Modules and Search, and jumped back on
+    // release. Drag state must never reach a layout-affecting modifier;
+    // the scroll view holds still at its edges by static configuration
+    // instead (see FullBodyPanelScrollModifier).
     /// Measured height of the fixed header below the top inset, reported by
     /// the content itself. The header grows and shrinks with the data (a
     /// search field at 9+ modules, filter tabs only for real facets), so a
@@ -434,7 +444,16 @@ private struct FullBodyPanelScrollModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scrollDisabled(state?.dragEngaged ?? false)
+            // Static, never toggled (2026-12-11 snap): the dismiss drag
+            // only ever takes a pull this scroll view cannot use — at its
+            // edge, or on the fixed header outside it. SwiftUI has no
+            // bounce-never case; basedOnSize is the closest static one
+            // (content that fits never bounces; a longer list may still
+            // rubber-band at its edge, a phone check), and no
+            // mid-gesture state flip can re-lay the panel out. The old
+            // `.scrollDisabled(dragEngaged)` was the snap: one extra top
+            // safe-area inset, applied and removed with no animation.
+            .scrollBounceBehavior(state == nil ? .automatic : .basedOnSize)
             .onScrollGeometryChange(for: Edges.self) { geometry in
                 Edges(
                     atTop: geometry.contentOffset.y + geometry.contentInsets.top <= 1,
@@ -473,8 +492,11 @@ private struct FullBodyPanelClearContainerModifier: ViewModifier {
 
 extension View {
     /// A full-body panel's scroll view: reports its edges to the panel drag
-    /// and holds still while that drag owns the finger. A no-op outside a
-    /// panel (the same screen pushed, or in a system sheet).
+    /// and bounces only when its content is longer than the panel
+    /// (SwiftUI offers no bounce-never). Outside a
+    /// panel both are a no-op (the same screen pushed, or in a system
+    /// sheet, bounces as usual; the state is present or not for the whole
+    /// mount, so this never flips under a finger).
     func fullBodyPanelScroll() -> some View { modifier(FullBodyPanelScrollModifier()) }
 
     /// A navigation container inside a full-body panel, painting nothing:
@@ -493,7 +515,7 @@ extension View {
 /// The shared full-body panel. This view drives `progress` — from the open
 /// state, a summon drag, or the dismiss drag — and turns it into the
 /// backdrop's frosting and the content's offset, fade and de-blur.
-private struct FullBodyPanel<Content: View>: View {
+struct FullBodyPanel<Content: View>: View {
     let edge: FullBodyPanelEdge
     let isOpen: Bool
     @Binding var progress: CGFloat
@@ -512,6 +534,10 @@ private struct FullBodyPanel<Content: View>: View {
     /// A summon finger is still down, even at progress 0: the panel stays
     /// mounted under it instead of unmounting and remounting mid-drag.
     var isSummonTracking: Bool = false
+    /// The dismiss drag took or released the finger. For side effects only
+    /// (the sidebar's chrome freeze) — never for layout: state flips in
+    /// layout-affecting modifiers are what snapped the panels.
+    var onDragEngagedChange: (Bool) -> Void = { _ in }
     @ViewBuilder var content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -531,7 +557,7 @@ private struct FullBodyPanel<Content: View>: View {
 
     /// Finger distance for the whole focus change (see the math).
     private var interactionDistance: CGFloat {
-        FullBodyPanelMath.interactionDistance(containerHeight: containerHeight)
+        FullBodyPanelMath.interactionDistance(container: edge.isHorizontal ? containerWidth : containerHeight)
     }
 
     var body: some View {
@@ -539,25 +565,37 @@ private struct FullBodyPanel<Content: View>: View {
             if shown || isOpen {
                 // Whole screen from the first frame, status bar included:
                 // no rectangle arrives, so no edge, corner or shadow can
-                // read as a sheet. Blocks taps only while open; a summon
-                // drag and a closing panel let the finger through.
+                // read as a sheet. Hit testing is stable for as long as the
+                // panel is mounted (2026-12-11 snap): flipping it when a
+                // summon drag opened the panel was the other half of the
+                // safe-area jump, so a closing panel keeps the finger for
+                // its short fade rather than re-laying itself out.
                 FullBodyPanelBackdrop(reduceTransparency: reduceTransparency)
-                    .frame(width: containerWidth, height: containerHeight)
+                    .frame(width: containerWidth, height: containerHeight, alignment: .top)
                     .ignoresSafeArea()
                     .opacity(FullBodyPanelMath.backdropOpacity(progress: progress))
-                    .allowsHitTesting(isOpen)
                     .accessibilityHidden(true)
 
                 content
                     .environment(\.fullBodyPanelScrollState, scroll)
+                    // Safe area, deterministically, from exactly one source
+                    // (2026-12-11 snap): the content root refuses the system
+                    // safe area outright, so the ScrollView and the
+                    // NavigationStack inside can never re-add a top inset
+                    // the manual padding below already carries — whatever
+                    // state flips around them. The captured insets are the
+                    // only insets, applied once, before sizing.
+                    .ignoresSafeArea()
                     // The content clears the Dynamic Island at the top and
                     // the home indicator — or the keyboard, which the
                     // bottom inset already carries — at the bottom.
                     .padding(.top, topInset)
                     .padding(.bottom, bottomInset)
-                    // Laid out once, at the settled size, painting no
-                    // background of its own: rows float on the frosting.
-                    .frame(width: containerWidth, height: containerHeight)
+                    // Laid out once, at the settled size, anchored to the
+                    // top (never centre, which let a height change move the
+                    // header half the difference), painting no background of
+                    // its own: rows float on the frosting.
+                    .frame(width: containerWidth, height: containerHeight, alignment: .top)
                     // The whole panel takes the dismiss drag, including
                     // the clear space between rows over the frosting.
                     .contentShape(Rectangle())
@@ -566,12 +604,16 @@ private struct FullBodyPanel<Content: View>: View {
                     // it rises / descends a little while it fades in and
                     // sharpens, all from the backdrop's one progress.
                     // Reduce Motion keeps only the fade.
-                    .offset(y: reduceMotion ? 0
-                            : FullBodyPanelMath.contentOffset(progress: progress, edge: edge))
+                    .offset(x: edge.isHorizontal && !reduceMotion
+                                ? FullBodyPanelMath.contentOffset(progress: progress, edge: edge) : 0,
+                            y: !edge.isHorizontal && !reduceMotion
+                                ? FullBodyPanelMath.contentOffset(progress: progress, edge: edge) : 0)
                     .blur(radius: reduceMotion ? 0
                           : FullBodyPanelMath.contentBlurRadius(progress: progress))
                     .opacity(FullBodyPanelMath.contentOpacity(progress: progress))
-                    .allowsHitTesting(isOpen)
+                    // No allowsHitTesting(isOpen): stable while mounted,
+                    // see the backdrop. The dismiss drag itself refuses a
+                    // finger while the panel is not open.
                     .simultaneousGesture(dismissDrag)
                     .accessibilityElement(children: .contain)
                     .accessibilityAddTraits(.isModal)
@@ -584,13 +626,28 @@ private struct FullBodyPanel<Content: View>: View {
                         close()
                         return .handled
                     }
+
+                if !isOpen {
+                    // Actions gated, layout untouched: a closing or
+                    // part-summoned panel stays mounted for its fade, and
+                    // without this its rows, buttons and the Search field
+                    // still fire under a tap aimed at what is behind it.
+                    // A separate clear shield above the content takes the
+                    // finger instead -- no allowsHitTesting, scroll or
+                    // safe-area flip ever lands on the content or its
+                    // scroll view, which is what snapped the panels.
+                    Color.clear
+                        .frame(width: containerWidth, height: containerHeight, alignment: .top)
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: isOpen) { _, open in
             if open {
                 shown = true
-                scroll.dragEngaged = false
                 dragPhase = .idle
                 let velocity = consumeReleaseVelocity()
                 withAnimation(entryAnimation(releaseVelocity: velocity)) { progress = 1 }
@@ -654,16 +711,16 @@ private struct FullBodyPanel<Content: View>: View {
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     progress = FullBodyPanelMath.dismissProgress(
-                        translation: value.translation.height - dragAnchor,
+                        translation: axis(value.translation) - dragAnchor,
                         distance: interactionDistance, edge: edge)
                 }
             }
             .onEnded { value in
                 let engaged = dragPhase == .engaged
                 dragPhase = .idle
-                scroll.dragEngaged = false
+                if engaged { onDragEngagedChange(false) }
                 guard engaged, isOpen else { return }
-                let velocity = value.velocity.height
+                let velocity = axis(value.velocity)
                 let opens = FullBodyPanelMath.settlesOpen(progress: progress, velocity: velocity,
                                                           edge: edge, startingOpen: true)
                 // Target first: the spring's velocity is relative to the
@@ -684,13 +741,31 @@ private struct FullBodyPanel<Content: View>: View {
             }
     }
 
-    /// One decision per finger, taken once: vertical, towards closed, and
-    /// either on the fixed header or a pull the scroll view cannot use.
+    /// A gesture size along the panel's axis: x for the sidebar, y for
+    /// Modules and Search.
+    private func axis(_ size: CGSize) -> CGFloat {
+        edge.isHorizontal ? size.width : size.height
+    }
+
+    /// One decision per finger, taken once. Vertical panels: vertical,
+    /// towards closed, and either on the fixed header or a pull the scroll
+    /// view cannot use. The sidebar: a leftward horizontal drag, which a
+    /// vertical list can never use, so it is the panel's wherever it starts.
     /// A rejected drag is never reconsidered halfway through, so a scroll
     /// that reaches its edge does not turn into a dismiss under the finger.
     private func decide(_ value: DragGesture.Value) {
         let dy = value.translation.height
         let dx = value.translation.width
+        if edge.isHorizontal {
+            guard isOpen, !reduceMotion, dx < 0, abs(dx) > abs(dy) * 1.2 else {
+                dragPhase = .rejected
+                return
+            }
+            dragPhase = .engaged
+            dragAnchor = dx
+            onDragEngagedChange(true)
+            return
+        }
         let towardClosed = edge == .bottom ? dy > 0 : dy < 0
         let onHeader = scroll.headerHeight > 0
             && value.startLocation.y <= topInset + scroll.headerHeight
@@ -702,7 +777,7 @@ private struct FullBodyPanel<Content: View>: View {
         }
         dragPhase = .engaged
         dragAnchor = dy
-        scroll.dragEngaged = true
+        onDragEngagedChange(true)
     }
 }
 

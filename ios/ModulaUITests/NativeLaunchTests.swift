@@ -2897,7 +2897,7 @@ final class NoSidebarButtonUITests: XCTestCase {
                 shot.lifetime = .keepAlways
                 add(shot)
             }
-            closeSidebarByScrimTap(app)
+            closeSidebarByCloseButton(app)
             let gone = NSPredicate(format: "exists == false")
             expectation(for: gone, evaluatedWith: app.buttons["shell.sidebar.settings"].firstMatch)
             waitForExpectations(timeout: 5)
@@ -2928,9 +2928,12 @@ final class NoSidebarButtonUITests: XCTestCase {
         start.press(forDuration: 0.01, thenDragTo: end)
     }
 
-    private func closeSidebarByScrimTap(_ app: XCUIApplication) {
-        // Tap the exposed scrim on the right (the card covers the centre).
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    private func closeSidebarByCloseButton(_ app: XCUIApplication) {
+        // Full-body panel since 2026-12-11: no scrim or dim strip to tap,
+        // the close button is the way out by tap.
+        let close = app.descendants(matching: .any)["shell.sidebar.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "Sidebar close button missing")
+        close.tap()
     }
 
     private func dismissOverlays(_ app: XCUIApplication) {

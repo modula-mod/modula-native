@@ -519,6 +519,32 @@ final class SpatialSearchTests: XCTestCase {
         XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: -0.3, edge: .bottom), 64)
     }
 
+    func testSidebarIsTheSamePanelFromTheLeft() {
+        // The whole sidebar redone full-body (2026-12-11): the leading edge
+        // is the same math along x, never a second motion. Closed, its
+        // content is a little to the left; settled, exactly in place.
+        XCTAssertTrue(FullBodyPanelEdge.leading.isHorizontal)
+        XCTAssertFalse(FullBodyPanelEdge.bottom.isHorizontal)
+        XCTAssertFalse(FullBodyPanelEdge.top.isHorizontal)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 1, edge: .leading), 0)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0, edge: .leading), -64)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0.5, edge: .leading), -32)
+        // Dragged left 200 of 800 is a quarter out, like Search pushed up;
+        // dragged right past settled only rubber-bands.
+        XCTAssertEqual(FullBodyPanelMath.dismissProgress(translation: -200, distance: 800, edge: .leading), 0.75)
+        XCTAssertGreaterThan(FullBodyPanelMath.dismissProgress(translation: 120, distance: 800, edge: .leading), 1)
+        // A leftward flick closes from almost settled, a rightward summon
+        // flick opens from almost nothing, slow drags keep the hysteresis.
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.95, velocity: -900, edge: .leading, startingOpen: true))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.05, velocity: 900, edge: .leading, startingOpen: false))
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.15, velocity: 0, edge: .leading, startingOpen: false))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.3, velocity: 0, edge: .leading, startingOpen: false))
+        XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: -800, distance: 800, edge: .leading), -1)
+        // Its interaction distance reads the width, bounded like the rest.
+        XCTAssertEqual(FullBodyPanelMath.interactionDistance(container: 402), 220)
+        XCTAssertEqual(FullBodyPanelMath.interactionDistance(container: 1366), 360)
+    }
+
     func testFocusTracksOneProgress() {
         // Backdrop frost and content fade ramp together; content sharpens
         // as it arrives and is exactly sharp at rest.
