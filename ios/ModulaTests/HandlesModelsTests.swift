@@ -124,6 +124,58 @@ final class HandlesModelsTests: XCTestCase {
         XCTAssertEqual(HandlesFailure.classify(APIError.rejected(409, "CONFLICT")), .failed)
     }
 
+    /// The real undeployed answer, verified live 2026-12-11: Fastify's
+    /// default non-envelope 404. Fed through the actual decode path —
+    /// fabricating `rejected(404, ...)` is what let this ship broken.
+    func testFastifyNonEnvelope404IsNotDeployed() {
+        let body = Data(#"{"message":"Route GET:/v1/me/handle-watchlist not found","error":"Not Found","statusCode":404}"#.utf8)
+        let response = HTTPURLResponse(
+            url: URL(string: "https://api.modula.digital/v1/me/handle-watchlist")!,
+            statusCode: 404, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"])!
+        XCTAssertThrowsError(
+            try GreenfieldClient.decodeEnvelope(body, response: response, method: "GET",
+                                                path: "/v1/me/handle-watchlist") as JSONValue
+        ) { error in
+            XCTAssertEqual(error as? APIError, .routeNotFound)
+            XCTAssertEqual(HandlesFailure.classify(error), .notDeployed)
+        }
+        // A missing route is not a missing resource: callers that treat
+        // an envelope 404 as "already gone" must not see this as one.
+        XCTAssertFalse(APIError.routeNotFound == .rejected(404, "NOT_FOUND"))
+        XCTAssertTrue(APIError.routeNotFound.isRouteNotFound)
+        // And a malformed 200 is still not an undeployed route.
+        XCTAssertEqual(GreenfieldClient.nonEnvelopeError(status: 200), .invalidResponse)
+    }
+
+    func testMalformedFactorFailsRarityNotStatusAndRepeatedCodesKeepIdentity() {
+        let malformed = HandleResult.parse(value("""
+        {"handle":"nova","status":"available",
+         "rarity":{"tier":"epic","score":88,"rarityVersion":1,
+                   "factors":[{"code":"length","points":80},{"code":"letters_only"}]}}
+        """))
+        XCTAssertEqual(malformed?.status, .available)
+        XCTAssertNil(malformed?.rarity)
+        let noList = HandleResult.parse(value(
+            #"{"handle":"nova","status":"available","rarity":{"tier":"epic","score":88}}"#))
+        XCTAssertNil(noList?.rarity)
+        let repeated = HandleResult.parse(value("""
+        {"handle":"a.b-c","status":"available",
+         "rarity":{"tier":"rare","score":48,"rarityVersion":1,
+                   "factors":[{"code":"length","points":62},{"code":"separator","points":-7},
+                              {"code":"separator","points":-7}]}}
+        """))
+        XCTAssertEqual(repeated?.rarity?.factors.count, 3)
+        XCTAssertEqual(Set(repeated?.rarity?.factors.map(\.id) ?? []).count, 3)
+    }
+
+    func testPinnedContractCodesAndWatchlistCopy() {
+        XCTAssertEqual(HandlesFailure.classify(APIError.rejected(409, "WATCHLIST_FULL")), .watchlistFull)
+        XCTAssertEqual(HandlesFailure.classify(APIError.rejected(409, "HANDLE_CHANGE_COOLDOWN")), .cooldown)
+        XCTAssertFalse(HandlesFailure.rateLimited.watchlistMessage.contains("checked"))
+        XCTAssertFalse(HandlesFailure.offline.watchlistMessage.contains("couldn’t check"))
+    }
+
     func testUnknownFactorCodeIsShownNotHidden() {
         XCTAssertEqual(HandleRarityFactor(code: "vowel_balance", points: 3).label, "Vowel Balance")
     }

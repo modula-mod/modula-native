@@ -195,7 +195,7 @@ actor GreenfieldMessagingRepository: MessagingRepository {
     // MARK: Messaging v2
 
     /// Is the messaging v2 API deployed? A made-up chat id gets the API's own NOT_FOUND envelope when the
-    /// route exists; an unknown route gets a non-envelope 404 (decoded as invalidResponse / REQUEST_FAILED).
+    /// route exists; an unknown route gets a non-envelope 404 (decoded as `routeNotFound`, never NOT_FOUND).
     func probeV2() async -> Bool {
         do {
             let _: JSONValue = try await client.authenticatedJSON("GET", path: "/v1/conversations/modula-route-probe/typing")

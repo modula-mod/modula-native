@@ -4383,7 +4383,9 @@ final class GreenfieldNonJSONErrorTests: XCTestCase {
     func testNonJSON429AndOtherStatuses() {
         XCTAssertEqual(GreenfieldClient.nonEnvelopeError(status: 429), .rejected(429, "RATE_LIMITED"))
         XCTAssertEqual(GreenfieldClient.nonEnvelopeError(status: 200), .invalidResponse)
-        XCTAssertEqual(GreenfieldClient.nonEnvelopeError(status: 404), .invalidResponse)
+        // A non-envelope 404 is a missing route, not a missing resource
+        // and not an unreadable answer (Handles review, 2026-12-11).
+        XCTAssertEqual(GreenfieldClient.nonEnvelopeError(status: 404), .routeNotFound)
     }
 
     func testJSONEnvelopeErrorsKeepServerCode() {

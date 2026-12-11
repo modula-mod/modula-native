@@ -51,6 +51,8 @@ struct HandlesView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var query = ""
     /// The server answer, bound to the exact candidate it was asked
@@ -66,7 +68,13 @@ struct HandlesView: View {
     /// as an empty watchlist.
     @State private var watchlist: [HandleResult]?
     @State private var watchlistFailure: HandlesFailure?
+    /// A failed watch/unwatch write, kept apart from the read failure:
+    /// it is a line above the rows, never a reason to hide them.
+    @State private var watchActionFailure: HandlesFailure?
     @State private var watchWorking: Set<String> = []
+    /// Bumped by every watchlist read, so an older read finishing late
+    /// can never land pre-write rows over a newer one.
+    @State private var watchlistGeneration = 0
     /// True once any Handles route answers 404: the whole surface
     /// becomes the not-live-yet state, not a half-working checker.
     @State private var notDeployed = false
@@ -75,7 +83,7 @@ struct HandlesView: View {
     @State private var claimWorking = false
     @State private var claimMessage: String?
     @State private var claimSucceeded = false
-    @State private var stepUpFor: String?
+    @State private var stepUpFor: StepUpTarget?
     @State private var rarityExpanded = false
     @FocusState private var searchFocused: Bool
 
@@ -103,7 +111,7 @@ struct HandlesView: View {
                             Label(claimMessage,
                                   systemImage: claimSucceeded ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(claimSucceeded ? Color.green : Color.red)
+                                .foregroundStyle(claimSucceeded ? statusColour(.available) : statusColour(.blocked))
                                 .accessibilityIdentifier("handles.claim.message")
                         }
                         watchlistSection(proxy: proxy)
@@ -123,16 +131,18 @@ struct HandlesView: View {
                 // A different identity is a different watchlist and a
                 // different current handle: nothing carries over.
                 query = ""; result = nil; checking = nil; checkFailure = nil
-                watchlist = nil; watchlistFailure = nil; confirming = nil
+                watchlist = nil; watchlistFailure = nil; watchActionFailure = nil
+                watchWorking = []; confirming = nil; stepUpFor = nil
                 claimMessage = nil; claimSucceeded = false; notDeployed = false
-                generation += 1
+                generation += 1; watchlistGeneration += 1
                 await loadWatchlist()
             }
-            .sheet(item: Binding(
-                get: { stepUpFor.map { StepUpTarget(handle: $0) } },
-                set: { if $0 == nil { stepUpFor = nil } }
-            )) { target in
+            .sheet(item: $stepUpFor) { target in
                 PasswordStepUpSheet(reason: "Confirm it’s you before changing your handle.") {
+                    // Bound to the identity that chose the handle: if the
+                    // account changed while the sheet was up, this must
+                    // never claim it for whoever is signed in now.
+                    guard target.accountID == accountID else { return }
                     Task { await claim(target.handle) }
                 }
             }
@@ -140,7 +150,18 @@ struct HandlesView: View {
         }
     }
 
-    private struct StepUpTarget: Identifiable { let handle: String; var id: String { handle } }
+    private struct StepUpTarget: Identifiable {
+        let handle: String
+        let accountID: String
+        var id: String { "\(accountID)-\(handle)" }
+    }
+
+    /// Button rows stack instead of squeezing at accessibility sizes.
+    private var actionLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ModulaSpacing.sm))
+            : AnyLayout(HStackLayout(spacing: ModulaSpacing.sm))
+    }
 
     // MARK: Pieces
 
@@ -243,7 +264,7 @@ struct HandlesView: View {
                        message: "This is your current handle.")
         } else if let localProblem {
             // Strings that cannot be handles never spend a server check.
-            statusCard(symbol: HandleStatus.invalid.symbol, colour: .orange,
+            statusCard(symbol: HandleStatus.invalid.symbol, colour: statusColour(.invalid),
                        title: "Invalid", message: localProblem)
         } else if checking == query, !query.isEmpty {
             HStack(spacing: ModulaSpacing.sm) {
@@ -252,7 +273,7 @@ struct HandlesView: View {
             }
             .accessibilityIdentifier("handles.checking")
         } else if let checkFailure {
-            statusCard(symbol: "exclamationmark.circle.fill", colour: .orange,
+            statusCard(symbol: "exclamationmark.circle.fill", colour: statusColour(.invalid),
                        title: "No answer", message: checkFailure.message)
         } else if let result, result.handle == query {
             resultCard(result, proxy: proxy)
@@ -326,7 +347,7 @@ struct HandlesView: View {
 
     @ViewBuilder
     private func actions(_ item: HandleResult, proxy: ScrollViewProxy) -> some View {
-        HStack(spacing: ModulaSpacing.sm) {
+        actionLayout {
             if item.status == .available, !item.isCurrent {
                 Button {
                     presentConfirmation(item, proxy: proxy)
@@ -375,7 +396,7 @@ struct HandlesView: View {
                     }
                     .font(.subheadline).foregroundStyle(.secondary)
                 }
-                HStack(spacing: ModulaSpacing.sm) {
+                actionLayout {
                     Button {
                         Task { await claim(item.handle) }
                     } label: {
@@ -405,9 +426,14 @@ struct HandlesView: View {
             Text("Watchlist").font(.headline)
             Text("Watching a handle gives you no claim, hold or priority on it. Statuses are checked fresh each time this page opens; Modula doesn’t notify you if one frees up.")
                 .font(.footnote).foregroundStyle(.secondary)
+            if let watchActionFailure {
+                Label(watchActionFailure.watchlistMessage, systemImage: "exclamationmark.circle.fill")
+                    .font(.subheadline).foregroundStyle(statusColour(.invalid))
+                    .accessibilityIdentifier("handles.watchlist.action-failure")
+            }
             if let watchlistFailure {
-                Label(watchlistFailure.message, systemImage: "exclamationmark.circle.fill")
-                    .font(.subheadline).foregroundStyle(.orange)
+                Label(watchlistFailure.watchlistMessage, systemImage: "exclamationmark.circle.fill")
+                    .font(.subheadline).foregroundStyle(statusColour(.invalid))
                 Button("Try again") { Task { await loadWatchlist() } }
                     .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
             } else if let watchlist {
@@ -479,10 +505,11 @@ struct HandlesView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(rarityExpanded ? "Expanded" : "Collapsed")
             .accessibilityIdentifier("handles.rarity.how")
             if rarityExpanded {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    Text("Modula’s server scores the shape of the name only — length, character mix and patterns. There is no dictionary in it, on purpose: a word list would call English words rarer than Romanian ones, and nobody could explain the result. So a beloved long word is Common, and any clean three letters are Legend, because there are only 17,576 of them. Rarity is never worth, demand or a price, and handles can’t be bought or sold.")
+                    Text((notDeployed ? "When Handles arrives, Modula’s server will score the shape" : "Modula’s server scores the shape") + " of the name only — length, character mix and patterns. There is no dictionary in it, on purpose: a word list would call English words rarer than Romanian ones, and nobody could explain the result. So a beloved long word is Common, and any clean three letters are Legend, because there are only 17,576 of them. Rarity is never worth, demand or a price, and handles can’t be bought or sold.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     rarityTable("Tiers", [
                         ("Legend", "95 or more"), ("Epic", "72–94"),
@@ -500,11 +527,11 @@ struct HandlesView: View {
                         ("Each separator", "−7, at most −14"),
                     ])
                     rarityTable("Patterns", [
-                        ("All the same character, like aaa", "+20"),
+                        ("All the same character, like aaa", "+20, and no other pattern points"),
                         ("A full sequence, like abcd or 1234", "+14"),
                         ("Reads the same backwards, like racecar", "+10"),
                         ("A repeated pattern, like abcabc", "+8"),
-                        ("Pattern points together", "at most +24"),
+                        ("The other pattern points together", "at most +24"),
                     ])
                     Text("Only available handles are graded. Modula doesn’t score other people’s names, and a name’s score never changes unless the rules themselves are versioned and announced.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -528,22 +555,33 @@ struct HandlesView: View {
         }
     }
 
+    // Text colours, chosen for contrast rather than system brights
+    // (system green/orange are ~2.2:1 on white; the first tier teal and
+    // gold were 4.06/3.82:1, worse on their own 14% badge tint). Light
+    // values are 6.1–7.4:1 on white and >=5.0:1 on that tint; dark
+    // values 6.7–9.5:1 on a dark card. Colour still never carries the
+    // meaning alone — every state has its icon and words.
+    private func adaptive(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
+        let c = colorScheme == .dark ? dark : light
+        return Color(red: c.0 / 255, green: c.1 / 255, blue: c.2 / 255)
+    }
+
     private func statusColour(_ status: HandleStatus) -> Color {
         switch status {
-        case .available: .green
+        case .available: adaptive(light: (0x1A, 0x6B, 0x2E), dark: (0x5B, 0xD9, 0x7A))
         case .claimed: .secondary
-        case .reserved: .indigo
-        case .blocked: .red
-        case .invalid: .orange
+        case .reserved: adaptive(light: (0x46, 0x43, 0xC2), dark: (0xA5, 0xA3, 0xFF))
+        case .blocked: adaptive(light: (0xB4, 0x23, 0x18), dark: (0xFF, 0x7A, 0x70))
+        case .invalid: adaptive(light: (0x8A, 0x4B, 0x00), dark: (0xFF, 0xB3, 0x40))
         }
     }
 
     private func tierColour(_ tier: HandleRarityTier) -> Color {
         switch tier {
         case .common: .secondary
-        case .rare: Color(red: 0x1E / 255, green: 0x8A / 255, blue: 0x9C / 255)
-        case .epic: .purple
-        case .legend: Color(red: 0xA9 / 255, green: 0x7A / 255, blue: 0x24 / 255)
+        case .rare: adaptive(light: (0x14, 0x6B, 0x7A), dark: (0x4F, 0xC3, 0xD9))
+        case .epic: adaptive(light: (0x7D, 0x3C, 0xA6), dark: (0xC4, 0x8F, 0xF5))
+        case .legend: adaptive(light: (0x7A, 0x56, 0x0F), dark: (0xD9, 0xA8, 0x3C))
         }
     }
 
@@ -559,6 +597,12 @@ struct HandlesView: View {
         }
     }
 
+    /// Settings' unconfirmed line points at its "Current" row; this
+    /// screen labels the same truth "You are @x", so it says that.
+    private static func unconfirmedMessage(_ submission: UsernameChangeSubmission) -> String {
+        "Modula didn’t confirm @\(submission.submittedHandle). Check the \"You are\" line above before trying again."
+    }
+
     // MARK: Server
 
     private func debouncedCheck() async {
@@ -569,7 +613,10 @@ struct HandlesView: View {
         // Generation is read after the pause, not before it: an edit
         // restarts this task outright, and an explicit Check in the
         // meantime has already answered (or is answering) this name.
-        guard !Task.isCancelled, candidate == query,
+        // A failure counts as answered too: an explicit Check that
+        // failed inside this window is not retried against the rate
+        // budget. Editing clears it, so a new name still checks.
+        guard !Task.isCancelled, candidate == query, checkFailure == nil,
               checking != candidate, result?.handle != candidate else { return }
         await performCheck(candidate, asked: generation)
     }
@@ -609,22 +656,29 @@ struct HandlesView: View {
 
     private func loadWatchlist() async {
         guard let account = accountID else { return }
+        watchlistGeneration += 1
+        let asked = watchlistGeneration
         do {
-            let value = try await app.client.authenticatedJSON("GET", path: "/v1/me/handle-watchlist")
-            guard account == accountID else { return }
+            // Never coalesced: a read already in flight from before a
+            // watch write must not be the answer to the post-write
+            // reload, and the generation drops it if it lands late.
+            let value = try await app.client.authenticatedJSON(
+                "GET", path: "/v1/me/handle-watchlist", coalesceGET: false)
+            guard account == accountID, asked == watchlistGeneration else { return }
             guard let parsed = HandleResult.parseWatchlist(value) else {
                 watchlistFailure = .failed
                 return
             }
             watchlist = parsed
             watchlistFailure = nil
+            watchActionFailure = nil
             // The answer card and the watchlist are one truth.
             if var current = result {
                 current.watching = parsed.contains { $0.handle == current.handle }
                 result = current
             }
         } catch {
-            guard account == accountID else { return }
+            guard account == accountID, asked == watchlistGeneration else { return }
             let failure = HandlesFailure.classify(error)
             if failure == .notDeployed { notDeployed = true } else { watchlistFailure = failure }
         }
@@ -633,6 +687,7 @@ struct HandlesView: View {
     private func setWatching(_ item: HandleResult, watching: Bool) async {
         guard let account = accountID, !watchWorking.contains(item.handle) else { return }
         watchWorking.insert(item.handle)
+        watchActionFailure = nil
         defer { watchWorking.remove(item.handle) }
         let escaped = item.handle.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? item.handle
         do {
@@ -651,7 +706,7 @@ struct HandlesView: View {
         } catch {
             guard account == accountID else { return }
             let failure = HandlesFailure.classify(error)
-            if failure == .notDeployed { notDeployed = true } else { watchlistFailure = failure }
+            if failure == .notDeployed { notDeployed = true } else { watchActionFailure = failure }
             HapticEngine.shared.play(.failure)
         }
     }
@@ -697,20 +752,20 @@ struct HandlesView: View {
             case .unconfirmed:
                 let refresh = await app.auth.refreshAccount()
                 guard app.auth.account?.accountId == submission.accountID, refresh != .superseded else { return }
-                claimMessage = UsernameChangeOutcome.unconfirmedMessage(submission: submission)
+                claimMessage = Self.unconfirmedMessage(submission)
                 HapticEngine.shared.play(.failure)
             }
         } catch {
             app.auth.endAccountChange(change)
             guard app.auth.account?.accountId == submission.accountID else { return }
             if case APIError.stepUpRequired = error {
-                stepUpFor = submission.submittedHandle
+                stepUpFor = StepUpTarget(handle: submission.submittedHandle, accountID: submission.accountID)
                 return
             }
             if UsernameChangeOutcome.isUncertain(error) {
                 let refresh = await app.auth.refreshAccount()
                 guard app.auth.account?.accountId == submission.accountID, refresh != .superseded else { return }
-                claimMessage = UsernameChangeOutcome.unconfirmedMessage(submission: submission)
+                claimMessage = Self.unconfirmedMessage(submission)
             } else if HandlesFailure.classify(error) == .cooldown {
                 claimMessage = HandlesFailure.cooldown.message
             } else {

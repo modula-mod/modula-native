@@ -820,7 +820,7 @@ enum UsernameChangeOutcome: Equatable {
         if error is URLError || error is CancellationError { return true }
         guard let api = error as? APIError else { return true }
         switch api {
-        case .invalidResponse, .accountChanged, .secureStorage:
+        case .invalidResponse, .routeNotFound, .accountChanged, .secureStorage:
             return true
         case .rejected(let status, _), .dependencyRejected(let status, _, _):
             return status >= 500

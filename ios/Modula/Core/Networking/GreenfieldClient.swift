@@ -18,6 +18,17 @@ struct APIDependencyDetail: Equatable, Sendable {
 
 enum APIError: Error, LocalizedError, Equatable {
     case unconfigured, unauthenticated, secureStorage, invalidResponse, accountChanged
+    /// A non-envelope 404: the route is not registered on this server
+    /// build (Fastify's default `{"message":"Route ... not found"}`),
+    /// as opposed to an envelope 404, where a live route says the
+    /// RESOURCE is missing. Deliberately its own case, not
+    /// `rejected(404, "NOT_FOUND")`: that spelling would make the
+    /// messaging v2 probe (envelope NOT_FOUND = deployed) read an
+    /// undeployed route as live, and would let every "404 = already
+    /// gone" caller — session revocation, draft/collection delete
+    /// queues, installation descriptors — treat a missing route as a
+    /// completed delete. Only `isRouteNotFound` callers change.
+    case routeNotFound
     case rejected(Int, String)
     /// A dependency guard refused the request (409 `DEPENDENCY_UNSATISFIED` or
     /// `DEPENDENCY_BLOCKED`); the third value names the modules involved, from
@@ -36,6 +47,7 @@ enum APIError: Error, LocalizedError, Equatable {
         case .unauthenticated: "Sign in to Modula to continue."
         case .secureStorage: "Secure session storage is unavailable."
         case .invalidResponse: "Greenfield returned an unsupported response."
+        case .routeNotFound: "This isn’t available on this server yet."
         case .accountChanged: "The account changed. Open the module again."
         case .rejected(_, "INVALID_CREDENTIALS"): "Email or password is incorrect."
         case .rejected(_, "UNAUTHENTICATED"): "Sign in to Modula to continue."
@@ -128,6 +140,13 @@ enum APIError: Error, LocalizedError, Equatable {
     /// also mean "unknown tag" if the server implements the timeline that way —
     /// the search fallback still returns the right content.
     var isRouteNotFound: Bool {
+        // The non-envelope 404 is the one a missing route actually
+        // sends; until 2026-12-11 it decoded as `invalidResponse`, so
+        // every fallback behind this flag (Discover topics / hashtag /
+        // explore, Handles) could never fire against a real older
+        // server. An envelope 404 stays included for the Discover
+        // "unknown tag" case above.
+        if case .routeNotFound = self { return true }
         if case .rejected(let status, _) = self, status == 404 { return true }
         return false
     }
@@ -1012,8 +1031,8 @@ actor GreenfieldClient {
     }
 
     /// Authenticated JSON fetch used by Activity and other native features.
-    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, timeout: TimeInterval = 20, expectedAccount: AccountBinding? = nil) async throws -> JSONValue {
-        try await authenticated(method, path: path, body: body, timeout: timeout, expectedAccount: expectedAccount)
+    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, timeout: TimeInterval = 20, coalesceGET: Bool = true, expectedAccount: AccountBinding? = nil) async throws -> JSONValue {
+        try await authenticated(method, path: path, body: body, timeout: timeout, coalesceGET: coalesceGET, expectedAccount: expectedAccount)
     }
 
     /// Authenticated JSON with an `Idempotency-Key` header (account data requests, support cases).
@@ -1754,6 +1773,7 @@ actor GreenfieldClient {
     /// Status-only mapping for bodies that are not Greenfield JSON.
     nonisolated static func nonEnvelopeError(status: Int) -> APIError {
         switch status {
+        case 404: .routeNotFound
         case 413: .rejected(413, "PAYLOAD_TOO_LARGE")
         case 429: .rejected(429, "RATE_LIMITED")
         case 500...599: .rejected(status, "SERVER_UNAVAILABLE")

@@ -16,6 +16,33 @@ import Foundation
 //   DELETE /v1/me/handle-watchlist/:handle
 // Claim stays the existing POST /v1/accounts/me/handle; there is no
 // buying, selling, price, hold or transfer anywhere in v1.
+//
+// PINNED server contract (design §2.5; the server slice was still being
+// built when this client was reviewed, 2026-12-11, so these are the
+// details it must be held to — a deviation is a contract change to
+// agree, not something this client guesses around):
+//  * Every answer is the standard envelope with a NON-NULL `data`.
+//    PUT/DELETE watchlist included (e.g. `{handle, watching}`): a 204
+//    or `data: null` fails `decodeEnvelope` and reads as failure here.
+//  * Check answers an invalid handle 200 `status:"invalid"`; no
+//    Handles route ever answers an envelope 404 for a handle state.
+//    A 404 therefore means only "route not on this server" (Fastify's
+//    non-envelope default, mapped to `APIError.routeNotFound`).
+//  * Watchlist at the 25 cap: 409 `WATCHLIST_FULL` — not a bare
+//    `CONFLICT`, which this client cannot tell from any other conflict
+//    and deliberately shows as a generic failure.
+//  * Handle-change cooldown: 409 `HANDLE_CHANGE_COOLDOWN` (design also
+//    returns `nextChangeAt` for the caller's own account; the envelope
+//    decoder does not surface error details yet, so no date is shown).
+//  * 429 in the standard envelope; 401 when signed out.
+//  * Check: `{handle, status, reasonCode?, isCurrent?, rarity|null,
+//    watching}`, rarity only for `available`, with
+//    `{tier, score, rarityVersion, factors:[{code, points}]}` whose
+//    factors are the complete working. Watchlist: `{items:[...]}`
+//    with freshly resolved statuses and `addedAt`.
+//  * Status/reason vocabulary exactly as design §2.2; claimed carries
+//    no owner, kind or date, blocked names no rule, `recently_released`
+//    carries no date.
 
 enum HandleStatus: String, Equatable, Sendable {
     case invalid, claimed, blocked, reserved, available
@@ -67,7 +94,11 @@ enum HandleRarityTier: String, Equatable, Sendable {
 struct HandleRarityFactor: Equatable, Sendable, Identifiable {
     let code: String
     let points: Int
-    var id: String { code }
+    /// Position in the server's list. A server may send one factor per
+    /// separator, so the code alone is not an identity — repeated codes
+    /// must not collide in a ForEach.
+    var index: Int = 0
+    var id: String { "\(index)-\(code)" }
 
     /// Plain language for the codes the v1 design names. An unknown code
     /// is shown humanised rather than hidden — the breakdown must still
@@ -180,10 +211,15 @@ struct HandleResult: Equatable, Sendable, Identifiable {
         guard let value, value != .null,
               let tier = HandleRarityTier.parse(value["tier"]?.string),
               let score = value["score"]?.int else { return nil }
-        let factors = (value["factors"]?.array ?? []).compactMap { factor -> HandleRarityFactor? in
+        // Fail the rarity (never the status) on any malformed factor or
+        // a missing list: dropping one line would show working that
+        // silently does not add up to the score beside it.
+        guard let rows = value["factors"]?.array else { return nil }
+        var factors: [HandleRarityFactor] = []
+        for (index, factor) in rows.enumerated() {
             guard let code = factor["code"]?.string, !code.isEmpty,
                   let points = factor["points"]?.int else { return nil }
-            return HandleRarityFactor(code: code, points: points)
+            factors.append(HandleRarityFactor(code: code, points: points, index: index))
         }
         return HandleRarity(tier: tier, score: score,
                             rarityVersion: value["rarityVersion"]?.int, factors: factors)
@@ -238,6 +274,7 @@ enum HandlesFailure: Equatable, Sendable {
         }
     }
 
+    /// Copy for a failed check.
     var message: String {
         switch self {
         case .notDeployed: "Handles isn’t live on this server yet."
@@ -247,6 +284,18 @@ enum HandlesFailure: Equatable, Sendable {
         case .watchlistFull: "Your watchlist is full. Remove a handle to watch another."
         case .cooldown: "You can’t change your handle again yet. Your current handle is unchanged."
         case .failed: "Modula couldn’t answer that just now. Try again."
+        }
+    }
+
+    /// The same failures on the watchlist, in watchlist words: a 429
+    /// there checked nothing and must not claim it did or didn't.
+    var watchlistMessage: String {
+        switch self {
+        case .rateLimited: "Too many requests for now. Try again in a bit."
+        case .signedOut: "Sign in to Modula to see your watchlist."
+        case .offline: "You’re offline, so Modula couldn’t load your watchlist. No status is shown from memory."
+        case .failed: "Modula couldn’t load your watchlist just now. Try again."
+        case .notDeployed, .watchlistFull, .cooldown: message
         }
     }
 }
