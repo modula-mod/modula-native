@@ -5380,3 +5380,280 @@ final class SpeedEnhancementsTests: XCTestCase {
         XCTAssertEqual(ModulaSignpost.measure("ImageDecode") { 42 }, 42)
     }
 }
+
+
+// MARK: - Audit 5 / C7: In-Mail list request ownership
+
+/// List and folders answers in call order, each optionally held at a gate
+/// (AuditRequestGate, DiscoverTests) so slow/fresh is an order the test
+/// chooses. `clearMemory` deliberately does nothing: in the store it is a
+/// fire-and-forget task, and these tests pin that correctness never depends
+/// on it having run.
+actor ScriptedInMailRepository: InMailRepository {
+    enum Failure: Sendable { case rejected, transient, foldersDisabled }
+
+    struct ListResponse: Sendable {
+        var hold: String?
+        var page: InMailPage?
+        var failure: Failure?
+    }
+
+    struct FoldersResponse: Sendable {
+        var hold: String?
+        var list: InMailFolderList?
+        var failure: Failure?
+    }
+
+    private let gate: AuditRequestGate
+    private var listResponses: [ListResponse]
+    private var foldersResponses: [FoldersResponse]
+    private let cachedPage: InMailPage?
+    private var listCalls: [String] = []
+    private var foldersCalls = 0
+
+    init(gate: AuditRequestGate, list: [ListResponse] = [], folders: [FoldersResponse] = [],
+         cachedPage: InMailPage? = nil) {
+        self.gate = gate
+        self.listResponses = list
+        self.foldersResponses = folders
+        self.cachedPage = cachedPage
+    }
+
+    func recordedListCalls() -> [String] { listCalls }
+    func recordedFoldersCalls() -> Int { foldersCalls }
+    func cached() async -> InMailPage? { cachedPage }
+    func clearMemory() async {}
+
+    private func throwFailure(_ failure: Failure?) throws {
+        switch failure {
+        case .rejected: throw APIError.rejected(400, "VALIDATION_FAILED")
+        case .transient: throw APIError.rejected(500, "SERVER_UNAVAILABLE")
+        case .foldersDisabled: throw APIError.rejected(403, "CAPABILITY_DISABLED")
+        case nil: return
+        }
+    }
+
+    func threads(cursor: String?, filter: InMailListFilter?) async throws -> InMailPage {
+        let scope = filter.map { String(describing: $0.folder) } ?? "unfiltered"
+        listCalls.append("\(cursor ?? "first")|\(scope)")
+        guard !listResponses.isEmpty else { throw APIError.invalidResponse }
+        let response = listResponses.removeFirst()
+        if let hold = response.hold { await gate.hold(hold) }
+        try throwFailure(response.failure)
+        return response.page ?? InMailPage(items: [], nextCursor: nil, hasMore: false)
+    }
+
+    func folders() async throws -> InMailFolderList {
+        foldersCalls += 1
+        guard !foldersResponses.isEmpty else { throw APIError.invalidResponse }
+        let response = foldersResponses.removeFirst()
+        if let hold = response.hold { await gate.hold(hold) }
+        try throwFailure(response.failure)
+        return response.list ?? InMailFolderList()
+    }
+
+    func thread(_ id: InMailThreadID) async throws -> (InMailThread, [InMailMessage]) { throw APIError.invalidResponse }
+    func send(_ draft: InMailDraft) async throws -> InMailThread { throw APIError.invalidResponse }
+    func reply(thread: InMailThreadID, body: String, idempotencyKey: String) async throws -> InMailMessage { throw APIError.invalidResponse }
+    func createFolder(name: String, parentId: InMailFolderID?, colour: String?) async throws -> InMailFolder { throw APIError.invalidResponse }
+    func updateFolder(_ id: InMailFolderID, name: String?, parentId: InMailFolderParentChange, colour: String?) async throws -> InMailFolder { throw APIError.invalidResponse }
+    func deleteFolder(_ id: InMailFolderID) async throws -> Int { throw APIError.invalidResponse }
+    func move(thread id: InMailThreadID, to folder: InMailFolderFilter, category: InMailCategory?) async throws -> InMailThreadFolderState { throw APIError.invalidResponse }
+    func setImportant(thread id: InMailThreadID, important: Bool) async throws -> Bool { throw APIError.invalidResponse }
+    func markRead(thread id: InMailThreadID) async throws { throw APIError.invalidResponse }
+    func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool { throw APIError.invalidResponse }
+}
+
+/// WRITTEN, NOT EXECUTED on the VPS (no Xcode toolchain); the Mac session
+/// owns the first run.
+@MainActor
+final class InMailRequestOwnershipTests: XCTestCase {
+    private func thread(_ id: String) -> InMailThread {
+        InMailThread(id: id, subject: id, participants: [], preview: "",
+                     unread: false, updatedAt: Date(timeIntervalSince1970: 1_700_000_000))
+    }
+
+    private func page(_ ids: [String], cursor: String? = nil) -> InMailPage {
+        InMailPage(items: ids.map(thread), nextCursor: cursor, hasMore: cursor != nil)
+    }
+
+    private static var sent: InMailListFilter { InMailListFilter(folder: .system(.sent), category: nil) }
+
+    /// A slow Sent page cannot land in the inbox that replaced it, and the
+    /// inbox rows go the moment Sent is chosen, not when its page arrives.
+    func testStaleRefreshSuccessIsDroppedAndRowsClearOnFolderChange() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedInMailRepository(gate: gate, list: [
+            .init(page: page(["inbox-1"])),
+            .init(hold: "sent", page: page(["sent-1"])),
+            .init(page: page(["inbox-2"])),
+        ])
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        let stale = Task { await store.applyFilter(Self.sent) }
+        await gate.waitForArrival("sent")
+        XCTAssertTrue(store.threads.isEmpty)
+        await store.applyFilter(InMailListFilter())
+        await gate.release("sent")
+        await stale.value
+        XCTAssertEqual(store.threads.map(\.id), ["inbox-2"])
+        XCTAssertEqual(store.loadState, .loaded)
+    }
+
+    /// A stale failure fails nothing and banners nothing.
+    func testStaleRefreshFailureIsDropped() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedInMailRepository(gate: gate, list: [
+            .init(hold: "sent", failure: .rejected),
+            .init(page: page(["inbox-1"])),
+        ])
+        let store = InMailStore(repository: fake)
+        let stale = Task { await store.applyFilter(Self.sent) }
+        await gate.waitForArrival("sent")
+        await store.applyFilter(InMailListFilter())
+        await gate.release("sent")
+        await stale.value
+        XCTAssertEqual(store.threads.map(\.id), ["inbox-1"])
+        XCTAssertEqual(store.loadState, .loaded)
+        XCTAssertNil(store.actionError)
+    }
+
+    /// The transient retry repeats the captured request, never the live
+    /// filter, and its late answer is still dropped.
+    func testTransientRetryKeepsTheCapturedFilter() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedInMailRepository(gate: gate, list: [
+            .init(hold: "sent", failure: .transient),
+            .init(page: page(["inbox-1"])),
+            .init(page: page(["sent-1"])),
+        ])
+        let store = InMailStore(repository: fake)
+        let stale = Task { await store.applyFilter(Self.sent) }
+        await gate.waitForArrival("sent")
+        await store.applyFilter(InMailListFilter())
+        await gate.release("sent")
+        await stale.value
+        let calls = await fake.recordedListCalls()
+        XCTAssertEqual(calls.count, 3)
+        XCTAssertTrue(calls[2].contains("sent"), calls[2])
+        XCTAssertEqual(store.threads.map(\.id), ["inbox-1"])
+    }
+
+    /// A page in flight for the old folder appends nothing to the new one.
+    func testStaleLoadMoreIsDropped() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedInMailRepository(gate: gate, list: [
+            .init(page: page(["inbox-1"], cursor: "c1")),
+            .init(hold: "more", page: page(["inbox-2"])),
+            .init(page: page(["sent-1"])),
+        ])
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        let paging = Task { await store.loadMore() }
+        await gate.waitForArrival("more")
+        await store.applyFilter(Self.sent)
+        await gate.release("more")
+        await paging.value
+        XCTAssertEqual(store.threads.map(\.id), ["sent-1"])
+        XCTAssertFalse(store.loadingMore)
+        XCTAssertNil(store.actionError)
+    }
+
+    /// The previous account's in-flight list cannot repopulate the next
+    /// account's inbox.
+    func testAccountSwitchDropsTheInFlightList() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedInMailRepository(gate: gate, list: [
+            .init(hold: "old", page: page(["old-account"])),
+            .init(page: page(["new-account"])),
+        ])
+        let store = InMailStore(repository: fake)
+        let stale = Task { await store.refresh() }
+        await gate.waitForArrival("old")
+        store.resetForAccountChange()
+        await store.refresh()
+        await gate.release("old")
+        await stale.value
+        XCTAssertEqual(store.threads.map(\.id), ["new-account"])
+        XCTAssertEqual(store.loadState, .loaded)
+    }
+
+    /// Cold start with two callers: the second joins the folders load, so
+    /// no list goes out with folder params before the flag is known.
+    func testColdFoldersCallerJoinsTheLoadInFlight() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedInMailRepository(
+            gate: gate,
+            list: [.init(page: page(["a"])), .init(page: page(["a"]))],
+            folders: [.init(hold: "folders", failure: .foldersDisabled)]
+        )
+        let store = InMailStore(repository: fake)
+        let first = Task { await store.loadIfNeeded() }
+        await gate.waitForArrival("folders")
+        let second = Task { await store.loadIfNeeded() }
+        // Let the second caller reach the join before folders answers.
+        await Task.yield()
+        await gate.release("folders")
+        await first.value
+        await second.value
+        let foldersCalls = await fake.recordedFoldersCalls()
+        let listCalls = await fake.recordedListCalls()
+        XCTAssertEqual(foldersCalls, 1)
+        XCTAssertTrue(listCalls.allSatisfy { $0.hasSuffix("unfiltered") }, "\(listCalls)")
+        XCTAssertTrue(store.foldersDisabled)
+        XCTAssertEqual(store.threads.map(\.id), ["a"])
+    }
+
+    /// A direct refresh that meets the folders flag learns it and serves
+    /// the plain list instead of failing.
+    func testFoldersOffRefreshFallsBackUnfiltered() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedInMailRepository(gate: gate, list: [
+            .init(failure: .foldersDisabled),
+            .init(page: page(["a"])),
+        ])
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        let calls = await fake.recordedListCalls()
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertTrue(calls[1].hasSuffix("unfiltered"), calls[1])
+        XCTAssertTrue(store.foldersDisabled)
+        XCTAssertEqual(store.threads.map(\.id), ["a"])
+        XCTAssertEqual(store.loadState, .loaded)
+    }
+
+    /// The unfiltered cached page answers neither a filtered request nor
+    /// the next account, even if the cache clear has not run yet.
+    func testCachedPageIsNeitherWrongFolderNorWrongAccount() async {
+        let gate = AuditRequestGate()
+        let filtered = ScriptedInMailRepository(
+            gate: gate, list: [.init(failure: .rejected)], cachedPage: page(["cached"]))
+        let filteredStore = InMailStore(repository: filtered)
+        await filteredStore.refresh()
+        XCTAssertTrue(filteredStore.threads.isEmpty)
+        guard case .failed = filteredStore.loadState else {
+            return XCTFail("expected failed, got \(filteredStore.loadState)")
+        }
+
+        let fake = ScriptedInMailRepository(
+            gate: gate,
+            list: [
+                .init(failure: .foldersDisabled),
+                .init(page: page(["old-account"])),
+                .init(failure: .rejected),
+            ],
+            folders: [.init(failure: .foldersDisabled)],
+            cachedPage: page(["old-account"])
+        )
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        XCTAssertEqual(store.threads.map(\.id), ["old-account"])
+        store.resetForAccountChange()
+        await store.loadFoldersIfNeeded()
+        await store.refresh()
+        XCTAssertTrue(store.threads.isEmpty)
+        guard case .failed = store.loadState else {
+            return XCTFail("expected failed, got \(store.loadState)")
+        }
+    }
+}
