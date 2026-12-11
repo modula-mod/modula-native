@@ -542,41 +542,49 @@ struct DiscoverSearchIdle: View {
         return topics.isEmpty ? ["Design", "Modules", "Reels", "Creators", "AI", "Stories"] : Array(topics)
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        // One list of rows (2026-12-11): glass chips, circled icons and a
+        // "Search Modula" hero under the field that already says so were the
+        // clutter in Andrei's video. Recent, then Suggested, then nothing.
+        VStack(alignment: .leading, spacing: 0) {
             if !recents.isEmpty {
-                HStack {
-                    Text("Recent").font(.title3.bold()); Spacer()
+                HStack(spacing: 0) {
+                    PanelSectionTitle(title: "Recent")
                     Button("Clear") {
                         DiscoverSearchRecents.clear()
                         withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
                         HapticEngine.shared.play(.selection)
                     }
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    .frame(minHeight: 32)
                 }
                 ForEach(recents, id: \.self) { item in
-                    Button { onPickRecent(item) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28).modulaGlass(in: Circle(), interactive: false)
-                            Text(item).font(.body).foregroundStyle(.primary); Spacer()
-                            Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.tertiary)
-                        }.padding(.vertical, 6).contentShape(Rectangle())
-                    }
-                    .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .selection))
-                    .overlay(alignment: .trailing) {
+                    HStack(spacing: 0) {
+                        Button { onPickRecent(item) } label: {
+                            HStack(spacing: ModulaSpacing.sm) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28)
+                                    .accessibilityHidden(true)
+                                Text(item).font(.body).foregroundStyle(.primary).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 50)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                         Button {
                             DiscoverSearchRecents.remove(item)
                             withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
                             HapticEngine.shared.play(.selection)
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.caption.weight(.bold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
-                                .modulaGlass(in: Circle(), interactive: true)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .padding(.trailing, 26)
                         .accessibilityLabel("Remove \(item) from recent searches")
                     }
                     .contextMenu {
@@ -587,25 +595,16 @@ struct DiscoverSearchIdle: View {
                     }
                 }
             }
-            Text("Suggested").font(.title3.bold())
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(suggestions, id: \.self) { item in
-                        Button { onPickSuggestion(item); HapticEngine.shared.play(.selection) } label: {
-                            Text(item).font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14).padding(.vertical, 9)
-                                .modulaGlass(in: Capsule(), interactive: true, tint: nil)
-                        }.buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-                        .overlayAccessibilityIdentifier(identifierPrefix.map { "\($0).suggested.\(item)" })
-                    }
+            PanelSectionTitle(title: "Suggested")
+            ForEach(suggestions, id: \.self) { item in
+                PanelNavRow(symbol: "magnifyingglass", title: item,
+                            identifier: identifierPrefix.map { "\($0).suggested.\(item)" }) {
+                    onPickSuggestion(item)
+                    HapticEngine.shared.play(.selection)
                 }
-            }.scrollClipDisabled()
-            ContentUnavailableView {
-                Label("Search Modula", systemImage: "magnifyingglass")
-            } description: { Text("People, posts, modules, and topics — one field.") }
-            .frame(minHeight: 120)
+            }
         }
-        .modulaPageEntrance()
         .accessibilityIdentifier("search.idle")
     }
+
 }
