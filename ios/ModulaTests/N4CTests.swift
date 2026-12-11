@@ -5690,7 +5690,8 @@ actor ScriptedInMailRepository: InMailRepository {
     func move(thread id: InMailThreadID, to folder: InMailFolderFilter, category: InMailCategory?) async throws -> InMailThreadFolderState { throw APIError.invalidResponse }
     func setImportant(thread id: InMailThreadID, important: Bool) async throws -> Bool { throw APIError.invalidResponse }
     func markRead(thread id: InMailThreadID) async throws { throw APIError.invalidResponse }
-    func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool { throw APIError.invalidResponse }    func mailIdentity() async throws -> InMailMailIdentity? { throw APIError.invalidResponse }
+    func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool { throw APIError.invalidResponse }
+    func mailIdentity() async throws -> InMailMailIdentity? { throw APIError.invalidResponse }
 }
 
 
