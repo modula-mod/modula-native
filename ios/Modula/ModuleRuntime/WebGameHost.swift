@@ -166,22 +166,20 @@ enum WebGamePackageServe {
 
 
 /// Bridge v1 surface for catalogue games served by WebGameHost: the same
-/// capabilities the GUBIC player offers, minus player.profile (no account
-/// handle is exposed to game code in v1). The server re-validates every
-/// achievement and session transition; the bridge only gates and forwards.
+/// validated message set the GUBIC player offers, and nothing else. The
+/// server re-validates every achievement and session transition; the bridge
+/// only gates and forwards. No tokens, account data or native capability
+/// beyond the granted set is callable from game code.
 enum WebGameHostBridge {
-    /// Capabilities for catalogue games. The server is the achievement
-    /// authority, so the host does not need the catalogue entry to gate.
-    static let capabilities: Set<String> = ["lifecycle", "score", "achievements"]
+    /// Every capability Bridge v1 knows. A server row naming anything else
+    /// has that name stripped at decode, never forwarded to the page.
+    static let knownCapabilities: Set<String> = ["lifecycle", "score", "achievements", "player.profile"]
 
-    /// The hello payload injected with the bootstrap script, mirroring
-    /// GubicPlayerView. Player is NSNull unless player.profile is granted.
-    /// The hello payload. The capabilities and player handle default to the
-    /// fixed catalogue set with no player: the tests pin that shape, and the
-    /// host passes the server-granted capabilities (plus the account handle
-    /// when player.profile is granted) so the game is never told it has a
-    /// capability the server did not grant.
-    static func hello(reduceMotion: Bool, locale: String = Locale.current.identifier, capabilities: Set<String> = Self.capabilities, playerHandle: String? = nil) -> [String: Any] {
+    /// The hello payload. Capabilities default to lifecycle-only with no
+    /// player; the host passes the server-granted set (plus the account
+    /// handle only when player.profile was granted), so the game is never
+    /// told it has a capability the server did not grant.
+    static func hello(reduceMotion: Bool, locale: String = Locale.current.identifier, capabilities: Set<String> = ["lifecycle"], playerHandle: String? = nil) -> [String: Any] {
         [
             "bridgeVersion": 1,
             "reduceMotion": reduceMotion,
@@ -405,8 +403,15 @@ struct WebGameHost: View {
     /// scores or achievements until the server is reachable again.
     private func loadBridge() async {
         do {
-            let game = try await store.game(gameID)
-            capabilities = game?.bridgeCapabilities ?? ["lifecycle"]
+            guard let game = try await store.game(gameID) else {
+                // No catalogue row we can read: play the verified package
+                // lifecycle-only and start no session against a game the
+                // server did not confirm.
+                capabilities = ["lifecycle"]
+                sessionNote = "Playing offline · progress isn’t saved"
+                return
+            }
+            capabilities = game.bridgeCapabilities
             achievements = (try? await store.achievements(for: gameID)) ?? []
             await beginSession()
         } catch {
@@ -455,6 +460,7 @@ struct WebGameHost: View {
         guard sessionId == nil else { return }
         do {
             sessionId = try await store.startSession(gameId: gameID)
+            if sessionId == nil { sessionNote = "Playing offline · session not recorded" }
         } catch {
             sessionNote = "Playing offline · session not recorded"
         }
@@ -770,7 +776,8 @@ enum WebGameContentProcessError: Error, Equatable {
 
 /// Serves only bytes from one reverified content-addressed archive. A custom
 /// origin makes CSP 'self' work for ES modules and styles without file:// origin
-/// ambiguity. WebKit receives no local-file read grant or Native message bridge.
+/// ambiguity. WebKit receives no local-file read grant; the only native
+/// message path is the validated Bridge v1 handler on the coordinator.
 private final class VerifiedGameSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "modula-game"
     // Applied by the host on every HTML response, independent of any policy

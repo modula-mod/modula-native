@@ -17,7 +17,7 @@ struct ModulaMediaPanelExtension: Hashable {
     let surfaces: Set<PanelExtensionSurface>
     /// Insert-only capabilities this tab declares (`composer.insertText`,
     /// `composer.insertMedia`). Gated by the feed against
-    /// `ModuleCapabilityBroker`; an unsupported capability keeps the whole
+    /// the insert-only set; any other capability keeps the whole
     /// contribution out of the registry.
     let capabilities: Set<String>
     /// Declarative pick list the host renders (host-mediated rendering:
@@ -354,8 +354,10 @@ final class PanelExtensionFeedStore {
         // matching insert capability was declared.
         let capabilities = Set(manifest["capabilities"]?.array?.compactMap(\.string) ?? [])
         let insertCapabilities: Set<String> = ["composer.insertText", "composer.insertMedia"]
-        guard !capabilities.isEmpty, capabilities.isSubset(of: insertCapabilities),
-              capabilities.allSatisfy(ModuleCapabilityBroker.hostSupports) else { return nil }
+        // Deliberately not ModuleCapabilityBroker.supported: that set answers
+        // session capability.invoke, and no module session may invoke the
+        // composer — only a host-rendered tab pick inserts, through the surface.
+        guard !capabilities.isEmpty, capabilities.isSubset(of: insertCapabilities) else { return nil }
         let surface: PanelExtensionSurface
         if let raw = manifest["surface"]?.string {
             guard let parsed = PanelExtensionSurface(rawValue: raw) else { return nil }

@@ -24,8 +24,6 @@ enum ModuleCapabilityBroker {
         "ui.canvas@1",
         "ai.generate@1",
         "mediaPicker",
-        "composer.insertText",
-        "composer.insertMedia",
         "share",
         "biometrics",
         "secureStorage",

@@ -118,6 +118,7 @@ Updated with the settings-routes-polish branch. **Status** is the registry avail
 | /settings/modules/updates | IMPLEMENTED | LIVE | Module Updates |  |
 | /settings/modules/auto-updates | CAPABILITY-UNAVAILABLE | SCOPED | Auto Updates |  |
 | /settings/modules/permissions | IMPLEMENTED | LIVE | Module Permissions |  |
+| /settings/modules/extensions | IMPLEMENTED | LIVE | Extensions | Composer panel tabs from GET /v1/modules/contributions; honest empty/offline states, module-level switch |
 | /settings/data-storage | IMPLEMENTED | NAV | Data & Storage | Subtitle no longer says “export honesty” |
 | /settings/data-storage/storage | IMPLEMENTED | SYSTEM | Storage |  |
 | /settings/data-storage/cache | IMPLEMENTED | SYSTEM | Cache |  |

@@ -300,16 +300,44 @@ final class GubicBridgeTests: XCTestCase {
 }
 
 final class WebGameHostBridgeTests: XCTestCase {
-    func testCatalogueCapabilitiesAreLifecycleScoreAchievements() {
-        XCTAssertEqual(WebGameHostBridge.capabilities, ["lifecycle", "score", "achievements"])
+    func testKnownCapabilitiesAreTheBridgeV1SetOnly() {
+        XCTAssertEqual(WebGameHostBridge.knownCapabilities,
+                       ["lifecycle", "score", "achievements", "player.profile"])
     }
 
-    func testHelloCarriesBridgeVersionCapabilitiesAndNoPlayerInV1() {
+    func testServerCapabilitiesAreStrippedToTheKnownSetAndAbsentMeansLifecycle() {
+        let granted = GubicGame(json: .object([
+            "gameId": .string("g"), "title": .string("G"),
+            "bridge": .object(["capabilities": .array([
+                .string("score"), .string("wallet.credit"), .string("secureStorage")])]),
+        ]))
+        XCTAssertEqual(granted?.bridgeCapabilities, ["score"])
+        let absent = GubicGame(json: .object(["gameId": .string("g"), "title": .string("G")]))
+        XCTAssertEqual(absent?.bridgeCapabilities, ["lifecycle"])
+        let empty = GubicGame(json: .object([
+            "gameId": .string("g"), "title": .string("G"),
+            "bridge": .object(["capabilities": .array([])]),
+        ]))
+        XCTAssertEqual(empty?.bridgeCapabilities, [])
+    }
+
+    func testHelloExposesTheHandleOnlyWhenPlayerProfileWasGranted() {
+        let granted = WebGameHostBridge.hello(reduceMotion: false,
+                                              capabilities: ["lifecycle", "player.profile"],
+                                              playerHandle: "someone")
+        XCTAssertEqual((granted["player"] as? [String: String])?["handle"], "someone")
+        let ungranted = WebGameHostBridge.hello(reduceMotion: false,
+                                                capabilities: ["lifecycle", "score"],
+                                                playerHandle: "someone")
+        XCTAssertTrue(ungranted["player"] is NSNull)
+    }
+
+    func testHelloDefaultsToLifecycleOnlyAndNoPlayer() {
         let hello = WebGameHostBridge.hello(reduceMotion: true, locale: "en-GB")
         XCTAssertEqual(hello["bridgeVersion"] as? Int, 1)
         XCTAssertEqual(hello["reduceMotion"] as? Bool, true)
         XCTAssertEqual(hello["locale"] as? String, "en-GB")
-        XCTAssertEqual(hello["capabilities"] as? [String], ["achievements", "lifecycle", "score"])
+        XCTAssertEqual(hello["capabilities"] as? [String], ["lifecycle"])
         XCTAssertTrue(hello["player"] is NSNull)
     }
 
@@ -329,11 +357,11 @@ final class WebGameHostBridgeTests: XCTestCase {
     func testOrbitArenaAchievementsParseUnderHostCapabilities() {
         for key in ["first-orb", "arena-50", "arena-100"] {
             XCTAssertEqual(
-                GubicBridgeMessage.parse(["type": "achievement", "key": key], capabilities: WebGameHostBridge.capabilities),
+                GubicBridgeMessage.parse(["type": "achievement", "key": key], capabilities: ["lifecycle", "score", "achievements"]),
                 .achievement(key))
         }
         XCTAssertEqual(
-            GubicBridgeMessage.parse(["type": "score", "value": 10], capabilities: WebGameHostBridge.capabilities),
+            GubicBridgeMessage.parse(["type": "score", "value": 10], capabilities: ["lifecycle", "score", "achievements"]),
             .score(10))
     }
 }

@@ -85,7 +85,8 @@ struct GubicGame: Identifiable, Hashable, Sendable {
         guard let id = json["gameId"]?.string, let title = json["title"]?.string else { return nil }
         self.id = id
         self.title = title
-        bridgeCapabilities = Set(json["bridge"]?["capabilities"]?.array?.compactMap(\.string) ?? ["lifecycle"])
+        bridgeCapabilities = json["bridge"]?["capabilities"]?.array
+            .map { Set($0.compactMap(\.string)).intersection(WebGameHostBridge.knownCapabilities) } ?? ["lifecycle"]
         summary = json["description"]?.string ?? ""
         publisher = json["publisher"]?["displayName"]?.string ?? ""
         publisherVerified = json["publisher"]?["verified"]?.bool ?? false

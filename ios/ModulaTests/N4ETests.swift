@@ -262,16 +262,16 @@ final class SettingsRouteTests: XCTestCase {
     // MARK: M08 route dispositions (written on the VPS, unexecuted)
 
     func testEveryFiniteRouteHasExactlyOneDisposition() {
-        // 175 finite typed routes: 170 registry destinations plus
+        // 176 finite typed routes: 171 registry destinations plus
         // 5 in-flow routes. A new nested case lands in
         // allFiniteRoutes by CaseIterable and fails here until it is
         // registered or dispositioned in-flow; a new route family
         // does not compile until routeFamilyIsEnumerated lists it.
         let finite = SettingsRegistry.allFiniteRoutes
-        XCTAssertEqual(finite.count, 175)
+        XCTAssertEqual(finite.count, 176)
         XCTAssertEqual(Set(finite).count, finite.count)
         let registered = SettingsRegistry.destinations.map(\.route)
-        XCTAssertEqual(registered.count, 170)
+        XCTAssertEqual(registered.count, 171)
         XCTAssertEqual(Set(registered).count, registered.count)
         XCTAssertEqual(SettingsEligibility.inFlowRoutes.count, 5)
         for route in finite {
