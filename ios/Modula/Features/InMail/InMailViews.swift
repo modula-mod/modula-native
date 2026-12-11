@@ -115,6 +115,13 @@ struct InMailInboxView: View {
             if showCategoryTabs, activeFilter.folder.isInbox, !app.inMail.foldersDisabled {
                 categoryTabs
             }
+            // List and triage failures used to be set on the store and
+            // rendered nowhere in In-Mail.
+            if let error = app.inMail.actionError {
+                InMailActionErrorBanner(message: error) { app.inMail.clearActionError() }
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.bottom, ModulaSpacing.xs)
+            }
             content
         }
         .modulaSoftScrollEdge()
@@ -636,6 +643,7 @@ struct InMailThreadView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 header
+                threadLoadState
                 ForEach(threadMessages) { message in
                     InMailMessageCard(
                         message: message,
@@ -652,6 +660,25 @@ struct InMailThreadView: View {
                         removal: .opacity
                     ))
                 }
+                // Sending and failed replies stay in the thread as their own
+                // cards, after the server messages, so a refresh can never
+                // take the words away and the live field is never rewritten.
+                ForEach(app.inMail.replyAttempts(for: threadID)) { attempt in
+                    InMailReplyAttemptCard(
+                        attempt: attempt,
+                        retryEnabled: !app.inMail.isReplying(to: threadID),
+                        onRetry: { Task { await app.inMail.retryReply(attempt.id) } },
+                        onCheck: { Task { await app.inMail.checkReply(attempt.id) } },
+                        onDelete: { app.inMail.deleteFailedReply(attempt.id) }
+                    )
+                    .id(attempt.id)
+                }
+                if app.inMail.threadState[threadID] == .loaded, threadMessages.isEmpty,
+                   app.inMail.replyAttempts(for: threadID).isEmpty {
+                    Text("No messages in this thread.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, ModulaSpacing.md)
@@ -659,9 +686,12 @@ struct InMailThreadView: View {
             // A10: an appended reply springs in (insertion transition on
             // the card below); the count is the only driver, so quote
             // expands and read-state flips stay still.
-            .animation(listAnimationsEnabled && !ModulaEffectGate.reduceMotion(reduceMotion) ? .snappy(duration: 0.3) : nil, value: threadMessages.count)
+            .animation(listAnimationsEnabled && !ModulaEffectGate.reduceMotion(reduceMotion) ? .snappy(duration: 0.3) : nil, value: threadMessages.count + app.inMail.replyAttempts(for: threadID).count)
         }
         .modulaSoftScrollEdge()
+        // Plain refreshable, not the shared effect: that one announces
+        // "Updated" to VoiceOver whatever happened, and this load can fail.
+        .refreshable { await app.inMail.loadThread(threadID) }
         // A10: messages fade under the nav bar on the shared progressive
         // edge blur, the same treatment as the inbox list top.
         .modulaEdgeBlur(.top, height: ModulaEdgeBlur.restingFade)
@@ -746,6 +776,49 @@ struct InMailThreadView: View {
     /// red error line wherever it sits (that is load-bearing, not noise).
     private var latestOwnMessageID: InMailMessageID? { threadMessages.last(where: \.isOwn)?.id }
 
+    /// Loading, refreshing and failed, in words. A failure keeps any
+    /// messages already loaded and offers the load again; it is never a
+    /// blank thread that looks like an empty one.
+    @ViewBuilder
+    private var threadLoadState: some View {
+        switch app.inMail.threadState[threadID] {
+        case .loading:
+            HStack(spacing: ModulaSpacing.xs) {
+                ProgressView().controlSize(.small)
+                Text("Loading messages…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("inmail.thread.loading")
+        case .refreshing:
+            HStack(spacing: ModulaSpacing.xs) {
+                ProgressView().controlSize(.small)
+                Text("Refreshing…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("inmail.thread.refreshing")
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Try again") {
+                    Task { await app.inMail.loadThread(threadID) }
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("inmail.thread.retry")
+            }
+            .accessibilityIdentifier("inmail.thread.failed")
+        case .idle, .loaded, nil:
+            EmptyView()
+        }
+    }
+
     /// A4: who the thread is with - DTO participants, else the DTO external
     /// sender, else derived from the loaded messages (most recent external
     /// sender, else the most frequent other sender). Never "Participants
@@ -810,10 +883,24 @@ struct InMailThreadView: View {
     }
 
     /// A5: the pinned reply bar (see `body`'s safeAreaInset). After a send
-    /// lands, scroll to the new message; a failed send appends nothing, so
-    /// the count check keeps the view where it was.
+    /// lands, scroll to the new message; a failed send leaves its own card
+    /// in the thread and the count check keeps the view where it was.
     private func reply(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            // Mark read / unread and reply-availability failures, pinned
+            // with the composer so they are seen wherever the thread is
+            // scrolled to. A failed reply itself is its card, not this.
+            if let error = app.inMail.actionError {
+                InMailActionErrorBanner(message: error) { app.inMail.clearActionError() }
+            }
+            // Move and Important failures were rendered only in the
+            // inbox, and the move sheet dismisses either way, so a
+            // failure here was seen on return or not at all.
+            if let error = app.inMail.folderActionError {
+                InMailActionErrorBanner(message: error, identifier: "inmail.folderActionError") {
+                    app.inMail.clearFolderActionError()
+                }
+            }
             Text("Reply")
                 .font(.headline)
             ModulaComposer(
@@ -849,6 +936,129 @@ struct InMailThreadView: View {
             get: { app.inMail.replyDrafts[threadID] ?? "" },
             set: { app.inMail.replyDrafts[threadID] = $0 }
         )
+    }
+}
+
+/// One store action failure, in the store's fixed copy only, with a way
+/// to put it away. No transport error, address or server detail reaches it.
+private struct InMailActionErrorBanner: View {
+    let message: String
+    var identifier = "inmail.actionError"
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: ModulaSpacing.xs) {
+            Label(message, systemImage: "exclamationmark.circle")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: ModulaSpacing.xs)
+            Button {
+                onDismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+            .accessibilityIdentifier("\(identifier).dismiss")
+        }
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// A reply this device is sending, could not send, or could not confirm.
+/// The card owns the exact words; Retry (or, after checking the thread,
+/// Send again) re-sends them with the attempt's own key and Delete drops
+/// the card, and none of them touches the live reply field. An unconfirmed
+/// reply is never called unsent and never offers a blind resend. State is
+/// in words, never colour alone.
+private struct InMailReplyAttemptCard: View {
+    let attempt: InMailReplyAttempt
+    let retryEnabled: Bool
+    let onRetry: () -> Void
+    let onCheck: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        ModulaCard(tint: Color.accentColor) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                HStack(alignment: .top, spacing: 10) {
+                    Text("You")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(ConversationRow.relative(attempt.createdAt))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(attempt.body)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                switch attempt.state {
+                case .sending:
+                    HStack(spacing: ModulaSpacing.xs) {
+                        ProgressView().controlSize(.small)
+                        Text("Sending…")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                case .failed:
+                    Label("Couldn't send. Your reply is here — Retry sends these exact words.", systemImage: "exclamationmark.circle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: ModulaSpacing.md) {
+                        Button("Retry", action: onRetry)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .disabled(!retryEnabled)
+                            .accessibilityIdentifier("inmail.reply.retry")
+                        Button("Delete", role: .destructive, action: onDelete)
+                            .font(.subheadline)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("inmail.reply.delete")
+                    }
+                case .unknown(let checked):
+                    Label(checked
+                          ? "We still couldn't confirm this reply. If it's already in the thread above, delete this card instead — sending again may post it twice."
+                          : "We couldn't confirm this reply. It may have sent — check the thread before sending it again.",
+                          systemImage: "questionmark.circle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: ModulaSpacing.md) {
+                        if checked {
+                            Button("Send again", action: onRetry)
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .disabled(!retryEnabled)
+                                .accessibilityIdentifier("inmail.reply.send-again")
+                        } else {
+                            Button("Check thread", action: onCheck)
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("inmail.reply.check")
+                        }
+                        Button("Delete", role: .destructive, action: onDelete)
+                            .font(.subheadline)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("inmail.reply.delete")
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var identifier: String {
+        switch attempt.state {
+        case .sending: "inmail.reply.sending"
+        case .failed: "inmail.reply.failed"
+        case .unknown(_): "inmail.reply.unknown"
+        }
     }
 }
 

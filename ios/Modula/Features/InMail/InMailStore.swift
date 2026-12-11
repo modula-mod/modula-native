@@ -24,6 +24,26 @@ final class InMailStore {
     /// is a no-op: without this, two taps 85 ms apart each posted their own
     /// message (2026-12-02 double-send — one tap, two "Hi"s, two SENT jobs).
     private(set) var replyingIDs: Set<InMailThreadID> = []
+    /// Sending and failed replies, each owning its exact words and its
+    /// idempotency key. Kept apart from the server messages so a thread
+    /// refresh can merge those without touching a reply in flight or a
+    /// failed card, and apart from `replyDrafts` so no completion handler
+    /// ever writes to the live field.
+    private(set) var replyAttempts: [InMailReplyAttempt] = []
+    /// Bumped on account change. Thread and reply work captures it before
+    /// its await and publishes nothing if it moved, so a slow answer for
+    /// the previous account cannot land in the next account's mail. This
+    /// covers the thread and reply regions only; list request ownership
+    /// is separate work and is not claimed here.
+    private var threadEpoch = 0
+    /// When each reply the server acknowledged to this device was
+    /// acknowledged, as a monotonic sequence. A thread load captures the
+    /// sequence before its request starts, so a snapshot that began
+    /// before an acknowledgement can be told apart from one that began
+    /// after it: the first must not erase that reply, the second is the
+    /// server's current truth and wins outright.
+    private var replyAckSequence = 0
+    private var locallyAcknowledged: [InMailThreadID: [InMailMessageID: Int]] = [:]
     private(set) var actionError: String?
 
     // MARK: - Pins (local-only triage)
@@ -89,6 +109,9 @@ final class InMailStore {
         threadState = [:]
         replyDrafts = [:]
         replyingIDs = []
+        replyAttempts = []
+        locallyAcknowledged = [:]
+        threadEpoch += 1
         actionError = nil
         filter = InMailListFilter()
         folders = []
@@ -639,9 +662,28 @@ final class InMailStore {
         }
     }
 
+    /// Loads a thread, and loads it again on every visit and pull to
+    /// refresh. This used to return as soon as any messages existed, so a
+    /// thread stayed stale for the whole session, and a failure set a
+    /// state no view rendered. Messages already loaded stay on screen
+    /// while a refresh runs and if it fails; the reply draft and every
+    /// reply attempt live outside `messages`, so a refresh cannot touch
+    /// them. One load per thread at a time.
     func loadThread(_ id: InMailThreadID) async {
-        if messages[id] != nil { return }
-        threadState[id] = .loading
+        if threadState[id] == .loading || threadState[id] == .refreshing { return }
+        // `actionError` and `folderActionError` are store-wide strings. A
+        // list, folder or other-thread failure must not be shown as this
+        // thread's, so opening or refreshing a thread starts its banners
+        // clean.
+        actionError = nil
+        folderActionError = nil
+        let epoch = threadEpoch
+        // Captured before the request: any reply acknowledged after this
+        // point may be missing from the snapshot through no fault of the
+        // server, and the merge below keeps it.
+        let ackSequenceAtStart = replyAckSequence
+        let hadMessages = !(messages[id] ?? []).isEmpty
+        threadState[id] = hadMessages ? .refreshing : .loading
 #if DEBUG
         if Self.fixtureEnabled {
             messages[id] = Self.fixtureMessages(for: id)
@@ -651,12 +693,79 @@ final class InMailStore {
 #endif
         do {
             let result = try await repository.thread(id)
+            guard epoch == threadEpoch else { return }
             upsert(result.0)
-            messages[id] = result.1.sorted { $0.createdAt < $1.createdAt }
+            messages[id] = mergedMessages(for: id, snapshot: result.1,
+                                          ackSequenceAtStart: ackSequenceAtStart)
             threadState[id] = .loaded
         } catch {
-            threadState[id] = .failed("Couldn't load messages.")
+            guard epoch == threadEpoch else { return }
+            // Fixed copy only: the transport error can carry addresses or
+            // server detail, and none of it belongs on screen.
+            threadState[id] = .failed(hadMessages
+                ? "Couldn't refresh this thread. Showing the messages already loaded."
+                : "Couldn't load this thread.")
         }
+    }
+
+    func clearActionError() { actionError = nil }
+
+    func clearFolderActionError() { folderActionError = nil }
+
+    /// A thread snapshot merged with what this device already holds,
+    /// never a wholesale replace. The composer stays live while a
+    /// refresh runs, so a slow refresh whose server snapshot predates a
+    /// reply can land after that reply was acknowledged and its card
+    /// removed; replacing erased the sent reply until a later refresh,
+    /// inviting a manual resend. The snapshot stays authoritative -
+    /// messages it no longer carries go, and its copy of a message wins -
+    /// except a reply acknowledged after this load started and absent
+    /// from the snapshot, which is kept. One copy per server id, sorted.
+    private func mergedMessages(for id: InMailThreadID, snapshot: [InMailMessage],
+                                ackSequenceAtStart: Int) -> [InMailMessage] {
+        var byID: [InMailMessageID: InMailMessage] = [:]
+        for message in snapshot { byID[message.id] = message }
+        let snapshotIDs = Set(byID.keys)
+        let acknowledged = locallyAcknowledged[id] ?? [:]
+        for message in messages[id] ?? [] where byID[message.id] == nil {
+            if let sequence = acknowledged[message.id], sequence > ackSequenceAtStart {
+                byID[message.id] = message
+            }
+        }
+        // Acknowledgements this snapshot could already see, and ones it
+        // carried, need no more protecting: a later load starts after
+        // them and its snapshot is the truth. Only a reply this load
+        // started too early to see stays recorded, and only until the
+        // next load settles it.
+        locallyAcknowledged[id] = acknowledged.filter {
+            $0.value > ackSequenceAtStart && !snapshotIDs.contains($0.key)
+        }
+        return Self.sortedMessages(Array(byID.values))
+    }
+
+    /// Oldest first, server id breaking a tie so the order is stable
+    /// whatever order messages arrived or were acknowledged in.
+    private static func sortedMessages(_ items: [InMailMessage]) -> [InMailMessage] {
+        items.sorted {
+            $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt
+        }
+    }
+
+    /// A reply the server just acknowledged: recorded with its sequence
+    /// so an older in-flight snapshot cannot erase it, one copy by
+    /// server id if a refresh already brought it in, and sorted into
+    /// place - a retried older card can acknowledge after newer
+    /// messages and must not sit at the end out of time order.
+    private func recordAcknowledged(_ message: InMailMessage, in id: InMailThreadID) {
+        replyAckSequence += 1
+        locallyAcknowledged[id, default: [:]][message.id] = replyAckSequence
+        var items = messages[id] ?? []
+        if let index = items.firstIndex(where: { $0.id == message.id }) {
+            items[index] = message
+        } else {
+            items.append(message)
+        }
+        messages[id] = Self.sortedMessages(items)
     }
 
     /// The synced draft was sent through the server's atomic
@@ -714,46 +823,43 @@ final class InMailStore {
     /// to this so the send button disables and shows a spinner.
     func isReplying(to id: InMailThreadID) -> Bool { replyingIDs.contains(id) }
 
+    /// This thread's sending, failed and unconfirmed replies, oldest first.
+    func replyAttempts(for id: InMailThreadID) -> [InMailReplyAttempt] {
+        replyAttempts.filter { $0.threadID == id }
+    }
+
     func reply(to id: InMailThreadID) async {
         let text = (replyDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         guard !replyingIDs.contains(id) else { return }
         guard capabilities.reply else {
-            actionError = "Couldn't send message."
+            actionError = "Replies aren't available yet."
             return
         }
-        replyingIDs.insert(id)
-        defer { replyingIDs.remove(id) }
-        // Clear the draft before the await (like chat): a second tap then
-        // finds nothing to send even if it races past the in-flight guard,
-        // and the field empties immediately instead of inviting a
-        // "did it register?" re-tap.
+        // The attempt owns the exact words and one idempotency key from
+        // here on. Clearing the field before the await means a second tap
+        // finds nothing to send, and anything typed next is a new draft
+        // that no outcome of this attempt may touch. The old path removed
+        // the optimistic card on failure and restored the words only if
+        // the field was still empty, so typing B during a slow A lost A.
+        let attempt = InMailReplyAttempt(
+            id: "im-reply-\(UUID().uuidString)",
+            threadID: id,
+            body: text,
+            idempotencyKey: UUID().uuidString,
+            createdAt: Date(),
+            state: .sending
+        )
+        replyAttempts.append(attempt)
         replyDrafts[id] = ""
         HapticEngine.shared.play(.lightImpact)
-        // A10: optimistic append — the reply appears at once as a queued
-        // message (the thread view springs insertions in after its first
-        // load), and the server echo replaces it in the same slot. A
-        // failure removes it again and restores the draft, the pre-A10
-        // retry path — no ghost message is left behind.
-        let optimistic = InMailMessage(
-            id: "im-optimistic-\(UUID().uuidString)",
-            subject: nil,
-            body: text,
-            sender: MessagingFixtures.me,
-            createdAt: Date(),
-            isOwn: true,
-            hasFullBody: true,
-            sendStatus: .queued
-        )
-        var items = messages[id] ?? []
-        items.append(optimistic)
-        messages[id] = items
 #if DEBUG
         if Self.fixtureEnabled {
             // Fixture inbox has no network session: the reply lands locally
             // so the send -> append -> scroll path is testable on the
             // simulator (A5). Same DEBUG-gated fixture pattern as loadThread.
-            let message = InMailMessage(
+            replyAttempts.removeAll { $0.id == attempt.id }
+            messages[id] = Self.sortedMessages((messages[id] ?? []) + [InMailMessage(
                 id: "fx-im-reply-\(UUID().uuidString.prefix(8))",
                 subject: nil,
                 body: text,
@@ -762,37 +868,119 @@ final class InMailStore {
                 isOwn: true,
                 hasFullBody: true,
                 sendStatus: .sent
-            )
-            replaceOptimistic(optimistic, with: message, in: id)
+            )])
             HapticEngine.shared.play(.success)
             return
         }
 #endif
+        await send(attempt)
+    }
+
+    /// Reloads the authoritative thread for an unconfirmed card and,
+    /// only when that reload actually ran and succeeded, marks the card
+    /// checked so the person can decide with the thread in front of
+    /// them. It never matches by body or time and never deletes the
+    /// card: identical short replies, clock skew and another device
+    /// would make any such guess a fake success. A load already in
+    /// flight is not this check (loadThread would return early), and a
+    /// failed reload leaves the card unchecked.
+    func checkReply(_ attemptID: String) async {
+        guard let attempt = replyAttempts.first(where: { $0.id == attemptID }),
+              case .unknown(_) = attempt.state else { return }
+        let state = threadState[attempt.threadID]
+        guard state != .loading, state != .refreshing else { return }
+        let epoch = threadEpoch
+        await loadThread(attempt.threadID)
+        guard epoch == threadEpoch,
+              threadState[attempt.threadID] == .loaded,
+              let current = replyAttempts.first(where: { $0.id == attemptID }),
+              case .unknown(_) = current.state else { return }
+        setAttemptState(attemptID, .unknown(checked: true))
+    }
+
+    /// Re-sends a definitively failed card, or an unconfirmed card the
+    /// person has checked against the reloaded thread and explicitly
+    /// chosen to send again: same words, same idempotency key, live
+    /// draft untouched. An unchecked unknown card can never be resent
+    /// blind. The key is never re-minted, because that would defeat the
+    /// external replay that works today; an external card stuck on a
+    /// 409 ledger conflict may therefore conflict again, and Delete is
+    /// its resolution until server #439. Whether a lost response
+    /// replays the same message or posts a second one is the server's
+    /// half: honoured for external replies, still pending for internal
+    /// In-Mail, so this claims the stable key and nothing more. A server
+    /// commit landing after the check can still duplicate on send-again;
+    /// the card copy says so, and only #439 removes that residual.
+    func retryReply(_ attemptID: String) async {
+        guard let attempt = replyAttempts.first(where: { $0.id == attemptID }),
+              attempt.state == .failed || attempt.state == .unknown(checked: true),
+              !replyingIDs.contains(attempt.threadID) else { return }
+        guard capabilities.reply else {
+            actionError = "Replies aren't available yet."
+            return
+        }
+        setAttemptState(attemptID, .sending)
+        await send(attempt)
+    }
+
+    /// Drops a failed or unconfirmed card at the person's own tap. A
+    /// reply still sending cannot be deleted out from under its request.
+    func deleteFailedReply(_ attemptID: String) {
+        replyAttempts.removeAll { $0.id == attemptID && $0.state != .sending }
+    }
+
+    /// Definitively not executed, or not knowable from this device.
+    /// Only a refusal that proves the server did not commit the reply
+    /// is `failed`: local/session errors, a dependency or step-up
+    /// refusal, and a 4xx other than 408 (timeout) and 409 (a ledger
+    /// conflict or in-progress attempt may have landed). Everything
+    /// else is unknown: transport errors propagate raw from the client,
+    /// an invalid response can follow a 2xx, and a 5xx can follow a
+    /// commit. There is no capability flag or key lookup to ask, and
+    /// probing by sending mail would be unacceptable.
+    private static func replyOutcome(for error: Error) -> InMailReplyAttempt.State {
+        guard let error = error as? APIError else { return .unknown(checked: false) }
+        switch error {
+        case .unconfigured, .unauthenticated, .secureStorage, .accountChanged,
+             .dependencyRejected, .stepUpRequired:
+            return .failed
+        case .rejected(let status, _) where (400..<500).contains(status) && status != 408 && status != 409:
+            return .failed
+        case .invalidResponse, .rejected:
+            return .unknown(checked: false)
+        }
+    }
+
+    private func send(_ attempt: InMailReplyAttempt) async {
+        let epoch = threadEpoch
+        replyingIDs.insert(attempt.threadID)
+        defer {
+            // After an account change this set belongs to the next account;
+            // an old completion must not clear its in-flight guard.
+            if epoch == threadEpoch { replyingIDs.remove(attempt.threadID) }
+        }
         do {
-            let message = try await repository.reply(thread: id, body: text)
-            replaceOptimistic(optimistic, with: message, in: id)
+            let message = try await repository.reply(
+                thread: attempt.threadID, body: attempt.body,
+                idempotencyKey: attempt.idempotencyKey
+            )
+            guard epoch == threadEpoch else { return }
+            replyAttempts.removeAll { $0.id == attempt.id }
+            recordAcknowledged(message, in: attempt.threadID)
             HapticEngine.shared.play(.success)
         } catch {
-            // Keep the text so the user can retry without retyping — but
-            // only if the user hasn't typed something new mid-flight.
-            messages[id]?.removeAll { $0.id == optimistic.id }
-            if (replyDrafts[id] ?? "").isEmpty {
-                replyDrafts[id] = text
-            }
-            actionError = "Couldn't send message."
+            guard epoch == threadEpoch else { return }
+            // The card itself is the error, with the words on it, so no
+            // separate banner repeats it and the live draft stays. An
+            // ambiguous outcome is unknown, never "couldn't send".
+            setAttemptState(attempt.id, Self.replyOutcome(for: error))
             HapticEngine.shared.play(.failure)
         }
     }
 
-    /// Swaps an optimistic reply for the server echo in the same slot, so
-    /// the list never shows both (A10). If the optimistic row is gone (the
-    /// thread reloaded mid-flight), the echo appends instead.
-    private func replaceOptimistic(_ optimistic: InMailMessage, with message: InMailMessage, in id: InMailThreadID) {
-        if let index = messages[id]?.firstIndex(where: { $0.id == optimistic.id }) {
-            messages[id]?[index] = message
-        } else {
-            messages[id, default: []].append(message)
-        }
+    private func setAttemptState(_ attemptID: String, _ state: InMailReplyAttempt.State) {
+        guard let index = replyAttempts.firstIndex(where: { $0.id == attemptID }) else { return }
+        replyAttempts[index].state = state
     }
 
     func thread(id: InMailThreadID) -> InMailThread? {
