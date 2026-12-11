@@ -17,6 +17,19 @@ enum SettingsChangedDefaults {
         let route: SettingsRoute
         let fallback: Value
         var id: String { key }
+        /// The control itself (S07). Anchors are the preference key, except
+        /// the few controls that already carried a named search anchor.
+        var anchor: String { Self.namedAnchors[key] ?? key }
+        private static let namedAnchors: [String: String] = [
+            "settings.battery.dataSaver": "battery.dataSaver",
+            "settings.battery.pauseAutoplayOnLowPower": "battery.lowPower",
+            "settings.network.autoplayCellular": "network.autoplayCellular",
+            "settings.audio.hapticOnPlay": "audio.haptics",
+            "settings.gestures.edgeBack": "gestures.edgeBack",
+            "gestures.postSwipeActions": "gestures.postSwipeActions",
+            "settings.sharing.preferNativeSheet": "sharing.sheet",
+            "settings.focus.dimActivity": "focus.dimActivity",
+        ]
     }
 
     private typealias K = ModulaPreferences.Key
@@ -28,18 +41,18 @@ enum SettingsChangedDefaults {
         Entry(key: "settings.network.autoplayCellular", title: "Autoplay on Cellular", symbol: "antenna.radiowaves.left.and.right", route: .battery(.root), fallback: .bool(true)),
         Entry(key: K.networkPreferWiFiUploads, title: "Prefer Wi‑Fi for Uploads", symbol: "wifi", route: .network(.root), fallback: .bool(true)),
         Entry(key: K.networkPreloadMedia, title: "Preload Media", symbol: "arrow.down.circle", route: .network(.root), fallback: .bool(true)),
-        Entry(key: K.mediaVideoQuality, title: "Video Quality", symbol: "film", route: .media(.root), fallback: .string("auto")),
-        Entry(key: K.mediaMuteStart, title: "Start Videos Muted", symbol: "speaker.slash.fill", route: .media(.root), fallback: .bool(true)),
-        Entry(key: K.mediaHighResUploads, title: "High‑Resolution Uploads", symbol: "photo.badge.arrow.down", route: .media(.root), fallback: .bool(true)),
-        Entry(key: K.mediaSaveOriginals, title: "Keep Original File Data", symbol: "doc.badge.gearshape", route: .media(.root), fallback: .bool(false)),
-        Entry(key: K.audioAutoplayPreviews, title: "Autoplay Audio Previews", symbol: "play.circle", route: .audio(.root), fallback: .bool(false)),
-        Entry(key: K.audioHapticOnPlay, title: "Haptic on Play", symbol: "waveform", route: .audio(.root), fallback: .bool(true)),
-        Entry(key: K.audioRaiseToListen, title: "Raise to Listen", symbol: "ear", route: .audio(.root), fallback: .bool(false)),
-        Entry(key: K.audioVoicePlaybackSpeed, title: "Voice Message Speed", symbol: "gauge.with.dots.needle.33percent", route: .audio(.root), fallback: .double(1.0)),
-        Entry(key: K.chatsLinkPreviews, title: "Link Previews", symbol: "link", route: .chats(.root), fallback: .bool(true)),
-        Entry(key: K.linksOpenInApp, title: "Open Links in App", symbol: "safari", route: .chats(.root), fallback: .bool(true)),
-        Entry(key: K.chatsPreviewMedia, title: "Inline Media in Chats", symbol: "photo.on.rectangle", route: .chats(.root), fallback: .bool(true)),
-        Entry(key: K.chatsReadReceiptsDisplay, title: "Show Read Receipts", symbol: "checkmark.circle", route: .chats(.root), fallback: .bool(true)),
+        Entry(key: K.mediaVideoQuality, title: "Video Quality", symbol: "film", route: .media(.video), fallback: .string("auto")),
+        Entry(key: K.mediaMuteStart, title: "Start Videos Muted", symbol: "speaker.slash.fill", route: .media(.video), fallback: .bool(true)),
+        Entry(key: K.mediaHighResUploads, title: "High‑Resolution Uploads", symbol: "photo.badge.arrow.down", route: .media(.images), fallback: .bool(true)),
+        Entry(key: K.mediaSaveOriginals, title: "Keep Original File Data", symbol: "doc.badge.gearshape", route: .media(.images), fallback: .bool(false)),
+        Entry(key: K.audioAutoplayPreviews, title: "Autoplay Audio Previews", symbol: "play.circle", route: .audio(.playback), fallback: .bool(false)),
+        Entry(key: K.audioHapticOnPlay, title: "Haptic on Play", symbol: "waveform", route: .audio(.haptics), fallback: .bool(true)),
+        Entry(key: K.audioRaiseToListen, title: "Raise to Listen", symbol: "ear", route: .audio(.voice), fallback: .bool(false)),
+        Entry(key: K.audioVoicePlaybackSpeed, title: "Voice Message Speed", symbol: "gauge.with.dots.needle.33percent", route: .audio(.voice), fallback: .double(1.0)),
+        Entry(key: K.chatsLinkPreviews, title: "Link Previews", symbol: "link", route: .chats(.previews), fallback: .bool(true)),
+        Entry(key: K.linksOpenInApp, title: "Open Links in App", symbol: "safari", route: .chats(.previews), fallback: .bool(true)),
+        Entry(key: K.chatsPreviewMedia, title: "Inline Media in Chats", symbol: "photo.on.rectangle", route: .chats(.previews), fallback: .bool(true)),
+        Entry(key: K.chatsReadReceiptsDisplay, title: "Show Read Receipts", symbol: "checkmark.circle", route: .chats(.privacy), fallback: .bool(true)),
         Entry(key: K.feedDefaultMode, title: "Home Feed Default", symbol: "rectangle.stack.fill", route: .feed(.root), fallback: .string("following")),
         Entry(key: K.feedMediaOnly, title: "Media‑Only Feed", symbol: "photo.stack", route: .feed(.root), fallback: .bool(false)),
         Entry(key: K.feedHideModulePosts, title: "Hide Module Posts", symbol: "shippingbox", route: .feed(.root), fallback: .bool(false)),
@@ -60,15 +73,15 @@ enum SettingsChangedDefaults {
         Entry(key: K.translateShowButton, title: "Show Translate Button", symbol: "character.bubble", route: .translate(.root), fallback: .bool(true)),
         Entry(key: K.translateAutoDetect, title: "Detect Language", symbol: "character.bubble", route: .translate(.root), fallback: .bool(true)),
         Entry(key: K.translateTarget, title: "Translate To", symbol: "character.bubble", route: .translate(.root), fallback: .string("system")),
-        Entry(key: K.personalisationCaptionSize, title: "Caption Size", symbol: "textformat.size", route: .personalisation(.root), fallback: .string("standard")),
-        Entry(key: K.personalisationModuleSuggestions, title: "Module Suggestions", symbol: "slider.horizontal.3", route: .personalisation(.root), fallback: .bool(true)),
-        Entry(key: K.personalisationSuggestedPeople, title: "Suggested People", symbol: "person.crop.circle.badge.plus", route: .personalisation(.root), fallback: .bool(true)),
+        Entry(key: K.personalisationCaptionSize, title: "Caption Size", symbol: "textformat.size", route: .personalisation(.captions), fallback: .string("standard")),
+        Entry(key: K.personalisationModuleSuggestions, title: "Module Suggestions", symbol: "slider.horizontal.3", route: .personalisation(.recommendations), fallback: .bool(true)),
+        Entry(key: K.personalisationSuggestedPeople, title: "Suggested People", symbol: "person.crop.circle.badge.plus", route: .personalisation(.recommendations), fallback: .bool(true)),
         Entry(key: K.photosAutoSaveStories, title: "Offer to Save Stories", symbol: "photo", route: .photos(.root), fallback: .bool(false)),
         Entry(key: K.photosLimitedLibraryHint, title: "Explain Limited Library", symbol: "photo", route: .photos(.root), fallback: .bool(true)),
-        Entry(key: K.cameraGrid, title: "Camera Grid", symbol: "camera.fill", route: .camera(.root), fallback: .bool(true)),
-        Entry(key: K.cameraMirrorFront, title: "Mirror Front Camera", symbol: "camera.fill", route: .camera(.root), fallback: .bool(true)),
-        Entry(key: K.cameraSaveCapture, title: "Save Captures to Photos", symbol: "camera.fill", route: .camera(.root), fallback: .bool(true)),
-        Entry(key: K.cameraFormat, title: "Capture Format", symbol: "camera.fill", route: .camera(.root), fallback: .string("heic")),
+        Entry(key: K.cameraGrid, title: "Camera Grid", symbol: "camera.fill", route: .camera(.capture), fallback: .bool(true)),
+        Entry(key: K.cameraMirrorFront, title: "Mirror Front Camera", symbol: "camera.fill", route: .camera(.capture), fallback: .bool(true)),
+        Entry(key: K.cameraSaveCapture, title: "Save Captures to Photos", symbol: "camera.fill", route: .camera(.capture), fallback: .bool(true)),
+        Entry(key: K.cameraFormat, title: "Capture Format", symbol: "camera.fill", route: .camera(.capture), fallback: .string("heic")),
         Entry(key: K.sharingCopyAsLink, title: "Copy as Link", symbol: "square.and.arrow.up", route: .sharing(.root), fallback: .bool(false)),
         Entry(key: K.sharingIncludeHandle, title: "Include Your Handle", symbol: "square.and.arrow.up", route: .sharing(.root), fallback: .bool(true)),
         Entry(key: K.sharingPreferNativeSheet, title: "Use the System Share Sheet", symbol: "square.and.arrow.up", route: .sharing(.root), fallback: .bool(true)),
@@ -76,8 +89,8 @@ enum SettingsChangedDefaults {
         Entry(key: K.timeUse24h, title: "24‑Hour Clock", symbol: "clock", route: .timeUnits(.root), fallback: .bool(false)),
         Entry(key: K.unitsDistance, title: "Distance Units", symbol: "ruler", route: .timeUnits(.root), fallback: .string("metric")),
         Entry(key: K.unitsTemperature, title: "Temperature Units", symbol: "thermometer.medium", route: .timeUnits(.root), fallback: .string("c")),
-        Entry(key: K.creatorShowInsightsHint, title: "Insights Hint", symbol: "chart.line.uptrend.xyaxis", route: .creator(.root), fallback: .bool(true)),
-        Entry(key: K.creatorDefaultAudience, title: "Default Audience", symbol: "person.3", route: .creator(.root), fallback: .string("public")),
+        Entry(key: K.creatorShowInsightsHint, title: "Insights Hint", symbol: "chart.line.uptrend.xyaxis", route: .creator(.studio), fallback: .bool(true)),
+        Entry(key: K.creatorDefaultAudience, title: "Default Audience", symbol: "person.3", route: .creator(.studio), fallback: .string("public")),
     ]
 
     /// The stored value, or nil when the key was never written (so it is on its default).
@@ -184,6 +197,10 @@ struct SettingsChangedDefaultsSheet: View {
             Button {
                 HapticEngine.shared.play(.selection)
                 dismiss()
+                // S07: land on the changed control itself, with assistive
+                // focus, instead of the top of its page (and never leave a
+                // stale anchor from an earlier search in place).
+                app.navigation.settingsFocusAnchor = entry.anchor
                 app.navigation.open(.settings(entry.route))
             } label: {
                 HStack(spacing: 12) {

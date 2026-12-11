@@ -189,12 +189,14 @@ final class ExpandableTabBarTests: XCTestCase {
         session.transport = { _, _, _ in
             .object(["invisible": .bool(true), "idlePinned": .bool(false), "effectiveStatus": .string("invisible")])
         }
-        XCTAssertTrue(await session.applyReachability(.invisible))
+        let appliedInvisible = await session.applyReachability(.invisible)
+        XCTAssertTrue(appliedInvisible)
         XCTAssertEqual(session.focus?.effectiveStatus, .invisible)
         XCTAssertEqual(session.reachability, .invisible)
         struct Offline: Error {}
         session.transport = { _, _, _ in throw Offline() }
-        XCTAssertFalse(await session.applyReachability(.online), "A failed apply does not report success")
+        let appliedOnline = await session.applyReachability(.online)
+        XCTAssertFalse(appliedOnline, "A failed apply does not report success")
         XCTAssertEqual(session.focus?.effectiveStatus, .invisible, "The confirmed state is untouched by the failure")
         XCTAssertNotNil(session.applyError, "The failure is surfaced for the menu to show")
     }
@@ -203,7 +205,8 @@ final class ExpandableTabBarTests: XCTestCase {
         let session = FocusSession()
         struct Offline: Error {}
         session.transport = { _, _, _ in throw Offline() }
-        XCTAssertFalse(await session.applyDoNotDisturb(until: nil))
+        let appliedDoNotDisturb = await session.applyDoNotDisturb(until: nil)
+        XCTAssertFalse(appliedDoNotDisturb)
         XCTAssertNil(session.preferences, "No preferences were confirmed")
         XCTAssertNotNil(session.applyError)
     }
