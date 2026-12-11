@@ -2908,8 +2908,11 @@ struct ConversationView: View {
             self.editing = nil
             reply = nil
             app.messaging.drafts[conversationID] = ""
+            // Audit I02: a late edit failure is held by the store against
+            // that message, never written back over the live draft.
             Task {
-                if !(await app.messaging.edit(editing, text: text)) { app.messaging.drafts[conversationID] = text }
+                if await app.messaging.edit(editing, text: text),
+                   let kind = ChatScreenEffect.match(text) { ChatScreenEffectCenter.shared.play(kind) }
             }
             return
         }
@@ -2920,18 +2923,28 @@ struct ConversationView: View {
         reply = nil
         replyQuote = nil
         replyTarget = nil
+        // The draft changes hands here, before any Task starts: words
+        // typed from now on are the next message, and nothing this send
+        // does later can read or replace them.
+        guard let attempt = app.messaging.takeDraftForSend(conversation: conversationID, replyTo: target) else { return }
         HapticEngine.shared.play(.lightImpact)
         let cleanText = ModulaLocalSticker.extract(text).text
         if !cleanText.isEmpty { launchFlyIn(cleanText) }
-        IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
         if !cleanText.isEmpty, cleanText.count <= 8 { MessageRecentTokenStore.remember(cleanText) }
         Task {
-            if let sent = await app.messaging.send(conversation: conversationID, viewer: viewer, replyTo: target),
-               app.messaging.capabilities.deleteOwn,
-               !sent.id.hasPrefix("local-") {
+            // Audit I01: no success island, and no success haptic from it,
+            // until the server or the relay has acknowledged the message.
+            // The optimistic bubble and the fly-in say sending, not sent.
+            guard let sent = await app.messaging.send(attempt, conversation: conversationID, viewer: viewer) else { return }
+            // Keyword screen effects celebrate a delivered message, so
+            // they wait for the same acknowledgement.
+            if let kind = ChatScreenEffect.match(text) { ChatScreenEffectCenter.shared.play(kind) }
+            if app.messaging.capabilities.deleteOwn, !sent.id.hasPrefix("local-") {
                 app.navigation.flash("Message sent", symbol: "arrow.uturn.backward", actionTitle: "Undo") {
                     Task { await app.messaging.unsend(sent) }
                 }
+            } else {
+                IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
             }
         }
     }
@@ -3008,8 +3021,9 @@ struct ConversationView: View {
 
     private func cancelReply() {
         replyTarget = nil
-        if editing != nil {
-            editing = nil
+        if let editing {
+            app.messaging.discardFailedEdit(for: editing)
+            self.editing = nil
             app.messaging.drafts[conversationID] = ""
         }
         if let replyQuote {
@@ -3068,8 +3082,11 @@ struct ConversationView: View {
         case "edit":
             editing = message
             replyTarget = nil
-            app.messaging.drafts[conversationID] = message.body.text
-            reply = ModulaComposerReply(title: "Editing message", excerpt: ModulaLocalSticker.extract(message.body.text).text)
+            // Audit I02: an edit the server refused is waiting on this
+            // message, so editing it again starts from those words.
+            let editText = app.messaging.failedEditText(for: message) ?? message.body.text
+            app.messaging.drafts[conversationID] = editText
+            reply = ModulaComposerReply(title: "Editing message", excerpt: ModulaLocalSticker.extract(editText).text)
             focusComposerAfterOverlay()
         case "delete":
             unsending = message
@@ -3819,12 +3836,11 @@ struct ConversationComposerDock: View {
     }
 
     private func flushAndSend() {
-        let sent = combinedDraft
         sentStickerIDs = Set(pendingStickers.map(\.id))
         flushDraft()
+        // Keyword screen effects are the send path's to play, after the
+        // server acknowledges the message (audit I01), not at the tap.
         onSend()
-        // Keyword screen effects (🎉, happy birthday, ❤️…): played on this screen only.
-        if app.messaging.capabilities.send, let kind = ChatScreenEffect.match(sent) { ChatScreenEffectCenter.shared.play(kind) }
     }
 
     private var dockViewer: ConversationParticipant {
@@ -5373,9 +5389,13 @@ struct DirectMessageView: View {
             ) {
                 let typed = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
                 app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: typed, stickers: pendingStickers)
+                // Audit I02: the draft and its stickers change hands now,
+                // not when the request settles, so a sticker picked or a
+                // word typed while it is away belongs to the next message.
+                guard let text = app.messaging.takePendingDirectDraft(handle: handle) else { return }
+                pendingStickers = []
                 Task {
-                    if let conversation = await app.messaging.startDirect(handle: handle, viewer: viewer) {
-                        pendingStickers = []
+                    if let conversation = await app.messaging.startDirect(handle: handle, viewer: viewer, text: text) {
                         IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
                         open(conversation)
                     }
