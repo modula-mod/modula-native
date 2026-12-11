@@ -2659,6 +2659,58 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertTrue(store.threads.isEmpty)
     }
 
+    /// A13: the Trash swipe is the same move path as Archive, to the
+    /// trash system folder — the thread leaves the inbox list.
+    func testStoreMoveToTrashDropsThreadThatLeavesTheFilter() async {
+        let fake = FakeInMailRepository()
+        let thread = InMailThread(
+            id: "t1", subject: "Hi", participants: [], preview: "", unread: false,
+            updatedAt: InMailFixtures.now, folder: "inbox", category: .primary, important: false
+        )
+        fake.page = InMailPage(items: [thread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        XCTAssertEqual(store.threads.count, 1)
+        await store.moveThread("t1", to: .system(.trash))
+        let move = await fake.lastMove
+        XCTAssertEqual(move?.folder, .system(.trash))
+        // Trashed out of the inbox: gone from the list, not deleted.
+        XCTAssertTrue(store.threads.isEmpty)
+    }
+
+    /// A13: moving to trash stamps trashedAt (server moveThread sets
+    /// inmail_trashed_at only for trash); the thread stays visible while
+    /// the Trash folder itself is being viewed.
+    func testStoreMoveToTrashStampsTrashedAt() async {
+        let fake = FakeInMailRepository()
+        let thread = InMailThread(
+            id: "t1", subject: "Hi", participants: [], preview: "", unread: false,
+            updatedAt: InMailFixtures.now, folder: "inbox", category: .primary, important: false
+        )
+        fake.page = InMailPage(items: [thread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.applyFilter(InMailListFilter(folder: .system(.trash), category: nil))
+        await store.moveThread("t1", to: .system(.trash))
+        XCTAssertEqual(store.thread(id: "t1")?.folder, "trash")
+        XCTAssertNotNil(store.thread(id: "t1")?.trashedAt)
+    }
+
+    /// A13: archiving keeps the thread in All Mail (only spam/trash leave
+    /// it) and never stamps trashedAt.
+    func testStoreMoveToArchiveKeepsThreadInAllMail() async {
+        let fake = FakeInMailRepository()
+        let thread = InMailThread(
+            id: "t1", subject: "Hi", participants: [], preview: "", unread: false,
+            updatedAt: InMailFixtures.now, folder: "inbox", category: .primary, important: false
+        )
+        fake.page = InMailPage(items: [thread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.applyFilter(InMailListFilter(folder: .all, category: nil))
+        await store.moveThread("t1", to: .system(.archive))
+        XCTAssertEqual(store.thread(id: "t1")?.folder, "archive")
+        XCTAssertNil(store.thread(id: "t1")?.trashedAt)
+    }
+
     func testStoreImportantToggleAndLocalFallbackFiltering() async {
         let fake = FakeInMailRepository()
         let flagged = InMailThread(
@@ -2682,6 +2734,165 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.localThreads(matching: InMailListFilter(folder: .system(.inbox), category: .social)).map(\.id), ["t2"])
         XCTAssertEqual(store.localThreads(matching: InMailListFilter(folder: .system(.sent))).map(\.id), [])
         XCTAssertEqual(store.localThreads(matching: InMailListFilter(folder: .all)).map(\.id), ["t1", "t2"])
+    }
+
+    // MARK: Mail identity (A9)
+
+    func testMailIdentityPath() {
+        XCTAssertEqual(InMailBackendCapabilities.Paths.mailIdentity, "/v1/accounts/me/modula-mail")
+    }
+
+    func testMailIdentityDecoding() {
+        let payload: JSONValue = .object([
+            "mailIdentityId": .string("mi-1"),
+            "address": .string("andrei@modula.digital"),
+            "localPart": .string("andrei"),
+            "domain": .string("modula.digital"),
+            "status": .string("active"),
+            "provider": .string("hestia"),
+            "providerReference": .string("mail-andrei"),
+            "forwarding": .object([
+                "enabled": .bool(true),
+                "destination": .string("forwarding@example.com"),
+                "keepLocalCopy": .bool(true)
+            ]),
+            "quotaBytes": .number(5_368_709_120),
+            "storageUsedBytes": .number(1_073_741_824),
+            "requiresOperatorAdoption": .bool(false),
+            "activatedAt": .string("2026-11-01T00:00:00Z"),
+            "updatedAt": .string("2026-12-01T00:00:00Z")
+        ])
+        let identity = InMailPayloadDecoder.mailIdentity(payload)
+        XCTAssertEqual(identity?.address, "andrei@modula.digital")
+        XCTAssertEqual(identity?.status, .active)
+        XCTAssertEqual(identity?.status.label, "Active")
+        XCTAssertEqual(identity?.provider, "hestia")
+        XCTAssertEqual(identity?.forwarding.enabled, true)
+        XCTAssertEqual(identity?.forwarding.destination, "forwarding@example.com")
+        XCTAssertEqual(identity?.forwardingSummary, "Forwards to forwarding@example.com · keeps a copy")
+        XCTAssertNotNil(identity?.storageSummary)
+        XCTAssertEqual(identity?.requiresOperatorAdoption, false)
+        XCTAssertNotNil(identity?.activatedAt)
+    }
+
+    func testMailIdentityDecodingToleratesNullQuotaAndMissingForwarding() {
+        let payload: JSONValue = .object([
+            "mailIdentityId": .string("mi-2"),
+            "address": .string("pending@modula.digital"),
+            "localPart": .string("pending"),
+            "domain": .string("modula.digital"),
+            "status": .string("provisioning"),
+            "provider": .null,
+            "providerReference": .null,
+            "quotaBytes": .null,
+            "storageUsedBytes": .null,
+            "requiresOperatorAdoption": .bool(false),
+            "activatedAt": .null,
+            "updatedAt": .string("2026-12-01T00:00:00Z")
+        ])
+        let identity = InMailPayloadDecoder.mailIdentity(payload)
+        XCTAssertEqual(identity?.status, .provisioning)
+        XCTAssertEqual(identity?.status.label, "Setting up")
+        XCTAssertNil(identity?.storageSummary)
+        XCTAssertEqual(identity?.forwardingSummary, "Forwarding off")
+        XCTAssertNil(identity?.activatedAt)
+    }
+
+    func testMailIdentityDecodingReturnsNilForNullPayload() {
+        XCTAssertNil(InMailPayloadDecoder.mailIdentity(.null))
+        XCTAssertNil(InMailPayloadDecoder.mailIdentity(.object([:])))
+    }
+
+    func testMailIdentityAdoptionStatusLabel() {
+        XCTAssertEqual(InMailMailIdentityStatus(rawValue: "adoption_required"), .adoptionRequired)
+        XCTAssertEqual(InMailMailIdentityStatus.adoptionRequired.label, "Needs attention")
+    }
+
+    func testStoreLoadsMailIdentity() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentityResult = InMailFixtures.mailIdentity
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentityIfNeeded()
+        XCTAssertEqual(store.mailIdentity?.address, "you@modula.digital")
+        XCTAssertEqual(store.mailIdentityState, .loaded)
+        let calls = fake.mailIdentityCalls
+        XCTAssertEqual(calls, 1)
+        // Second load is a no-op: the identity is fetched once per store.
+        await store.loadMailIdentityIfNeeded()
+        let callsAfter = fake.mailIdentityCalls
+        XCTAssertEqual(callsAfter, 1)
+    }
+
+    func testStoreMailIdentityNilWhenNoMailbox() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentityResult = nil
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentity()
+        XCTAssertNil(store.mailIdentity)
+        XCTAssertEqual(store.mailIdentityState, .loaded)
+    }
+
+    func testStoreMailIdentityFailure() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentityError = APIError.invalidResponse
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentity()
+        XCTAssertNil(store.mailIdentity)
+        XCTAssertEqual(store.mailIdentityState, .failed("Couldn't load your mailbox."))
+    }
+
+    // MARK: A15 — composer From line mailbox gate (adapted on port)
+
+    /// Internal compose needs no mailbox on the server; external needs
+    /// an active one. Only a definitively loaded missing-or-inactive
+    /// mailbox blocks, and only external mode reads the gate.
+    func testMailboxGateActiveMissingPendingFailedAndUnloaded() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentityResult = InMailFixtures.mailIdentity
+        let store = InMailStore(repository: fake)
+        XCTAssertFalse(store.externalSendBlockedByMailbox, "unloaded: the server stays authoritative")
+        await store.loadMailIdentityIfNeeded()
+        XCTAssertFalse(store.externalSendBlockedByMailbox, "active mailbox")
+
+        fake.mailIdentityResult = nil
+        await store.loadMailIdentity()
+        XCTAssertTrue(store.externalSendBlockedByMailbox, "loaded, no mailbox")
+
+        fake.mailIdentityResult = InMailMailIdentity(
+            id: "mi-pending", address: "you@modula.digital", localPart: "you",
+            domain: "modula.digital", status: .provisioning, provider: nil,
+            providerReference: nil,
+            forwarding: InMailMailForwarding(enabled: false, destination: nil, keepLocalCopy: false),
+            quotaBytes: nil, storageUsedBytes: nil, requiresOperatorAdoption: false,
+            activatedAt: nil, updatedAt: Date()
+        )
+        await store.loadMailIdentity()
+        XCTAssertTrue(store.externalSendBlockedByMailbox, "a pending mailbox cannot send externally")
+
+        fake.mailIdentityError = APIError.invalidResponse
+        await store.loadMailIdentity()
+        XCTAssertFalse(store.externalSendBlockedByMailbox,
+                       "a transient load failure must not block mail the server would accept")
+    }
+
+    /// The mailbox address is the previous identity's: account change
+    /// clears it, and a slow load publishes nothing afterwards.
+    func testMailIdentityDoesNotCrossAccounts() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentityResult = InMailFixtures.mailIdentity
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentity()
+        XCTAssertNotNil(store.mailIdentity)
+        store.resetForAccountChange()
+        XCTAssertNil(store.mailIdentity)
+        XCTAssertEqual(store.mailIdentityState, .idle)
+        fake.mailIdentityDelayNanoseconds = 300_000_000
+        let loading = Task { await store.loadMailIdentity() }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        store.resetForAccountChange()
+        await loading.value
+        XCTAssertNil(store.mailIdentity, "a slow previous-account load must publish nothing")
+        XCTAssertEqual(store.mailIdentityState, .idle)
     }
 
     // MARK: External mail (server Phase 4 PR 5 read DTOs)
@@ -3479,6 +3690,18 @@ final class FakeInMailRepository: InMailRepository {
         return InMailMessage(id: replyMessageID, subject: nil, body: body, sender: MessagingFixtures.me, createdAt: replyCreatedAt ?? Date(), isOwn: true)
     }
 
+    var mailIdentityResult: InMailMailIdentity?
+    var mailIdentityError: Error?
+    var mailIdentityCalls = 0
+    var mailIdentityDelayNanoseconds: UInt64 = 0
+
+    func mailIdentity() async throws -> InMailMailIdentity? {
+        mailIdentityCalls += 1
+        if mailIdentityDelayNanoseconds > 0 { try? await Task.sleep(nanoseconds: mailIdentityDelayNanoseconds) }
+        if let mailIdentityError { throw mailIdentityError }
+        return mailIdentityResult
+    }
+
     func folders() async throws -> InMailFolderList {
         if let foldersError { throw foldersError }
         return folderList
@@ -3528,7 +3751,13 @@ final class FakeInMailRepository: InMailRepository {
     func move(thread id: InMailThreadID, to folder: InMailFolderFilter, category: InMailCategory?) async throws -> InMailThreadFolderState {
         if let foldersError { throw foldersError }
         lastMove = (thread: id, folder: folder, category: category)
-        return InMailThreadFolderState(id: id, folder: folder.queryValue, category: category, important: false, trashedAt: nil)
+        // Mirror the server (service.ts moveThread): inmail_trashed_at is
+        // stamped only when the destination is trash.
+        let trashedAt: Date? = {
+            if case .system(.trash) = folder { return Date() }
+            return nil
+        }()
+        return InMailThreadFolderState(id: id, folder: folder.queryValue, category: category, important: false, trashedAt: trashedAt)
     }
 
     func setImportant(thread id: InMailThreadID, important: Bool) async throws -> Bool {
@@ -5462,7 +5691,9 @@ actor ScriptedInMailRepository: InMailRepository {
     func setImportant(thread id: InMailThreadID, important: Bool) async throws -> Bool { throw APIError.invalidResponse }
     func markRead(thread id: InMailThreadID) async throws { throw APIError.invalidResponse }
     func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool { throw APIError.invalidResponse }
+    func mailIdentity() async throws -> InMailMailIdentity? { throw APIError.invalidResponse }
 }
+
 
 /// WRITTEN, NOT EXECUTED on the VPS (no Xcode toolchain); the Mac session
 /// owns the first run.

@@ -324,7 +324,9 @@ struct InMailInboxView: View {
 
     /// One inbox row: tap opens the thread (with the hero morph). The
     /// trailing swipe is the triage set — Archive (Unarchive inside the
-    /// archive folder) / Mark read (or Mark unread) / Move — and the
+    /// archive folder) / Mark read (or Mark unread) / Move / Trash
+    /// (A13, absent inside Trash itself; main's later triage already
+    /// superseded A13's Archive, so only Trash is ported) — and the
     /// leading swipe is Important / Pin. The old trailing "Open" action is
     /// gone: tapping the row opens, so it was pure redundancy taking a slot
     /// triage needs.
@@ -375,6 +377,13 @@ struct InMailInboxView: View {
                 moveRequest = InMailMoveRequest(threadID: thread.id)
             } label: { Label("Move", systemImage: "folder") }
             .tint(Color(uiColor: .systemGray))
+            if thread.folder != "trash" {
+                Button(role: .destructive) {
+                    HapticEngine.shared.play(.selection)
+                    Task { await app.inMail.moveThread(thread.id, to: .system(.trash)) }
+                } label: { Label("Trash", systemImage: "trash") }
+                .accessibilityIdentifier("inmail.row.trash")
+            }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
@@ -1650,6 +1659,38 @@ struct InMailComposer: View {
         @Bindable var mail = app.inMail
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                // A15: From row — the sending mailbox identity. Always
+                // present so the layout does not shift when the identity
+                // arrives; address only (the DTO carries no display name).
+                switch mail.mailIdentityState {
+                case .loaded:
+                    if let identity = mail.mailIdentity {
+                        field(title: "From") {
+                            Text(identity.status == .active ? identity.address : "\(identity.address) · \(identity.status.label)")
+                                .accessibilityIdentifier("inmail.compose.from")
+                        }
+                    } else {
+                        field(title: "From") {
+                            Text("No Modula mailbox yet — you can still write to Modula users.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("inmail.compose.from.unavailable")
+                        }
+                    }
+                case .failed:
+                    field(title: "From") {
+                        Text("Couldn't load your mailbox address.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("inmail.compose.from.error")
+                    }
+                case .idle, .loading, .refreshing:
+                    field(title: "From") {
+                        ProgressView()
+                            .accessibilityLabel("Loading sender address")
+                            .accessibilityIdentifier("inmail.compose.from.loading")
+                    }
+                }
                 ModulaSegmentedControl("Send to", selection: $mail.draft.isExternal, segments: [(false, "Modula user"), (true, "Email address")])
                     .accessibilityIdentifier("inmail.compose.mode")
                 if mail.draft.isExternal {
@@ -1725,7 +1766,7 @@ struct InMailComposer: View {
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.modulaPrimary)
-                .disabled(mail.sendState == .sending || !mail.capabilities.send)
+                .disabled(mail.sendState == .sending || !mail.capabilities.send || (mail.draft.isExternal && mail.externalSendBlockedByMailbox))
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, ModulaSpacing.md)
@@ -1762,6 +1803,9 @@ struct InMailComposer: View {
                mail.draft.body.isEmpty {
                 mail.draft = persisted.asComposerDraft()
             }
+        }
+        .task {
+            await app.inMail.loadMailIdentityIfNeeded()
         }
         .accessibilityValue(RouteSerializer.serialize(.messages(.inMail(.compose))))
     }

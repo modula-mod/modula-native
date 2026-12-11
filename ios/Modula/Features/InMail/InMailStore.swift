@@ -102,6 +102,28 @@ final class InMailStore {
     /// served the previous account's cached page before the clear ran.
     private var cachedPageIsCurrentAccount = true
 
+    // MARK: - Mail identity (A9)
+
+    /// The account's own Modula mailbox identity, or nil when the account
+    /// has none yet. Loaded on demand from More — not with the inbox — so
+    /// opening mail never pays for a second request it doesn't show.
+    private(set) var mailIdentity: InMailMailIdentity?
+    private(set) var mailIdentityState: MessagingLoadState = .idle
+
+    /// Whether a definitively loaded mailbox state blocks an external
+    /// send (A15, adapted on port). Traced in production server code:
+    /// internal In-Mail compose inserts without any mailbox, while
+    /// external compose requires an active mailbox with a credential.
+    /// The original Addition-1 gate disabled every send without an
+    /// identity, which would have broken internal mail for anyone with
+    /// no mailbox or a transient load failure, and let a pending
+    /// mailbox through. So only a loaded missing-or-inactive mailbox
+    /// blocks, and only the external mode reads this; before the load
+    /// or after a failed one the server stays authoritative.
+    var externalSendBlockedByMailbox: Bool {
+        mailIdentityState == .loaded && mailIdentity?.status != .active
+    }
+
     init(client: GreenfieldClient, capabilities: InMailBackendCapabilities = .production) {
         self.repository = GreenfieldInMailRepository(client: client, capabilities: capabilities)
         self.capabilities = capabilities
@@ -143,6 +165,8 @@ final class InMailStore {
         systemCounts = [:]
         foldersState = .idle
         foldersDisabled = false
+        mailIdentity = nil
+        mailIdentityState = .idle
         foldersError = nil
         folderActionError = nil
         // In-flight list and folders work belongs to the previous account:
@@ -546,6 +570,34 @@ final class InMailStore {
             guard generation == foldersGeneration else { return }
             foldersState = .failed("Couldn't load folders.")
             foldersError = "Couldn't load folders."
+        }
+    }
+
+    func loadMailIdentityIfNeeded() async {
+        // A failed load may be retried on the next visit; a loaded or
+        // in-flight one is not refetched.
+        if mailIdentityState == .loaded || mailIdentityState == .loading { return }
+        await loadMailIdentity()
+    }
+
+    func loadMailIdentity() async {
+#if DEBUG
+        if Self.fixtureEnabled {
+            mailIdentity = InMailFixtures.mailIdentity
+            mailIdentityState = .loaded
+            return
+        }
+#endif
+        let epoch = threadEpoch
+        mailIdentityState = .loading
+        do {
+            let identity = try await repository.mailIdentity()
+            guard epoch == threadEpoch else { return }
+            mailIdentity = identity
+            mailIdentityState = .loaded
+        } catch {
+            guard epoch == threadEpoch else { return }
+            mailIdentityState = .failed("Couldn't load your mailbox.")
         }
     }
 

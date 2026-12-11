@@ -240,6 +240,9 @@ struct CommunicationMailMoreView: View {
         // Every destination and identifier is unchanged; the dock bar itself
         // is untouched.
         List {
+            Section("Mailbox") {
+                accountRows
+            }
             Section {
                 Button {
                     app.navigation.push(.drafts(.inMail))
@@ -285,7 +288,48 @@ struct CommunicationMailMoreView: View {
         // for "communication.mail.more" -- the test keys on the Drafts row
         // instead (see CommunicationDockUITests).
         .accessibilityIdentifier("communication.mail.more")
-        .task { await app.inMail.loadFoldersIfNeeded() }
+        .task {
+            await app.inMail.loadFoldersIfNeeded()
+            await app.inMail.loadMailIdentityIfNeeded()
+        }
+    }
+
+    /// Account section rows (A9): the user's own @modula.digital address,
+    /// status, storage (only when the server reports a quota) and
+    /// forwarding. A missing identity is not an error — the mailbox just
+    /// isn't provisioned yet — so it reads as the same "isn't connected
+    /// yet" copy the send path uses.
+    @ViewBuilder
+    private var accountRows: some View {
+        switch app.inMail.mailIdentityState {
+        case .loaded:
+            if let identity = app.inMail.mailIdentity {
+                LabeledContent("Address") {
+                    Text(identity.address)
+                        .textSelection(.enabled)
+                }
+                .accessibilityIdentifier("communication.mail.more.account.address")
+                LabeledContent("Status", value: identity.status.label)
+                    .accessibilityIdentifier("communication.mail.more.account.status")
+                if let storage = identity.storageSummary {
+                    LabeledContent("Storage", value: storage)
+                        .accessibilityIdentifier("communication.mail.more.account.storage")
+                }
+                LabeledContent("Forwarding", value: identity.forwardingSummary)
+                    .accessibilityIdentifier("communication.mail.more.account.forwarding")
+            } else {
+                Text("Your mailbox isn't connected yet — try again shortly.")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("communication.mail.more.account.unavailable")
+            }
+        case .failed:
+            Text("Couldn't load your mailbox.")
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("communication.mail.more.account.error")
+        case .idle, .loading, .refreshing:
+            ProgressView("Loading mailbox…")
+                .accessibilityIdentifier("communication.mail.more.account.loading")
+        }
     }
 
     private func folderRow(system: InMailSystemFolder) -> some View {
