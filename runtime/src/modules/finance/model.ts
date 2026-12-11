@@ -254,3 +254,70 @@ export function shareSheetNotice(result: ShareSheetResult): string | null {
     ? 'A new share link was created, but the share sheet couldn’t open. Share again to open it — that replaces this link.'
     : 'The share sheet couldn’t open, so no link was created or replaced.';
 }
+
+/**
+ * Destructive Finance actions are deliberate, never a single tap. These are
+ * the only three: each already exists as a versioned server mutation, and
+ * the confirmation adds no new capability — it only stands between the tap
+ * and that same mutation. Copy states what the server record becomes and
+ * nothing more: no money moves (Modula collects nothing), and Finance has
+ * no undo for any of them, so the sheet says so before, not after.
+ */
+export type FinanceDestructiveAction = 'voidPayment' | 'deleteDraft' | 'voidInvoice';
+export type DestructiveConfirmation = {title: string; body: string;
+  confirmLabel: string; slideLabel: string};
+export function destructiveConfirmation(action: FinanceDestructiveAction,
+                                        subject: string): DestructiveConfirmation {
+  switch (action) {
+    case 'voidPayment': return {
+      title: 'Void this payment?',
+      body: `${subject}. The payment you recorded will be marked void. No money moves — Modula collects nothing — and there is no undo in Finance.`,
+      confirmLabel: 'Void this payment', slideLabel: 'Slide to void this payment'};
+    case 'deleteDraft': return {
+      title: 'Delete this draft?',
+      body: `${subject}. The draft will be deleted. It was never numbered or sent, and there is no undo in Finance.`,
+      confirmLabel: 'Delete draft', slideLabel: 'Slide to delete this draft'};
+    case 'voidInvoice': return {
+      title: 'Void this invoice?',
+      body: `${subject}. The invoice will be marked void. No money moves — Modula collects nothing — and there is no undo in Finance.`,
+      confirmLabel: 'Void invoice', slideLabel: 'Slide to void this invoice'};
+  }
+}
+
+/**
+ * Slide-to-confirm is an accelerator for deliberateness, never the only
+ * route: the sheet always shows a standard confirm button too. Progress is
+ * the thumb's travel as a fraction of the track it can actually move in,
+ * clamped at both ends; an unmeasured track or a non-finite drag is zero,
+ * never a confirmation. Only a release past the threshold confirms — a
+ * drag that falls short, however close, resets and does nothing.
+ */
+export const SLIDE_CONFIRM_THRESHOLD = 0.85;
+export function slideConfirmProgress(dragX: number, trackWidth: number, thumbSize: number): number {
+  const travel = trackWidth - thumbSize;
+  if (!Number.isFinite(dragX) || !Number.isFinite(travel) || travel <= 0) return 0;
+  return Math.min(1, Math.max(0, dragX / travel));
+}
+export function slideConfirmRelease(progress: number): 'confirm' | 'reset' {
+  return Number.isFinite(progress) && progress >= SLIDE_CONFIRM_THRESHOLD ? 'confirm' : 'reset';
+}
+
+/**
+ * The in-place receipt detail: only fields the server already sent on the
+ * activity row, labelled with the same source honesty as the row itself.
+ * Hidden amounts stay hidden here too — expanding a row is not a way
+ * around the preference — and a missing field is omitted, never filled in.
+ */
+export function activityDetailRows(item: ActivityItem,
+                                   hidden: boolean): {label: string; value: string}[] {
+  return [
+    {label: 'Amount', value: displayMoney(item.amountMinor, item.currency, hidden)},
+    {label: 'Source', value: activitySourceLabel(item)},
+    {label: 'Date', value: item.occurredOn},
+    {label: 'Kind', value: item.kind.replace(/_/g, ' ')},
+    ...(item.counterparty ? [{label: 'Who', value: item.counterparty}] : []),
+    ...(item.category ? [{label: 'Category', value: item.category}] : []),
+    ...(item.invoiceNumber ? [{label: 'Invoice', value: item.invoiceNumber}] : []),
+    ...(item.receipt ? [{label: 'Receipt', value: item.receipt.filename}] : []),
+  ];
+}

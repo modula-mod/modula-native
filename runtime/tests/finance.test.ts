@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  Intent, activitySourceLabel, confirmedMoment, countUpFrames, displayMoney, financeError,
+  Intent, activityDetailRows, activitySourceLabel, confirmedMoment, countUpFrames,
+  destructiveConfirmation, displayMoney, financeError,
   formatMoney, invoiceStatusLabel, keypadPress, parseAmount, parseQuantity, parseTaxBps,
   paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice,
+  slideConfirmProgress, slideConfirmRelease, SLIDE_CONFIRM_THRESHOLD,
   type ActivityItem, type CreatorSummary,
 } from '../src/modules/finance/model';
 
@@ -121,4 +123,58 @@ test('share reporting says presented or not, never shared', () => {
   // Server rotated first, sheet could not open: the new link is named.
   assert.match(shareSheetNotice({presented: false, linkUpdated: true, expiresAt: '2027-01-01'}) ?? '',
     /new share link was created/);
+});
+
+test('destructive confirmations name the record, move no money, admit no undo', () => {
+  const payment = destructiveConfirmation('voidPayment', '£12.50 paid 2026-12-10');
+  assert.equal(payment.confirmLabel, 'Void this payment');
+  assert.match(payment.body, /£12\.50 paid 2026-12-10/);
+  assert.match(payment.body, /No money moves/);
+  assert.match(payment.body, /no undo/);
+  const draft = destructiveConfirmation('deleteDraft', 'Ada · £40.00');
+  assert.equal(draft.confirmLabel, 'Delete draft');
+  assert.match(draft.body, /never numbered or sent/);
+  const invoice = destructiveConfirmation('voidInvoice', 'INV-1 · £40.00');
+  assert.equal(invoice.confirmLabel, 'Void invoice');
+  assert.match(invoice.body, /marked void/);
+  // Every action has both routes: a slide label and a standard button label.
+  for (const copy of [payment, draft, invoice]) {
+    assert.match(copy.slideLabel, /^Slide to /);
+    assert.ok(copy.confirmLabel.length > 0);
+    assert.doesNotMatch(`${copy.title} ${copy.body}`, /Send|Top up|arrived|settled/);
+  }
+});
+
+test('a slide confirms only past the threshold; short, unmeasured and wild drags never do', () => {
+  // Track 320, thumb 56: 264 of travel.
+  assert.equal(slideConfirmProgress(0, 320, 56), 0);
+  assert.equal(slideConfirmProgress(132, 320, 56), 0.5);
+  assert.equal(slideConfirmProgress(264, 320, 56), 1);
+  assert.equal(slideConfirmProgress(9999, 320, 56), 1); // clamped, not beyond
+  assert.equal(slideConfirmProgress(-80, 320, 56), 0); // backwards is nothing
+  assert.equal(slideConfirmProgress(200, 0, 56), 0); // unmeasured track
+  assert.equal(slideConfirmProgress(200, 56, 56), 0); // no travel
+  assert.equal(slideConfirmProgress(Number.NaN, 320, 56), 0);
+  assert.equal(slideConfirmProgress(Number.POSITIVE_INFINITY, 320, 56), 0);
+  assert.equal(slideConfirmRelease(SLIDE_CONFIRM_THRESHOLD), 'confirm');
+  assert.equal(slideConfirmRelease(SLIDE_CONFIRM_THRESHOLD - 0.001), 'reset');
+  assert.equal(slideConfirmRelease(0), 'reset');
+  assert.equal(slideConfirmRelease(Number.NaN), 'reset');
+});
+
+test('in-place receipt detail is only what the server sent, and hidden stays hidden', () => {
+  const full = item({counterparty: 'Ada', category: 'Travel', invoiceNumber: 'INV-1',
+    amountMinor: 1250, receipt: {attachmentId: 'a1', kind: 'receipt', mimeType: 'image/png',
+      filename: 'train.png', byteSize: 10, contentUrl: '/x', thumbnailUrl: null}});
+  const rows = activityDetailRows(full, false);
+  assert.deepEqual(rows.map(row => row.label),
+    ['Amount', 'Source', 'Date', 'Kind', 'Who', 'Category', 'Invoice', 'Receipt']);
+  assert.equal(rows[0]?.value, '£12.50');
+  assert.equal(rows.at(-1)?.value, 'train.png');
+  // Expanding a row is not a way around hide-amounts.
+  assert.equal(activityDetailRows(full, true)[0]?.value, '••••');
+  // Missing fields are omitted, never invented; source honesty is kept.
+  const bare = activityDetailRows(item({source: 'creator_ledger', kind: 'payout', manual: false}), false);
+  assert.deepEqual(bare.map(row => row.label), ['Amount', 'Source', 'Date', 'Kind']);
+  assert.equal(bare[1]?.value, 'Sent by provider');
 });

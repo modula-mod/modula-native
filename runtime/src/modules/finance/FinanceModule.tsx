@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
-import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import type {Host, ModuleContext} from '@modula/module-sdk';
 import {moduleTheme, type ModuleTheme} from '../../ui/theme';
 import {LoadingRow, ModuleButton, ModuleCard, ThemedText} from '../../ui/components';
@@ -7,11 +7,13 @@ import {Badge, InlineNotice, SearchField, SegmentedControl, ToggleRow} from '../
 import {FormField, KeyValueList, Section} from '../../ui/records';
 import {useAlive, useDebounced} from '../../ui/hooks';
 import {
-  DATE_ONLY, Intent, activitySourceLabel, addDays, amountText, confirmedMoment, countUpFrames,
-  displayMoney, financeError, formatMoney, invoiceStatusLabel, keypadPress, localMonth,
-  localTimeZone, localToday, parseAmount, parseQuantity, parseTaxBps, paymentsSwitchedOn,
-  preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice, type ActivityItem, type ConfirmedMoment, type CursorPage,
-  type DevicePreferences, type FinanceSettings, type Invoice, type Overview, type PaymentMethod, type ShareSheetResult,
+  DATE_ONLY, Intent, activityDetailRows, activitySourceLabel, addDays, amountText, confirmedMoment,
+  countUpFrames, destructiveConfirmation, displayMoney, financeError, formatMoney, invoiceStatusLabel,
+  keypadPress, localMonth, localTimeZone, localToday, parseAmount, parseQuantity, parseTaxBps,
+  paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice,
+  slideConfirmProgress, slideConfirmRelease, type ActivityItem, type ConfirmedMoment, type CursorPage,
+  type DevicePreferences, type FinanceDestructiveAction, type FinanceSettings, type Invoice,
+  type Overview, type PaymentMethod, type ShareSheetResult,
 } from './model';
 
 /**
@@ -67,19 +69,47 @@ function Empty({theme, message, action}: {theme: ModuleTheme; message: string;
 function ActivityRow({theme, item, hidden, onPress}: {theme: ModuleTheme; item: ActivityItem;
   hidden: boolean; onPress: () => void}) {
   const amount = displayMoney(item.amountMinor, item.currency, hidden);
-  return <Pressable accessibilityRole="button" onPress={onPress}
-    accessibilityLabel={`${item.title}, ${hidden ? 'amount hidden' : amount}, ${activitySourceLabel(item)}`}
-    style={({pressed}) => [styles.row, {backgroundColor: theme.colors.surface, borderRadius: theme.radius.card,
-      borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.border, padding: theme.spacing.md,
-      gap: theme.spacing.sm, minHeight: 64, opacity: pressed && !theme.reduceMotion ? 0.85 : 1}]}>
-    <View style={{flex: 1, gap: 2}}>
-      <ThemedText theme={theme} role="headline" numberOfLines={1}>{item.title}</ThemedText>
-      <ThemedText theme={theme} role="caption" secondary>
-        {item.occurredOn} · {activitySourceLabel(item)}{item.receipt ? ' · Receipt' : ''}</ThemedText>
+  const [expanded, setExpanded] = useState(false);
+  // The chevron reveals the receipt detail the server already sent, in
+  // place; the row itself still opens the full page, so nothing is only
+  // reachable through the expansion. A tap, not a pull: these rows live
+  // in a ScrollView and a second drag would fight it.
+  return <View style={{backgroundColor: theme.colors.surface, borderRadius: theme.radius.card,
+      borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.border, padding: theme.spacing.md}}>
+    <View style={[styles.row, {gap: theme.spacing.sm, minHeight: theme.minimumTouchTarget}]}>
+      <Pressable accessibilityRole="button" onPress={onPress}
+        accessibilityLabel={`${item.title}, ${hidden ? 'amount hidden' : amount}, ${activitySourceLabel(item)}`}
+        style={({pressed}) => [styles.row, {flex: 1, gap: theme.spacing.sm,
+          opacity: pressed && !theme.reduceMotion ? 0.85 : 1}]}>
+        <View style={{flex: 1, gap: 2}}>
+          <ThemedText theme={theme} role="headline" numberOfLines={1}>{item.title}</ThemedText>
+          <ThemedText theme={theme} role="caption" secondary>
+            {item.occurredOn} · {activitySourceLabel(item)}{item.receipt ? ' · Receipt' : ''}</ThemedText>
+        </View>
+        <ThemedText theme={theme} role="headline"
+          style={{color: item.direction === 'in' ? theme.colors.accent : theme.colors.text}}>{amount}</ThemedText>
+      </Pressable>
+      <Pressable accessibilityRole="button" onPress={() => setExpanded(value => !value)}
+        accessibilityLabel={expanded ? `Hide details for ${item.title}` : `Show details for ${item.title}`}
+        accessibilityState={{expanded}} hitSlop={8}
+        style={{minWidth: theme.minimumTouchTarget, minHeight: theme.minimumTouchTarget,
+          alignItems: 'center', justifyContent: 'center'}}>
+        <Text style={{color: theme.colors.accent, fontSize: theme.type.headline}}>{expanded ? '⌃' : '⌄'}</Text>
+      </Pressable>
     </View>
-    <ThemedText theme={theme} role="headline"
-      style={{color: item.direction === 'in' ? theme.colors.accent : theme.colors.text}}>{amount}</ThemedText>
-  </Pressable>;
+    {expanded ? <View style={{gap: theme.spacing.xs, paddingTop: theme.spacing.sm,
+        borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border}}>
+      {activityDetailRows(item, hidden).map(row =>
+        <View key={row.label} accessible accessibilityLabel={`${row.label}, ${row.value}`}
+          style={[styles.row, {gap: theme.spacing.sm}]}>
+          <ThemedText theme={theme} role="caption" secondary style={{flex: 1}}>{row.label}</ThemedText>
+          <ThemedText theme={theme} role="caption">{row.value}</ThemedText>
+        </View>)}
+      {item.source === 'creator_ledger' && item.kind === 'payout'
+        ? <ThemedText theme={theme} role="caption" secondary>Sent by the provider — arrival at your bank is the provider’s to confirm, not Modula’s to claim.</ThemedText> : null}
+      <ModuleButton theme={theme} title="Open" variant="secondary" onPress={onPress}/>
+    </View> : null}
+  </View>;
 }
 
 /** Amount-first keypad: real buttons, haptic per key, text field always available too. */
@@ -378,12 +408,96 @@ function InvoicesTab({theme, host, prefs, go}: Props) {
   </>;
 }
 
-function InvoiceDetail({theme, host, go, id}: Props & {id: string}) {
+type PendingDestructive = {action: FinanceDestructiveAction; subject: string;
+  run: () => Promise<unknown>; after?: (value: Invoice) => void};
+
+/**
+ * The deliberate step in front of a destructive Finance mutation. A slide
+ * pill for the hand, a standard confirm button that is always visible for
+ * everyone else — VoiceOver, Switch Control, anyone who would rather tap —
+ * and a plain Cancel. The slide track is hidden from accessibility because
+ * it decides nothing the button does not. Confirmation fires once, then the
+ * sheet closes and the page runs the same server mutation as before, so a
+ * failure is the page's error, never a sheet pretending it worked. The only
+ * haptic is a selection tick at the threshold: no confirmation haptic, and
+ * no figure animates, before the server has answered.
+ */
+function DestructiveConfirmSheet({theme, host, pending, onCancel, onConfirm}: {theme: ModuleTheme;
+  host: Host; pending: PendingDestructive; onCancel: () => void; onConfirm: () => void}) {
+  const copy = destructiveConfirmation(pending.action, pending.subject);
+  const thumb = 56;
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const fired = useRef(false);
+  const ticked = useRef(false);
+  const confirm = useCallback(() => {
+    if (fired.current) return;
+    fired.current = true;
+    onConfirm();
+  }, [onConfirm]);
+  // PanResponder is created once, so it reads the live width and callbacks
+  // through refs rather than closing over the first render's.
+  const live = useRef({trackWidth, confirm, host});
+  live.current = {trackWidth, confirm, host};
+  const pan = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderMove: (_event, gesture) => {
+      const next = slideConfirmProgress(gesture.dx, live.current.trackWidth - 8, thumb);
+      if (slideConfirmRelease(next) === 'confirm' && !ticked.current) {
+        ticked.current = true;
+        void live.current.host.request('haptics.selection').catch(() => {});
+      } else if (slideConfirmRelease(next) === 'reset') ticked.current = false;
+      setProgress(next);
+    },
+    onPanResponderRelease: (_event, gesture) => {
+      const next = slideConfirmProgress(gesture.dx, live.current.trackWidth - 8, thumb);
+      ticked.current = false;
+      if (slideConfirmRelease(next) === 'confirm') live.current.confirm();
+      else setProgress(0);
+    },
+    onPanResponderTerminate: () => { ticked.current = false; setProgress(0); },
+  })).current;
+  return <Modal visible transparent animationType={theme.reduceMotion ? 'none' : 'slide'}
+    onRequestClose={onCancel}>
+    <View style={{flex: 1, justifyContent: 'flex-end'}}>
+      <Pressable accessible={false} importantForAccessibility="no" onPress={onCancel}
+        style={[StyleSheet.absoluteFill, {backgroundColor: 'rgba(0,0,0,0.45)'}]}/>
+      <View accessibilityViewIsModal style={{backgroundColor: theme.colors.canvas,
+          borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card,
+          padding: theme.spacing.md, paddingBottom: theme.spacing.xl, gap: theme.spacing.md}}>
+        <ThemedText theme={theme} role="title" accessibilityRole="header">{copy.title}</ThemedText>
+        <ThemedText theme={theme} secondary>{copy.body}</ThemedText>
+        <View accessible={false} importantForAccessibility="no-hide-descendants"
+          onLayout={event => setTrackWidth(event.nativeEvent.layout.width)}
+          style={{height: thumb + 8, borderRadius: (thumb + 8) / 2, justifyContent: 'center',
+            backgroundColor: theme.colors.surfaceRaised, borderWidth: StyleSheet.hairlineWidth,
+            borderColor: theme.colors.border}}>
+          <Text allowFontScaling maxFontSizeMultiplier={theme.maxFontSizeMultiplier}
+            style={{color: theme.colors.textSecondary, fontSize: theme.type.body, fontWeight: '600',
+              textAlign: 'center', paddingLeft: thumb / 2}}>{copy.slideLabel}</Text>
+          <View {...pan.panHandlers}
+            style={{position: 'absolute', left: 4 + progress * Math.max(0, trackWidth - thumb - 8),
+              width: thumb, height: thumb, borderRadius: thumb / 2, alignItems: 'center',
+              justifyContent: 'center', backgroundColor: theme.colors.danger}}>
+            <Text style={{color: theme.dark ? '#172426' : '#FFFFFF', fontSize: 24, fontWeight: '700'}}>›</Text>
+          </View>
+        </View>
+        <ModuleButton theme={theme} title={copy.confirmLabel} variant="destructive" onPress={confirm}/>
+        <ModuleButton theme={theme} title="Cancel" variant="secondary" onPress={onCancel}/>
+      </View>
+    </View>
+  </Modal>;
+}
+
+function InvoiceDetail({theme, host, prefs, go, id}: Props & {id: string}) {
   const alive = useAlive();
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingDestructive | null>(null);
   const [seed, setSeed] = useState(0);
   useEffect(() => {
     setError(null);
@@ -418,7 +532,7 @@ function InvoiceDetail({theme, host, go, id}: Props & {id: string}) {
     setBusy(false);
   };
   const open = ['sent', 'partially_paid', 'overdue'].includes(invoice.status);
-  return <Page theme={theme} title={invoice.number ?? 'Draft invoice'} onBack={() => go({name: 'home'})}>
+  return <><Page theme={theme} title={invoice.number ?? 'Draft invoice'} onBack={() => go({name: 'home'})}>
     <ModuleCard theme={theme}>
       <ThemedText theme={theme} role="title">{invoice.clientName}</ThemedText>
       <Badge theme={theme} label={invoiceStatusLabel(invoice)}
@@ -446,8 +560,10 @@ function InvoiceDetail({theme, host, go, id}: Props & {id: string}) {
         <ThemedText theme={theme} role="caption" secondary>
           {payment.paidOn} · {payment.method.replace(/_/g, ' ')}{payment.reference ? ` · ${payment.reference}` : ''}</ThemedText>
         {!payment.voidedAt ? <ModuleButton theme={theme} title="Void this payment" variant="destructive" disabled={busy}
-          onPress={() => void act(() => host.request('finance.invoices.voidPayment',
-            {invoiceId: invoice.id, paymentId: payment.id}))}/> : null}
+          onPress={() => setPending({action: 'voidPayment',
+            subject: `${displayMoney(payment.amountMinor, invoice.currency, prefs.hideAmounts)} paid ${payment.paidOn}`,
+            run: () => host.request('finance.invoices.voidPayment',
+              {invoiceId: invoice.id, paymentId: payment.id})})}/> : null}
       </ModuleCard>)}
     </Section> : null}
     {error ? <InlineNotice theme={theme} message={error}/> : null}
@@ -459,8 +575,11 @@ function InvoiceDetail({theme, host, go, id}: Props & {id: string}) {
       <ThemedText theme={theme} role="caption" secondary>
         Marking as sent numbers and freezes the invoice. Modula sends no email — share it yourself.</ThemedText>
       <ModuleButton theme={theme} title="Delete draft" variant="destructive" disabled={busy}
-        onPress={() => void act(() => host.request('finance.invoices.delete',
-          {invoiceId: invoice.id, expectedVersion: invoice.version}), () => go({name: 'home'}))}/>
+        onPress={() => setPending({action: 'deleteDraft',
+          subject: `${invoice.clientName} · ${displayMoney(invoice.totalMinor, invoice.currency, prefs.hideAmounts)}`,
+          run: () => host.request('finance.invoices.delete',
+            {invoiceId: invoice.id, expectedVersion: invoice.version}),
+          after: () => go({name: 'home'})})}/>
     </> : null}
     {open ? <ModuleButton theme={theme} title="Record payment" onPress={() => go({name: 'payment', invoice})}/> : null}
     {invoice.status !== 'draft' && invoice.status !== 'void' ? <>
@@ -475,9 +594,15 @@ function InvoiceDetail({theme, host, go, id}: Props & {id: string}) {
       </> : null}
     </> : null}
     {open ? <ModuleButton theme={theme} title="Void invoice" variant="destructive" disabled={busy}
-      onPress={() => void act(() => host.request('finance.invoices.void',
-        {invoiceId: invoice.id, expectedVersion: invoice.version}))}/> : null}
-  </Page>;
+      onPress={() => setPending({action: 'voidInvoice',
+        subject: `${invoice.number ?? invoice.clientName} · ${displayMoney(invoice.totalMinor, invoice.currency, prefs.hideAmounts)}`,
+        run: () => host.request('finance.invoices.void',
+          {invoiceId: invoice.id, expectedVersion: invoice.version})})}/> : null}
+  </Page>
+  {pending ? <DestructiveConfirmSheet theme={theme} host={host} pending={pending}
+    onCancel={() => setPending(null)}
+    onConfirm={() => { const chosen = pending; setPending(null); void act(chosen.run, chosen.after); }}/> : null}
+  </>;
 }
 
 type LineDraft = {description: string; quantity: string; price: string};
