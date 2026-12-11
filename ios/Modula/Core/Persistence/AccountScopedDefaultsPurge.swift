@@ -209,6 +209,10 @@ enum AccountScopedDefaultsPurge {
         // carries the previous account id plus its Face ID / hide-amounts
         // choices, so account-keying alone is not a purge)
         "finance.devicePreferences.v1.",
+        // Product Hub spine hint, one slot per account ID
+        // (ProductHubSpineHintStore): the key carries the departed
+        // identity, so it goes with the account like the rest.
+        "productHub.spine.hintSeen.v1.",
     ]
 
     // MARK: Widget App-Group suite (Lab30WidgetSnapshot.appGroup)
