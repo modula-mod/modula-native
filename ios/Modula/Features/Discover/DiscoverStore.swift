@@ -48,15 +48,28 @@ struct DiscoverTrendingState: Equatable {
 
 struct DiscoverSearchState: Equatable {
     var query = ""
+    /// The scope `results` belong to, kept beside the query so ownership is
+    /// the whole request, not the words alone (audit 4): People results for
+    /// "mod" are not All results for "mod".
+    var section: SearchSection?
     var results: [SearchHit] = []
     var nextCursor: String?
     var loadState: DiscoverLoadState = .idle
     var lastError: String?
+
+    /// True only when this state is the answer to exactly that request.
+    /// The screen asks before showing rows or an empty state, so a debounced
+    /// keystroke or a scope tap can never present the previous request's
+    /// rows (or its emptiness) as this one's.
+    func matches(query: String, section: SearchSection?) -> Bool {
+        self.query == query.trimmingCharacters(in: .whitespacesAndNewlines)
+            && self.section == section
+    }
 }
 
 @MainActor @Observable
 final class DiscoverStore {
-    private let repository: GreenfieldDiscoverRepository
+    private let repository: any DiscoverRepository
     private(set) var trending = DiscoverTrendingState()
     private(set) var people = DiscoverPeopleState()
     private(set) var topics = DiscoverTopicsState()
@@ -86,13 +99,19 @@ final class DiscoverStore {
     private(set) var actionError: String?
     private(set) var visitedScopes: Set<DiscoverRoute> = [.trending]
     var followBusyID: String?
-    /// Search generation (speed audit #6): incremented on every performSearch call.
-    /// Responses whose generation is no longer current are dropped, so a slow reply
-    /// for an old query/scope can never overwrite fresher results.
+    /// Search generation (speed audit #6, audit 4): incremented on every
+    /// performSearch call and on account change, never reset. First pages,
+    /// later pages and failures whose generation is no longer current are
+    /// dropped whole, so a slow reply for an old query/scope/account can
+    /// never overwrite, append to or fail fresher results.
     private var searchGeneration = 0
 
     init(client: GreenfieldClient) {
-        self.repository = GreenfieldDiscoverRepository(client: client)
+        self.init(repository: GreenfieldDiscoverRepository(client: client))
+    }
+
+    init(repository: any DiscoverRepository) {
+        self.repository = repository
         // P10 — seed from the offline fallback cache only; the server load
         // (`loadAlgorithmPreferencesIfNeeded`, from the "Your Algorithm" sheet)
         // replaces these with the server's preferences when it succeeds.
@@ -536,8 +555,20 @@ final class DiscoverStore {
         searchGeneration += 1
         let generation = searchGeneration
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A different request owns nothing yet (audit 4): the previous
+        // query/scope rows and cursor go before the load starts, so they
+        // cannot show as this request's rows, page this request, or turn a
+        // failure into "loaded" over somebody else's results. Re-running
+        // the same request keeps its rows while it refreshes.
+        if !search.matches(query: trimmed, section: section) {
+            search.results = []
+            search.nextCursor = nil
+            search.lastError = nil
+        }
         search.query = trimmed
+        search.section = section
         if section == .topics {
+            search.loadState = search.results.isEmpty ? .loading : .refreshing
             await searchTopics(query: trimmed, generation: generation)
             return
         }
@@ -581,15 +612,26 @@ final class DiscoverStore {
     }
 
     func loadMoreSearch(section: SearchSection?) async {
-        guard let cursor = search.nextCursor, search.loadState == .loaded, !search.query.isEmpty else { return }
+        // The cursor belongs to one request (audit 4): refuse a page for a
+        // scope the state is not showing, capture the query and generation
+        // before the await, and publish neither rows, cursor, state nor
+        // error if a newer search or an account change took ownership
+        // while the page was in flight. A stale completion must not even
+        // reset loadState; that now belongs to the newer request.
+        guard let cursor = search.nextCursor, search.loadState == .loaded,
+              !search.query.isEmpty, search.section == section else { return }
+        let generation = searchGeneration
+        let query = search.query
         search.loadState = .loadingMore
         do {
-            let page = try await repository.search(query: search.query, entityType: Self.entityType(section), cursor: cursor)
+            let page = try await repository.search(query: query, entityType: Self.entityType(section), cursor: cursor)
+            guard generation == searchGeneration else { return }
             let existing = Set(search.results.map(\.id))
             search.results.append(contentsOf: page.results.filter { !existing.contains($0.id) })
             search.nextCursor = page.nextCursor
             search.loadState = .loaded
         } catch {
+            guard generation == searchGeneration else { return }
             search.loadState = .loaded
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more results."
         }
@@ -619,7 +661,10 @@ final class DiscoverStore {
         visitedScopes = [.trending]
         followBusyID = nil
         actionError = nil
-        searchGeneration = 0
+        // Increment, never zero (audit 4): zeroing let the next account's
+        // first search reuse a generation an in-flight request from the
+        // previous account still held, so its late reply passed the guard.
+        searchGeneration += 1
         UserDefaults.standard.removeObject(forKey: TopicPreferences.storageKey)
         // Drop the repository's cached pages (dashboard, search) so the next account is
         // never served the previous account's data. Unstructured Task matches the

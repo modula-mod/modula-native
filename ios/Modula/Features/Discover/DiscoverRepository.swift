@@ -36,6 +36,8 @@ protocol DiscoverRepository: Sendable {
     func setAlgorithmPreference(_ preference: TopicPreference, for tag: String) async throws
     /// P10 — clear one topic control (`DELETE /v1/me/algorithm/topics/:tag`).
     func clearAlgorithmPreference(for tag: String) async throws
+    /// Sign-out / account switch: drop every cached page.
+    func clearCaches() async
 }
 
 actor GreenfieldDiscoverRepository: DiscoverRepository {

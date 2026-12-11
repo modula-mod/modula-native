@@ -231,8 +231,15 @@ struct SearchScreen: View {
         let state = app.discover.search
         // One filter/order pass per render (it used to run for the empty check and again for the list).
         let visible = visibleResults
+        let isSearching = state.loadState == .loading || state.loadState == .refreshing
         switch state.loadState {
-        case .loading where state.results.isEmpty:
+        case _ where !state.matches(query: SearchQuerySyntax.term(query), section: chromeScope.section):
+            // Audit 4: during the debounce, and in the moment between a
+            // scope tap and the store taking the new request, the state is
+            // still the previous request's. Its rows are not this search's
+            // rows and its emptiness is not "No results".
+            ProgressView("Searching…").frame(maxWidth: .infinity, minHeight: 180)
+        case _ where isSearching && visible.isEmpty:
             ProgressView("Searching…").frame(maxWidth: .infinity, minHeight: 180)
         case .failed(let message) where state.results.isEmpty:
             ModulaErrorState(message: message) {

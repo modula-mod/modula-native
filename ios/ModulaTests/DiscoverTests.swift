@@ -641,3 +641,198 @@ final class HashtagTimelineDecoderTests: XCTestCase {
         XCTAssertFalse(APIError.unauthenticated.isRouteNotFound)
     }
 }
+
+// MARK: - Audit 4: search request ownership
+
+/// Deterministic rendezvous for request-race tests: a scripted response
+/// holds at a named gate until the test releases it, so "slow" and "fresh"
+/// are an order the test chooses, never a sleep it hopes about. Shared with
+/// the In-Mail ownership tests in N4CTests.
+actor AuditRequestGate {
+    private var arrived: Set<String> = []
+    private var released: Set<String> = []
+    private var holdWaiters: [String: CheckedContinuation<Void, Never>] = [:]
+    private var arrivalWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    func hold(_ key: String) async {
+        arrived.insert(key)
+        arrivalWaiters.removeValue(forKey: key)?.forEach { $0.resume() }
+        guard !released.contains(key) else { return }
+        await withCheckedContinuation { holdWaiters[key] = $0 }
+    }
+
+    func waitForArrival(_ key: String) async {
+        guard !arrived.contains(key) else { return }
+        await withCheckedContinuation { arrivalWaiters[key, default: []].append($0) }
+    }
+
+    func release(_ key: String) {
+        released.insert(key)
+        holdWaiters.removeValue(forKey: key)?.resume()
+    }
+}
+
+/// Search answers in call order, each optionally held at a gate or failing.
+/// Everything else is outside these tests and throws.
+actor ScriptedDiscoverRepository: DiscoverRepository {
+    struct Response: Sendable {
+        var hold: String?
+        var page: SearchPage?
+        var fails = false
+    }
+
+    private let gate: AuditRequestGate
+    private var responses: [Response]
+    private var calls: [String] = []
+
+    init(gate: AuditRequestGate, responses: [Response]) {
+        self.gate = gate
+        self.responses = responses
+    }
+
+    func recordedCalls() -> [String] { calls }
+
+    func search(query: String, entityType: String?, cursor: String?) async throws -> SearchPage {
+        calls.append("\(query)|\(entityType ?? "all")|\(cursor ?? "first")")
+        guard !responses.isEmpty else { throw APIError.invalidResponse }
+        let response = responses.removeFirst()
+        if let hold = response.hold { await gate.hold(hold) }
+        if response.fails { throw APIError.rejected(400, "VALIDATION_FAILED") }
+        return response.page ?? SearchPage(results: [], nextCursor: nil)
+    }
+
+    func clearCaches() {}
+    func dashboard() async throws -> DiscoverDashboard { throw APIError.invalidResponse }
+    func people(cursor: String?) async throws -> PeoplePage { throw APIError.invalidResponse }
+    func topics(cursor: String?) async throws -> TopicsPage { throw APIError.invalidResponse }
+    func posts(cursor: String?) async throws -> PostsPage { throw APIError.invalidResponse }
+    func modules(cursor: String?) async throws -> ModulesPage { throw APIError.invalidResponse }
+    func follow(person: DiscoverPerson) async throws { throw APIError.invalidResponse }
+    func unfollow(person: DiscoverPerson) async throws { throw APIError.invalidResponse }
+    func hashtagPosts(tag: String, cursor: String?) async throws -> HashtagTimelinePage { throw APIError.invalidResponse }
+    func explore(cursor: String?) async throws -> ExplorePage { throw APIError.invalidResponse }
+    func topicFeeds() async throws -> [DiscoverTopic] { throw APIError.invalidResponse }
+    func topicFeed(slug: String) async throws -> DiscoverTopic { throw APIError.invalidResponse }
+    func topicFeedItems(slug: String, cursor: String?) async throws -> PostsPage { throw APIError.invalidResponse }
+    func followHashtag(tag: String) async throws -> HashtagFollowState { throw APIError.invalidResponse }
+    func unfollowHashtag(tag: String) async throws -> HashtagFollowState { throw APIError.invalidResponse }
+    func followedHashtags() async throws -> [FollowedHashtag] { throw APIError.invalidResponse }
+    func algorithmPreferences() async throws -> [String: TopicPreference] { throw APIError.invalidResponse }
+    func setAlgorithmPreference(_ preference: TopicPreference, for tag: String) async throws { throw APIError.invalidResponse }
+    func clearAlgorithmPreference(for tag: String) async throws { throw APIError.invalidResponse }
+}
+
+/// WRITTEN, NOT EXECUTED on the VPS (no Xcode toolchain); the Mac session
+/// owns the first run.
+@MainActor
+final class SearchRequestOwnershipTests: XCTestCase {
+    private func hit(_ id: String) -> SearchHit {
+        SearchHit(id: id, entityType: "profile", title: id, excerpt: nil, score: nil,
+                  handle: nil, person: nil, post: nil, moduleID: nil, topic: nil)
+    }
+
+    private func page(_ ids: [String], cursor: String? = nil) -> SearchPage {
+        SearchPage(results: ids.map(hit), nextCursor: cursor)
+    }
+
+    /// A slow second page for the old query appends nothing, moves no
+    /// cursor and settles no state once a newer search owns the screen.
+    func testStaleLoadMoreSuccessIsDroppedWhole() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [
+            .init(page: page(["a"], cursor: "c1")),
+            .init(hold: "more", page: page(["b"], cursor: "c2")),
+            .init(page: page(["x"])),
+        ])
+        let store = DiscoverStore(repository: fake)
+        await store.performSearch(query: "mod", section: nil)
+        let paging = Task { await store.loadMoreSearch(section: nil) }
+        await gate.waitForArrival("more")
+        await store.performSearch(query: "other", section: nil)
+        await gate.release("more")
+        await paging.value
+        XCTAssertEqual(store.search.results.map(\.id), ["x"])
+        XCTAssertNil(store.search.nextCursor)
+        XCTAssertEqual(store.search.loadState, .loaded)
+        XCTAssertEqual(store.search.query, "other")
+    }
+
+    /// The same page failing late must not fail or banner the fresh search.
+    func testStaleLoadMoreFailureIsDropped() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [
+            .init(page: page(["a"], cursor: "c1")),
+            .init(hold: "more", fails: true),
+            .init(page: page(["x"])),
+        ])
+        let store = DiscoverStore(repository: fake)
+        await store.performSearch(query: "mod", section: nil)
+        let paging = Task { await store.loadMoreSearch(section: nil) }
+        await gate.waitForArrival("more")
+        await store.performSearch(query: "other", section: nil)
+        await gate.release("more")
+        await paging.value
+        XCTAssertEqual(store.search.results.map(\.id), ["x"])
+        XCTAssertEqual(store.search.loadState, .loaded)
+        XCTAssertNil(store.actionError)
+    }
+
+    /// A different request starts empty: no stale rows while it loads, and
+    /// its failure is a failure, not "loaded" over the old rows.
+    func testDifferentRequestClearsRowsAndFailsHonestly() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [
+            .init(page: page(["a"], cursor: "c1")),
+            .init(hold: "next", fails: true),
+        ])
+        let store = DiscoverStore(repository: fake)
+        await store.performSearch(query: "mod", section: nil)
+        let searching = Task { await store.performSearch(query: "mod", section: .people) }
+        await gate.waitForArrival("next")
+        XCTAssertTrue(store.search.results.isEmpty)
+        XCTAssertNil(store.search.nextCursor)
+        XCTAssertEqual(store.search.loadState, .loading)
+        await gate.release("next")
+        await searching.value
+        guard case .failed = store.search.loadState else {
+            return XCTFail("expected failed, got \(store.search.loadState)")
+        }
+        XCTAssertTrue(store.search.results.isEmpty)
+    }
+
+    /// Account change increments the generation: the next account's first
+    /// search can never reuse the one an in-flight request still holds.
+    func testAccountChangeCannotReuseAnInFlightGeneration() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [
+            .init(hold: "old", page: page(["old-account"])),
+            .init(page: page(["new-account"])),
+        ])
+        let store = DiscoverStore(repository: fake)
+        let stale = Task { await store.performSearch(query: "mod", section: nil) }
+        await gate.waitForArrival("old")
+        store.resetForAccountChange()
+        await store.performSearch(query: "mod", section: nil)
+        await gate.release("old")
+        await stale.value
+        XCTAssertEqual(store.search.results.map(\.id), ["new-account"])
+        XCTAssertEqual(store.search.loadState, .loaded)
+    }
+
+    /// A cursor pages only its own scope, and ownership is query + scope.
+    func testLoadMoreRefusesAnotherScope() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [
+            .init(page: page(["a"], cursor: "c1")),
+        ])
+        let store = DiscoverStore(repository: fake)
+        await store.performSearch(query: "mod", section: .people)
+        await store.loadMoreSearch(section: .posts)
+        let calls = await fake.recordedCalls()
+        XCTAssertEqual(calls, ["mod|profile|first"])
+        XCTAssertEqual(store.search.loadState, .loaded)
+        XCTAssertTrue(store.search.matches(query: " mod ", section: .people))
+        XCTAssertFalse(store.search.matches(query: "mod", section: nil))
+        XCTAssertFalse(store.search.matches(query: "modu", section: .people))
+    }
+}

@@ -77,6 +77,31 @@ final class InMailStore {
     private(set) var foldersError: String?
     private(set) var folderActionError: String?
 
+    // MARK: - List request ownership (audit 5 / C7)
+
+    /// Incremented by every list refresh and by account change, never
+    /// reset. Refresh, its transient retry, the cached-page fallback,
+    /// load-more and every failure capture it before their await and
+    /// publish nothing if it moved: a slow Sent page cannot land in the
+    /// inbox, a stale error cannot fail a fresher list, and the previous
+    /// account's mail cannot repopulate the next account's. The captured
+    /// request is the server filter; `query` and `groupsOnly` are applied
+    /// locally today, so typing must not invalidate a valid list. When
+    /// server search (C9) sends the query, it joins the captured request
+    /// here rather than growing a second guard.
+    private var listGeneration = 0
+    /// Same rule for the folders list, plus the in-flight task below.
+    private var foldersGeneration = 0
+    /// The folders load in flight, so a concurrent cold caller joins it
+    /// instead of returning at once and listing mail before the server has
+    /// said whether folder params are accepted at all.
+    private var foldersInFlight: Task<Void, Never>?
+    /// False from account change until this account has loaded an
+    /// unfiltered page of its own. Clearing the repository cache is a
+    /// fire-and-forget task, so a failed first refresh could otherwise be
+    /// served the previous account's cached page before the clear ran.
+    private var cachedPageIsCurrentAccount = true
+
     init(client: GreenfieldClient, capabilities: InMailBackendCapabilities = .production) {
         self.repository = GreenfieldInMailRepository(client: client, capabilities: capabilities)
         self.capabilities = capabilities
@@ -120,6 +145,14 @@ final class InMailStore {
         foldersDisabled = false
         foldersError = nil
         folderActionError = nil
+        // In-flight list and folders work belongs to the previous account:
+        // both generations move so nothing it publishes can land here, and
+        // nobody joins its folders task.
+        listGeneration += 1
+        foldersGeneration += 1
+        foldersInFlight?.cancel()
+        foldersInFlight = nil
+        cachedPageIsCurrentAccount = false
         // The repository's cached first page is the previous account's too:
         // clear it or a failed first refresh serves it to the new account.
         let repository = self.repository
@@ -327,6 +360,11 @@ final class InMailStore {
     private var requestFilter: InMailListFilter? { foldersDisabled ? nil : filter }
 
     func refresh() async {
+        listGeneration += 1
+        let generation = listGeneration
+        // A page in flight is stale from this moment; its completion is
+        // dropped by the generation, and the spinner is this refresh's.
+        loadingMore = false
 #if DEBUG
         if Self.fixtureEnabled, Self.fixtureLoadFails {
             loadState = .failed("Couldn't load messages.")
@@ -342,28 +380,59 @@ final class InMailStore {
 #endif
         guard capabilities.list else { loadState = .loaded; return }
         let hasContent = !threads.isEmpty
+        // Captured once: the retry and the fallback answer this request,
+        // never whatever filter is live when they happen to run.
+        var requestedFilter = requestFilter
         loadState = hasContent ? .refreshing : .loading
         do {
-            // One retry on a transient failure before landing in .failed:
-            // a single dropped request used to stick the inbox there.
-            let page = try await fetchThreadsRetryingTransient()
+            let page: InMailPage
+            do {
+                // One retry on a transient failure before landing in .failed:
+                // a single dropped request used to stick the inbox there.
+                page = try await fetchThreadsRetryingTransient(filter: requestedFilter)
+            } catch let api as APIError where api.isFoldersDisabled && requestedFilter != nil {
+                // The folders flag is off and this list went out with folder
+                // params anyway (a direct refresh before folders answered).
+                // Learn it here and serve the plain list the server accepts,
+                // instead of failing an inbox that works unfiltered.
+                guard generation == listGeneration else { return }
+                foldersDisabled = true
+                foldersState = .loaded
+                requestedFilter = nil
+                page = try await fetchThreadsRetryingTransient(filter: nil)
+            }
+            guard generation == listGeneration else { return }
             threads = page.items
             nextCursor = page.nextCursor
             hasMore = page.hasMore
             loadState = .loaded
+            if requestedFilter == nil { cachedPageIsCurrentAccount = true }
         } catch let api as APIError {
+            guard generation == listGeneration else { return }
             if hasContent {
                 loadState = .loaded
                 actionError = "Couldn't load messages."
-            } else if let cached = await repository.cached(), !cached.items.isEmpty {
-                threads = cached.items
-                nextCursor = cached.nextCursor
-                hasMore = cached.hasMore
-                loadState = .loaded
             } else {
-                loadState = .failed(api == .unauthenticated ? api.userFacingMessage : "Couldn't load messages.")
+                // The cache holds only the unfiltered first page, so it can
+                // answer only an unfiltered request from this account:
+                // serving it as Sent, or to the next account, is the wrong
+                // mailbox wearing the right title.
+                var cached: InMailPage?
+                if requestedFilter == nil, cachedPageIsCurrentAccount {
+                    cached = await repository.cached()
+                }
+                guard generation == listGeneration else { return }
+                if let cached, !cached.items.isEmpty {
+                    threads = cached.items
+                    nextCursor = cached.nextCursor
+                    hasMore = cached.hasMore
+                    loadState = .loaded
+                } else {
+                    loadState = .failed(api == .unauthenticated ? api.userFacingMessage : "Couldn't load messages.")
+                }
             }
         } catch {
+            guard generation == listGeneration else { return }
             loadState = hasContent ? .loaded : .failed("Couldn't load messages.")
         }
     }
@@ -371,12 +440,12 @@ final class InMailStore {
     /// One fetch with a single retry on a transient failure only (dropped
     /// connection, 5xx). Auth, validation and other 4xx failures throw at
     /// once — retrying those would just repeat the same answer.
-    private func fetchThreadsRetryingTransient() async throws -> InMailPage {
+    private func fetchThreadsRetryingTransient(filter: InMailListFilter?) async throws -> InMailPage {
         do {
-            return try await repository.threads(cursor: nil, filter: requestFilter)
+            return try await repository.threads(cursor: nil, filter: filter)
         } catch {
             guard Self.isTransientListError(error) else { throw error }
-            return try await repository.threads(cursor: nil, filter: requestFilter)
+            return try await repository.threads(cursor: nil, filter: filter)
         }
     }
 
@@ -401,16 +470,26 @@ final class InMailStore {
     /// The inbox previously stopped at the first 30 threads (`limit=30`) with no
     /// paging at all, so older threads were silently unreachable.
     func loadMore() async {
-        guard capabilities.list, hasMore, let cursor = nextCursor, !loadingMore else { return }
+        // Only a settled list pages: a cursor read mid-refresh belongs to
+        // the list being replaced. Generation, filter and cursor are
+        // captured together, and a completion that lost ownership
+        // publishes no rows, cursor or error, and does not clear a newer
+        // page's spinner.
+        guard capabilities.list, loadState == .loaded, hasMore,
+              let cursor = nextCursor, !loadingMore else { return }
+        let generation = listGeneration
+        let requestedFilter = requestFilter
         loadingMore = true
-        defer { loadingMore = false }
+        defer { if generation == listGeneration { loadingMore = false } }
         do {
-            let page = try await repository.threads(cursor: cursor, filter: requestFilter)
+            let page = try await repository.threads(cursor: cursor, filter: requestedFilter)
+            guard generation == listGeneration else { return }
             let seen = Set(threads.map(\.id))
             threads.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             nextCursor = page.nextCursor
             hasMore = page.hasMore
         } catch {
+            guard generation == listGeneration else { return }
             actionError = "Couldn't load more messages."
         }
     }
@@ -418,11 +497,20 @@ final class InMailStore {
     // MARK: Folders
 
     func loadFoldersIfNeeded() async {
+        // Cold start, two callers: the second joins the load in flight.
+        // Returning at once let it list mail with folder params before
+        // the server had said the folders flag was off.
+        if let inFlight = foldersInFlight {
+            await inFlight.value
+            return
+        }
         guard foldersState == .idle, !foldersDisabled else { return }
         await loadFolders()
     }
 
     func loadFolders() async {
+        foldersGeneration += 1
+        let generation = foldersGeneration
 #if DEBUG
         if Self.fixtureEnabled {
             folders = []
@@ -434,15 +522,28 @@ final class InMailStore {
         guard !foldersDisabled else { return }
         foldersState = .loading
         foldersError = nil
+        // An explicit reload replaces the task joiners wait on, so a
+        // mutation's reload is never answered by a load that started
+        // before the mutation; the older load drops its result.
+        let task = Task { @MainActor in await self.performLoadFolders(generation: generation) }
+        foldersInFlight = task
+        await task.value
+        if generation == foldersGeneration { foldersInFlight = nil }
+    }
+
+    private func performLoadFolders(generation: Int) async {
         do {
             let list = try await repository.folders()
+            guard generation == foldersGeneration else { return }
             folders = list.folders
             systemCounts = list.system
             foldersState = .loaded
         } catch let api as APIError where api.isFoldersDisabled {
+            guard generation == foldersGeneration else { return }
             foldersDisabled = true
             foldersState = .loaded
         } catch {
+            guard generation == foldersGeneration else { return }
             foldersState = .failed("Couldn't load folders.")
             foldersError = "Couldn't load folders."
         }
@@ -458,6 +559,17 @@ final class InMailStore {
             || filter.importantOnly != self.filter.importantOnly
             || filter.unreadOnly != self.filter.unreadOnly
         self.filter = filter
+        if serverFilterChanged, !foldersDisabled {
+            // The rows on screen are the old folder's. They go before the
+            // load starts rather than showing under the new title, and
+            // their cursor cannot page the new folder. While folders are
+            // off the list is unfiltered and re-filtered locally, so the
+            // same rows stay correct.
+            threads = []
+            nextCursor = nil
+            hasMore = false
+            loadingMore = false
+        }
         if serverFilterChanged || threads.isEmpty {
             await refresh()
         }
