@@ -100,4 +100,40 @@ final class ProfileFramesTests: XCTestCase {
         XCTAssertFalse(animated.isEmpty, "Catalog must contain animated frames")
         XCTAssertTrue(animated.count >= 6, "Expected the six animated kinds in the catalog")
     }
+
+    // MARK: - Frames redo contracts
+
+    /// Persisted ids and catalogue order are a storage contract: the redo
+    /// changed presentation only, so all 25 stay exactly where they were.
+    func testCatalogIDsAndOrderUnchanged() {
+        XCTAssertEqual(ProfileAvatarFrame.catalog.map(\.id), [
+            "none", "soft.accent", "soft.violet", "soft.coral", "dual.ocean",
+            "dual.sunset", "dashed.mint", "grad.aurora", "grad.ice", "grad.holo",
+            "grad.ember", "dual.mono", "pixels.lime", "laurels.gold", "hex.teal",
+            "sparkle.pink", "neon.cyan", "paw.purple", "anim.shimmer", "anim.aurora",
+            "anim.flame", "anim.orbit", "anim.neonpulse", "anim.spring", "anim.winter",
+        ])
+        XCTAssertEqual(ProfileAvatarFrame.catalog.filter { $0.kind.isAnimated }.count, 7)
+    }
+
+    /// Product language is Focus; the persisted raw values do not move.
+    func testFocusTitlesAndRawValues() {
+        XCTAssertEqual(ProfilePresenceStatus.allCases.map(\.title),
+                       ["Online Focus", "Idle", "Do Not Disturb", "Invisible"])
+        XCTAssertEqual(ProfilePresenceStatus.allCases.map(\.rawValue),
+                       ["online", "idle", "dnd", "offline"])
+        XCTAssertEqual(ProfileFrameVisibility.allCases.map(\.rawValue),
+                       ["everyone", "followers", "onlyMe"])
+        XCTAssertEqual(ProfileStatusBadge.allCases.map(\.rawValue),
+                       ["openToWork", "hiring", "collaborating", "freelance",
+                        "building", "mentoring", "learning", "custom"])
+    }
+
+    /// The hero glow comes from the catalogue, and None has no glow.
+    func testGlowColourComesFromCatalogue() {
+        XCTAssertNil(ProfileAvatarFrame.none.glowColor)
+        for frame in ProfileAvatarFrame.catalog where frame.id != ProfileAvatarFrame.none.id {
+            XCTAssertNotNil(frame.glowColor, "\(frame.id) needs a hero glow colour")
+        }
+    }
 }

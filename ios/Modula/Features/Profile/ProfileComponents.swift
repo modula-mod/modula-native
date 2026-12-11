@@ -489,9 +489,9 @@ struct ProfileAvatarPocket: View {
                     .accessibilityLabel(action.resolvedAccessibilityLabel)
                 }
             }
-            .accessibilityLabel("\(profile.displayName)'s profile photo")
-            .accessibilityHint(storyRing == nil ? "Open profile photo" : "Opens story. Use Open profile photo or long press for the image.")
-            .accessibilityAction(named: "Open profile photo") { onTap?() }
+            .accessibilityLabel("\(profile.displayName)'s identity image")
+            .accessibilityHint(storyRing == nil ? "Open identity image" : "Opens story. Use Open identity image or long press for the image.")
+            .accessibilityAction(named: "Open identity image") { onTap?() }
             .accessibilityAction(named: "Open story") { onStoryTap?() }
             .accessibilityIdentifier("profile.avatar")
             // Verified lives next to the name; nothing sits on the avatar's edge any more,
@@ -2065,14 +2065,19 @@ struct ProfileAvatarFrame: Identifiable, Hashable, Sendable {
     enum Rarity: String, Hashable, Sendable {
         case common, uncommon, rare, epic, legendary
         var title: String { rawValue.capitalized }
+        /// Dynamic pairs: the dark-mode hues fail as caption text on white,
+        /// so light mode gets deeper variants of the same colours.
         var tint: Color {
-            switch self {
-            case .common: .secondary
-            case .uncommon: Color(hex: "#34C759")
-            case .rare: Color(hex: "#3478F6")
-            case .epic: Color(hex: "#AF52DE")
-            case .legendary: Color(hex: "#FF9F0A")
+            let pair: (light: String, dark: String) = switch self {
+            case .common: ("#6E6E73", "#AEAEB2")
+            case .uncommon: ("#248A3D", "#30D158")
+            case .rare: ("#0066CC", "#409CFF")
+            case .epic: ("#8944AB", "#BF5AF2")
+            case .legendary: ("#B25F00", "#FF9F0A")
             }
+            return Color(uiColor: UIColor { traits in
+                UIColor(Color(hex: traits.userInterfaceStyle == .dark ? pair.dark : pair.light))
+            })
         }
     }
 
@@ -2083,6 +2088,22 @@ struct ProfileAvatarFrame: Identifiable, Hashable, Sendable {
         case .gradient, .sparkle, .laurels, .neon, .shimmer: .rare
         case .orbit, .neonPulse, .seasonal: .epic
         case .auroraPulse, .flame: .legendary
+        }
+    }
+
+    /// The ring's primary colour, for the picker's single hero glow.
+    /// Catalogue colour only — never sampled from the identity image.
+    var glowColor: Color? {
+        switch kind {
+        case .none: nil
+        case .softRing(let color), .dashed(let color), .pixels(let color), .laurels(let color),
+             .hex(let color), .sparkle(let color), .neon(let color), .mascotPaw(let color),
+             .shimmer(let color), .orbit(let color), .neonPulse(let color): color
+        case .dualRing(let first, _): first
+        case .gradient(let colors): colors.first
+        case .auroraPulse: .purple
+        case .flame: .orange
+        case .seasonal(let season): season == "winter" ? .cyan : Color(hex: "#34C759")
         }
     }
 
@@ -2240,9 +2261,9 @@ enum ProfilePresenceStatus: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .online: "Online"
+        case .online: "Online Focus"
         case .idle: "Idle"
-        case .dnd: "Do not disturb"
+        case .dnd: "Do Not Disturb"
         case .offline: "Invisible"
         }
     }
@@ -2259,7 +2280,24 @@ enum ProfilePresenceStatus: String, CaseIterable, Identifiable, Sendable {
 
 // MARK: - Decorated avatar
 
-/// Wraps avatar content with frame ring, presence pip, and optional status badge chip.
+/// How a Live ring is drawn. One artwork implementation, phase as a
+/// parameter: `.live` ticks (the picker's hero, your own identity),
+/// `.still` renders one fixed best pose and creates no clock at all
+/// (every grid cell, every thumbnail).
+enum ModulaFrameRenderMode: Equatable, Sendable {
+    case live
+    case still
+}
+
+/// Wraps avatar content with frame ring, Focus pip, and optional status badge.
+///
+/// Performance contract (Frames redo, 2026-12-11): no mask unless a pip is
+/// actually shown (a mask is an offscreen pass even with a zero-radius
+/// hole), no shadow or blur anywhere in the artwork (glow is one wider,
+/// low-opacity stroke under the ring), and a Live ring animates by
+/// transform and opacity only — never a rebuilt gradient angle, an
+/// animated shadow radius, or animated layout. The one clock wraps the
+/// ring overlay alone, so a tick invalidates nothing else.
 struct ModulaDecoratedAvatar<Content: View>: View {
     var size: CGFloat
     var frame: ProfileAvatarFrame
@@ -2268,22 +2306,30 @@ struct ModulaDecoratedAvatar<Content: View>: View {
     var customBadgeLabel: String = ""
     var customBadgeColor: Color = .accentColor
     var showsBadgeChip = true
+    var renderMode: ModulaFrameRenderMode = .live
+    /// Your own preview only: Invisible shows a hollow dot so the choice is
+    /// visible. Everywhere else Invisible shows no dot, as before.
+    var showsInvisiblePip = false
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var onScreen = true
 
     private var ringPad: CGFloat {
         switch frame.kind {
-        // One pad for every ring so all frames read the same size in the grid and on the profile.
+        // One pad for every ring so all frames read the same size in the grid and on the identity.
         case .none: 0
         default: 6
         }
     }
 
+    private var showsPip: Bool { presence != .offline || showsInvisiblePip }
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             avatarAndFrame
 
-            if presence != .offline {
+            if showsPip {
                 // The pip sits in a hole punched out of the picture at the 45° edge
                 // (Discord-style cutout) instead of pasted over the ring.
                 presencePip
@@ -2295,10 +2341,25 @@ struct ModulaDecoratedAvatar<Content: View>: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Avatar + frame with a presence cutout punched out of it. The mask is a
-    /// no-op (zero-radius hole) while presence is offline, so the plain avatar
-    /// renders exactly as before.
+    /// Avatar + frame, with the cutout mask applied only when a pip is
+    /// shown. Without a pip there is no offscreen pass at all.
+    @ViewBuilder
     private var avatarAndFrame: some View {
+        if showsPip {
+            avatarAndFrameBase
+                .mask {
+                    PresenceCutoutMask(
+                        pipCenter: Self.pipCenter(size: size, ringPad: ringPad),
+                        holeRadius: Self.cutoutRadius(size: size)
+                    )
+                    .fill(style: FillStyle(eoFill: true))
+                }
+        } else {
+            avatarAndFrameBase
+        }
+    }
+
+    private var avatarAndFrameBase: some View {
         content()
             // The content may itself be a ModulaAvatar of the signed-in user; the arc
             // is drawn here, so don't let it draw a second one.
@@ -2314,20 +2375,12 @@ struct ModulaDecoratedAvatar<Content: View>: View {
                         label: badge.arcLabel(custom: customBadgeLabel),
                         color: badge == .custom ? customBadgeColor : badge.defaultColor
                     )
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
             .padding(ringPad)
             .background { frameBackground }
             .overlay { frameOverlay }
             .overlay { animatedFrameLayer }
-            .mask {
-                PresenceCutoutMask(
-                    pipCenter: Self.pipCenter(size: size, ringPad: ringPad),
-                    holeRadius: presence == .offline ? 0 : Self.cutoutRadius(size: size)
-                )
-                .fill(style: FillStyle(eoFill: true))
-            }
     }
 
     @ViewBuilder
@@ -2338,20 +2391,18 @@ struct ModulaDecoratedAvatar<Content: View>: View {
         case .softRing(let color), .dashed(let color), .pixels(let color), .laurels(let color), .hex(let color), .mascotPaw(let color), .neon(let color), .sparkle(let color):
             Circle().strokeBorder(color.opacity(0.35), lineWidth: 3)
         case .dualRing(let a, let b):
+            // Glow faked with a wider, faint stroke — never a blur pass.
             Circle().strokeBorder(
                 AngularGradient(colors: [a, b, a], center: .center, angle: .degrees(-90)),
-                lineWidth: 3.5
+                lineWidth: 7
             )
-            .blur(radius: 2)
-            .opacity(0.55)
+            .opacity(0.3)
         case .gradient(let colors):
-            // Soft glow under the crisp gradient ring.
             Circle().strokeBorder(
                 AngularGradient(colors: Self.seamless(colors), center: .center, angle: .degrees(-90)),
-                lineWidth: 4
+                lineWidth: 8
             )
-            .blur(radius: 2.5)
-            .opacity(0.6)
+            .opacity(0.32)
         case .shimmer(let color), .neonPulse(let color), .orbit(let color):
             Circle().strokeBorder(color.opacity(0.3), lineWidth: 3)
         case .auroraPulse:
@@ -2418,10 +2469,10 @@ struct ModulaDecoratedAvatar<Content: View>: View {
                     .rotationEffect(.degrees(Double(i) * 72))
             }
         case .neon(let color):
-            Circle()
-                .strokeBorder(color, lineWidth: 2)
-                .shadow(color: color.opacity(reduceMotion ? 0 : 0.9), radius: 10)
-                .shadow(color: color.opacity(reduceMotion ? 0 : 0.5), radius: 18)
+            // Two faint wide strokes stand in for the old double shadow.
+            Circle().strokeBorder(color.opacity(0.18), lineWidth: 9)
+            Circle().strokeBorder(color.opacity(0.4), lineWidth: 5)
+            Circle().strokeBorder(color, lineWidth: 2)
         case .mascotPaw(let color):
             Circle().strokeBorder(color.opacity(0.55), lineWidth: 2)
             Image(systemName: "pawprint.fill")
@@ -2433,82 +2484,103 @@ struct ModulaDecoratedAvatar<Content: View>: View {
         }
     }
 
+    /// The fixed phase a Live ring rests at when still: Orbit's dots spaced
+    /// round the ring, Flame's tongues up and uneven, the seasonal symbols
+    /// off the cardinal points, Shimmer's bright arc in view.
+    static var stillPoseTime: Double { 0.9 }
 
+    /// The only clock in Frames, and it wraps the ring overlay alone.
+    /// Still mode and Reduce Motion never create it; live mode pauses
+    /// when the ring leaves the screen and while the scene is not active
+    /// (no scroll-visibility hook: the hero is fixed outside the scroll
+    /// view, where that hook has no scroll container to report from), and
+    /// ticks at 30 fps
+    /// (15 in Low Power Mode) — plenty for a slow ring.
     @ViewBuilder
     private var animatedFrameLayer: some View {
-        let still = ModulaEffectGate.reduceMotion(reduceMotion)
+        if frame.kind.isAnimated {
+            if renderMode == .still || ModulaEffectGate.reduceMotion(reduceMotion) {
+                liveRingArtwork(time: Self.stillPoseTime, still: true)
+            } else {
+                TimelineView(.animation(
+                    minimumInterval: ProcessInfo.processInfo.isLowPowerModeEnabled ? 1.0 / 15 : 1.0 / 30,
+                    paused: !onScreen || scenePhase != .active
+                )) { context in
+                    liveRingArtwork(time: context.date.timeIntervalSinceReferenceDate, still: false)
+                }
+                .onAppear { onScreen = true }
+                .onDisappear { onScreen = false }
+            }
+        }
+    }
+
+    /// Live ring artwork at one instant. Gradients are fixed and rotated as
+    /// a whole (a compositor transform), pulses are opacity on pre-sized
+    /// strokes, flame tongues scale instead of re-laying out — so a tick
+    /// never re-rasters a gradient, a shadow, or a layout.
+    @ViewBuilder
+    private func liveRingArtwork(time t: Double, still: Bool) -> some View {
         switch frame.kind {
         case .shimmer(let color):
-            TimelineView(.animation(minimumInterval: 1/24, paused: still)) { context in
-                let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
-                Circle()
-                    .strokeBorder(
-                        AngularGradient(colors: [color.opacity(0.15), color, color.opacity(0.15)], center: .center, angle: .degrees(t * 115)),
-                        lineWidth: 3
-                    )
-            }
+            Circle()
+                .strokeBorder(
+                    AngularGradient(colors: [color.opacity(0.15), color, color.opacity(0.15)], center: .center),
+                    lineWidth: 3
+                )
+                .rotationEffect(.degrees(t * 115))
         case .auroraPulse:
-            TimelineView(.animation(minimumInterval: 1/24, paused: still)) { context in
-                let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
+            ZStack {
+                Circle()
+                    .strokeBorder(Color.purple.opacity(still ? 0.3 : 0.2 + 0.2 * (0.5 + 0.5 * sin(t * 2.5))), lineWidth: 9)
                 Circle()
                     .strokeBorder(
-                        AngularGradient(colors: [.purple, .pink, .cyan, .mint, .purple], center: .center, angle: .degrees(t * 70)),
+                        AngularGradient(colors: [.purple, .pink, .cyan, .mint, .purple], center: .center),
                         lineWidth: 4
                     )
-                    .shadow(color: .purple.opacity(still ? 0 : 0.3 + 0.3 * sin(t * 2.5)), radius: 10)
+                    .rotationEffect(.degrees(t * 70))
             }
         case .flame:
-            TimelineView(.animation(minimumInterval: 1/24, paused: still)) { context in
-                let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
-                ZStack {
-                    Circle().strokeBorder(Color.orange.opacity(0.7), lineWidth: 2.5)
-                    ForEach(0..<6, id: \.self) { i in
-                        Capsule()
-                            .fill(LinearGradient(colors: [.yellow, .orange, .red.opacity(0.01)], startPoint: .bottom, endPoint: .top))
-                            .frame(width: 5, height: 12 + CGFloat(sin(t * 6 + Double(i))) * 6)
-                            .offset(y: -(size / 2 + ringPad + 2))
-                            .rotationEffect(.degrees(Double(i) * 60 + (still ? 0 : sin(t * 3 + Double(i)) * 12)))
-                    }
+            ZStack {
+                Circle().strokeBorder(Color.orange.opacity(0.7), lineWidth: 2.5)
+                ForEach(0..<6, id: \.self) { i in
+                    Capsule()
+                        .fill(LinearGradient(colors: [.yellow, .orange, .red.opacity(0.01)], startPoint: .bottom, endPoint: .top))
+                        .frame(width: 5, height: 18)
+                        .scaleEffect(x: 1, y: 0.55 + 0.45 * (0.5 + 0.5 * sin(t * 6 + Double(i))), anchor: .bottom)
+                        .offset(y: -(size / 2 + ringPad + 2))
+                        .rotationEffect(.degrees(Double(i) * 60 + (still ? 0 : sin(t * 3 + Double(i)) * 12)))
                 }
             }
         case .orbit(let color):
-            TimelineView(.animation(minimumInterval: 1/30, paused: still)) { context in
-                let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
-                ZStack {
-                    Circle().strokeBorder(color.opacity(0.35), lineWidth: 1.5)
-                    ForEach(0..<3, id: \.self) { i in
-                        Circle()
-                            .fill(color)
-                            .frame(width: 6, height: 6)
-                            .offset(x: (size / 2 + ringPad - 2) * cos(t * (1.7 + Double(i) * 0.25) + Double(i) * 2))
-                            .offset(y: (size / 2 + ringPad - 2) * sin(t * (1.7 + Double(i) * 0.25) + Double(i) * 2))
-                            .shadow(color: color.opacity(0.8), radius: 4)
+            ZStack {
+                Circle().strokeBorder(color.opacity(0.35), lineWidth: 1.5)
+                ForEach(0..<3, id: \.self) { i in
+                    ZStack {
+                        Circle().fill(color.opacity(0.25)).frame(width: 12, height: 12)
+                        Circle().fill(color).frame(width: 6, height: 6)
                     }
+                    .offset(y: -(size / 2 + ringPad - 2))
+                    .rotationEffect(.radians(t * (1.7 + Double(i) * 0.25) + Double(i) * 2))
                 }
             }
         case .neonPulse(let color):
-            TimelineView(.animation(minimumInterval: 1/24, paused: still)) { context in
-                let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
-                let pulse = still ? 0.6 : 0.45 + 0.45 * (0.5 + 0.5 * sin(t * 4))
-                Circle()
-                    .strokeBorder(color, lineWidth: 2.5)
-                    .shadow(color: color.opacity(pulse), radius: 8 + pulse * 10)
-                    .shadow(color: color.opacity(pulse * 0.5), radius: 18)
+            let pulse = still ? 0.7 : 0.45 + 0.45 * (0.5 + 0.5 * sin(t * 4))
+            ZStack {
+                Circle().strokeBorder(color.opacity(pulse * 0.35), lineWidth: 10)
+                Circle().strokeBorder(color.opacity(pulse * 0.6), lineWidth: 5.5)
+                Circle().strokeBorder(color, lineWidth: 2.5)
             }
         case .seasonal(let season):
-            TimelineView(.animation(minimumInterval: 1/24, paused: still)) { context in
-                let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
-                let symbol = season == "winter" ? "snowflake" : "leaf.fill"
-                let tint: Color = season == "winter" ? .cyan : Color(hex: "#34C759")
-                ZStack {
-                    Circle().strokeBorder(tint.opacity(0.55), lineWidth: 2)
-                    ForEach(0..<5, id: \.self) { i in
-                        Image(systemName: symbol)
-                            .font(.system(size: max(7, size * 0.09), weight: .bold))
-                            .foregroundStyle(tint)
-                            .offset(y: -(size / 2 + ringPad))
-                            .rotationEffect(.degrees(Double(i) * 72 + (still ? 0 : t * 30)))
-                    }
+            let symbol = season == "winter" ? "snowflake" : "leaf.fill"
+            let tint: Color = season == "winter" ? .cyan : Color(hex: "#34C759")
+            ZStack {
+                Circle().strokeBorder(tint.opacity(0.55), lineWidth: 2)
+                ForEach(0..<5, id: \.self) { i in
+                    Image(systemName: symbol)
+                        .font(.system(size: max(7, size * 0.09), weight: .bold))
+                        .foregroundStyle(tint)
+                        .offset(y: -(size / 2 + ringPad))
+                        .rotationEffect(.degrees(Double(i) * 72 + t * 30))
                 }
             }
         default:
@@ -2518,7 +2590,7 @@ struct ModulaDecoratedAvatar<Content: View>: View {
 
     private var pipSize: CGFloat { Self.pipDiameter(size: size) }
 
-    /// Diameter of the presence pip, clamped so it reads at every avatar size.
+    /// Diameter of the Focus pip, clamped so it reads at every avatar size.
     static func pipDiameter(size: CGFloat) -> CGFloat { max(12, min(size * 0.2, 26)) }
 
     /// Centre of the pip: on the outer ring at the 45° bottom-trailing edge.
@@ -2541,13 +2613,22 @@ struct ModulaDecoratedAvatar<Content: View>: View {
         return colors.last == first ? colors : colors + [first]
     }
 
+    @ViewBuilder
     private var presencePip: some View {
         // No painted border: the cutout gap around the pip is the separation
-        // (a real hole shows the background behind, like Discord).
-        Circle()
-            .fill(presence.color)
-            .frame(width: pipSize, height: pipSize)
-            .accessibilityLabel(presence.title)
+        // (a real hole shows the background behind, like Discord). Invisible
+        // is hollow, and only ever drawn in your own preview.
+        if presence == .offline {
+            Circle()
+                .strokeBorder(presence.color, lineWidth: 2.5)
+                .frame(width: pipSize, height: pipSize)
+                .accessibilityLabel(presence.title)
+        } else {
+            Circle()
+                .fill(presence.color)
+                .frame(width: pipSize, height: pipSize)
+                .accessibilityLabel(presence.title)
+        }
     }
 
 }
@@ -2577,12 +2658,222 @@ private struct PresenceCutoutMask: Shape {
 
 // MARK: - Editor sheet
 
-/// Frames picker: big live preview, "Open to" arc frames with your real avatar in every
-/// thumbnail, custom text + colour, audience, decorative rings, presence, then Apply.
+/// The identity image every Frames surface shares: one `UIImage` resolved
+/// once by the editor, passed down as a value. Cells are never remote-image
+/// stacks of their own. No photo keeps the existing truths — the dressed
+/// mascot when opted in, otherwise the shared initials monogram.
+private struct FramesIdentityImage: View {
+    let image: UIImage?
+    let profile: ModulaProfile?
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if let profile, profile.avatarURL == nil {
+                ProfileAvatarContent(profile: profile, size: size)
+            } else if let profile {
+                // Photo still resolving: the monogram, never a spinner.
+                ModulaAvatar(initials: profile.initials, url: nil, size: size, name: profile.displayName)
+            } else {
+                Circle().fill(Color.secondary.opacity(0.2))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+}
+
+/// Selection's check badge: primary-filled, background-coloured glyph.
+/// Selection is the only chrome on the screen, so it reads instantly.
+private struct FramesSelectionCheck: View {
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(Color(uiColor: .systemBackground))
+            .frame(width: 20, height: 20)
+            .background(Circle().fill(Color.primary))
+            .accessibilityHidden(true)
+    }
+}
+
+/// One ring in the grid: artwork and two quiet lines. No card, no fill, no
+/// shadow, no blur, no material, and no clock — Live rings rest at their
+/// still pose here and move only in the hero. `Equatable` on its data (the
+/// action depends only on the ring and the editor's stable state), so a tap
+/// re-renders two cells and the hero, not twenty-five cells.
+private struct FramesRingCell: View, Equatable {
+    let item: ProfileAvatarFrame
+    let selected: Bool
+    let image: UIImage?
+    let profile: ModulaProfile?
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    nonisolated static func == (lhs: FramesRingCell, rhs: FramesRingCell) -> Bool {
+        lhs.item == rhs.item
+            && lhs.selected == rhs.selected
+            && lhs.image === rhs.image
+            && lhs.profile == rhs.profile
+            && lhs.reduceMotion == rhs.reduceMotion
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                ZStack {
+                    // Uniform hairline at the image edge, so Mono and Soft
+                    // still read on white without per-ring tweaks.
+                    Circle()
+                        .strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
+                        .frame(width: 62, height: 62)
+                    ModulaDecoratedAvatar(
+                        size: 62,
+                        frame: item,
+                        presence: .offline,
+                        showsBadgeChip: false,
+                        renderMode: .still
+                    ) {
+                        FramesIdentityImage(image: image, profile: profile, size: 62)
+                    }
+                    if selected {
+                        Circle()
+                            .strokeBorder(Color.primary, lineWidth: 2.5)
+                            .frame(width: 78, height: 78)
+                        FramesSelectionCheck().offset(x: 27, y: 27)
+                    }
+                    if item.kind.isAnimated {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 18)
+                            .background(Circle().fill(Color(uiColor: .systemBackground)))
+                            .offset(x: 27, y: -27)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: 72, height: 72)
+                Text(item.title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(minHeight: 16)
+                    .padding(.top, 6)
+                // Rarity is text, not colour alone. None reserves the line,
+                // so every cell is the same height, Live or not.
+                Text(item.id == ProfileAvatarFrame.none.id ? " " : item.rarity.title.uppercased())
+                    .font(.caption2.weight(.semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(item.rarity.tint)
+                    .lineLimit(1)
+                    .frame(minHeight: 13)
+                    .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(item.kind.isAnimated ? "Shows it moving in the preview" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var accessibilityLabel: String {
+        if item.id == ProfileAvatarFrame.none.id { return "No ring" }
+        return item.kind.isAnimated
+            ? "\(item.title), \(item.rarity.title), Live ring"
+            : "\(item.title), \(item.rarity.title) ring"
+    }
+}
+
+/// One "Open to" banner: banner only, no ring, same cell language as the
+/// grid. Equatable for the same reason; the custom label and colour only
+/// reach the custom cell, so typing re-renders that one thumb.
+private struct FramesBannerCell: View, Equatable {
+    let item: ProfileStatusBadge?
+    let selected: Bool
+    let image: UIImage?
+    let profile: ModulaProfile?
+    let customLabel: String
+    let customHex: String
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    nonisolated static func == (lhs: FramesBannerCell, rhs: FramesBannerCell) -> Bool {
+        lhs.item == rhs.item
+            && lhs.selected == rhs.selected
+            && lhs.image === rhs.image
+            && lhs.profile == rhs.profile
+            && lhs.customLabel == rhs.customLabel
+            && lhs.customHex == rhs.customHex
+            && lhs.reduceMotion == rhs.reduceMotion
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                ZStack {
+                    ModulaDecoratedAvatar(
+                        size: 62,
+                        frame: ProfileAvatarFrame.none,
+                        presence: .offline,
+                        badge: item,
+                        customBadgeLabel: customLabel,
+                        customBadgeColor: Color(hex: customHex),
+                        renderMode: .still
+                    ) {
+                        FramesIdentityImage(image: image, profile: profile, size: 62)
+                    }
+                    if selected {
+                        Circle()
+                            .strokeBorder(Color.primary, lineWidth: 2.5)
+                            .frame(width: 78, height: 78)
+                        FramesSelectionCheck().offset(x: 27, y: 27)
+                    }
+                }
+                .frame(width: 72, height: 72)
+                Text(item?.title ?? "None")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(minHeight: 32, alignment: .top)
+                    .padding(.top, 6)
+            }
+            .frame(width: 84)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+        .accessibilityLabel(item.map { "\($0.title) banner" } ?? "No banner")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("profile.frames.status.\(item?.rawValue ?? "none")")
+    }
+}
+
+/// Frames: a jewellery counter, not a settings page. One living hero pinned
+/// at the top — the only repeating animation on the screen, and only while
+/// a Live ring is chosen — with everything beneath it quiet, flat and still.
+/// Nothing floats over anything: fixed opaque header, fixed hero, hairline,
+/// then the only scrolling thing. No materials anywhere; the rings provide
+/// all the colour.
+///
+/// Honesty, because the old copy claimed more than the code does: frames are
+/// on-device `UserDefaults`, there is no API behind them, the ring shows on
+/// your own identity, the banner also travels to your own identity image
+/// around the app (unless Only me), Followers is saved but unenforced, and
+/// the Focus dot here is a local dot — it does not control real Focus,
+/// which is a server-confirmed dual check (reachability plus Do Not
+/// Disturb, with durations and failure handling) owned by the tab bar's
+/// `FocusSession`. Wiring these single-choice draft pills into that would
+/// break the dual check, so the dot is labelled for what it is.
 struct ProfileAvatarOverlayEditor: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var store: ProfileAvatarOverlayStore { ProfileAvatarOverlayStore.shared }
 
     @State private var frameID: String = ProfileAvatarFrame.none.id
@@ -2593,13 +2884,17 @@ struct ProfileAvatarOverlayEditor: View {
     @State private var visibility: ProfileFrameVisibility = .everyone
     @State private var building: String = ""
     @State private var loaded = false
-    @Namespace private var selection
+    @State private var identityImage: UIImage?
+    @State private var scrolledToBanner = false
 
     private static let swatches = ["#2E8B3E", "#7A3FE0", "#0A66C2", "#0E9A94", "#E8641B", "#D23C86", "#D99A00", "#1C1C1E"]
 
     private var reduce: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
-    private var accent: Color { app.appearance.liveAccent }
-    private var selectionSpring: Animation? { reduce ? nil : .spring(response: 0.38, dampingFraction: 0.78) }
+    private var selectedRing: ProfileAvatarFrame { ProfileAvatarFrame.frame(id: frameID) }
+    /// Selection changes crossfade the hero stage and nothing else.
+    private var selectionAnimation: Animation {
+        reduce ? .easeInOut(duration: 0.15) : .spring(duration: 0.28)
+    }
 
     private var hasChanges: Bool {
         frameID != store.frameID
@@ -2611,169 +2906,233 @@ struct ProfileAvatarOverlayEditor: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            header
+            hero
+            Rectangle()
+                .fill(Color(uiColor: .separator))
+                .frame(height: 0.5)
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    preview
+                LazyVStack(alignment: .leading, spacing: 28) {
+                    ringSection
                     statusSection
                     if badge == .custom {
                         customSection
-                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    visibilitySection
+                    focusSection
                     buildingSection
-                    ringSection
-                    presenceSection
-                    Text("Your frame shows wherever your photo appears in Modula.")
-                        .font(.caption)
+                    visibilitySection
+                    Text("Frames are saved on this device for now. Your ring shows on your identity, and your banner can also show on your identity image around the app. Other people don’t see them yet.")
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, -4)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
-            // Last row (rings / presence) always scrolls clear of the Done bar.
-            .contentMargins(.bottom, 48, for: .scrollContent)
-            .safeAreaInset(edge: .bottom, spacing: 0) { applyBar }
-            .modulaCanvas()
-            .navigationTitle("Frames")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .tint(.primary)
-                        .foregroundStyle(.primary)
-                }
-            }
-            .onAppear(perform: loadDraft)
+            .scrollDismissesKeyboard(.interactively)
         }
+        .background(Color(uiColor: .systemBackground))
+        .onAppear(perform: loadDraft)
+        .task(id: app.profile.ownProfile?.avatarURL) { await loadIdentityImage() }
         .accessibilityIdentifier("profile.frames")
     }
 
-    // MARK: Preview
+    // MARK: Header
 
-    private var preview: some View {
-        VStack(spacing: 16) {
-            ModulaDecoratedAvatar(
-                size: 168,
-                frame: ProfileAvatarFrame.frame(id: frameID),
-                presence: presence,
-                badge: badge,
-                customBadgeLabel: customLabel,
-                customBadgeColor: Color(hex: customHex)
-            ) {
-                avatarContent(size: 168)
+    private var header: some View {
+        ZStack {
+            Text("Frames")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .font(.body)
+                    .foregroundStyle(Color.primary)
+                    .frame(minHeight: 44)
+                Spacer()
+                // Saving is a synchronous on-device write, so there is no
+                // spinner state to show. Apply when the draft differs,
+                // Done when it doesn't — the existing semantics, in the
+                // header instead of a capsule floating over the grid.
+                Button(hasChanges ? "Apply" : "Done", action: apply)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(app.appearance.liveAccent)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("profile.frames.apply")
             }
-            .animation(selectionSpring, value: badge)
-            .animation(selectionSpring, value: frameID)
-            .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
-
-            VStack(spacing: 4) {
-                Text(previewTitle)
-                    .font(.title3.weight(.semibold))
-                Text(badge?.detail ?? (selectedRing.id == ProfileAvatarFrame.none.id ? "Pick a frame to let people know what you’re up to." : "Ring frame"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .animation(selectionSpring, value: badge)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
-        .padding(.horizontal, 16)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous), interactive: false, specular: true)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Preview, \(previewTitle)")
+        .padding(.horizontal, 20)
+        .frame(minHeight: 54)
     }
 
-    private var selectedRing: ProfileAvatarFrame { ProfileAvatarFrame.frame(id: frameID) }
+    // MARK: Hero — the only living thing
 
-    /// Header mirrors whatever is selected below: banner, ring, or both.
+    private var hero: some View {
+        let ring = selectedRing
+        return VStack(spacing: 0) {
+            ZStack {
+                if let glow = ring.glowColor {
+                    RadialGradient(
+                        colors: [glow.opacity(scheme == .dark ? 0.22 : 0.12), .clear],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: 115
+                    )
+                    .frame(width: 230, height: 230)
+                    .id("glow.\(frameID)")
+                    .transition(.opacity)
+                }
+                ModulaDecoratedAvatar(
+                    size: 128,
+                    frame: ring,
+                    presence: presence,
+                    badge: badge,
+                    customBadgeLabel: customLabel,
+                    customBadgeColor: Color(hex: customHex),
+                    renderMode: .live,
+                    showsInvisiblePip: true
+                ) {
+                    FramesIdentityImage(image: identityImage, profile: app.profile.ownProfile, size: 128)
+                }
+                .id("hero.\(frameID).\(badge?.rawValue ?? "none")")
+                .transition(.opacity.combined(with: .scale(scale: reduce ? 1 : 0.96)))
+            }
+            .frame(height: 140)
+            .animation(selectionAnimation, value: frameID)
+            .animation(selectionAnimation, value: badge)
+
+            Text(previewTitle)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .frame(minHeight: 22)
+                .padding(.top, 8)
+            // Reserved even when empty: the hero never changes height.
+            Group {
+                if ring.id == ProfileAvatarFrame.none.id {
+                    Text(" ")
+                } else {
+                    Text(ring.rarity.title.uppercased()).foregroundStyle(ring.rarity.tint)
+                        + Text(ring.kind.isAnimated ? " · LIVE" : "").foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .tracking(0.8)
+            .frame(minHeight: 16)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(heroAccessibilityLabel)
+    }
+
+    /// "Winter · Learning" — ring first, because the ring is the main event.
     private var previewTitle: String {
         let ring = selectedRing.id == ProfileAvatarFrame.none.id ? nil : selectedRing.title
-        switch (badge?.title, ring) {
-        case let (b?, r?): return "\(b) · \(r)"
-        case let (b?, nil): return b
-        case let (nil, r?): return r
+        switch (ring, badge?.title) {
+        case let (r?, b?): return "\(r) · \(b)"
+        case let (r?, nil): return r
+        case let (nil, b?): return b
         default: return "No frame"
         }
     }
 
-    @ViewBuilder
-    private func avatarContent(size: CGFloat) -> some View {
-        if let profile = app.profile.ownProfile {
-            ProfileAvatarContent(profile: profile, size: size)
+    private var heroAccessibilityLabel: String {
+        var parts = ["Your frame"]
+        if selectedRing.id == ProfileAvatarFrame.none.id {
+            parts.append("no ring")
         } else {
-            Circle().fill(accent.opacity(0.35))
+            parts.append("\(selectedRing.title) ring, \(selectedRing.rarity.title)\(selectedRing.kind.isAnimated ? ", Live" : "")")
+        }
+        if let badge { parts.append("\(badge.title) banner") }
+        parts.append("\(presence.title) dot")
+        return parts.joined(separator: ". ") + "."
+    }
+
+    // MARK: Ring — first, because it's why you came
+
+    private var ringSection: some View {
+        section("Ring", subtitle: "Live rings move in the preview.") {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 104 : 78, maximum: dynamicTypeSize.isAccessibilitySize ? 140 : 96), spacing: 12)],
+                spacing: 16
+            ) {
+                ForEach(ProfileAvatarFrame.catalog) { item in
+                    FramesRingCell(
+                        item: item,
+                        selected: frameID == item.id,
+                        image: identityImage,
+                        profile: app.profile.ownProfile,
+                        reduceMotion: reduce
+                    ) {
+                        frameID = item.id
+                        HapticEngine.shared.play(.selection)
+                    }
+                    .equatable()
+                }
+            }
         }
     }
 
-    // MARK: Open-to frames
+    // MARK: Open to
 
     private var statusSection: some View {
-        section("Open to", subtitle: "A curved banner on your photo, like #OPENTOWORK.") {
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    statusThumb(nil)
-                    ForEach(ProfileStatusBadge.allCases) { item in
-                        statusThumb(item)
+        section(
+            "Open to",
+            subtitle: badge?.detail ?? "A curved banner on your identity image, like #OPENTOWORK.",
+            subtitleMinHeight: 44
+        ) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        bannerCell(nil)
+                        ForEach(ProfileStatusBadge.allCases) { item in
+                            bannerCell(item)
+                        }
                     }
+                    .padding(.vertical, 6)
                 }
-                .padding(.vertical, 6)
+                .contentMargins(.horizontal, 20, for: .scrollContent)
+                .padding(.horizontal, -20)
+                .modulaHorizontalRail()
+                .spatialGesturePriority()
+                .scrollIndicators(.hidden)
+                .onAppear { scrollToSelectedBanner(proxy) }
+                .onChange(of: loaded) { _, _ in scrollToSelectedBanner(proxy) }
             }
-            // Rail runs edge to edge of the sheet with a 16pt inset at both ends, so the last
-            // label ("Freelance", "Custom") is never clipped.
-            .contentMargins(.horizontal, 16, for: .scrollContent)
-            .padding(.horizontal, -16)
-            .modulaHorizontalRail()
-            .spatialGesturePriority()
-            .scrollIndicators(.hidden)
         }
     }
 
-    private func statusThumb(_ item: ProfileStatusBadge?) -> some View {
-        let selected = badge == item
-        return Button {
-            withAnimation(selectionSpring) { badge = item }
+    private func bannerCell(_ item: ProfileStatusBadge?) -> some View {
+        FramesBannerCell(
+            item: item,
+            selected: badge == item,
+            image: identityImage,
+            profile: app.profile.ownProfile,
+            customLabel: item == .custom ? customLabel : "",
+            customHex: item == .custom ? customHex : "",
+            reduceMotion: reduce
+        ) {
+            badge = item
             HapticEngine.shared.play(.selection)
-        } label: {
-            VStack(spacing: 6) {
-                ModulaDecoratedAvatar(
-                    size: 64,
-                    frame: ProfileAvatarFrame.none,
-                    presence: .offline,
-                    badge: item,
-                    customBadgeLabel: customLabel,
-                    customBadgeColor: Color(hex: customHex)
-                ) {
-                    avatarContent(size: 64)
-                }
-                .padding(5)
-                .background {
-                    if selected {
-                        Circle()
-                            .strokeBorder(Color.primary, lineWidth: 2.5)
-                            .matchedGeometryEffect(id: "status.selection", in: selection)
-                    }
-                }
-                Text(item?.title ?? "None")
-                    .font(.caption.weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(minWidth: 80, alignment: .top)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-        .accessibilityLabel(item?.title ?? "No frame")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("profile.frames.status.\(item?.rawValue ?? "none")")
+        .equatable()
+        .id(item?.rawValue ?? "none")
+    }
+
+    /// Once, without animation: a selected banner off the right edge
+    /// (Learning, Custom) is in view when the rail first appears.
+    private func scrollToSelectedBanner(_ proxy: ScrollViewProxy) {
+        guard loaded, !scrolledToBanner else { return }
+        scrolledToBanner = true
+        proxy.scrollTo(badge?.rawValue ?? "none", anchor: .center)
     }
 
     private var customSection: some View {
@@ -2785,8 +3144,8 @@ struct ProfileAvatarOverlayEditor: View {
                     .autocorrectionDisabled()
                     .submitLabel(.done)
                     .padding(.horizontal, 16)
-                    .frame(height: 46)
-                    .modulaGlass(in: Capsule(), interactive: true)
+                    .frame(height: 52)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(uiColor: .secondarySystemBackground)))
                     .onChange(of: customLabel) { _, value in
                         if value.count > 28 { customLabel = String(value.prefix(28)) }
                     }
@@ -2821,132 +3180,129 @@ struct ProfileAvatarOverlayEditor: View {
         }
     }
 
-    // MARK: Audience
+    // MARK: Focus dot
+
+    private var focusSection: some View {
+        section("Focus", subtitle: "A dot on your identity image, on this device only. It doesn’t change your real Focus.") {
+            LazyVGrid(columns: pillColumns(2), spacing: 10) {
+                ForEach(ProfilePresenceStatus.allCases) { status in
+                    Button {
+                        presence = status
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        HStack(spacing: 10) {
+                            focusDot(status)
+                            Text(status.title)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 4)
+                            if presence == status { pillCheck }
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
+                        .background(Capsule().fill(Color(uiColor: .secondarySystemBackground)))
+                        .overlay(Capsule().strokeBorder(Color.primary, lineWidth: presence == status ? 2 : 0))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
+                    .foregroundStyle(Color.primary)
+                    .accessibilityLabel(status.title)
+                    .accessibilityAddTraits(presence == status ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func focusDot(_ status: ProfilePresenceStatus) -> some View {
+        if status == .offline {
+            Circle().strokeBorder(status.color, lineWidth: 1.5).frame(width: 10, height: 10)
+        } else {
+            Circle().fill(status.color).frame(width: 10, height: 10)
+        }
+    }
+
+    private var pillCheck: some View {
+        Image(systemName: "checkmark")
+            .font(.subheadline.weight(.semibold))
+            .accessibilityHidden(true)
+    }
+
+    /// Two (or three) equal pills, one column at accessibility sizes so
+    /// "Do Not Disturb" never truncates.
+    private func pillColumns(_ count: Int) -> [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicTypeSize.isAccessibilitySize ? 1 : count)
+    }
+
+    // MARK: Currently building
+
+    private var buildingSection: some View {
+        section("Currently building", subtitle: "A status line under your name on your identity. Leave empty to hide it.") {
+            HStack(spacing: 10) {
+                TextField("e.g. a habit tracker module", text: $building)
+                    .textFieldStyle(.plain)
+                    .submitLabel(.done)
+                    .onChange(of: building) { _, value in
+                        if value.count > 60 { building = String(value.prefix(60)) }
+                    }
+                if building.count >= 40 {
+                    Text("\(60 - building.count)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                ModulaClearFieldButton(isVisible: !building.isEmpty, title: "Clear status") { building = "" }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 52)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(uiColor: .secondarySystemBackground)))
+            .accessibilityIdentifier("profile.frames.building")
+        }
+    }
+
+    // MARK: Who sees your frame — last
 
     private var visibilitySection: some View {
-        section("Who sees your frame", subtitle: visibility == .onlyMe ? "Shown only on your own profile page." : nil) {
-            ModulaSegmentedControl(segments: ProfileFrameVisibility.allCases.map {
-                .init(id: $0, title: $0.title, systemImage: $0.systemImage)
-            }, selection: $visibility, accessibilityLabel: "Who sees your frame",
-               identifier: { "profile.frame.visibility.\($0.title)" })
+        section(
+            "Who sees your frame",
+            subtitle: "This choice is saved on this device. For now only Only me changes anything: it hides your banner outside your identity."
+        ) {
+            LazyVGrid(columns: pillColumns(3), spacing: 10) {
+                ForEach(ProfileFrameVisibility.allCases) { item in
+                    Button {
+                        visibility = item
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: item.systemImage)
+                                .font(.system(size: 14, weight: .medium))
+                                .accessibilityHidden(true)
+                            Text(item.title)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            if visibility == item { pillCheck }
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Capsule().fill(Color(uiColor: .secondarySystemBackground)))
+                        .overlay(Capsule().strokeBorder(Color.primary, lineWidth: visibility == item ? 2 : 0))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
+                    .foregroundStyle(Color.primary)
+                    .accessibilityLabel(item.title)
+                    .accessibilityAddTraits(visibility == item ? .isSelected : [])
+                    .accessibilityIdentifier("profile.frame.visibility.\(item.title)")
+                }
+            }
             .disabled(badge == nil)
             .opacity(badge == nil ? 0.5 : 1)
         }
     }
 
-    // MARK: Rings
-
-    private var ringSection: some View {
-        section("Ring", subtitle: "Animated rings stack with your banner.") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 10) {
-                ForEach(ProfileAvatarFrame.catalog) { item in
-                    let selected = frameID == item.id
-                    Button {
-                        withAnimation(selectionSpring) { frameID = item.id }
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        VStack(spacing: 6) {
-                            ModulaDecoratedAvatar(
-                                size: 52,
-                                frame: item,
-                                presence: .offline,
-                                showsBadgeChip: false
-                            ) {
-                                avatarContent(size: 52)
-                            }
-                            Text(item.title)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(selected ? Color.primary : Color.secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            Text(item.rarity.title)
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(item.rarity.tint)
-                                .lineLimit(1)
-                            if item.kind.isAnimated {
-                                HStack(spacing: 3) {
-                                    Circle().fill(.green).frame(width: 6, height: 6)
-                                    Text("Live")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .accessibilityLabel("Animated frame")
-                            }
-                        }
-                        .padding(8)
-                        .frame(maxWidth: .infinity)
-                        .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false)
-                        .shadow(color: selected ? item.rarity.tint.opacity(0.35) : .clear, radius: 8, y: 2)
-                        .overlay {
-                            if selected {
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.6), lineWidth: 1.5)
-                                    .matchedGeometryEffect(id: "ring.selection", in: selection)
-                            }
-                        }
-                    }
-                    .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
-                    .accessibilityLabel(item.title)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-        }
-    }
-
-    // MARK: Presence
-
-    private var presenceSection: some View {
-        section("Presence", subtitle: nil) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(ProfilePresenceStatus.allCases) { status in
-                        Button {
-                            presence = status
-                            HapticEngine.shared.play(.selection)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Circle().fill(status.color).frame(width: 10, height: 10)
-                                Text(status.title).font(.caption.weight(.semibold))
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(height: 36)
-                            .modulaGlass(in: Capsule(), interactive: true)
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(presence == status ? 0.6 : 0), lineWidth: 1.5))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(presence == status ? .isSelected : [])
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .contentMargins(.horizontal, 16, for: .scrollContent)
-            .padding(.horizontal, -16)
-            .modulaHorizontalRail()
-            .spatialGesturePriority()
-            .scrollIndicators(.hidden)
-        }
-    }
-
-    // MARK: Apply
-
-    private var applyBar: some View {
-        Button(action: apply) {
-            Text(hasChanges ? "Apply" : "Done")
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
-        // Plain black/white glass action (never accent).
-        .modulaGlass(in: Capsule(), interactive: true)
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.4).padding(.top, -16) }
-        .accessibilityIdentifier("profile.frames.apply")
-    }
+    // MARK: Draft, image, apply
 
     private func apply() {
         if hasChanges {
@@ -2978,33 +3334,51 @@ struct ProfileAvatarOverlayEditor: View {
         building = store.buildingStatus
     }
 
-    private var buildingSection: some View {
-        section("Currently building", subtitle: "A status line with a live dot under your name. Leave empty to hide it.") {
-            HStack(spacing: 10) {
-                ProfileLiveDot(color: .green)
-                TextField("e.g. a habit tracker module", text: $building)
-                    .textFieldStyle(.plain)
-                    .submitLabel(.done)
-                    .onChange(of: building) { _, value in
-                        if value.count > 60 { building = String(value.prefix(60)) }
-                    }
-                ModulaClearFieldButton(isVisible: !building.isEmpty, title: "Clear status") { building = "" }
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 46)
-            .modulaGlass(in: Capsule(), interactive: true)
-            .accessibilityIdentifier("profile.frames.building")
+    /// The identity image, resolved once for the whole screen through the
+    /// shared avatar cache (the same key `ModulaAvatar` uses): the cached
+    /// decode paints the first frame, and only a miss or a decode too small
+    /// for the 128 pt hero fetches — once, downsampled off the main actor,
+    /// then written back to the shared cache. One texture serves hero, grid
+    /// and rail; no cell owns a remote-image stack.
+    @MainActor
+    private func loadIdentityImage() async {
+        guard let url = app.profile.ownProfile?.avatarURL else {
+            identityImage = nil
+            return
         }
+        let key = "avatar:\(url.path)"
+        let needed: CGFloat = 384
+        // Never keep a previous identity's image while this one resolves.
+        identityImage = ModulaRemoteImageCache.shared.image(for: key)
+        if identityImage != nil, ModulaRemoteImageCache.shared.image(for: key, atLeast: needed) != nil { return }
+        let client = app.client
+        guard let data = try? await client.mediaData(from: url),
+              !Task.isCancelled,
+              let image = await Task.detached(priority: .userInitiated, operation: {
+                  ModulaRemoteImageDecoder.downsample(data: data, maximumPixelSize: needed)
+              }).value,
+              !Task.isCancelled else { return }
+        ModulaRemoteImageCache.shared.insert(image, for: key, requestedPixelSize: needed)
+        identityImage = image
     }
 
-    private func section<Content: View>(_ title: String, subtitle: String?, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func section<Content: View>(
+        _ title: String,
+        subtitle: String?,
+        subtitleMinHeight: CGFloat? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.footnote)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: subtitleMinHeight, alignment: .topLeading)
                 }
             }
             content()
@@ -3136,6 +3510,24 @@ struct ProfileArcText: View {
         let degrees: Double
     }
 
+    private final class CachedLayout {
+        let glyphs: [Glyph]
+        let font: CGFloat
+        init(glyphs: [Glyph], font: CGFloat) {
+            self.glyphs = glyphs
+            self.font = font
+        }
+    }
+
+    /// Letter transforms per (label, radius, font, centre), measured once.
+    /// The banner rail, the hero and every own avatar at 56 pt or more used
+    /// to re-run UIFont measurement per glyph on every body pass.
+    nonisolated(unsafe) private static let layoutCache: NSCache<NSString, CachedLayout> = {
+        let cache = NSCache<NSString, CachedLayout>()
+        cache.countLimit = 128
+        return cache
+    }()
+
     var body: some View {
         let layout = glyphLayout()
         ZStack {
@@ -3144,7 +3536,6 @@ struct ProfileArcText: View {
                 Text(glyph.character)
                     .font(.system(size: layout.font, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.28), radius: 0.8, y: 0.5)
                     .fixedSize()
                     .rotationEffect(.degrees(glyph.degrees - 90))
                     .position(
@@ -3158,6 +3549,16 @@ struct ProfileArcText: View {
     }
 
     private func glyphLayout() -> (glyphs: [Glyph], font: CGFloat) {
+        let key = "\(text)|\(radius)|\(fontSize)|\(centerDegrees)" as NSString
+        if let cached = Self.layoutCache.object(forKey: key) {
+            return (cached.glyphs, cached.font)
+        }
+        let layout = measureGlyphLayout()
+        Self.layoutCache.setObject(CachedLayout(glyphs: layout.glyphs, font: layout.font), forKey: key)
+        return layout
+    }
+
+    private func measureGlyphLayout() -> (glyphs: [Glyph], font: CGFloat) {
         let characters = Array(text).map(String.init)
         guard !characters.isEmpty, radius > 0 else { return ([], fontSize) }
         // Even, slightly open tracking reads best on a curve (letters fan out on the outside).
@@ -3237,36 +3638,7 @@ struct ProfileOwnAvatarArcOverlay: View {
 }
 
 
-// MARK: - Profile glow + building status
-
-/// Slow light sweep around an avatar wearing an active frame. Static glow with Reduce Motion.
-struct ProfileFrameShimmer: View {
-    var color: Color
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @State private var spin = false
-
-    var body: some View {
-        let calm = ModulaEffectGate.reduceMotion(systemReduceMotion)
-        Circle()
-            .strokeBorder(
-                AngularGradient(
-                    colors: [.clear, .clear, color.opacity(0.5), .white.opacity(0.9), color.opacity(0.8), .clear, .clear],
-                    center: .center
-                ),
-                lineWidth: 3
-            )
-            .rotationEffect(.degrees(spin ? 360 : 0))
-            .blur(radius: 1)
-            .shadow(color: color.opacity(0.5), radius: 8)
-            .opacity(calm ? 0.4 : 1)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .onAppear {
-                guard !calm else { return }
-                withAnimation(.linear(duration: 3.6).repeatForever(autoreverses: false)) { spin = true }
-            }
-    }
-}
+// MARK: - Building status
 
 /// Pulsing "live" dot.
 struct ProfileLiveDot: View {
