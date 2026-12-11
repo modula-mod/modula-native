@@ -101,6 +101,45 @@ enum StoryInsightFacts {
     }
 }
 
+/// The one Story audience decision (audit 2/14). An audience is never
+/// substituted: Close Friends without the server capability is blocked,
+/// not widened to Followers, and a missing or unrecognised audience is
+/// blocked, not defaulted to Everyone. Stories have no Only Me audience,
+/// so fail-closed here means no request until the person chooses.
+enum StoryAudience {
+    static let known: Set<String> = ["public", "followers", "close"]
+    static let unknown = "unknown"
+    static let closeFriendsUnavailableMessage = "Close Friends isn’t available right now, so this story wasn’t shared. It stays in your draft — try again, or choose a different audience."
+    static let unknownMessage = "Choose who can see this story before sharing it. Your draft is kept."
+
+    enum PublishDecision: Equatable, Sendable {
+        case publish(String)
+        case closeFriendsUnavailable
+        case unknownAudience
+
+        var blockedMessage: String? {
+            switch self {
+            case .publish: nil
+            case .closeFriendsUnavailable: StoryAudience.closeFriendsUnavailableMessage
+            case .unknownAudience: StoryAudience.unknownMessage
+            }
+        }
+    }
+
+    static func decision(visibility: String?, closeFriendsEnabled: Bool) -> PublishDecision {
+        guard let visibility, known.contains(visibility) else { return .unknownAudience }
+        if visibility == "close", !closeFriendsEnabled { return .closeFriendsUnavailable }
+        return .publish(visibility)
+    }
+
+    /// What a restored draft shows: its own known audience, otherwise an
+    /// explicit unknown the person must replace — never Everyone.
+    static func restored(_ visibility: String?) -> String {
+        guard let visibility, known.contains(visibility) else { return unknown }
+        return visibility
+    }
+}
+
 struct StoryBackendCapabilities: Sendable, Equatable {
     var list = false
     var create = false
@@ -760,6 +799,7 @@ final class StoryStore {
     private let client: GreenfieldClient
     private(set) var capabilities: StoryBackendCapabilities
     @ObservationIgnored private var probed = false
+    @ObservationIgnored private var probeGeneration = 0
     /// Highlights per profile handle (lower-cased), only when `highlights` is advertised.
     private(set) var highlightsByHandle: [String: [StoryHighlight]] = [:]
     private(set) var groups: [StoryGroup] = []
@@ -786,8 +826,12 @@ final class StoryStore {
     /// stay hidden unless the server advertises them.
     func probeCapabilities() async {
         guard !probed else { return }
+        let generation = probeGeneration
+        // A failed probe is not latched: latching it left Close Friends
+        // unavailable for the whole session after one transient failure.
+        // Only a successful answer for this account counts.
+        guard let value = try? await repository.fetchCapabilities(), generation == probeGeneration else { return }
         probed = true
-        guard let value = try? await repository.fetchCapabilities() else { return }
         let merged = StoryBackendCapabilities.probed(value, base: capabilities)
         guard merged != capabilities else { return }
         capabilities = merged
@@ -797,6 +841,11 @@ final class StoryStore {
     /// Signed-out / switched account: capabilities re-probe and per-account highlights drop.
     func resetForAccountChange() {
         probed = false
+        probeGeneration += 1
+        // Capabilities belong to the previous account's probe; carrying
+        // them over could offer (or hide) Close Friends on no evidence.
+        capabilities = .production
+        repository = StoryBackendRepository(client: client, capabilities: .production)
         highlightsByHandle = [:]
         groups = []
         viewedItemIDs = []
@@ -1242,10 +1291,20 @@ final class StoryStore {
         return item.map { .stories(.story($0.id)) }
     }
 
-    func publish(image: PreparedImage, caption: String?, visibility: String = "public", stickers: [StorySticker]? = nil, music: StoryMusic? = nil) async -> Bool {
+    func publish(image: PreparedImage, caption: String?, visibility: String, stickers: [StorySticker]? = nil, music: StoryMusic? = nil) async -> Bool {
         guard capabilities.create else { return false }
+        // Defence in depth behind the composer's own gate: no request is
+        // made for a blocked audience, and the chosen audience is always
+        // sent explicitly (the server defaults an omitted one).
+        let audience: String
+        switch StoryAudience.decision(visibility: visibility, closeFriendsEnabled: capabilities.closeFriends) {
+        case .publish(let value): audience = value
+        case let blocked:
+            actionError = blocked.blockedMessage
+            return false
+        }
         do {
-            let group = try await repository.create(image: image, caption: caption, visibility: visibility, stickers: stickers, music: music)
+            let group = try await repository.create(image: image, caption: caption, visibility: audience, stickers: stickers, music: music)
             upsert(group)
             actionError = nil
             return true

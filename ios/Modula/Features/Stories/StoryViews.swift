@@ -4516,8 +4516,11 @@ struct StoryCreateView: View {
                         Picker("Audience", selection: $visibility) {
                             Label("Everyone", systemImage: "globe").tag("public")
                             Label("Followers", systemImage: "person.2").tag("followers")
-                            if app.stories.capabilities.privacy {
+                            if app.stories.capabilities.privacy || visibility == "close" {
                                 Label("Close Friends", systemImage: "star.circle.fill").tag("close")
+                            }
+                            if visibility == StoryAudience.unknown {
+                                Label("Choose audience", systemImage: "questionmark.circle").tag(StoryAudience.unknown)
                             }
                         }
                         if app.stories.capabilities.closeFriends {
@@ -4593,17 +4596,19 @@ struct StoryCreateView: View {
 
     private var audienceTitle: String {
         switch visibility {
+        case "public": "Everyone"
         case "followers": "Followers"
         case "close": "Close Friends"
-        default: "Everyone"
+        default: "Choose audience"
         }
     }
 
     private var audienceSymbol: String {
         switch visibility {
+        case "public": "globe"
         case "followers": "person.2"
         case "close": "star.circle.fill"
-        default: "globe"
+        default: "questionmark.circle"
         }
     }
 
@@ -4942,14 +4947,24 @@ struct StoryCreateView: View {
             HapticEngine.shared.play(.failure)
             return
         }
+        // Audit 2: re-probe (a failed probe no longer latches), then fail
+        // closed before baking or uploading anything. Close Friends is
+        // never silently widened to Followers, and an unknown audience
+        // is never Everyone; the draft stays exactly as chosen.
+        await app.stories.probeCapabilities()
+        let audience: String
+        switch StoryAudience.decision(visibility: visibility, closeFriendsEnabled: app.stories.capabilities.closeFriends) {
+        case .publish(let value): audience = value
+        case let blocked:
+            toast = blocked.blockedMessage
+            HapticEngine.shared.play(.failure)
+            return
+        }
         busy = true
         defer { busy = false }
         bakeTask?.cancel()
         await bakePrepared()
         guard let prepared else { return }
-        // P8: Close Friends only posts as "close" once the server advertises it;
-        // before that the composer falls back to followers (previous behaviour).
-        let audience = visibility == "close" && !app.stories.capabilities.closeFriends ? "followers" : visibility
         let closesAt = Date().addingTimeInterval(TimeInterval(stickerDurationHours * 3600))
         let stickers = app.stories.capabilities.stickers ? StoryStickerCodec.fromLayers(layers, closesAt: closesAt) : nil
         let music = app.stories.capabilities.music ? musicTrack : nil
@@ -5029,7 +5044,7 @@ struct StoryCreateView: View {
         }
         draftRestored = true
         caption = saved.caption
-        visibility = ["followers", "close"].contains(saved.visibility ?? "") ? (saved.visibility ?? "public") : "public"
+        visibility = StoryAudience.restored(saved.visibility)
         draftMedia = saved.media
         guard let media = saved.media else {
             showsCamera = true

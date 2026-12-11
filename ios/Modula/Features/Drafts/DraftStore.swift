@@ -359,17 +359,27 @@ actor GreenfieldFamilyDraftRepository: DraftFamilyRemote {
     nonisolated static func storyBodyObject(_ draft: StoryDraft) -> [String: JSONValue]? {
         guard let attachmentID = draft.media?.remoteAttachmentID else { return nil }
         var document: [String: JSONValue] = ["caption": .string(draft.caption)]
-        if let visibility = draft.visibility { document["visibility"] = .string(visibility) }
-        return [
+        var body: [String: JSONValue] = [
             "media": .object([
                 "attachmentId": .string(attachmentID),
                 "mediaKind": .string(draft.media?.kind == .video ? "video" : "image"),
             ]),
-            "overlay": .object([
-                "schemaVersion": .number(1),
-                "document": .object(document),
-            ]),
         ]
+        // Audit 14: a known audience travels top-level (authoritative at
+        // atomic publish, server #430) as well as in the document, so the
+        // Drafts-library publish can never fall through to a server
+        // default. The caption stays in the document, which #430 carries
+        // into the story. An unknown audience is sent as neither: the
+        // draft still syncs, but publishing it is blocked until chosen.
+        if let visibility = draft.visibility, StoryAudience.known.contains(visibility) {
+            document["visibility"] = .string(visibility)
+            body["visibility"] = .string(visibility)
+        }
+        body["overlay"] = .object([
+            "schemaVersion": .number(1),
+            "document": .object(document),
+        ])
+        return body
     }
 
     nonisolated static func decodeInMail(_ value: JSONValue) throws -> GreenfieldInMailDraft {
@@ -408,7 +418,8 @@ actor GreenfieldFamilyDraftRepository: DraftFamilyRemote {
             mediaAttachmentID: attachmentID, mediaKind: mediaKind,
             overlaySchemaVersion: value["overlay"]?["schemaVersion"]?.int ?? 1,
             overlayCaption: document?["caption"]?.string,
-            overlayVisibility: document?["visibility"]?.string,
+            // Top-level visibility wins over a stale document value (#430).
+            overlayVisibility: value["visibility"]?.string ?? document?["visibility"]?.string,
             state: state,
             publishedStoryID: value["publishedStoryId"]?.string ?? value["publishedStoryID"]?.string,
             version: version, createdAt: createdAt, updatedAt: updatedAt
@@ -1451,9 +1462,17 @@ final class DraftStore {
     /// its baked-image path — overlays are rendered into the image
     /// client-side and the draft model does not persist overlay layers;
     /// this path publishes the draft exactly as synced.)
-    func publishStoryDraft(id: String) async -> DraftAtomicSendOutcome {
+    func publishStoryDraft(id: String, closeFriendsEnabled: Bool = false) async -> DraftAtomicSendOutcome {
         guard storySyncEnabled, let familyRemote, accountID != nil,
-              stories.contains(where: { $0.id == id }) else { return .notApplicable }
+              let draft = stories.first(where: { $0.id == id }) else { return .notApplicable }
+        // Audit 14: the same fail-closed decision as the composer, before
+        // any sync or publish request. The sync below always PATCHes, so a
+        // draft synced by an older build gains its top-level audience (and
+        // keeps its document caption) before the atomic publish.
+        if let message = StoryAudience.decision(visibility: draft.visibility, closeFriendsEnabled: closeFriendsEnabled).blockedMessage {
+            syncError = message
+            return .failed
+        }
         _ = flush()
         for _ in 0..<3 {
             if await syncStory(id: id), stories.first(where: { $0.id == id })?.syncState == .synced { break }

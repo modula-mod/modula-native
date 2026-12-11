@@ -175,3 +175,94 @@ final class StoryCreateModeRoutingTests: XCTestCase {
         XCTAssertNil(StoryCreateLaunch.modeToApply(pendingMode: nil, draftRestored: true))
     }
 }
+
+
+/// Audit 2/14: a Story audience is never substituted. Close Friends
+/// without the capability and an unknown audience both block with no
+/// request (the composer and store gate on this decision before any
+/// upload), and a synced draft carries its audience top-level.
+@MainActor
+final class StoryAudienceFailClosedTests: XCTestCase {
+
+    func testCloseFriendsIsBlockedNeverWidenedToFollowers() {
+        XCTAssertEqual(StoryAudience.decision(visibility: "close", closeFriendsEnabled: false), .closeFriendsUnavailable)
+        XCTAssertEqual(StoryAudience.decision(visibility: "close", closeFriendsEnabled: true), .publish("close"))
+        XCTAssertNotNil(StoryAudience.decision(visibility: "close", closeFriendsEnabled: false).blockedMessage)
+    }
+
+    func testKnownAudiencesPublishExactlyAsChosen() {
+        for audience in ["public", "followers"] {
+            XCTAssertEqual(StoryAudience.decision(visibility: audience, closeFriendsEnabled: false), .publish(audience))
+            XCTAssertEqual(StoryAudience.decision(visibility: audience, closeFriendsEnabled: true), .publish(audience))
+            XCTAssertNil(StoryAudience.decision(visibility: audience, closeFriendsEnabled: false).blockedMessage)
+        }
+    }
+
+    func testMissingOrUnknownAudienceBlocksAndRestoresAsUnknown() {
+        for value in [nil, "", "unknown", "everyone", "onlyMe", "CLOSE"] as [String?] {
+            XCTAssertEqual(StoryAudience.decision(visibility: value, closeFriendsEnabled: true), .unknownAudience)
+            XCTAssertEqual(StoryAudience.restored(value), StoryAudience.unknown)
+        }
+        XCTAssertEqual(StoryAudience.restored("close"), "close")
+        XCTAssertEqual(StoryAudience.restored("followers"), "followers")
+        XCTAssertEqual(StoryAudience.restored("public"), "public")
+    }
+
+    func testAccountChangeDropsProbedCapabilities() {
+        var caps = StoryBackendCapabilities.production
+        caps.closeFriends = true
+        caps.privacy = true
+        let store = StoryStore(client: GreenfieldClient(baseURL: nil), capabilities: caps)
+        XCTAssertTrue(store.capabilities.closeFriends)
+        store.resetForAccountChange()
+        XCTAssertEqual(store.capabilities, .production,
+                       "the next account must not inherit Close Friends from the previous probe")
+    }
+
+    private func draft(visibility: String?, caption: String = "kept caption") -> StoryDraft {
+        StoryDraft(
+            id: "story-1", mediaAssetIDs: ["att-1"], caption: caption, lastEdited: Date(),
+            media: CreationMedia(
+                id: "att-1", kind: .image, filename: "greenfield-att-1", altText: "",
+                pixelWidth: nil, pixelHeight: nil, byteCount: nil, duration: nil,
+                sensitive: false, remoteAttachmentID: "att-1", uploadState: .ready
+            ),
+            visibility: visibility
+        )
+    }
+
+    func testSyncedDraftCarriesAudienceTopLevelAndCaptionInDocument() throws {
+        let body = try XCTUnwrap(GreenfieldFamilyDraftRepository.storyBodyObject(draft(visibility: "close")))
+        XCTAssertEqual(body["visibility"]?.string, "close", "authoritative at atomic publish, never a server default")
+        XCTAssertEqual(body["overlay"]?["document"]?["visibility"]?.string, "close")
+        XCTAssertEqual(body["overlay"]?["document"]?["caption"]?.string, "kept caption")
+    }
+
+    func testUnknownAudienceSyncsAsNeitherTopLevelNorDocument() throws {
+        for value in [nil, "unknown", "everyone"] as [String?] {
+            let body = try XCTUnwrap(GreenfieldFamilyDraftRepository.storyBodyObject(draft(visibility: value)))
+            XCTAssertNil(body["visibility"])
+            XCTAssertNil(body["overlay"]?["document"]?["visibility"])
+            XCTAssertEqual(body["overlay"]?["document"]?["caption"]?.string, "kept caption", "the draft itself still syncs")
+        }
+    }
+
+    func testDecodePrefersTopLevelVisibilityOverStaleDocument() throws {
+        let value: JSONValue = .object([
+            "id": .string("srv-1"),
+            "media": .object(["attachmentId": .string("att-1"), "mediaKind": .string("image")]),
+            "visibility": .string("close"),
+            "overlay": .object([
+                "schemaVersion": .number(1),
+                "document": .object(["caption": .string("hi"), "visibility": .string("followers")]),
+            ]),
+            "state": .string("editing"),
+            "version": .number(2),
+            "createdAt": .string("2026-12-10T10:00:00.000Z"),
+            "updatedAt": .string("2026-12-10T11:00:00.000Z"),
+        ])
+        let decoded = try GreenfieldFamilyDraftRepository.decodeStory(value)
+        XCTAssertEqual(decoded.overlayVisibility, "close")
+        XCTAssertEqual(decoded.overlayCaption, "hi")
+    }
+}
