@@ -2180,13 +2180,12 @@ private struct DeviceSettingsRestorePreview: View {
 /// survey §7.5): composer panel extensions from installed modules (browser
 /// extensions stay in Links, where main already homes them). Per-account state is the source of truth: the
 /// panel rows come from `GET /v1/modules/contributions` via
-/// `PanelExtensionFeedStore`, and the on/off switch is the module-level
-/// enable/disable — there is no per-contribution toggle endpoint yet (see
-/// NATIVE-PLAN.md §6), so a tab can only be turned off with its module.
+/// `PanelExtensionFeedStore`, and the on/off switch is the
+/// per-contribution toggle (server D6/S3): one tab off while its module
+/// stays on, keyed by account + module + contribution key.
 struct ModuleExtensionsView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var feed = PanelExtensionFeedStore.shared
-    @State private var installations: [ModuleInstallation] = []
     @State private var mutatingIDs: Set<String> = []
     @State private var loadFailed = false
     @State private var loading = true
@@ -2194,7 +2193,7 @@ struct ModuleExtensionsView: View {
     var body: some View {
         SettingsScrollCanvas {
             SettingsGroup(title: "Panel extensions",
-                          subtitle: "A tab is turned off with its module — there is no separate switch for one tab yet. Browser extensions live in Links.") {
+                          subtitle: "Each tab has its own switch; turning one off leaves its module on. Browser extensions live in Links.") {
                 VStack(alignment: .leading, spacing: 12) {
                     if loading, feed.panelContributions.isEmpty {
                         ProgressView("Loading extensions…")
@@ -2231,15 +2230,14 @@ struct ModuleExtensionsView: View {
 
     @ViewBuilder
     private func panelRow(_ contribution: ModuleContribution) -> some View {
-        let installation = installations.first { $0.moduleId == contribution.moduleId }
-        let isOn = installation?.isRunnable ?? false
-        let isBusy = mutatingIDs.contains(contribution.moduleId)
+        let isOn = contribution.enabled
+        let isBusy = mutatingIDs.contains(contribution.extensionID)
         VStack(alignment: .leading, spacing: 2) {
             Toggle(isOn: Binding(
                 get: { isOn },
                 set: { _ in
                     HapticEngine.shared.play(.selection)
-                    Task { await setModuleEnabled(contribution.moduleId, enabled: !isOn) }
+                    Task { await setContributionEnabled(contribution, enabled: !isOn) }
                 }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -2250,12 +2248,12 @@ struct ModuleExtensionsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .disabled(isBusy || installation == nil)
+            .disabled(isBusy)
             Text(capabilitiesLine(contribution))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if !isOn, installation != nil {
-                Text("Off — turn on the module to show this tab in the composer.")
+            if contribution.installationStatus != "enabled" {
+                Text("Its module is off, so this tab stays hidden until the module is on.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -2276,24 +2274,20 @@ struct ModuleExtensionsView: View {
         defer { loading = false }
         do {
             try await feed.refresh(client: app.client)
-            installations = try await app.client.installedModules()
             loadFailed = false
         } catch {
             loadFailed = true
         }
     }
 
-    private func setModuleEnabled(_ moduleID: String, enabled: Bool) async {
-        guard !mutatingIDs.contains(moduleID) else { return }
-        mutatingIDs.insert(moduleID)
-        defer { mutatingIDs.remove(moduleID) }
+    private func setContributionEnabled(_ contribution: ModuleContribution, enabled: Bool) async {
+        guard !mutatingIDs.contains(contribution.extensionID) else { return }
+        mutatingIDs.insert(contribution.extensionID)
+        defer { mutatingIDs.remove(contribution.extensionID) }
         do {
-            let key = "ios-\(enabled ? "enable" : "disable")-\(moduleID)-\(UUID().uuidString)"
-            if enabled {
-                try await app.client.enableModule(moduleID, idempotencyKey: key)
-            } else {
-                try await app.client.disableModule(moduleID, idempotencyKey: key)
-            }
+            try await app.client.setContributionEnabled(moduleID: contribution.moduleId,
+                                                        contributionKey: contribution.id,
+                                                        enabled: enabled)
         } catch {
             // The refresh below restores the toggle to server state.
         }

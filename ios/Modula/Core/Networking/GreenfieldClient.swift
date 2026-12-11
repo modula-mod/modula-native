@@ -655,9 +655,17 @@ actor GreenfieldClient {
         let _: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/enable", body: .object(["idempotencyKey": .string(idempotencyKey)]))
     }
 
-    func disableModule(_ moduleID: String, idempotencyKey: String) async throws {
-        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
-        let _: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/disable", body: .object(["idempotencyKey": .string(idempotencyKey)]))
+    /// Per-account, per-contribution toggle (server D6/S3, migration 139):
+    /// one panel tab off while its module stays on. The server upsert is
+    /// naturally idempotent, so no idempotency key is required.
+    func setContributionEnabled(moduleID: String, contributionKey: String, enabled: Bool) async throws {
+        guard let path = Self.modulePath(moduleID),
+              contributionKey.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$", options: .regularExpression) != nil
+        else { throw APIError.invalidResponse }
+        let _: JSONValue = try await authenticated(
+            "POST",
+            path: "/v1/modules/\(path)/contributions/\(contributionKey)/\(enabled ? "enable" : "disable")",
+            body: .object([:]))
     }
 
     /// Permissions the account has already approved for the installed release.

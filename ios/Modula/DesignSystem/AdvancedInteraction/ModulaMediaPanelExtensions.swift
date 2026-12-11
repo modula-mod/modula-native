@@ -277,14 +277,17 @@ struct ModuleContribution: Hashable, Sendable {
     let id: String
     /// The contribution manifest JSONB — for a `composerPanel` row, the
     /// panel declaration (title, systemImage, surface, capabilities, items).
-    /// Shape is ASSUMED (no `composerPanel` type exists server-side yet);
-    /// see NATIVE-PLAN.md §2.1. Unknown fields are ignored; a row missing
+    /// Server contract: Standard 2.1 composerPanels, migration 139.
+    /// Unknown fields are ignored; a row missing
     /// the fields below decodes as nil and is skipped, never faked.
     let manifest: JSONValue
     /// False when the module is not enabled and the contribution requires it.
     let available: Bool
     let disabledReason: String?
     let installationStatus: String?
+    /// The account's own on/off preference for this contribution (server
+    /// D6), already folded with the manifest default.
+    let enabled: Bool
 
     /// Registry id: module-namespaced, so two modules can use the same
     /// contribution key without colliding or stealing selection.
@@ -313,6 +316,7 @@ struct ModuleContribution: Hashable, Sendable {
         self.available = json["available"]?.bool ?? false
         self.disabledReason = json["disabledReason"]?.string
         self.installationStatus = json["installationStatus"]?.string
+        self.enabled = json["enabled"]?.bool ?? self.available
     }
 }
 
@@ -344,8 +348,10 @@ final class PanelExtensionFeedStore {
     /// module not enabled, unsupported capability, unparsable manifest).
     /// Fails closed: a row we cannot understand is skipped, never guessed.
     static func panelExtension(from row: ModuleContribution) -> ModulaMediaPanelExtension? {
-        guard row.type == "composerPanel", row.available,
-              row.installationStatus == "enabled" || row.installationStatus == "updateAvailable" else { return nil }
+        // available is the server's verdict (module state folded with the
+        // account toggle); enabled is checked too so a stale row cannot
+        // resurrect a tab the account turned off.
+        guard row.type == "composerPanel", row.available, row.enabled else { return nil }
         let manifest = row.manifest
         guard let title = manifest["title"]?.string, !title.isEmpty, title.count <= 80 else { return nil }
         // Insert-only, and only those two: a panel declaration naming any other

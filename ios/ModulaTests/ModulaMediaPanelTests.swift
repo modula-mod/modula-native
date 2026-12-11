@@ -153,7 +153,8 @@ final class PanelExtensionFeedTests: XCTestCase {
     func testNonPanelOrUnavailableRowsAreSkipped() {
         XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["type": .string("widget")])))
         XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["available": .bool(false)])))
-        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["installationStatus": .string("disabled")])))
+        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["installationStatus": .string("disabled"), "available": .bool(false)])))
+        XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["enabled": .bool(false)])))
         XCTAssertNil(PanelExtensionFeedStore.panelExtension(from: row(["manifest": .object([
             "systemImage": .string("chart.bar"),
             "surface": .string("chat"),
