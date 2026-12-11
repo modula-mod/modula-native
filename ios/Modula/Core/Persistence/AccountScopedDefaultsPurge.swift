@@ -129,8 +129,6 @@ enum AccountScopedDefaultsPurge {
         "settings.quietHours.enabled",
         "settings.quietHours.start",
         "settings.quietHours.end",
-        "settings.quietHours.manualActive",
-        "settings.quietHours.manualUntil",
         "settings.quietHours.timezone",
         // Legacy device-global digest toggles (audit S03): the page
         // is account-bound now, and the old copy must not survive.
@@ -145,6 +143,37 @@ enum AccountScopedDefaultsPurge {
         "browser.reader.autoDomains",
         "browser.extensions.installed",
         "browser.extensions.sites",
+
+        // Settings audit S01 (2026-12-10): account content the switch used to leave behind.
+        // The messaging, activity and reel stores also drop their in-memory copies in their
+        // account-change resets, so a later save cannot rewrite these.
+        "messages.hidden.v1",
+        "messages.archived.v1",
+        "messages.lastRead.v1",
+        "messages.outgoingColor.v1",
+        "activity.dismissed.v1",
+        "reels.remix.drafts.v1",
+        "reels.series.v1",
+        "reels.retention.v1",
+        // Community local settings carry the previous account's blocked words and names.
+        "community.local.settings",
+        // Assistant context is personal notes (name, birthday, bio); enabled, kind,
+        // rules and auto-send are the previous account's choices and must not act
+        // for the next one. MascotAssistantStore.shared is also reset in memory
+        // before this purge, or the live singleton could still auto-send.
+        "composer.mascot.assistant.context",
+        "composer.mascot.assistant.rules",
+        "composer.mascot.assistant.autoSend",
+        "composer.mascot.assistant.enabled",
+        "composer.mascot.assistant.kind",
+        "moliboo.modes.conversations",
+        // Manual Quiet Hours / DND mirror, alongside the scheduled window above.
+        "settings.quietHours.manualActive",
+        "settings.quietHours.manualUntil",
+        // Settings audit S09: the pending data-export record (idempotency
+        // key and request id for the departing identity). The downloaded
+        // temporary files are swept in purge() below.
+        "account.dataExport.pending.v1",
     ]
 
     // MARK: Prefix families (scanned via dictionaryRepresentation)
@@ -158,6 +187,10 @@ enum AccountScopedDefaultsPurge {
         // Comment composer drafts, one slot per acting actor + post
         // (company-pages §3.3 per-actor keying)
         "comments.draft.",
+        // The reply/quote half of those drafts (I04), deliberately outside
+        // the draft-text family above so text export never includes the
+        // quoted excerpt; purged with the account all the same.
+        "comments.draft-context.",
         // Moliboo care / life, one slot per character kind ID
         "moliboo.care.v1.",
         "moliboo.life.v1.",
@@ -166,6 +199,10 @@ enum AccountScopedDefaultsPurge {
         // Board streak + per-day activity
         "board.streak.",
         "board.activity.",
+        // Finance device preferences, one slot per account ID (the key itself
+        // carries the previous account id plus its Face ID / hide-amounts
+        // choices, so account-keying alone is not a purge)
+        "finance.devicePreferences.v1.",
     ]
 
     // MARK: Widget App-Group suite (Lab30WidgetSnapshot.appGroup)
@@ -202,6 +239,7 @@ enum AccountScopedDefaultsPurge {
         defaults: UserDefaults = .standard,
         widgetDefaults: UserDefaults? = UserDefaults(suiteName: widgetSuiteName),
         diskDirectories: [URL] = defaultDiskDirectories(),
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         fileManager: FileManager = .default
     ) {
         for key in accountKeys {
@@ -219,6 +257,10 @@ enum AccountScopedDefaultsPurge {
                 widgetDefaults.removeObject(forKey: key)
             }
         }
+        // A downloaded account export is a complete copy of the departing
+        // identity: its temporary directory and any legacy export files go
+        // on every account change (Settings audit S09).
+        AccountExportTemporaryFiles.sweep(in: temporaryDirectory, fileManager: fileManager)
         for directory in diskDirectories {
             guard let contents = try? fileManager.contentsOfDirectory(
                 at: directory, includingPropertiesForKeys: nil
@@ -227,5 +269,80 @@ enum AccountScopedDefaultsPurge {
                 try? fileManager.removeItem(at: item)
             }
         }
+    }
+}
+
+/// Temporary files for a downloaded account data export (Settings audit
+/// S09). An export is a complete copy of the account, so its temporary file
+/// gets the strictest policy on the device: a one-off directory per download
+/// (never a minute-stamped name two exports, or two identities, could
+/// collide on), complete file protection, no account identifier in any name,
+/// deletion as soon as the share sheet finishes or the page is left, a sweep
+/// whenever the export page opens, and removal by the account-switch purge
+/// above — including the legacy minute-stamped files the old exporter left
+/// in the temporary directory and never deleted.
+enum AccountExportTemporaryFiles {
+    static let directoryName = "ModulaDataExports"
+    /// The old exporter's files: `Modula-data-export-yyyyMMdd-HHmm.json`
+    /// directly in the temporary directory.
+    static let legacyPrefix = "Modula-data-export-"
+
+    static func write(
+        _ data: Data,
+        in temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        now: Date = .now,
+        unique: String = UUID().uuidString,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        let directory = temporaryDirectory
+            .appendingPathComponent(directoryName, isDirectory: true)
+            .appendingPathComponent(unique, isDirectory: true)
+        try fileManager.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete]
+        )
+        let url = directory.appendingPathComponent("Modula-data-export-\(fileStamp(now)).json")
+        do {
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+        } catch {
+            try? fileManager.removeItem(at: directory)
+            throw error
+        }
+        return url
+    }
+
+    /// Delete one download's one-off directory. A URL that is not inside the
+    /// export directory is left alone, so this can never become a general
+    /// delete.
+    static func discard(_ url: URL, fileManager: FileManager = .default) {
+        let directory = url.deletingLastPathComponent()
+        guard directory.deletingLastPathComponent().lastPathComponent == directoryName else { return }
+        try? fileManager.removeItem(at: directory)
+    }
+
+    /// Remove every export temporary file: the whole export directory and any
+    /// legacy minute-stamped files. Nothing else in the temporary directory
+    /// is touched.
+    static func sweep(
+        in temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        fileManager: FileManager = .default
+    ) {
+        try? fileManager.removeItem(at: temporaryDirectory.appendingPathComponent(directoryName, isDirectory: true))
+        guard let contents = try? fileManager.contentsOfDirectory(at: temporaryDirectory, includingPropertiesForKeys: nil) else { return }
+        for item in contents where isLegacyExportFile(item.lastPathComponent) {
+            try? fileManager.removeItem(at: item)
+        }
+    }
+
+    static func isLegacyExportFile(_ name: String) -> Bool {
+        name.hasPrefix(legacyPrefix) && name.hasSuffix(".json")
+    }
+
+    private static func fileStamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.string(from: date)
     }
 }

@@ -55,15 +55,16 @@ struct GreenfieldPublishingRepository: PublishingRepository {
         guard let scheduledAt = draft.scheduledAt, capabilities.schedulePolicy.isValid(scheduledAt) else {
             throw APIError.rejected(400, "SCHEDULED_AT_INVALID")
         }
-        // B1: a draft carrying a poll cannot be scheduled — the server's
-        // scheduled-posts contract has no poll field (server #368), so the
-        // poll would be silently dropped. Refuse with the same unavailable
-        // error the .poll kind gets below, so the draft is kept and the user
-        // sees the failure instead of a silent loss.
-        guard draft.poll == nil else {
-            throw APIError.unavailable(
-                capabilities.unavailableReason[.poll] ?? "Scheduling isn't available yet."
-            )
+        // B1/I11: a draft carrying a poll cannot be scheduled — the
+        // server's scheduled-posts contract has no poll field and rejects
+        // unknown fields, so the poll would be silently dropped. The
+        // validator refuses this in the composer, with copy that names the
+        // poll, before any media uploads; this guard is defence in depth
+        // for a caller that skipped it. APIError.unavailable carries no
+        // copy of its own, which is why the honest sentence must live in
+        // validation rather than only here.
+        guard draft.poll == nil, draft.kind != .poll else {
+            throw APIError.unavailable(CreationValidation.pollCannotBeScheduled.accessibilityHint)
         }
         switch draft.kind {
         case .post, .photo, .video, .carousel, .audio:
@@ -72,7 +73,9 @@ struct GreenfieldPublishingRepository: PublishingRepository {
             }
             let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/me/scheduled-posts", body: body)
             guard let scheduled = ScheduledPost.decode(value), scheduled.isPending else {
-                throw APIError.unavailable("Scheduling isn’t available yet.")
+                // The request reached the server and the answer is unusable,
+                // so the outcome is unknown, not a known refusal.
+                throw APIError.invalidResponse
             }
             return scheduled
         case .story, .reel, .link, .poll, .movie:

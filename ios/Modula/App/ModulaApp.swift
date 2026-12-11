@@ -34,6 +34,12 @@ struct ModulaApp: App {
                     // first browser open doesn't pay for a cold process spawn. Delayed off the
                     // first-frame path; the warm view runs in the shared pool (ModulaBrowserWarmup).
                     Task { @MainActor in
+                        // Keep browsing data defaults off, so erase at
+                        // launch what an older build or an earlier on
+                        // period saved while it is off. Reads ignore
+                        // stale data in the meantime; the wipe itself is
+                        // asynchronous and off the first-frame path.
+                        await ModulaBrowserWarmup.enforceRetentionPolicy()
                         try? await Task.sleep(for: .seconds(1))
                         ModulaBrowserWarmup.warm()
                     }

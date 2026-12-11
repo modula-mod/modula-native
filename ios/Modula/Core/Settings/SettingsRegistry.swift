@@ -22,7 +22,9 @@ struct SettingsDestination: Identifiable, Hashable, Sendable {
     let symbol: String
     let availability: SettingsAvailability
     let searchTerms: [String]
-    /// Control to reveal after search navigation, when the destination can scroll to it.
+    /// Control to reveal after search navigation. Only shared pages carry
+    /// one (a destination with its own page needs none); Battery and
+    /// Network are resolved from the typed words in SettingsAnchorResolver.
     let anchor: String?
     /// Factual reason when availability is capabilityUnavailable.
     let unavailableReason: String?
@@ -31,6 +33,74 @@ struct SettingsDestination: Identifiable, Hashable, Sendable {
         let path = id.hasPrefix("/") ? String(id.dropFirst()) : id
         let dotted = path.replacingOccurrences(of: "/", with: ".")
         return CommandID(rawValue: dotted == "settings" ? "settings.root" : dotted)
+    }
+}
+
+/// The one place that decides whether a Settings destination may be
+/// offered, and as what. The root rows that are not hand-curated
+/// unconditionally, Settings search, the Command Centre and search
+/// suggestions all ask here, so a destination cannot be hidden from
+/// search yet presented as a working command (audit S06).
+///
+/// Fail-closed: a route with no registry entry is hidden everywhere.
+/// That is the seam for the later route-disposition pass (M08): when
+/// an unindexed typed route is registered, its disposition (for
+/// example in-flow only) belongs in this decision, not in per-surface
+/// filters.
+enum SettingsEligibility {
+    enum Decision: Equatable, Sendable {
+        /// A real, working destination.
+        case available
+        /// Listable so people can find an honest explanation, but never
+        /// an actionable command.
+        case unavailable
+        /// Debug builds only.
+        case developerOnly
+        /// Not offered on any surface.
+        case hidden
+    }
+
+    /// Debug is the only developer mode the app has; Release is not.
+    static var currentDeveloperMode: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// Routes that only preview features without a backend. Debug only.
+    /// Family Centre is deliberately absent: its screens are real and
+    /// server-driven (the family safety routes are registered on the
+    /// server, and the screen says so honestly if a server has not
+    /// shipped them), and the Settings root already offers it in
+    /// Release, so search and commands must offer it too.
+    static func previewOnly(_ route: SettingsRoute) -> Bool {
+        switch route {
+        case .privacy(.glassPrivacy), .connectors, .integrations, .monetisation,
+             .widgets, .location, .passkeys, .labs, .developer, .features, .updates:
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func decision(for destination: SettingsDestination, developerMode: Bool) -> Decision {
+        if destination.availability == .developerOnly {
+            return developerMode ? .developerOnly : .hidden
+        }
+        if previewOnly(destination.route) && !developerMode {
+            return .hidden
+        }
+        if destination.availability == .capabilityUnavailable {
+            return .unavailable
+        }
+        return .available
+    }
+
+    static func decision(forRoute route: SettingsRoute, developerMode: Bool) -> Decision {
+        guard let destination = SettingsRegistry.destination(for: route) else { return .hidden }
+        return decision(for: destination, developerMode: developerMode)
     }
 }
 
@@ -47,7 +117,7 @@ enum SettingsRegistry {
         // Round 25 speed: the lower-cased haystacks are built once, not per destination per keystroke.
         let needle = trimmed.lowercased()
         return zip(destinations, haystacks).compactMap { destination, haystack in
-            if destination.availability == .developerOnly && !includeDeveloper { return nil }
+            if SettingsEligibility.decision(for: destination, developerMode: includeDeveloper) == .hidden { return nil }
             return haystack.contains(needle) ? destination : nil
         }
     }
@@ -61,18 +131,24 @@ enum SettingsRegistry {
 
     static func visibleRoots(includeDeveloper: Bool) -> [SettingsDestination] {
         destinations.filter { destination in
-            if destination.availability == .developerOnly && !includeDeveloper { return false }
+            if SettingsEligibility.decision(for: destination, developerMode: includeDeveloper) == .hidden { return false }
             return isRoot(destination.route)
         }
     }
 
     static func commands(signedIn: Bool, developerMode: Bool) -> [ModulaCommand] {
-        destinations.map { destination in
+        destinations.compactMap { destination in
             let availability: CommandAvailability
-            switch destination.availability {
+            switch SettingsEligibility.decision(for: destination, developerMode: developerMode) {
+            case .hidden:
+                return nil
             case .developerOnly:
                 availability = .developerOnly
-            case .implemented, .capabilityUnavailable:
+            case .unavailable:
+                // Never a working action: CommandRegistry.visible hides
+                // these and CommandExecutor refuses them.
+                availability = .unavailable
+            case .available:
                 if requiresSignIn(destination.route) && !signedIn {
                     availability = .requiresSignIn
                 } else {
@@ -90,10 +166,6 @@ enum SettingsRegistry {
                 aliases: destination.searchTerms,
                 accessibilityHint: "Opens \(destination.title)"
             )
-        }
-        .filter { command in
-            if command.availability == .developerOnly { return developerMode }
-            return true
         }
     }
 
@@ -165,20 +237,20 @@ enum SettingsRegistry {
             item(.account(.sessions), "Sessions", "Devices signed into this account", "laptopcomputer.and.iphone", .implemented, terms: ["sessions", "devices", "sign out", "log out", "active sessions", "where you’re signed in"]),
             item(.account(.deleteAccount), "Delete Account", "Schedule deletion with a 7-day grace period", "trash", .implemented, terms: ["delete", "close account", "deactivate", "remove account", "grace period"]),
             item(.appearance(.root), "Appearance", "Theme, type, motion and branding", "paintpalette", .implemented, terms: ["theme", "oled", "dim", "font", "accent", "dark", "light"]),
-            item(.appearance(.theme), "Theme", "Light, dark or system", "circle.lefthalf.filled", .implemented, terms: ["light", "dark", "system theme"]),
-            item(.appearance(.darkStyle), "Dark Style", "Standard, Dim or OLED", "moon", .implemented, terms: ["oled", "dim", "dark"]),
-            item(.appearance(.accent), "Accent", "Modula Teal and accents", "drop", .implemented, terms: ["teal", "colour", "color"]),
-            item(.appearance(.typography), "Typography", "Font family and text size", "textformat", .implemented, terms: ["font", "type"]),
-            item(.appearance(.fontFamily), "Font Family", "System, rounded, mono and more", "textformat", .implemented, terms: ["font family"]),
-            item(.appearance(.textSize), "Text Size", "Compact, standard or large", "textformat.size", .implemented, terms: ["text size", "font size"]),
+            item(.appearance(.theme), "Theme", "Light, dark or system", "circle.lefthalf.filled", .implemented, terms: ["light", "dark", "system theme"], anchor: "appearance.theme"),
+            item(.appearance(.darkStyle), "Dark Style", "Standard, Dim or OLED", "moon", .implemented, terms: ["oled", "dim", "dark"], anchor: "appearance.theme"),
+            item(.appearance(.accent), "Accent", "Modula Teal and accents", "drop", .implemented, terms: ["teal", "colour", "color"], anchor: "appearance.accent"),
+            item(.appearance(.typography), "Typography", "Font family and text size", "textformat", .implemented, terms: ["font", "type"], anchor: "appearance.typography"),
+            item(.appearance(.fontFamily), "Font Family", "System, rounded, mono and more", "textformat", .implemented, terms: ["font family"], anchor: "appearance.fontFamily"),
+            item(.appearance(.textSize), "Text Size", "Compact, standard or large", "textformat.size", .implemented, terms: ["text size", "font size"], anchor: "appearance.textSize"),
             item(.appearance(.appIcon), "App Icon", "Approved production icon", "app.badge", .implemented, terms: ["icon"]),
-            item(.appearance(.density), "Density", "Spacing scale", "arrow.up.left.and.arrow.down.right", .implemented, terms: ["density", "compact"]),
-            item(.appearance(.motion), "Motion Personality", "Calm, standard or expressive", "waveform.path", .implemented, terms: ["motion", "reduce motion"]),
-            item(.appearance(.haptics), "Haptic Intensity", "Off through strong", "hand.tap", .implemented, terms: ["haptics"]),
-            item(.appearance(.contrastTransparency), "Contrast & Transparency", "Contrast and reduce transparency", "circle.righthalf.filled", .implemented, terms: ["contrast", "transparency"]),
-            item(.appearance(.iconStyle), "Icon Style", "Outline, balanced or filled", "circle.grid.cross", .implemented, terms: ["icons"]),
-            item(.appearance(.interfaceShape), "Interface Shape", "Soft, balanced or precise", "rectangle.roundedtop", .implemented, terms: ["shape"]),
-            item(.appearance(.moduleBranding), "Module Branding", "How modules use their colour", "paintbrush", .implemented, terms: ["branding"]),
+            item(.appearance(.density), "Density", "Spacing scale", "arrow.up.left.and.arrow.down.right", .implemented, terms: ["density", "compact"], anchor: "appearance.density"),
+            item(.appearance(.motion), "Motion Personality", "Calm, standard or expressive", "waveform.path", .implemented, terms: ["motion", "reduce motion"], anchor: "appearance.motion"),
+            item(.appearance(.haptics), "Haptic Intensity", "Off through strong", "hand.tap", .implemented, terms: ["haptics"], anchor: "appearance.haptics"),
+            item(.appearance(.contrastTransparency), "Contrast & Transparency", "Contrast and reduce transparency", "circle.righthalf.filled", .implemented, terms: ["contrast", "transparency"], anchor: "appearance.contrastTransparency"),
+            item(.appearance(.iconStyle), "Icon Style", "Outline, balanced or filled", "circle.grid.cross", .implemented, terms: ["icons"], anchor: "appearance.iconStyle"),
+            item(.appearance(.interfaceShape), "Interface Shape", "Soft, balanced or precise", "rectangle.roundedtop", .implemented, terms: ["shape"], anchor: "appearance.interfaceShape"),
+            item(.appearance(.moduleBranding), "Module Branding", "How modules use their colour", "paintbrush", .implemented, terms: ["branding"], anchor: "appearance.moduleBranding"),
             item(.appearance(.tabBar), "Custom navigation", "Choose your tab bar destinations", "dock.rectangle", .implemented, terms: ["tab bar", "tabs", "navigation", "bottom bar", "customise", "customize"]),
             item(.appearance(.preview), "Appearance Preview", "Live contract preview", "rectangle.inset.filled", .implemented, terms: ["preview"]),
             item(.personalisation(.root), "Personalisation", "Recommendations, stories and captions", "slider.horizontal.3", .implemented, terms: ["personalisation", "personalization", "recommendations", "stories", "captions"]),
@@ -223,7 +295,7 @@ enum SettingsRegistry {
             item(.media(.images), "Images", "Upload preferences", "photo", .implemented, terms: ["images", "upload"]),
             item(.media(.downloads), "Media Downloads", "Offline media", "arrow.down.circle", .implemented, terms: ["downloads"]),
             item(.feed(.root), "Feed", "Home defaults for this device", "rectangle.stack", .implemented, terms: ["feed", "home", "following", "for you"]),
-            item(.battery(.root), "Battery & Data", "Data saver and Low Power", "battery.100.bolt", .implemented, terms: ["battery", "data saver", "low power", "autoplay", "cellular", "autoplay on cellular"], anchor: "battery.lowPower"),
+            item(.battery(.root), "Battery & Data", "Data saver and Low Power", "battery.100.bolt", .implemented, terms: ["battery", "data saver", "low power", "autoplay", "cellular", "autoplay on cellular"]),
             item(.safety(.root), "Safety", "Reporting and sensitive content", "shield.checkered", .implemented, terms: ["safety", "report", "mute"]),
             item(.safety(.reporting), "Reporting", "Your reports and their status", "exclamationmark.bubble", .implemented, terms: ["report"]),
             item(.safety(.muted), "Muted", "Accounts you’ve muted", "speaker.slash", .implemented, terms: ["mute"]),
@@ -231,37 +303,37 @@ enum SettingsRegistry {
             item(.camera(.root), "Camera", "Capture framing and save behaviour", "camera", .implemented, terms: ["camera", "capture"]),
             item(.camera(.capture), "Capture", "Grid, mirror, format", "viewfinder", .implemented, terms: ["grid", "mirror"]),
             item(.camera(.permissions), "Camera Permissions", "Camera & mic access", "hand.raised.square", .implemented, terms: ["camera permission", "microphone"]),
-            item(.gestures(.root), "Gestures", "Touch shortcuts", "hand.draw", .implemented, terms: ["gestures", "swipe", "double tap"]),
-            item(.finder(.root), "Search", "Lookup behaviour on this device", "magnifyingglass", .implemented, terms: ["search", "finder", "history"]),
-            item(.sharing(.root), "Sharing", "Share sheet defaults", "square.and.arrow.up", .implemented, terms: ["sharing", "share sheet"]),
+            item(.gestures(.root), "Gestures", "Touch shortcuts", "hand.draw", .implemented, terms: ["gestures", "swipe", "double tap"], anchor: "behaviour.gestures"),
+            item(.finder(.root), "Search", "Lookup behaviour on this device", "magnifyingglass", .implemented, terms: ["search", "finder", "history"], anchor: "behaviour.search"),
+            item(.sharing(.root), "Sharing", "Share sheet defaults", "square.and.arrow.up", .implemented, terms: ["sharing", "share sheet"], anchor: "behaviour.sharing"),
             item(.location(.root), "Location", "Precise and approximate access", "location", .capabilityUnavailable, terms: ["location", "gps", "map"], reason: "Location features aren’t available yet."),
             item(.location(.map), "Map posts", "Place attachments", "map", .capabilityUnavailable, terms: ["map posts"], reason: "Adding places to posts isn’t available yet."),
             item(.widgets(.root), "Widgets", "Home Screen surfaces", "rectangle.on.rectangle.angled", .capabilityUnavailable, terms: ["widgets", "widgetkit"], reason: "Widgets aren’t available yet."),
             item(.widgets(.gallery), "Widget gallery", "Sizes and timelines", "square.grid.3x3", .capabilityUnavailable, terms: ["widget gallery"], reason: "Widgets aren’t available yet."),
             item(.labs(.root), "Labs", "Optional local experiments", "flask", .implemented, terms: ["labs", "experiments"]),
-            item(.photos(.root), "Photos", "Library access and save behaviour", "photo.on.rectangle", .implemented, terms: ["photos", "library"]),
-            item(.network(.root), "Network", "Upload and preload behaviour", "network", .implemented, terms: ["network", "wifi", "preload"]),
+            item(.photos(.root), "Photos", "Library access and save behaviour", "photo.on.rectangle", .implemented, terms: ["photos", "library"], anchor: "behaviour.photos"),
+            item(.network(.root), "Network", "Upload and preload behaviour", "network", .implemented, terms: ["network", "wifi", "preload"], anchor: "battery.network"),
             item(.digests(.root), "Digests", "Weekly and morning summaries", "envelope.open", .implemented, terms: ["digest", "email summary"]),
             item(.help(.root), "Help", "Guides, contact and status", "questionmark.circle", .implemented, terms: ["help", "support", "faq", "problem"]),
             item(.help(.guides), "Guides", "How the main settings work", "book", .implemented, terms: ["guides", "howto"]),
             item(.help(.contact), "Contact", "Open a case or email support", "envelope", .implemented, terms: ["contact", "support", "email", "bug", "report a problem"]),
             item(.help(.status), "Status", "Live service health", "waveform.path.ecg", .implemented, terms: ["status", "uptime", "outage"]),
             item(.whatsNew(.root), "What’s New", "Release highlights", "sparkles", .implemented, terms: ["whats new", "release notes"]),
-            item(.migration(.root), "Migration", "Move your account to another GreenField node", "arrow.triangle.swap", .implemented, terms: ["migration", "node", "home node", "federation", "transfer", "identity", "portability", "identity portability", "move account"]),
-            item(.migration(.node), "My GreenField Node", "What this app connects to", "server.rack", .implemented, terms: ["greenfield node", "home node", "server"]),
-            item(.migration(.data), "Data Portability", "What a transfer would and wouldn’t include", "tray.and.arrow.up", .implemented, terms: ["portability", "data portability", "export"]),
-            item(.migration(.identity), "Identity & Recovery", "Portable identity explained", "person.badge.shield.checkmark", .implemented, terms: ["identity", "portable identity", "principal"]),
-            item(.migration(.help), "Migration Help", "Nodes, federation and moving explained", "questionmark.circle", .implemented, terms: ["federation", "what is a node", "migration help"]),
+            item(.migration(.root), "Migration", "Explanation only — moving your account isn’t available yet", "arrow.triangle.swap", .capabilityUnavailable, terms: ["migration", "node", "home node", "federation", "transfer", "identity", "portability", "identity portability", "move account"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
+            item(.migration(.node), "My GreenField Node", "What this app connects to", "server.rack", .capabilityUnavailable, terms: ["greenfield node", "home node", "server"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
+            item(.migration(.data), "Data Portability", "What a transfer would and wouldn’t include", "tray.and.arrow.up", .capabilityUnavailable, terms: ["portability", "data portability", "export"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
+            item(.migration(.identity), "Identity & Recovery", "Portable identity explained", "person.badge.shield.checkmark", .capabilityUnavailable, terms: ["identity", "portable identity", "principal"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
+            item(.migration(.help), "Migration Help", "Nodes, federation and moving explained", "questionmark.circle", .capabilityUnavailable, terms: ["federation", "what is a node", "migration help"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
             item(.creator(.root), "Creator", "Studio defaults", "paintbrush.pointed", .implemented, terms: ["creator", "studio"]),
             item(.creator(.studio), "Studio defaults", "Audience and hints", "slider.horizontal.2.square", .implemented, terms: ["audience"]),
             item(.creator(.insights), "Insights", "Engagement and followers from real activity", "chart.line.uptrend.xyaxis", .implemented, terms: ["insights", "analytics", "stats", "your stats"]),
-            item(.focus(.root), "Focus", "Behaviour during iOS Focus", "moon.stars", .implemented, terms: ["focus", "dnd"]),
+            item(.focus(.root), "Focus", "Behaviour during iOS Focus", "moon.stars", .implemented, terms: ["focus", "dnd"], anchor: "behaviour.focus"),
             item(.passkeys(.root), "Passkeys", "Passkeys on your account", "person.badge.key", .implemented, terms: ["passkey", "webauthn", "face id sign in", "passwordless"]),
             item(.translate(.root), "Translate", "Translation hints for posts", "character.book.closed", .implemented, terms: ["translate", "language detect"]),
             item(.qrCode(.root), "Modula Code", "Profile QR and scanner", "qrcode", .implemented, terms: ["qr", "modula code"]),
             item(.family(.root), "Family Centre", "Teen accounts, parental controls and screen time", "figure.2.and.child.holdinghands", .implemented, terms: ["family", "family centre", "parental", "teen", "teen account", "screen time", "quiet hours", "parent dashboard"]),
             item(.timeUnits(.root), "Time & Units", "Clocks and measurement", "clock", .implemented, terms: ["time", "units", "metric", "24-hour"]),
-            item(.keyboard(.root), "Keyboard", "Typing shortcuts in Modula", "keyboard", .implemented, terms: ["keyboard", "typing"]),
+            item(.keyboard(.root), "Keyboard", "Typing shortcuts in Modula", "keyboard", .implemented, terms: ["keyboard", "typing"], anchor: "behaviour.typing"),
             item(.connectors(.root), "Connectors", "Services Modula can connect to", "link", .implemented, terms: ["connectors", "oauth", "link account"]),
             item(.integrations(.root), "Integrations", "Extend Modula with services", "puzzlepiece.extension", .capabilityUnavailable, terms: ["integrations", "third party"], reason: "Integrations aren’t available yet."),
             item(.monetisation(.root), "Monetisation", "Plans, payouts and invoices", "creditcard", .capabilityUnavailable, terms: ["monetisation", "monetization", "billing", "subscription", "wallet"], reason: "Plans and payments aren’t available yet."),
@@ -275,12 +347,12 @@ enum SettingsRegistry {
             item(.notifications(.modules), "Module Notifications", "Module, connector and Nodus alerts", "shippingbox", .implemented, terms: ["module alerts"]),
             item(.notifications(.quietHours), "Quiet Hours", "One window: hold push, digests and the badge overnight", "moon.zzz", .implemented, terms: ["quiet hours", "dnd"]),
             item(.privacy(.root), "Privacy & Security", "App Lock, biometrics and blocked accounts", "lock.shield", .implemented, terms: ["privacy", "security", "face id", "app lock", "dashboard"]),
-            item(.privacy(.privacy), "Privacy", "Profile visibility and data", "hand.raised", .implemented, terms: ["visibility"]),
+            item(.privacy(.privacy), "Privacy", "Profile visibility and data", "hand.raised", .implemented, terms: ["visibility"], anchor: "privacy.privacy"),
             item(.privacy(.security), "Security Center", "Passkeys, recovery codes, devices and App Lock", "lock.shield.fill", .implemented, terms: ["security", "security center", "2fa", "two-factor", "two factor", "recovery codes", "passkeys", "sign out other devices", "login alerts", "sign in with apple", "authenticator", "totp", "add passkey", "link apple"]),
             item(.privacy(.glassPrivacy), "Glass Privacy", "Conversation privacy levels", "bubble.left.and.bubble.right", .capabilityUnavailable, terms: ["protected chat", "vault chat", "glass"], reason: "Protected chats aren’t available yet."),
             item(.privacy(.blocked), "Blocked Accounts", "People you’ve blocked", "nosign", .implemented, terms: ["blocked", "block list"]),
-            item(.privacy(.appLock), "App Lock", "Passcode lock for this device", "lock.fill", .implemented, terms: ["app lock", "passcode", "pin"]),
-            item(.privacy(.biometrics), "Face ID & Biometrics", "Unlock with Face ID or Touch ID", "faceid", .implemented, terms: ["face id", "touch id", "biometrics"]),
+            item(.privacy(.appLock), "App Lock", "Passcode lock for this device", "lock.fill", .implemented, terms: ["app lock", "passcode", "pin"], anchor: "privacy.appLock"),
+            item(.privacy(.biometrics), "Face ID & Biometrics", "Unlock with Face ID or Touch ID", "faceid", .implemented, terms: ["face id", "touch id", "biometrics"], anchor: "privacy.biometrics"),
             item(.modules(.root), "Modules", "Installed modules and permissions", "shippingbox", .implemented, terms: ["modules"]),
             item(.modules(.installed), "Installed Modules", "Modules on this account", "arrow.down.circle", .implemented, terms: ["installed"]),
             item(.modules(.updates), "Module Updates", "Catalogue versions", "arrow.triangle.2.circlepath", .implemented, terms: ["updates"]),

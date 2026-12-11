@@ -86,6 +86,17 @@ struct MonetisationStatus: Decodable, Sendable, Equatable {
         balances = try container.decode([MonetisationBalance].self, forKey: .balances)
         publishableKey = try container.decodeIfPresent(String.self, forKey: .publishableKey)
     }
+
+    /// The one gate for every payment CTA (audit 17). All three must hold:
+    /// monetisation switched on server-side, a provider configured (the
+    /// server writes require both), and a publishable key sent to the app
+    /// (without it the Stripe SDK cannot confirm anything, so a CTA would
+    /// only lead to a dead end). Today the server sends no key, so the
+    /// CTAs stay hidden even if the flags flip first.
+    var canAcceptPayments: Bool {
+        monetisationEnabled && providerConfigured
+            && !(publishableKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 /// One ledger balance on the creator status (the withdrawable balance).
@@ -128,6 +139,26 @@ struct CreatorSubscription: Decodable, Sendable, Equatable, Identifiable {
     /// Live statuses, matching the server's LIVE_SUBSCRIPTION_STATUSES.
     var isLive: Bool {
         status == "pending_payment" || status == "active" || status == "cancelling" || status == "past_due"
+    }
+
+    /// Honest short label for the viewer's row. A pending_payment row is
+    /// not "Subscribed": no webhook has settled it yet (audit 17).
+    var viewerStatusLabel: String {
+        switch status {
+        case "active": "Subscribed"
+        case "pending_payment": "Payment pending"
+        case "cancelling": "Cancelling"
+        case "past_due": "Past due"
+        default: "Subscribe"
+        }
+    }
+
+    /// Label for the disabled subscribe button when the selected tier is
+    /// this live row. Only an active row has settled, so only it may say
+    /// "You're subscribed"; pending, cancelling and past-due rows keep
+    /// their honest status label (audit 17).
+    var currentSubscriptionButtonLabel: String {
+        status == "active" ? "You're subscribed" : viewerStatusLabel
     }
 
     var renewsDate: Date? {
@@ -174,14 +205,16 @@ struct SentGift: Decodable, Sendable, Equatable {
 }
 
 /// What a subscribe call returns: the subscription plus the Stripe
-/// clientSecret for the first invoice's payment (null when no payment is
-/// needed). The app confirms a non-null clientSecret with the Stripe SDK.
+/// clientSecret for the first invoice's payment. A null clientSecret is
+/// NOT success (audit 17): the server row starts pending_payment and only
+/// its webhook settles it, so the sheet refetches the row and shows
+/// success only on an explicitly confirmed server status.
 struct SubscriptionPayment: Decodable, Sendable, Equatable {
     let subscription: CreatorSubscription
     let clientSecret: String?
     let provider: String
 
-    var needsConfirmation: Bool { clientSecret != nil }
+    var needsConfirmation: Bool { clientSecret?.isEmpty == false }
 }
 
 /// What a tip call returns, same shape as a subscribe.
@@ -190,7 +223,7 @@ struct TipPayment: Decodable, Sendable, Equatable {
     let clientSecret: String?
     let provider: String
 
-    var needsConfirmation: Bool { clientSecret != nil }
+    var needsConfirmation: Bool { clientSecret?.isEmpty == false }
 }
 
 /// What a gift call returns, same shape as a subscribe.
@@ -199,7 +232,7 @@ struct GiftPayment: Decodable, Sendable, Equatable {
     let clientSecret: String?
     let provider: String
 
-    var needsConfirmation: Bool { clientSecret != nil }
+    var needsConfirmation: Bool { clientSecret?.isEmpty == false }
 }
 
 /// One gift from the catalogue (`GET /v1/gifts`). The server sends no
@@ -219,6 +252,98 @@ struct GiftCatalogueItem: Decodable, Sendable, Equatable, Identifiable {
 struct GiftCatalogueResponse: Decodable, Sendable, Equatable {
     let currency: String
     let gifts: [GiftCatalogueItem]
+}
+
+/// Sent tips (`GET /v1/creator/tips?role=sent`), the settlement refetch
+/// for a tip: the row's server status is the only success evidence.
+struct TipsResponse: Decodable, Sendable, Equatable {
+    let role: String
+    let items: [Tip]
+}
+
+/// One settled gift on a post (`GET /v1/posts/{id}/gifts`). The server
+/// lists settled rows only, so a gift id appearing here is explicit
+/// settlement; absence proves nothing either way.
+struct PostGift: Decodable, Sendable, Equatable {
+    let giftId: String
+    let senderHandle: String?
+    let catalogueGiftId: String
+    let quantity: Int
+    let amountMinor: Int
+    let currency: String
+    let createdAt: String
+}
+
+struct PostGiftsResponse: Decodable, Sendable, Equatable {
+    let items: [PostGift]
+}
+
+/// What a settlement refetch may honestly conclude (audit 17). Stripe's
+/// PaymentSheet `.completed` and a null clientSecret are both only
+/// "submitted": the server row starts pending_payment and its webhook
+/// settles it. Success UI requires `.confirmed` from a refetched row.
+enum MonetisationPaymentConfirmation: Equatable, Sendable {
+    case confirmed
+    /// Not confirmed yet (still pending, row not visible, refetch failed,
+    /// or a status this client does not know). Never shown as success,
+    /// and never as a definite failure the user should pay again for.
+    case pending
+    /// The server says the row will not settle as paid.
+    case failed
+
+    /// Subscription rows: only `active` proves payment — the webhook sets
+    /// it on a settled invoice. `cancelling` does not (a pending row can
+    /// be cancelled, and a cancelling row ignores later invoices), and
+    /// `cancelled` is terminal. `past_due` can still settle to active.
+    static func subscription(status: String?) -> MonetisationPaymentConfirmation {
+        switch status {
+        case "active": .confirmed
+        case "cancelled", "cancelling": .failed
+        default: .pending
+        }
+    }
+
+    /// Tip / gift rows: only `settled` proves payment.
+    static func singlePayment(status: String?) -> MonetisationPaymentConfirmation {
+        switch status {
+        case "settled": .confirmed
+        case "failed", "refunded": .failed
+        default: .pending
+        }
+    }
+
+    /// The post-gifts list carries settled rows only.
+    static func postGift(isListedAsSettled: Bool) -> MonetisationPaymentConfirmation {
+        isListedAsSettled ? .confirmed : .pending
+    }
+}
+
+/// Bounded settlement polling. A throwing refetch is `pending`, not a
+/// failure: the money may have moved, so the UI must not invite a second
+/// payment. Stops early only on a definite server answer.
+enum MonetisationSettlementPoller {
+    // MainActor throughout: every caller is a SwiftUI sheet whose service is
+    // built from the app environment, so the refetch closure captures
+    // non-Sendable main-actor state. Isolating the poll and its closure is
+    // the honest fix; a Sendable closure would have to pretend that state
+    // can cross actors. The sleep only suspends, it does not block the UI.
+    @MainActor
+    static func poll(
+        attempts: Int = 6,
+        delay: Duration = .seconds(1),
+        fetch: @MainActor () async throws -> MonetisationPaymentConfirmation
+    ) async -> MonetisationPaymentConfirmation {
+        for attempt in 0..<max(1, attempts) {
+            if Task.isCancelled { return .pending }
+            if let result = try? await fetch(), result != .pending {
+                return result
+            }
+            if attempt < attempts - 1 {
+                try? await Task.sleep(for: delay)
+            }
+        }
+        return .pending
+    }
 }
 
 /// Tip amount rules, mirroring the server's single-payment bounds. The

@@ -123,6 +123,8 @@ struct GubicLobbyRoomView: View {
     @State private var socket: URLSessionWebSocketTask?
     @State private var live = false
     @State private var error: String?
+    @State private var leaving = false
+    @State private var leaveError: String?
 
     private var me: GubicLobby.Member? { lobby.members.first { $0.isYou } }
 
@@ -147,24 +149,47 @@ struct GubicLobbyRoomView: View {
                 }
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
+            // Audit 8: there is no client launch/bridge into shared gameplay
+            // yet, and the server's start is irreversible — it marks the
+            // lobby in game and nobody can play or reopen it. So the room
+            // makes no start promise and never sends that request; it says
+            // plainly what a lobby can do today.
             Section {
-                if lobby.isHost {
-                    ModulaButton(title: "Start game", symbol: "play.fill") { act { try await store.startLobby(lobby.id) } }
-                        .disabled(lobby.status != "open")
-                } else if let me {
+                Label {
+                    Text(GubicLobbyHonesty.gameplayNote)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "gamecontroller")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                if !lobby.isHost, let me {
                     ModulaButton(title: me.ready ? "Not ready" : "Ready", symbol: me.ready ? "xmark" : "checkmark") {
                         act { try await store.setReady(lobby.id, ready: !me.ready) }
                     }
                 }
-                GubicAccentButton(title: lobby.isHost ? "Close lobby" : "Leave lobby", symbol: "rectangle.portrait.and.arrow.right") {
-                    Task { try? await store.leaveLobby(lobby.id); dismiss() }
+                if let leaveError {
+                    Text(leaveError).font(.footnote).foregroundStyle(.red)
                 }
+                GubicAccentButton(
+                    title: leaveError == nil
+                        ? (lobby.isHost ? "Close lobby" : "Leave lobby")
+                        : (lobby.isHost ? "Try closing again" : "Try leaving again"),
+                    symbol: "rectangle.portrait.and.arrow.right"
+                ) {
+                    Task { await leave() }
+                }
+                .disabled(leaving)
+                .accessibilityIdentifier("gubic.lobby.leave")
             }
             .listRowBackground(Color.clear)
         }
         .navigationTitle(lobby.title)
         .navigationBarTitleDisplayMode(.inline)
         .modulaRefreshable { await refresh() }
+        .interactiveDismissDisabled(leaving)
         .task { await connect() }
         .onDisappear { socket?.cancel(with: .goingAway, reason: nil) }
     }
@@ -174,6 +199,24 @@ struct GubicLobbyRoomView: View {
             do { if let updated = try await work() { lobby = updated }; error = nil } catch {
                 self.error = (error as? APIError)?.userFacingMessage ?? error.localizedDescription
             }
+        }
+    }
+
+    /// Audit 8: the room closes only when the server confirms the leave.
+    /// A failed request keeps the room open, says so, and the same button
+    /// retries — dismissing anyway would claim a leave that never happened.
+    private func leave() async {
+        guard !leaving else { return }
+        leaving = true
+        let failure = await GubicLobbyHonesty.attemptLeave(isHost: lobby.isHost) {
+            try await store.leaveLobby(lobby.id)
+        }
+        leaving = false
+        if let failure {
+            leaveError = failure
+        } else {
+            leaveError = nil
+            dismiss()
         }
     }
 
@@ -197,6 +240,32 @@ struct GubicLobbyRoomView: View {
             case "lobby.closed": await refresh(); live = false
             default: break
             }
+        }
+    }
+}
+
+/// Audit 8 honesty rules for the lobby room, kept testable away from the view.
+enum GubicLobbyHonesty {
+    static let gameplayNote =
+        "Shared gameplay isn’t available in the app yet, so a lobby can’t start a game. "
+        + "You can gather players and share the code here."
+
+    /// Runs the leave request. Returns nil only when the server accepted it
+    /// (the caller may dismiss); otherwise the message to show while the
+    /// room stays open for a retry.
+    // MainActor throughout: the caller is a SwiftUI view and GubicStore is
+    // main-actor isolated, so the work closure captures non-Sendable
+    // main-actor state and must not be sent to a nonisolated function.
+    @MainActor
+    static func attemptLeave(isHost: Bool, _ work: @MainActor () async throws -> Void) async -> String? {
+        do {
+            try await work()
+            return nil
+        } catch {
+            let detail = (error as? APIError)?.userFacingMessage ?? error.localizedDescription
+            return isHost
+                ? "The lobby couldn’t be closed, so it is still open. \(detail)"
+                : "You couldn’t leave, so you are still in this lobby. \(detail)"
         }
     }
 }

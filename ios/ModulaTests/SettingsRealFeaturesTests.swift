@@ -1,6 +1,127 @@
 import XCTest
 @testable import Modula
 
+/// Settings audit S11 race stub: the second `GET /v1/accounts/me` (the
+/// background launch check, or the earlier of two overlapping refreshes) is
+/// held open until the test releases or fails it, then answers with the
+/// handle the test names — a read the server processed early but delivered
+/// late. Every other read answers at once: the first (sign-in) with the old
+/// handle, any later one with the new handle. A test can also hold the next
+/// username POST itself open, unsettled, and release it naming the handle
+/// the server committed.
+private final class HeldAccountReadProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var accountReads = 0
+    nonisolated(unsafe) private static var held: HeldAccountReadProtocol?
+    nonisolated(unsafe) private static var handlePosts = 0
+    nonisolated(unsafe) private static var heldPost: HeldAccountReadProtocol?
+    nonisolated(unsafe) private static var holdNextPost = false
+
+    private static let oldAccount = #"{"ok":true,"data":{"accountId":"acct-a","primaryHandle":"old.name","status":"active"}}"#
+    private static let newAccount = #"{"ok":true,"data":{"accountId":"acct-a","primaryHandle":"new.name","status":"active"}}"#
+    private static var tokens: String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let access = formatter.string(from: Date().addingTimeInterval(900))
+        let refresh = formatter.string(from: Date().addingTimeInterval(30 * 86_400))
+        return #"{"ok":true,"data":{"accessToken":"access-1","refreshToken":"refresh-1","sessionId":"s","accessExpiresAt":"\#(access)","refreshExpiresAt":"\#(refresh)"}}"#
+    }
+
+    static var accountReadCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return accountReads
+    }
+
+    static var handlePostCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return handlePosts
+    }
+
+    static func reset() {
+        lock.lock()
+        accountReads = 0
+        held = nil
+        handlePosts = 0
+        heldPost = nil
+        holdNextPost = false
+        lock.unlock()
+    }
+
+    static func holdNextHandlePost() {
+        lock.lock()
+        holdNextPost = true
+        lock.unlock()
+    }
+
+    static func releaseHeldHandlePost(handle: String) {
+        lock.lock()
+        let post = heldPost
+        heldPost = nil
+        lock.unlock()
+        post?.finish(body: "{\"ok\":true,\"data\":{\"handle\":\"\(handle)\",\"accountId\":\"acct-a\"}}")
+    }
+
+    static func releaseHeldRead(handle: String = "old.name") {
+        lock.lock()
+        let read = held
+        held = nil
+        lock.unlock()
+        read?.finish(body: "{\"ok\":true,\"data\":{\"accountId\":\"acct-a\",\"primaryHandle\":\"\(handle)\",\"status\":\"active\"}}")
+    }
+
+    static func failHeldRead() {
+        lock.lock()
+        let read = held
+        held = nil
+        lock.unlock()
+        read?.fail()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        switch (request.httpMethod ?? "GET", request.url?.path ?? "") {
+        case ("POST", "/v1/sessions"):
+            finish(status: 201, body: Self.tokens)
+        case ("POST", "/v1/accounts/me/handle"):
+            Self.lock.lock()
+            Self.handlePosts += 1
+            let hold = Self.holdNextPost
+            Self.holdNextPost = false
+            if hold { Self.heldPost = self }
+            Self.lock.unlock()
+            if hold { return }
+            finish(body: #"{"ok":true,"data":{"handle":"new.name","accountId":"acct-a"}}"#)
+        case ("GET", "/v1/accounts/me"):
+            Self.lock.lock()
+            Self.accountReads += 1
+            let read = Self.accountReads
+            if read == 2 { Self.held = self }
+            Self.lock.unlock()
+            if read == 2 { return }
+            finish(body: read == 1 ? Self.oldAccount : Self.newAccount)
+        default:
+            finish(status: 404, body: "{}")
+        }
+    }
+
+    private func fail() {
+        client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+    }
+
+    private func finish(status: Int = 200, body: String) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 @MainActor
 final class SettingsRealFeaturesTests: XCTestCase {
     private func json(_ text: String) throws -> JSONValue {
@@ -158,6 +279,335 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertNotNil(UsernameRules.problem("ada-"))
     }
 
+    // MARK: Settings audit S11 — the username page names the submitted/server handle
+
+    private var usernameSubmission: UsernameChangeSubmission {
+        UsernameChangeSubmission(accountID: "acct-a", previousHandle: "old.name", submittedHandle: "new.name")
+    }
+
+    func testUsernameChangeConfirmsTheServerHandleNotLaterFieldText() throws {
+        // The delayed A/B case: @new.name was submitted and the server confirmed it.
+        // Nothing in the outcome reads live field text, so @typed.later cannot appear.
+        let response = try json(#"{"handle":"new.name","accountId":"acct-a"}"#)
+        XCTAssertEqual(UsernameChangeOutcome.resolve(response: response, submission: usernameSubmission),
+                       .confirmed("new.name"))
+        // The server's canonical handle wins over the submitted text when they differ.
+        let canonical = try json(#"{"handle":"canonical.name","accountId":"acct-a"}"#)
+        XCTAssertEqual(UsernameChangeOutcome.resolve(response: canonical, submission: usernameSubmission),
+                       .confirmed("canonical.name"))
+    }
+
+    func testUsernameChangeUnconfirmedAnswersClaimNoUsername() throws {
+        for body in [
+            #"{}"#,
+            #"{"handle":"new.name"}"#,                                   // no account
+            #"{"handle":"new.name","accountId":"acct-b"}"#,             // another account
+            #"{"handle":"Not Valid!","accountId":"acct-a"}"#,           // invalid handle
+            #"{"handle":42,"accountId":"acct-a"}"#,                     // not a string
+            #"{"accountId":"acct-a"}"#,                                  // no handle
+        ] {
+            XCTAssertEqual(UsernameChangeOutcome.resolve(response: try json(body), submission: usernameSubmission),
+                           .unconfirmed, body)
+        }
+        let copy = UsernameChangeOutcome.unconfirmedMessage(submission: usernameSubmission)
+        XCTAssertTrue(copy.contains("@new.name"), copy)
+        XCTAssertTrue(copy.contains("Check Current"), copy)
+        XCTAssertFalse(copy.contains("is now"), copy)
+    }
+
+    func testUsernameFinalHandleOnlyYieldsToAProvenNetworkRead() {
+        func network(_ handle: String) -> AccountRefreshOutcome {
+            .network(GreenfieldAccount(accountId: "acct-a", primaryHandle: handle, status: "active"))
+        }
+        // The A to B to C regression: both post-change refreshes lose connectivity,
+        // so the offline cache still holds handle.a throughout. A failed refresh
+        // carries no handle at all, so the stale cache can never be mistaken for a
+        // newer third handle and the page can never say the username is now @handle.a.
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.b", refresh: .failed), "handle.b")
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: .failed), "handle.c")
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: .discarded), "handle.c")
+        // Superseded is not failed: a newer change already judged Current, so
+        // the older confirmed handle may be neither applied nor claimed.
+        XCTAssertNil(UsernameChangeOutcome.finalHandle(confirmed: "handle.b", refresh: .superseded))
+        // A proven network read started after the change (the revalidation
+        // never joins a GET already in flight — the held-read test below) and
+        // wins, whether it
+        // agrees, names a third handle (another device changed it again), or reads
+        // the earlier one back.
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: network("handle.c")), "handle.c")
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: network("third.name")), "third.name")
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: network("handle.a")), "handle.a")
+    }
+
+    func testAccountRefreshAdoptionIsBoundToTheCapturedAccount() async {
+        // The captured account, still signed in, named by the answer: adopt.
+        XCTAssertTrue(AuthenticationStore.mayAdoptRefresh(capturedAccountID: "acct-a",
+                                                          currentAccountID: "acct-a",
+                                                          freshAccountID: "acct-a"))
+        // Sign-out during the refresh (account nil while revocation is still being
+        // attempted): the departing account is never resurrected.
+        XCTAssertFalse(AuthenticationStore.mayAdoptRefresh(capturedAccountID: "acct-a",
+                                                           currentAccountID: nil,
+                                                           freshAccountID: "acct-a"))
+        // Switched to another account, or the answer names another account.
+        XCTAssertFalse(AuthenticationStore.mayAdoptRefresh(capturedAccountID: "acct-a",
+                                                           currentAccountID: "acct-b",
+                                                           freshAccountID: "acct-a"))
+        XCTAssertFalse(AuthenticationStore.mayAdoptRefresh(capturedAccountID: "acct-a",
+                                                           currentAccountID: "acct-a",
+                                                           freshAccountID: "acct-b"))
+        // Nobody signed in when the refresh starts: discarded, and nobody appears.
+        let store = AuthenticationStore(client: GreenfieldClient(baseURL: nil))
+        let outcome = await store.refreshAccount()
+        XCTAssertEqual(outcome, .discarded)
+        XCTAssertNil(store.account)
+    }
+
+    func testPostChangeRefreshNeverJoinsASlowPreChangeAccountRead() async throws {
+        // The coalescing regression: identical concurrent GETs share one round
+        // trip, so a slow accounts/me read started before the username POST
+        // could be handed to the post-change refresh as a proven network read,
+        // and the pre-change handle would outrank the confirmed one. Here the
+        // background launch check is that slow read, held open across the POST.
+        HeldAccountReadProtocol.reset()
+        defer { HeldAccountReadProtocol.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HeldAccountReadProtocol.self]
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://username-race-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: configuration))
+        _ = try await client.signIn(email: "a@b.c", password: "pw")   // read 1: old handle, cached
+        let store = AuthenticationStore(client: client)
+        await store.restoreFast()                                     // background read 2: held open
+        for _ in 0..<200 where HeldAccountReadProtocol.accountReadCount < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 2)
+        XCTAssertEqual(store.account?.primaryHandle, "old.name")
+
+        let flight = try XCTUnwrap(store.beginAccountChange())
+        let change = try await client.authenticatedJSON(
+            "POST", path: "/v1/accounts/me/handle",
+            body: .object(["handle": .string("new.name")]))
+        store.endAccountChange(flight)
+        XCTAssertEqual(change["handle"]?.string, "new.name")
+        let refresh = await store.refreshAccount()
+        XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 3,
+                       "The post-change refresh starts its own request instead of joining the held one")
+        guard case .network(let fresh) = refresh else {
+            XCTFail("Expected a network read, got \(refresh)")
+            return
+        }
+        XCTAssertEqual(fresh.primaryHandle, "new.name")
+        XCTAssertEqual(store.account?.primaryHandle, "new.name")
+
+        // The slow pre-change read finally lands, still naming the old handle.
+        // It was superseded, so it is neither adopted nor written back into
+        // the offline cache.
+        HeldAccountReadProtocol.releaseHeldRead()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(store.account?.primaryHandle, "new.name",
+                       "A superseded launch check must not put the old account back")
+        let cached = await client.cachedRestore()
+        XCTAssertEqual(cached?.primaryHandle, "new.name",
+                       "Only the revalidation that started last writes the offline cache")
+    }
+
+    /// Two overlapping post-change refreshes, the leave-and-reopen race: the
+    /// change to handle.b confirmed, but its refresh read is held open; the
+    /// reopened page still shows old.name, the change to new.name lands and
+    /// its refresh adopts new.name first. The earlier refresh is then
+    /// released naming handle.b, or failed — either way it must come back
+    /// superseded, adopt nothing, and give the page no handle to apply or
+    /// claim. Awaiting the earlier task is the completion signal, so nothing
+    /// here rests on a settle sleep.
+    private func assertSlowEarlierRefreshIsInert(heldReadFails: Bool) async throws {
+        HeldAccountReadProtocol.reset()
+        defer { HeldAccountReadProtocol.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HeldAccountReadProtocol.self]
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://username-race-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: configuration))
+        let store = AuthenticationStore(client: client,
+                                        pendingStore: PendingSignupStore(namespace: "username-race-\(UUID().uuidString)"))
+        let signedIn = await store.signIn(email: "a@b.c", password: "pw")   // read 1: old.name
+        XCTAssertTrue(signedIn)
+        XCTAssertEqual(store.account?.primaryHandle, "old.name")
+
+        // The earlier POST has settled and released the flight, as the page
+        // does before refreshing, so the newer change may be submitted
+        // while this refresh is still being delivered.
+        store.endAccountChange(try XCTUnwrap(store.beginAccountChange()))
+        let earlier = Task { await store.refreshAccount() }   // read 2: held open
+        for _ in 0..<200 where HeldAccountReadProtocol.accountReadCount < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 2)
+
+        store.endAccountChange(try XCTUnwrap(store.beginAccountChange()))
+        let newer = await store.refreshAccount()   // read 3: new.name
+        XCTAssertEqual(newer, .network(GreenfieldAccount(accountId: "acct-a",
+                                                         primaryHandle: "new.name",
+                                                         status: "active")))
+        XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 3)
+        XCTAssertEqual(store.account?.primaryHandle, "new.name")
+
+        if heldReadFails {
+            HeldAccountReadProtocol.failHeldRead()
+        } else {
+            HeldAccountReadProtocol.releaseHeldRead(handle: "handle.b")
+        }
+        let earlierOutcome = await earlier.value
+        XCTAssertEqual(earlierOutcome, .superseded,
+                       heldReadFails ? "A late failure is superseded, not failed"
+                                     : "A late answer naming handle.b is superseded")
+        XCTAssertNil(UsernameChangeOutcome.finalHandle(confirmed: "handle.b", refresh: earlierOutcome),
+                     "The page gets no handle to apply or claim for the older change")
+        XCTAssertEqual(store.account?.primaryHandle, "new.name",
+                       "The slow earlier refresh must not put handle.b back over new.name")
+        let cached = await client.cachedRestore()
+        XCTAssertEqual(cached?.primaryHandle, "new.name",
+                       "Only the revalidation that started last writes the offline cache")
+    }
+
+    func testSlowEarlierRefreshAnswerIsSupersededByANewerRefresh() async throws {
+        try await assertSlowEarlierRefreshIsInert(heldReadFails: false)
+    }
+
+    func testSlowEarlierRefreshFailureIsSupersededByANewerRefresh() async throws {
+        try await assertSlowEarlierRefreshIsInert(heldReadFails: true)
+    }
+
+    func testUnsettledChangeBlocksASecondSubmissionSoCommitsCannotReorder() async throws {
+        // The reordered-commit race: handle.b submitted on a throttled
+        // connection, the page left and reopened with fresh per-view state
+        // while that POST is still unsettled, new.name submitted over it.
+        // Submission order would not be commit order — the newer POST could
+        // commit first and the older one last, and no ordering of the
+        // refreshes could then say which handle stands when a read fails.
+        // The store holds the flight across views instead: while the older
+        // POST is held open here, a second change cannot be begun at all,
+        // so it can never commit first. The older change is the one the
+        // server holds, and its refresh adopts it.
+        HeldAccountReadProtocol.reset()
+        defer { HeldAccountReadProtocol.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HeldAccountReadProtocol.self]
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://username-race-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: configuration))
+        let store = AuthenticationStore(client: client,
+                                        pendingStore: PendingSignupStore(namespace: "username-race-\(UUID().uuidString)"))
+        let signedIn = await store.signIn(email: "a@b.c", password: "pw")   // read 1: old.name
+        XCTAssertTrue(signedIn)
+
+        let flight = try XCTUnwrap(store.beginAccountChange())
+        HeldAccountReadProtocol.holdNextHandlePost()
+        let post = Task {
+            try await client.authenticatedJSON(
+                "POST", path: "/v1/accounts/me/handle",
+                body: .object(["handle": .string("handle.b")]))
+        }
+        for _ in 0..<200 where HeldAccountReadProtocol.handlePostCount < 1 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(HeldAccountReadProtocol.handlePostCount, 1)
+        XCTAssertTrue(store.accountChangeInFlight,
+                      "A reopened page sees the earlier change still in flight and stays locked")
+        XCTAssertNil(store.beginAccountChange(),
+                     "No second change can be submitted while the earlier POST is unsettled")
+        XCTAssertEqual(HeldAccountReadProtocol.handlePostCount, 1,
+                       "The refused change sent nothing, so it cannot commit first")
+
+        // The held POST settles: handle.b is what the server committed. The
+        // page releases the flight and refreshes; the read (read 2, held by
+        // the stub) is released naming handle.b.
+        HeldAccountReadProtocol.releaseHeldHandlePost(handle: "handle.b")
+        let response = try await post.value
+        store.endAccountChange(flight)
+        XCTAssertEqual(response["handle"]?.string, "handle.b")
+        XCTAssertFalse(store.accountChangeInFlight)
+        let refresh = Task { await store.refreshAccount() }
+        for _ in 0..<200 where HeldAccountReadProtocol.accountReadCount < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 2)
+        HeldAccountReadProtocol.releaseHeldRead(handle: "handle.b")
+        let outcome = await refresh.value
+        XCTAssertEqual(outcome, .network(GreenfieldAccount(accountId: "acct-a",
+                                                           primaryHandle: "handle.b",
+                                                           status: "active")))
+        XCTAssertEqual(store.account?.primaryHandle, "handle.b",
+                       "Current names the handle the server holds")
+        let cached = await client.cachedRestore()
+        XCTAssertEqual(cached?.primaryHandle, "handle.b")
+
+        // Settled, the next change may fly — and the earlier token, released
+        // again late, cannot clear its flight.
+        let next = try XCTUnwrap(store.beginAccountChange())
+        store.endAccountChange(flight)
+        XCTAssertTrue(store.accountChangeInFlight,
+                      "A stale token must not release a later change")
+        XCTAssertNil(store.beginAccountChange())
+        store.endAccountChange(next)
+        XCTAssertFalse(store.accountChangeInFlight)
+    }
+
+    func testUsernameFailureNamesTheSubmissionAndNeverSaysTaken() {
+        // One server CONFLICT covers claimed and reserved handles alike.
+        for code in ["CONFLICT", "HANDLE_TAKEN", "HANDLE_UNAVAILABLE"] {
+            let error = APIError.rejected(409, code)
+            XCTAssertTrue(UsernameChangeOutcome.isUnavailable(error), code)
+            let copy = UsernameChangeOutcome.failureMessage(error, submission: usernameSubmission)
+            XCTAssertEqual(copy, "@new.name isn’t available. Try another.", code)
+        }
+        let limited = APIError.rejected(429, "RATE_LIMITED")
+        XCTAssertFalse(UsernameChangeOutcome.isUnavailable(limited))
+        XCTAssertFalse(UsernameChangeOutcome.failureMessage(limited, submission: usernameSubmission).contains("@"),
+                       "A rate limit says nothing about the handle")
+        XCTAssertFalse(UsernameChangeOutcome.isUnavailable(APIError.accountChanged))
+    }
+
+    func testUsernameLostAnswersAreUnconfirmedNotFailures() {
+        // The change may have landed before the answer was lost. Transport errors
+        // outside the connectivity list count too, as does accountChanged: this is
+        // only asked once the same account is known to be signed in, and the client
+        // can throw it after a successful response whose epoch moved (signed out and
+        // back in during the POST), so the change may have committed.
+        for error: Error in [URLError(.timedOut), URLError(.networkConnectionLost),
+                             URLError(.badServerResponse), URLError(.cancelled),
+                             URLError(.secureConnectionFailed), CancellationError(),
+                             APIError.invalidResponse, APIError.accountChanged,
+                             APIError.rejected(500, "SERVER_UNAVAILABLE"),
+                             NSError(domain: "unrecognised", code: 1)] {
+            XCTAssertTrue(UsernameChangeOutcome.isUncertain(error), "\(error)")
+            XCTAssertEqual(UsernameChangeOutcome.failureMessage(error, submission: usernameSubmission),
+                           UsernameChangeOutcome.unconfirmedMessage(submission: usernameSubmission))
+        }
+        // Definitive: the server, or the client before sending, said no.
+        for error: Error in [APIError.rejected(409, "CONFLICT"), APIError.rejected(429, "RATE_LIMITED"),
+                             APIError.rejected(400, "VALIDATION_FAILED"),
+                             APIError.rejected(401, "UNAUTHENTICATED"), APIError.unauthenticated,
+                             APIError.unconfigured,
+                             APIError.stepUpRequired(StepUpRequirement(action: nil, maxAgeSeconds: nil))] {
+            XCTAssertFalse(UsernameChangeOutcome.isUncertain(error), "\(error)")
+        }
+    }
+
+    func testUsernameAvailabilityIsBoundToItsCandidate() throws {
+        XCTAssertEqual(UsernameAvailability.parse(response: try json(#"{"handle":"new.name","available":true}"#),
+                                                  candidate: "new.name"),
+                       UsernameAvailability(handle: "new.name", isAvailable: true))
+        XCTAssertEqual(UsernameAvailability.parse(response: try json(#"{"handle":"new.name","available":false,"reason":"Handle is reserved"}"#),
+                                                  candidate: "new.name")?.isAvailable, false)
+        // An answer about other text, or no answer at all, is not this candidate's.
+        XCTAssertNil(UsernameAvailability.parse(response: try json(#"{"handle":"typed.later","available":true}"#),
+                                                candidate: "new.name"))
+        XCTAssertNil(UsernameAvailability.parse(response: try json(#"{"handle":"new.name"}"#), candidate: "new.name"))
+        XCTAssertNil(UsernameAvailability.parse(response: try json(#"{"available":true}"#), candidate: "new.name"))
+    }
+
     func testReportLabels() {
         XCTAssertEqual(MyReportsView.statusLabel("reviewing"), "In review")
         XCTAssertEqual(MyReportsView.statusLabel("dismissed"), "No action")
@@ -207,5 +657,332 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "digital.modula.app.native", hasEntitlement: true))
         XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "digital.modula.app", hasEntitlement: false))
         XCTAssertTrue(PasskeySupport.nativeCreationReady(bundleID: "digital.modula.app", hasEntitlement: true))
+    }
+}
+
+// MARK: - Settings audit S01/S05: typed allowlist device export / restore
+
+@MainActor
+final class DeviceSettingsBackupTests: XCTestCase {
+    private func makeDefaults() -> UserDefaults {
+        let name = "modula.tests.device-backup.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    private func plist(_ payload: [String: Any]) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)
+    }
+
+    private func file(version: Int = DeviceSettingsBackup.currentVersion,
+                      values: [String: Any],
+                      extra: [String: Any] = [:]) throws -> Data {
+        var payload: [String: Any] = ["format": "modula.device-settings", "version": version, "values": values]
+        for (key, value) in extra { payload[key] = value }
+        return try plist(payload)
+    }
+
+    /// S01 fixture: a device full of private activity exports none of it.
+    func testExportContainsOnlyAllowlistedSafePreferences() throws {
+        let defaults = makeDefaults()
+        let secrets: [String: Any] = [
+            "messages.inbox.previewLines.v1": Data("decrypted-e2ee-text".utf8),
+            "messages.drafts.v1": "unsent draft",
+            "messages.scheduled.v1": "scheduled secret",
+            "messages.pinnedMessages.v1": "pinned excerpt",
+            "messages.lockedChats.v1": ["chat-1"],
+            "messages.hidden.v1": ["chat-2"],
+            "messages.nicknames.v1": ["chat-1": "nickname"],
+            "messages.v2.disabled": true,
+            "browser.history.v1": ["https://example.com/private"],
+            "browser.extensions.installed": ["ext-1"],
+            "search.saved.v1": ["private query"],
+            "composer.mascot.assistant.context": "name, birthday, notes",
+            "composer.mascot.assistant.rules": "rules",
+            "composer.mascot.assistant.autoSend": true,
+            "board.mood.v1": "mood",
+            "community.local.settings": Data("blocked words".utf8),
+            "calls.notes.v1": "call note",
+            "push.registeredDeviceID": "voip-id",
+            "reels.remix.drafts.v1": Data("remix".utf8),
+            "saved.folders.v1": ["folder"],
+            "moliboo.care.v1.pip": "care",
+            "activity.dismissed.v1": ["event-1"],
+            // Device settings that are still never exported: a restore must not widen an
+            // audience, re-enable link previews, or keep photo location metadata.
+            ModulaPreferences.Key.creatorDefaultAudience: "close",
+            ModulaPreferences.Key.chatsLinkPreviews: false,
+            ModulaPreferences.Key.mediaSaveOriginals: true,
+            ModulaPreferences.Key.sharingIncludeHandle: true,
+            ModulaPreferences.Key.focusFilterActive: true,
+            ModulaPreferences.Key.labsVerboseLogging: true,
+        ]
+        for (key, value) in secrets { defaults.set(value, forKey: key) }
+        defaults.set(true, forKey: ModulaPreferences.Key.batteryDataSaver)
+        defaults.set("high", forKey: ModulaPreferences.Key.mediaVideoQuality)
+        defaults.set(1.5, forKey: ModulaPreferences.Key.audioVoicePlaybackSpeed)
+        // A corrupt stored value is dropped, not exported.
+        defaults.set("ultra", forKey: ModulaPreferences.Key.cameraFormat)
+
+        let export = try DeviceSettingsBackup.exportData(defaults)
+        XCTAssertEqual(export.count, 3)
+        let text = String(decoding: export.data, as: UTF8.self)
+        for key in secrets.keys { XCTAssertFalse(text.contains(key), "export leaked \(key)") }
+        for fragment in ["decrypted-e2ee-text", "unsent draft", "scheduled secret", "private query",
+                         "birthday", "voip-id", "example.com"] {
+            XCTAssertFalse(text.contains(fragment), "export leaked \(fragment)")
+        }
+        let plan = try DeviceSettingsBackup.plan(from: export.data)
+        XCTAssertEqual(Set(plan.items.map(\.key)),
+                       [ModulaPreferences.Key.batteryDataSaver, ModulaPreferences.Key.mediaVideoQuality,
+                        ModulaPreferences.Key.audioVoicePlaybackSpeed])
+    }
+
+    func testSchemaHasNoContentAccountOrProtectionKeys() {
+        let banned = ["messages.", "browser.", "search.", "board.", "calls.", "community.", "reels.",
+                      "saved.", "moliboo.", "activity.", "composer.", "home.", "chat.", "display.",
+                      "push.", "e2ee", "lock", "token", "secret", "audience", "linkPreviews",
+                      "saveOriginals", "extension", "disabled", "autoSend", "quietHours", "digests", "labs"]
+        for field in DeviceSettingsBackup.fields {
+            for fragment in banned {
+                XCTAssertFalse(field.key.contains(fragment), "\(field.key) contains \(fragment)")
+            }
+        }
+        XCTAssertEqual(Set(DeviceSettingsBackup.fields.map(\.key)).count, DeviceSettingsBackup.fields.count)
+    }
+
+    func testRoundTripAppliesOnlyListedSettings() throws {
+        let source = makeDefaults()
+        source.set(false, forKey: ModulaPreferences.Key.timeRelative)
+        source.set("imperial", forKey: ModulaPreferences.Key.unitsDistance)
+        let plan = try DeviceSettingsBackup.plan(from: DeviceSettingsBackup.exportData(source).data)
+        XCTAssertEqual(plan.items.count, 2)
+        XCTAssertNotNil(plan.exportedAt)
+
+        let target = makeDefaults()
+        target.set(true, forKey: ModulaPreferences.Key.batteryDataSaver)
+        target.set("keep me", forKey: "messages.drafts.v1")
+        XCTAssertEqual(try DeviceSettingsBackup.apply(plan, into: target), 2)
+        XCTAssertEqual(target.object(forKey: ModulaPreferences.Key.timeRelative) as? Bool, false)
+        XCTAssertEqual(target.string(forKey: ModulaPreferences.Key.unitsDistance), "imperial")
+        // Absent from the file: untouched, including data a restore must never reach.
+        XCTAssertEqual(target.object(forKey: ModulaPreferences.Key.batteryDataSaver) as? Bool, true)
+        XCTAssertEqual(target.string(forKey: "messages.drafts.v1"), "keep me")
+    }
+
+    /// S05 crafted files: every one is rejected whole, before any write.
+    func testCraftedFilesAreRejected() throws {
+        let safe = ModulaPreferences.Key.batteryDataSaver
+        let cases: [(String, Data)] = [
+            ("version 1", try file(version: 1, values: [safe: true])),
+            ("future version", try file(version: 99, values: [safe: true])),
+            ("scheduled injection", try file(values: [safe: true, "messages.scheduled.v1": "send this"])),
+            ("e2ee disable", try file(values: ["messages.v2.disabled": true])),
+            ("chat locks", try file(values: ["messages.lockedChats.v1": [String]() ])),
+            ("assistant autoSend", try file(values: ["composer.mascot.assistant.autoSend": true])),
+            ("extensions", try file(values: ["browser.extensions.installed": ["ext"]])),
+            ("audience widening", try file(values: [ModulaPreferences.Key.creatorDefaultAudience: "public"])),
+            ("unknown top level", try file(values: [safe: true], extra: ["accountID": "someone"])),
+            ("integer is not bool", try file(values: [safe: 1])),
+            ("string is not bool", try file(values: [safe: "yes"])),
+            ("choice outside set", try file(values: [ModulaPreferences.Key.mediaVideoQuality: "ultra"])),
+            ("number out of range", try file(values: [ModulaPreferences.Key.audioVoicePlaybackSpeed: 40.0])),
+            ("bool is not number", try file(values: [ModulaPreferences.Key.audioVoicePlaybackSpeed: true])),
+            ("empty values", try file(values: [:])),
+            ("wrong format", try plist(["format": "other", "version": 2, "values": [safe: true]])),
+            ("not a plist", Data("hello".utf8)),
+            ("oversized", Data(repeating: 65, count: DeviceSettingsBackup.maxBytes + 1)),
+        ]
+        for (name, data) in cases {
+            XCTAssertThrowsError(try DeviceSettingsBackup.plan(from: data), name)
+        }
+    }
+
+    func testVersionOneIsNamedAsUnsupported() throws {
+        XCTAssertThrowsError(try DeviceSettingsBackup.plan(from: file(version: 1, values: ["board.mood.v1": "x"]))) { error in
+            XCTAssertEqual(error as? DeviceSettingsBackup.BackupError, .unsupportedVersion(1))
+        }
+    }
+
+    func testRollbackRestoresPreviousValuesOnMismatch() throws {
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: ModulaPreferences.Key.timeRelative)
+        let plan = try DeviceSettingsBackup.plan(from: file(values: [
+            ModulaPreferences.Key.timeRelative: false,
+            ModulaPreferences.Key.batteryDataSaver: true,
+        ]))
+        XCTAssertThrowsError(try DeviceSettingsBackup.apply(plan, into: defaults) { defaults, key, value in
+            // One write lands wrong; the whole restore must be put back.
+            defaults.set(key == ModulaPreferences.Key.batteryDataSaver ? "wrong" : value, forKey: key)
+        }) { error in
+            XCTAssertEqual(error as? DeviceSettingsBackup.BackupError, .applyFailed)
+        }
+        XCTAssertEqual(defaults.object(forKey: ModulaPreferences.Key.timeRelative) as? Bool, true)
+        XCTAssertNil(defaults.object(forKey: ModulaPreferences.Key.batteryDataSaver))
+    }
+
+    func testAccountSwitchPurgeCoversAuditGaps() {
+        let keys = Set(AccountScopedDefaultsPurge.accountKeys)
+        for key in ["reels.remix.drafts.v1", "reels.series.v1", "reels.retention.v1", "activity.dismissed.v1",
+                    "messages.hidden.v1", "messages.archived.v1", "messages.lastRead.v1",
+                    "messages.outgoingColor.v1", "community.local.settings",
+                    "composer.mascot.assistant.context", "composer.mascot.assistant.rules",
+                    "composer.mascot.assistant.autoSend", "composer.mascot.assistant.enabled",
+                    "composer.mascot.assistant.kind", "moliboo.modes.conversations",
+                    "settings.quietHours.manualActive", "settings.quietHours.manualUntil",
+                    "messages.inbox.previewLines.v1"] {
+            XCTAssertTrue(keys.contains(key), "purge missing \(key)")
+        }
+    }
+
+    /// Decrypted / disappearing text must never reach plaintext defaults again.
+    func testPreviewCacheNeverPersistsMessageText() {
+        InboxChatPreviewCache.clear()
+        let message = Message(id: "m-e2ee", conversationID: "chat-e2ee", sender: MessagingFixtures.sophia,
+                              body: .text("decrypted secret"), sentAt: MessagingFixtures.now,
+                              delivery: .sent, isOwn: false)
+        InboxChatPreviewCache.remember(conversationID: "chat-e2ee", messages: [message])
+        XCTAssertNil(UserDefaults.standard.object(forKey: "messages.inbox.previewLines.v1"))
+        InboxChatPreviewCache.clear()
+    }
+
+    func testPreviewCacheDropsExpiredDisappearingMessages() {
+        InboxChatPreviewCache.clear()
+        var expired = Message(id: "m-old", conversationID: "chat-ttl", sender: MessagingFixtures.sophia,
+                              body: .text("gone"), sentAt: Date(timeIntervalSinceNow: -3600),
+                              delivery: .sent, isOwn: false)
+        expired.expiresAt = Date(timeIntervalSinceNow: -60)
+        let live = Message(id: "m-live", conversationID: "chat-ttl", sender: MessagingFixtures.sophia,
+                           body: .text("still here"), sentAt: Date(), delivery: .sent, isOwn: false)
+        let conversation = Conversation(id: "chat-ttl", kind: .direct, participants: [MessagingFixtures.sophia],
+                                        lastMessage: nil, unreadCount: 0, updatedAt: Date(), titleOverride: nil)
+        XCTAssertEqual(InboxChatPreviewCache.build(conversation: conversation, messages: [expired, live]).map(\.text),
+                       ["still here"])
+        InboxChatPreviewCache.clear()
+    }
+    /// Review 6285738877 Blocking 1: the live singleton, not just its defaults.
+    /// With auto-send on it can post as the user, so nothing may survive.
+    func testAssistantSharedStoreDoesNotSurviveAccountChange() {
+        let store = MascotAssistantStore.shared
+        store.enabled = true
+        store.autoSend = true
+        store.kindRaw = "previous-account-kind"
+        store.rules = [.fresh(keywords: ["zebra-secret"])]
+        store.context = MascotUserContext(name: "Previous", bio: "private bio", notes: "private notes")
+        store.persistRules()
+        store.persistContext()
+
+        store.resetForAccountChange()
+
+        XCTAssertFalse(store.enabled)
+        XCTAssertFalse(store.autoSend)
+        XCTAssertEqual(store.kindRaw, ModulaMascotKind.pip.rawValue)
+        XCTAssertNil(store.match(in: "zebra-secret"))
+        XCTAssertTrue(store.context.isEmpty)
+        // The didSets wrote defaults on the way through; none may be left behind.
+        for key in [MascotAssistantSettings.enabledKey, MascotAssistantSettings.kindKey,
+                    MascotAssistantSettings.autoSendKey, MascotAssistantSettings.rulesKey,
+                    MascotAssistantSettings.contextKey] {
+            XCTAssertNil(UserDefaults.standard.object(forKey: key), "assistant key survived: \(key)")
+        }
+    }
+
+    func testEmptyExportIsExplainedAndVersionCopySplitsOlderFromNewer() {
+        XCTAssertThrowsError(try DeviceSettingsBackup.exportData(makeDefaults())) { error in
+            XCTAssertEqual(error as? DeviceSettingsBackup.BackupError, .nothingToExport)
+        }
+        XCTAssertTrue(DeviceSettingsBackup.BackupError.unsupportedVersion(1).userMessage.contains("older"))
+        XCTAssertTrue(DeviceSettingsBackup.BackupError.unsupportedVersion(99).userMessage.contains("newer"))
+        XCTAssertFalse(DeviceSettingsBackup.BackupError.unsupportedVersion(99).userMessage.contains("older"))
+    }
+
+    // MARK: Preview revalidation (review 6285738877 Blocking 3)
+
+    private func previewConversation(id: String, snippet: MessagePreview? = nil,
+                                     ttl: Int? = nil) -> Conversation {
+        Conversation(id: id, kind: .direct, participants: [MessagingFixtures.sophia],
+                     lastMessage: snippet, unreadCount: 0, updatedAt: Date(), titleOverride: nil,
+                     disappearingTtlSeconds: ttl)
+    }
+
+    private func previewMessage(_ id: String, _ chat: String, _ text: String, at: Date) -> Message {
+        Message(id: id, conversationID: chat, sender: MessagingFixtures.sophia,
+                body: .text(text), sentAt: at, delivery: .sent, isOwn: false)
+    }
+
+    /// A line remembered while live, read back after its deadline with no thread
+    /// loaded: neither the line nor the same message's snippet may show.
+    func testRememberedPreviewLineExpiresInMemoryAndSnippetDoesNotReviveIt() {
+        InboxChatPreviewCache.clear()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var message = previewMessage("m-ttl", "chat-expiry", "disappearing", at: start)
+        message.expiresAt = start.addingTimeInterval(60)
+        InboxChatPreviewCache.remember(conversationID: "chat-expiry", messages: [message], now: start)
+        let conversation = previewConversation(
+            id: "chat-expiry",
+            snippet: MessagePreview(id: "m-ttl", body: "disappearing", sentAt: start, senderID: nil))
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [], now: start).map(\.text),
+                       ["disappearing"])
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [],
+                                                   now: start.addingTimeInterval(61)), [])
+        InboxChatPreviewCache.clear()
+    }
+
+    /// All-expired and all-deleted loaded threads preview as empty, and the stale
+    /// snippet stays suppressed once the thread is no longer loaded.
+    func testAllExpiredOrDeletedThreadClearsPreviewAndSnippet() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        for deleted in [false, true] {
+            InboxChatPreviewCache.clear()
+            let chat = deleted ? "chat-deleted" : "chat-all-expired"
+            var message = previewMessage("m-gone", chat, "gone", at: start)
+            if deleted { message.isDeleted = true } else { message.expiresAt = start.addingTimeInterval(-1) }
+            let conversation = previewConversation(
+                id: chat,
+                snippet: MessagePreview(id: "m-gone", body: "gone", sentAt: start, senderID: nil))
+            XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [message], now: start), [])
+            XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [], now: start), [])
+        }
+        InboxChatPreviewCache.clear()
+    }
+
+    /// A deletion inside a still-live thread changes the visible tail, so no
+    /// cache hit can return the pre-deletion lines.
+    func testPreviewCacheHitCannotReturnDeletedLine() {
+        InboxChatPreviewCache.clear()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let keep = previewMessage("m-keep", "chat-hit", "keep", at: start)
+        var gone = previewMessage("m-gone", "chat-hit", "gone", at: start.addingTimeInterval(1))
+        let conversation = previewConversation(id: "chat-hit")
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [keep, gone], now: start).map(\.text),
+                       ["keep", "gone"])
+        gone.isDeleted = true
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [keep, gone], now: start).map(\.text),
+                       ["keep"])
+        InboxChatPreviewCache.clear()
+    }
+
+    /// Snippet-only chats: the disappearing timer and a server-blanked deleted
+    /// body both suppress the snippet (and any remembered line for it).
+    func testSnippetTimerAndBlankedDeletedBodyAreSuppressed() {
+        InboxChatPreviewCache.clear()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let timed = previewConversation(
+            id: "chat-snippet-ttl",
+            snippet: MessagePreview(id: "m1", body: "timed", sentAt: start, senderID: nil), ttl: 60)
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: timed, messages: [], now: start).map(\.text), ["timed"])
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: timed, messages: [],
+                                                   now: start.addingTimeInterval(61)), [])
+
+        let live = previewConversation(
+            id: "chat-snippet-deleted",
+            snippet: MessagePreview(id: "m2", body: "before", sentAt: start, senderID: nil))
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: live, messages: [], now: start).map(\.text), ["before"])
+        let blanked = previewConversation(
+            id: "chat-snippet-deleted",
+            snippet: MessagePreview(id: "m2", body: "", sentAt: start, senderID: nil))
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: blanked, messages: [], now: start), [])
+        InboxChatPreviewCache.clear()
     }
 }

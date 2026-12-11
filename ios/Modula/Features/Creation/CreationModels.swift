@@ -99,12 +99,30 @@ enum AudienceSelection: String, Codable, Sendable, Hashable, CaseIterable {
         }
     }
 
-    init(greenfield raw: String?) {
-        switch (raw ?? "").lowercased() {
-        case "followers": self = .followers
-        case "private", "only-me", "only_me": self = .onlyMe
-        default: self = .everyone
+    /// The server post, draft and scheduled-post enum, verified read-only
+    /// against modula-latest main: exactly public, followers or private.
+    /// There is no post close-friends audience, so close is unknown here
+    /// and must never be widened to Followers. The two legacy spellings
+    /// below only ever meant Only Me, so keeping them cannot widen
+    /// anything; every other spelling, case included, is unknown.
+    /// Display code uses this and shows no audience for nil.
+    static func known(greenfield raw: String?) -> AudienceSelection? {
+        switch raw {
+        case "public": .everyone
+        case "followers": .followers
+        case "private", "only-me", "only_me": .onlyMe
+        default: nil
         }
+    }
+
+    /// Fail closed for a choice or a publish: missing, empty, unknown,
+    /// wrongly-cased or a future audience this build cannot represent
+    /// becomes Only Me, never Everyone. The picker shows Only Me before
+    /// anything is sent, so widening is always the person picking it.
+    /// This used to fail open, which reached the remembered composer
+    /// audience, draft conversion and sync, and the article editor.
+    init(greenfield raw: String?) {
+        self = AudienceSelection.known(greenfield: raw) ?? .onlyMe
     }
 }
 
@@ -287,7 +305,7 @@ struct CreationDraft: Identifiable, Codable, Equatable, Hashable, Sendable {
 
     /// Share Extension / pasteboard entry — architecture only in N4F (no extension target).
     static func fromShare(text: String?, url: URL?, imageIDs: [String], accountID: String) -> CreationDraft {
-        var draft = CreationDraft.fresh(kind: url != nil ? .link : (imageIDs.isEmpty ? .post : .photo), accountID: accountID, audience: .everyone)
+        var draft = CreationDraft.fresh(kind: url != nil ? .link : (imageIDs.isEmpty ? .post : .photo), accountID: accountID, audience: ModulaPreferences.creatorDefaultAudience)
         draft.text = text ?? ""
         if let url {
             draft.link = LinkDraft(urlString: url.absoluteString, title: nil, description: nil, domain: url.host, imageURLString: nil, previewFromServer: false)
@@ -345,6 +363,11 @@ enum CreationValidation: Equatable, Sendable {
     case scheduledTooFar
     /// P13: scheduling is off on this build (server P13 not deployed yet).
     case schedulingUnavailable
+    /// I11: the scheduled-posts contract has no poll field and rejects
+    /// unknown fields, and the worker publishes no poll. A poll can only be
+    /// attached to a post that already exists, so poll plus schedule is a
+    /// conflict to name in the composer, never a poll to drop quietly.
+    case pollCannotBeScheduled
 
     var accessibilityHint: String {
         switch self {
@@ -363,6 +386,7 @@ enum CreationValidation: Equatable, Sendable {
         case .scheduledTooSoon: "Choose a time further in the future."
         case .scheduledTooFar: "Schedule up to 30 days ahead."
         case .schedulingUnavailable: "Scheduling isn’t available yet. Your draft is safe."
+        case .pollCannotBeScheduled: "Polls can’t be scheduled yet. Remove the schedule to post now, or remove the poll. Your draft is safe."
         }
     }
 }
@@ -371,6 +395,21 @@ enum CreationValidator {
     static func problem(for draft: CreationDraft, capabilities: CreationCapabilities) -> CreationValidation? {
         if draft.accountID.isEmpty { return .missingAccount }
         if !capabilities.canPublish(draft.kind) { return .kindUnavailable(draft.kind) }
+        // Scheduling off is the plainer fact for any scheduled draft, so
+        // it wins here, before the poll conflict and before poll, media
+        // or empty-draft checks: a blank poll or an empty draft must not
+        // be sent away to fix that first when no schedule can happen.
+        if draft.scheduledAt != nil, !capabilities.scheduledPublish {
+            return .schedulingUnavailable
+        }
+        // I11: refuse poll plus schedule synchronously, before the poll is
+        // even filled in and long before schedulePost uploads any pending
+        // media. The server cannot carry the poll (see the case above), so
+        // letting the person finish the poll and the upload first would
+        // waste both and then blame a generic unavailable error.
+        if draft.scheduledAt != nil, draft.poll != nil || draft.kind == .poll {
+            return .pollCannotBeScheduled
+        }
         if draft.kind == .link {
             guard let link = draft.link, let url = link.url, url.scheme == "https" || url.scheme == "http" else {
                 return .invalidURL
@@ -413,7 +452,7 @@ enum CreationValidator {
         // only in the picker) so a stale draft restored after its time passed
         // cannot be scheduled in the past.
         if let scheduledAt = draft.scheduledAt {
-            if !capabilities.scheduledPublish { return .schedulingUnavailable }
+            // Scheduling-off was already refused at the top.
             if scheduledAt < Date().addingTimeInterval(capabilities.schedulePolicy.minimumLeadSeconds) {
                 return .scheduledTooSoon
             }
@@ -524,6 +563,11 @@ enum CreationPayloadEncoder {
     /// schedule cannot double-post.
     static func scheduleBody(from draft: CreationDraft) -> JSONValue? {
         guard let publishAt = draft.scheduledAt else { return nil }
+        // I11 defence in depth at the wire boundary: this body has no poll
+        // field to put a poll in, so it must not be built for one at all.
+        // The validator names the conflict in the composer; this stops any
+        // other caller from scheduling the post and losing the poll.
+        guard draft.poll == nil, draft.kind != .poll else { return nil }
         var body = postBodyObject(from: draft)
         body["publishAt"] = .string(ModulaISODate.string(publishAt))
         return .object(body)

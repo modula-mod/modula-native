@@ -547,9 +547,25 @@ struct UsernameChangeView: View {
     @State private var working = false
     @State private var message: String?
     @State private var succeeded = false
-    /// Live answer from `GET /v1/accounts/handles/:handle/availability` (nil = not checked yet).
-    @State private var available: Bool?
-    @State private var checking = false
+    /// Live answer from `GET /v1/accounts/handles/:handle/availability`, kept with the
+    /// candidate it was asked about so it can never be read as an answer for other text.
+    @State private var availability: UsernameAvailability?
+    @State private var checkingHandle: String?
+    /// Bumped by every change attempt, so an availability answer asked before one
+    /// can never land after it, even if the attempt finished first.
+    @State private var changeGeneration = 0
+
+    private var shownAvailability: UsernameAvailability? {
+        guard let availability, availability.handle == handle else { return nil }
+        return availability
+    }
+
+    private var isCheckingCurrent: Bool { checkingHandle == handle && !handle.isEmpty }
+
+    /// This page is saving, or an earlier page's change POST is still
+    /// unsettled in the store: either way the field and button stay locked,
+    /// so a reopened page cannot submit a second change over the first.
+    private var changeInFlight: Bool { working || app.auth.accountChangeInFlight }
 
     var body: some View {
         SettingsScrollCanvas {
@@ -559,22 +575,24 @@ struct UsernameChangeView: View {
                     TextField("new-username", text: $handle)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        // The field is locked while a change is in flight; the snapshot
+                        // taken in save() is the real defence, this just says so.
+                        .disabled(changeInFlight)
                         .onChange(of: handle) { _, value in
                             let cleaned = UsernameRules.sanitize(value)
                             if cleaned != value { handle = cleaned }
                             message = nil
                             succeeded = false
-                            available = nil
+                            availability = nil
                         }
                         .task(id: handle) { await checkAvailability() }
-                    if checking || available != nil {
-                        Label(checking ? "Checking…" : (available == true ? "@\(handle) is available" : "@\(handle) is taken"),
-                              systemImage: checking ? "hourglass" : (available == true ? "checkmark.circle.fill" : "xmark.circle.fill"))
+                    if isCheckingCurrent || shownAvailability != nil {
+                        Label(isCheckingCurrent ? "Checking…" : (shownAvailability?.isAvailable == true ? "@\(handle) is available" : "@\(handle) isn’t available"),
+                              systemImage: isCheckingCurrent ? "hourglass" : (shownAvailability?.isAvailable == true ? "checkmark.circle.fill" : "xmark.circle.fill"))
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(checking ? Color.secondary : (available == true ? Color.green : Color.red))
+                            .foregroundStyle(isCheckingCurrent ? Color.secondary : (shownAvailability?.isAvailable == true ? Color.green : Color.red))
                             .accessibilityIdentifier("settings.username.availability")
                     }
-            
                 }
             }
             Text(UsernameRules.problem(handle) ?? "Your old username stops working straight away and links to it won’t redirect.")
@@ -590,10 +608,9 @@ struct UsernameChangeView: View {
                     Button {
                         Task { await save() }
                     } label: {
-                        HStack { if working { ProgressView() }; Text("Change Username") }
+                        HStack { if changeInFlight { ProgressView() }; Text("Change Username") }
                     }
-                    .disabled(working || UsernameRules.problem(handle) != nil || handle == app.auth.account?.primaryHandle || available == false)
-            
+                    .disabled(changeInFlight || UsernameRules.problem(handle) != nil || handle == app.auth.account?.primaryHandle || shownAvailability?.isAvailable == false)
                 }
             }
         }
@@ -602,37 +619,222 @@ struct UsernameChangeView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// Debounced live check so people learn a name is taken before submitting (error prevention).
+    /// Debounced live check so people learn a name is unavailable before submitting (error prevention).
     private func checkAvailability() async {
         let candidate = handle
+        let generation = changeGeneration
         guard !candidate.isEmpty, UsernameRules.problem(candidate) == nil, candidate != app.auth.account?.primaryHandle else { return }
         try? await Task.sleep(for: .milliseconds(450))
-        guard !Task.isCancelled, candidate == handle else { return }
-        checking = true; defer { checking = false }
+        guard !Task.isCancelled, candidate == handle, !working, generation == changeGeneration else { return }
+        checkingHandle = candidate
+        defer { if checkingHandle == candidate { checkingHandle = nil } }
         let escaped = candidate.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? candidate
         guard let value = try? await app.client.json("GET", path: "/v1/accounts/handles/\(escaped)/availability"),
-              !Task.isCancelled, candidate == handle else { return }
-        available = value["available"]?.bool ?? value["data"]?["available"]?.bool
+              !Task.isCancelled, candidate == handle, !working, generation == changeGeneration,
+              candidate != app.auth.account?.primaryHandle else { return }
+        availability = UsernameAvailability.parse(response: value, candidate: candidate)
     }
 
+    /// S11: everything after the first await reads the submission snapshot or the
+    /// server's answer, never the live field. The old code discarded the response,
+    /// refreshed, then named whatever the (still editable) field held by then, so
+    /// the page could show "Current @A" above "Your username is now @B".
     private func save() async {
+        guard !working, let account = app.auth.account,
+              UsernameRules.problem(handle) == nil, handle != account.primaryHandle,
+              shownAvailability?.isAvailable != false else { return }
+        let submission = UsernameChangeSubmission(
+            accountID: account.accountId,
+            previousHandle: account.primaryHandle,
+            submittedHandle: handle
+        )
+        // The store's single change flight, taken with the snapshot: while
+        // an earlier page's POST is unsettled this returns nil and nothing
+        // is submitted, so two POSTs can never commit out of order. The
+        // button is already locked then; this is the defence.
+        guard let change = app.auth.beginAccountChange() else { return }
         working = true
-        defer { working = false }
+        changeGeneration += 1
+        availability = nil
+        message = nil
+        succeeded = false
+        // The flight is released explicitly the moment the POST settles,
+        // below; this only covers a path that somehow leaves without
+        // settling, and a repeat release clears nothing.
+        defer { app.auth.endAccountChange(change); working = false }
         do {
-            _ = try await app.client.authenticatedJSON("POST", path: "/v1/accounts/me/handle", body: .object(["handle": .string(handle)]))
-            await app.auth.refreshAccount()
-            succeeded = true
-            message = "Your username is now @\(handle)."
-            HapticEngine.shared.play(.success)
-        } catch {
-            succeeded = false
-            if case APIError.rejected(_, let code) = error, code == "CONFLICT" || code == "HANDLE_TAKEN" || code == "HANDLE_UNAVAILABLE" {
-                message = "@\(handle) is taken. Try another."
-            } else {
-                message = SettingsRemoteError.message(error, fallback: "Couldn’t change your username. Try again.")
+            let response = try await app.client.authenticatedJSON(
+                "POST", path: "/v1/accounts/me/handle",
+                body: .object(["handle": .string(submission.submittedHandle)])
+            )
+            // Settled. Releasing here and entering the refresh below run in
+            // one main-actor segment with no suspension between them, so
+            // the refresh starts before any next change can be submitted.
+            app.auth.endAccountChange(change)
+            guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
+            switch UsernameChangeOutcome.resolve(response: response, submission: submission) {
+            case .confirmed(let serverHandle):
+                let refresh = await app.auth.refreshAccount()
+                guard let current = app.auth.account, current.accountId == submission.accountID else {
+                    resetAfterAccountChange(); return
+                }
+                // Nil only for a superseded refresh: a newer change already
+                // judged Current, so this page applies nothing, claims
+                // nothing, and plays no haptic for the older handle.
+                guard let final = UsernameChangeOutcome.finalHandle(confirmed: serverHandle, refresh: refresh) else { return }
+                if final != current.primaryHandle {
+                    app.auth.applyConfirmedHandle(final, accountID: submission.accountID)
+                }
+                succeeded = true
+                message = "Your username is now @\(final)."
+                HapticEngine.shared.play(.success)
+            case .unconfirmed:
+                // A 2xx that does not name this account and a valid handle proves
+                // neither that the change landed nor that it did not. Refresh for
+                // the best Current available and claim no username.
+                let refresh = await app.auth.refreshAccount()
+                guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
+                // Superseded by a newer change: inert, as in the confirmed arm.
+                guard refresh != .superseded else { return }
+                succeeded = false
+                message = UsernameChangeOutcome.unconfirmedMessage(submission: submission)
+                HapticEngine.shared.play(.failure)
             }
+        } catch {
+            // Settled with an error, definitive or not: release the flight
+            // before the uncertain arm's refresh, in the same segment.
+            app.auth.endAccountChange(change)
+            // A switch or sign-out during the flight: the departing account's
+            // submission is not shown to whoever is signed in now. Past this guard
+            // the same account is signed in, so even accountChanged (signed out and
+            // back in during the POST, which may have committed) is unconfirmed
+            // and refreshed below, never a definitive failure.
+            guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
+            if UsernameChangeOutcome.isUncertain(error) {
+                // The change may have landed before the answer was lost. Refresh
+                // for the best Current available; the copy claims no outcome.
+                let refresh = await app.auth.refreshAccount()
+                guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
+                // Superseded by a newer change: no stale failure copy either.
+                guard refresh != .superseded else { return }
+            }
+            succeeded = false
+            if UsernameChangeOutcome.isUnavailable(error) {
+                availability = UsernameAvailability(handle: submission.submittedHandle, isAvailable: false)
+            }
+            message = UsernameChangeOutcome.failureMessage(error, submission: submission)
             HapticEngine.shared.play(.failure)
         }
+    }
+
+    private func resetAfterAccountChange() {
+        handle = ""
+        availability = nil
+        checkingHandle = nil
+        message = nil
+        succeeded = false
+    }
+}
+
+/// An availability answer bound to the candidate it was asked about.
+struct UsernameAvailability: Equatable {
+    let handle: String
+    let isAvailable: Bool
+
+    /// The server answers `{handle, available, reason?}` (envelope already
+    /// unwrapped). Anything that does not name the candidate is no answer.
+    nonisolated static func parse(response: JSONValue, candidate: String) -> UsernameAvailability? {
+        guard response["handle"]?.string == candidate,
+              let isAvailable = response["available"]?.bool else { return nil }
+        return UsernameAvailability(handle: candidate, isAvailable: isAvailable)
+    }
+}
+
+/// What was actually submitted, for whom, and what it replaced. Taken before the
+/// first await so later edits, refreshes or account changes cannot rewrite it.
+struct UsernameChangeSubmission: Equatable {
+    let accountID: String
+    let previousHandle: String
+    let submittedHandle: String
+}
+
+enum UsernameChangeOutcome: Equatable {
+    /// The handle the server itself returned for this account.
+    case confirmed(String)
+    /// A success status whose body does not prove the change: claim nothing.
+    case unconfirmed
+
+    /// `POST /v1/accounts/me/handle` returns `{handle, accountId}` where the handle
+    /// is the server's canonical form (trimmed, lowercased, validated). That handle
+    /// wins over the submitted text; a missing, invalid or other-account answer is
+    /// unconfirmed rather than a guess.
+    nonisolated static func resolve(response: JSONValue, submission: UsernameChangeSubmission) -> UsernameChangeOutcome {
+        guard response["accountId"]?.string == submission.accountID,
+              let handle = response["handle"]?.string,
+              UsernameRules.problem(handle) == nil else { return .unconfirmed }
+        return .confirmed(handle)
+    }
+
+    /// Which handle the page may call current after the refresh that follows a
+    /// confirmed change, or nil when it may call none. Only a proven network
+    /// read may outrank the handle the server confirmed — the revalidation
+    /// starts its own request rather than joining a coalesced GET already in
+    /// flight, so it is newer than the change itself, for example another
+    /// device changed it again. A failed or discarded refresh proves nothing: the
+    /// confirmed handle stands. (The refresh never serves the offline cache, so a
+    /// cache left at A by an earlier offline refresh cannot reappear as a supposed
+    /// newer read after B to C.) A superseded refresh is neither: a newer
+    /// change started while this one was in flight and already judged
+    /// Current, so the older confirmed handle must not be applied or claimed
+    /// — nil, and the page returns without a message.
+    nonisolated static func finalHandle(confirmed: String, refresh: AccountRefreshOutcome) -> String? {
+        switch refresh {
+        case .network(let account): return account.primaryHandle
+        case .failed, .discarded: return confirmed
+        case .superseded: return nil
+        }
+    }
+
+    nonisolated static func unconfirmedMessage(submission: UsernameChangeSubmission) -> String {
+        "Modula didn’t confirm @\(submission.submittedHandle). Check Current above before trying again."
+    }
+
+    /// The server sends one CONFLICT for a claimed handle and for a reserved one,
+    /// so the copy may say unavailable, never taken.
+    nonisolated static func isUnavailable(_ error: Error) -> Bool {
+        guard case APIError.rejected(_, let code) = error else { return false }
+        return code == "CONFLICT" || code == "HANDLE_TAKEN" || code == "HANDLE_UNAVAILABLE"
+    }
+
+    /// The outcome is unknown, so neither success nor failure may be claimed for
+    /// the handle. Only reached once the submission's account is known to still be
+    /// signed in, which is what makes accountChanged uncertain rather than a
+    /// switch: the client can throw it after a successful response whose epoch moved
+    /// (signed out and back into the same account during the POST), so the change
+    /// may have committed. Every transport error counts, not just the connectivity
+    /// list — a badServerResponse or a cancellation also cannot prove the server
+    /// did not commit — as do an unreadable body, a 5xx, and any error this code
+    /// does not recognise. Definitive is only the server (or the client, before
+    /// sending) saying no: a 4xx rejection, step-up, unauthenticated, unconfigured.
+    nonisolated static func isUncertain(_ error: Error) -> Bool {
+        if error is URLError || error is CancellationError { return true }
+        guard let api = error as? APIError else { return true }
+        switch api {
+        case .invalidResponse, .accountChanged, .secureStorage:
+            return true
+        case .rejected(let status, _), .dependencyRejected(let status, _, _):
+            return status >= 500
+        case .unconfigured, .unauthenticated, .stepUpRequired:
+            return false
+        }
+    }
+
+    nonisolated static func failureMessage(_ error: Error, submission: UsernameChangeSubmission) -> String {
+        if isUncertain(error) { return unconfirmedMessage(submission: submission) }
+        if isUnavailable(error) {
+            return "@\(submission.submittedHandle) isn’t available. Try another."
+        }
+        return SettingsRemoteError.message(error, fallback: "Couldn’t change your username. Try again.")
     }
 }
 
