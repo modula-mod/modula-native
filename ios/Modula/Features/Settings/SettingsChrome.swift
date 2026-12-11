@@ -945,7 +945,8 @@ struct GeneralBehaviourSettingsPage: View {
     }
 }
 
-/// Battery & Data + Network folded into one page (same keys).
+/// Battery, data and network folded into one page (same keys), under the
+/// one name the root and the registry use: Battery & Data (S12).
 struct BatteryNetworkSettingsPage: View {
     @AppStorage("settings.battery.dataSaver") private var dataSaver = false
     @AppStorage("settings.battery.reduceMotionExtra") private var reduceMotionExtra = false
@@ -956,7 +957,7 @@ struct BatteryNetworkSettingsPage: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "Battery") {
+            SettingsGroup(title: "Power and data") {
                 SettingsTileToggle(title: "Data saver", symbol: "battery.100.bolt", isOn: $dataSaver).settingsAnchor("battery.dataSaver")
                 SettingsDivider()
                 SettingsTileToggle(title: "Pause autoplay in Low Power Mode", symbol: "bolt.slash.fill", isOn: $pauseAutoplay).settingsAnchor("battery.lowPower")
@@ -972,7 +973,7 @@ struct BatteryNetworkSettingsPage: View {
                     .settingsAnchor("network.autoplayCellular")
             }
         }
-        .navigationTitle("Battery & Network")
+        .navigationTitle(SettingsBatteryDataSummary.title)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.battery-network")
     }
