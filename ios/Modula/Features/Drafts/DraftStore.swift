@@ -371,7 +371,7 @@ actor GreenfieldFamilyDraftRepository: DraftFamilyRemote {
         // default. The caption stays in the document, which #430 carries
         // into the story. An unknown audience is sent as neither: the
         // draft still syncs, but publishing it is blocked until chosen.
-        if let visibility = draft.visibility, StoryAudience.known.contains(visibility) {
+        if let visibility = draft.visibility, StoryPublishAudience.known.contains(visibility) {
             document["visibility"] = .string(visibility)
             body["visibility"] = .string(visibility)
         }
@@ -1469,7 +1469,7 @@ final class DraftStore {
         // any sync or publish request. The sync below always PATCHes, so a
         // draft synced by an older build gains its top-level audience (and
         // keeps its document caption) before the atomic publish.
-        if let message = StoryAudience.decision(visibility: draft.visibility, closeFriendsEnabled: closeFriendsEnabled).blockedMessage {
+        if let message = StoryPublishAudience.decision(visibility: draft.visibility, closeFriendsEnabled: closeFriendsEnabled).blockedMessage {
             syncError = message
             return .failed
         }

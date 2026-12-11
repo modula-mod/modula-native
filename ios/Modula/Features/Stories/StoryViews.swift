@@ -4519,8 +4519,8 @@ struct StoryCreateView: View {
                             if app.stories.capabilities.privacy || visibility == "close" {
                                 Label("Close Friends", systemImage: "star.circle.fill").tag("close")
                             }
-                            if visibility == StoryAudience.unknown {
-                                Label("Choose audience", systemImage: "questionmark.circle").tag(StoryAudience.unknown)
+                            if visibility == StoryPublishAudience.unknown {
+                                Label("Choose audience", systemImage: "questionmark.circle").tag(StoryPublishAudience.unknown)
                             }
                         }
                         if app.stories.capabilities.closeFriends {
@@ -4942,6 +4942,14 @@ struct StoryCreateView: View {
     }
 
     private func publish() async {
+        // Claimed synchronously, before the capability probe or any
+        // other await: Share and the audience menu are disabled only
+        // by busy, so a second tap during a slow probe must find the
+        // publish already in flight, not start a duplicate. The defer
+        // releases it on every exit, blocked audiences included.
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
         if videoURL != nil, !canPublishVideo {
             toast = "Video stories aren’t available yet — share a photo instead."
             HapticEngine.shared.play(.failure)
@@ -4953,15 +4961,13 @@ struct StoryCreateView: View {
         // is never Everyone; the draft stays exactly as chosen.
         await app.stories.probeCapabilities()
         let audience: String
-        switch StoryAudience.decision(visibility: visibility, closeFriendsEnabled: app.stories.capabilities.closeFriends) {
+        switch StoryPublishAudience.decision(visibility: visibility, closeFriendsEnabled: app.stories.capabilities.closeFriends) {
         case .publish(let value): audience = value
         case let blocked:
             toast = blocked.blockedMessage
             HapticEngine.shared.play(.failure)
             return
         }
-        busy = true
-        defer { busy = false }
         bakeTask?.cancel()
         await bakePrepared()
         guard let prepared else { return }
@@ -5044,7 +5050,7 @@ struct StoryCreateView: View {
         }
         draftRestored = true
         caption = saved.caption
-        visibility = StoryAudience.restored(saved.visibility)
+        visibility = StoryPublishAudience.restored(saved.visibility)
         draftMedia = saved.media
         guard let media = saved.media else {
             showsCamera = true

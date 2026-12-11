@@ -106,8 +106,13 @@ enum StoryInsightFacts {
 /// not widened to Followers, and a missing or unrecognised audience is
 /// blocked, not defaulted to Everyone. Stories have no Only Me audience,
 /// so fail-closed here means no request until the person chooses.
-enum StoryAudience {
-    static let known: Set<String> = ["public", "followers", "close"]
+///
+/// Deliberately not `StoryAudience`: that existing type is the display
+/// audience, and its parsing initializer defaults anything unrecognised
+/// to Everyone — exactly the substitution publishing must never make.
+/// The known wire values are derived from it so the two cannot drift.
+enum StoryPublishAudience {
+    static let known: Set<String> = Set(StoryAudience.allCases.map(\.rawValue))
     static let unknown = "unknown"
     static let closeFriendsUnavailableMessage = "Close Friends isn’t available right now, so this story wasn’t shared. It stays in your draft — try again, or choose a different audience."
     static let unknownMessage = "Choose who can see this story before sharing it. Your draft is kept."
@@ -120,8 +125,8 @@ enum StoryAudience {
         var blockedMessage: String? {
             switch self {
             case .publish: nil
-            case .closeFriendsUnavailable: StoryAudience.closeFriendsUnavailableMessage
-            case .unknownAudience: StoryAudience.unknownMessage
+            case .closeFriendsUnavailable: StoryPublishAudience.closeFriendsUnavailableMessage
+            case .unknownAudience: StoryPublishAudience.unknownMessage
             }
         }
     }
@@ -519,7 +524,7 @@ struct StoryBackendRepository: Sendable {
         return group
     }
 
-    func create(image: PreparedImage, caption: String?, visibility: String = "public", stickers: [StorySticker]? = nil, music: StoryMusic? = nil) async throws -> StoryGroup {
+    func create(image: PreparedImage, caption: String?, visibility: String, stickers: [StorySticker]? = nil, music: StoryMusic? = nil) async throws -> StoryGroup {
         guard capabilities.create else { throw APIError.unavailable("Story publishing isn’t available.") }
         let body = try await Self.uploadableBody(image: image, caption: caption, visibility: visibility, stickers: stickers, music: music)
         let value: JSONValue = try await client.authenticatedJSON(
@@ -1297,7 +1302,7 @@ final class StoryStore {
         // made for a blocked audience, and the chosen audience is always
         // sent explicitly (the server defaults an omitted one).
         let audience: String
-        switch StoryAudience.decision(visibility: visibility, closeFriendsEnabled: capabilities.closeFriends) {
+        switch StoryPublishAudience.decision(visibility: visibility, closeFriendsEnabled: capabilities.closeFriends) {
         case .publish(let value): audience = value
         case let blocked:
             actionError = blocked.blockedMessage

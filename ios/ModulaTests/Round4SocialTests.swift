@@ -184,28 +184,38 @@ final class StoryCreateModeRoutingTests: XCTestCase {
 @MainActor
 final class StoryAudienceFailClosedTests: XCTestCase {
 
+    func testDecisionNamespaceCoexistsWithTheDisplayAudience() {
+        // The existing display type and its parsing are untouched...
+        XCTAssertEqual(StoryAudience(parsing: "close"), .closeFriends)
+        XCTAssertEqual(StoryAudience(parsing: "followers"), .followers)
+        // ...the publish decision knows exactly its wire values...
+        XCTAssertEqual(StoryPublishAudience.known, Set(StoryAudience.allCases.map(\.rawValue)))
+        // ...and never borrows its Everyone default for the unknown.
+        XCTAssertEqual(StoryPublishAudience.decision(visibility: "something-new", closeFriendsEnabled: true), .unknownAudience)
+    }
+
     func testCloseFriendsIsBlockedNeverWidenedToFollowers() {
-        XCTAssertEqual(StoryAudience.decision(visibility: "close", closeFriendsEnabled: false), .closeFriendsUnavailable)
-        XCTAssertEqual(StoryAudience.decision(visibility: "close", closeFriendsEnabled: true), .publish("close"))
-        XCTAssertNotNil(StoryAudience.decision(visibility: "close", closeFriendsEnabled: false).blockedMessage)
+        XCTAssertEqual(StoryPublishAudience.decision(visibility: "close", closeFriendsEnabled: false), .closeFriendsUnavailable)
+        XCTAssertEqual(StoryPublishAudience.decision(visibility: "close", closeFriendsEnabled: true), .publish("close"))
+        XCTAssertNotNil(StoryPublishAudience.decision(visibility: "close", closeFriendsEnabled: false).blockedMessage)
     }
 
     func testKnownAudiencesPublishExactlyAsChosen() {
         for audience in ["public", "followers"] {
-            XCTAssertEqual(StoryAudience.decision(visibility: audience, closeFriendsEnabled: false), .publish(audience))
-            XCTAssertEqual(StoryAudience.decision(visibility: audience, closeFriendsEnabled: true), .publish(audience))
-            XCTAssertNil(StoryAudience.decision(visibility: audience, closeFriendsEnabled: false).blockedMessage)
+            XCTAssertEqual(StoryPublishAudience.decision(visibility: audience, closeFriendsEnabled: false), .publish(audience))
+            XCTAssertEqual(StoryPublishAudience.decision(visibility: audience, closeFriendsEnabled: true), .publish(audience))
+            XCTAssertNil(StoryPublishAudience.decision(visibility: audience, closeFriendsEnabled: false).blockedMessage)
         }
     }
 
     func testMissingOrUnknownAudienceBlocksAndRestoresAsUnknown() {
         for value in [nil, "", "unknown", "everyone", "onlyMe", "CLOSE"] as [String?] {
-            XCTAssertEqual(StoryAudience.decision(visibility: value, closeFriendsEnabled: true), .unknownAudience)
-            XCTAssertEqual(StoryAudience.restored(value), StoryAudience.unknown)
+            XCTAssertEqual(StoryPublishAudience.decision(visibility: value, closeFriendsEnabled: true), .unknownAudience)
+            XCTAssertEqual(StoryPublishAudience.restored(value), StoryPublishAudience.unknown)
         }
-        XCTAssertEqual(StoryAudience.restored("close"), "close")
-        XCTAssertEqual(StoryAudience.restored("followers"), "followers")
-        XCTAssertEqual(StoryAudience.restored("public"), "public")
+        XCTAssertEqual(StoryPublishAudience.restored("close"), "close")
+        XCTAssertEqual(StoryPublishAudience.restored("followers"), "followers")
+        XCTAssertEqual(StoryPublishAudience.restored("public"), "public")
     }
 
     func testAccountChangeDropsProbedCapabilities() {
