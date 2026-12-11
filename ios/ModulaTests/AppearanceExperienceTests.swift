@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -53,5 +54,115 @@ final class AppearanceExperienceTests: XCTestCase {
         XCTAssertNil(store.customAccentHex)
         XCTAssertEqual(store.brandWordmark, .modula)
         XCTAssertEqual(store.accentTitle, "Coral")
+    }
+
+    // MARK: - Hero glyph contrast (M07)
+    //
+    // Written and unexecuted on the VPS; the Friday Mac run is the first
+    // execution. Ratios below were computed independently from the source hex
+    // values with the WCAG relative-luminance formula before being written here.
+
+    private func heroRGB(_ hex: String) -> SettingsHeroContrast.RGB {
+        let value = UInt64(hex.dropFirst(), radix: 16)!
+        return SettingsHeroContrast.RGB(
+            red: Double((value >> 16) & 255) / 255,
+            green: Double((value >> 8) & 255) / 255,
+            blue: Double(value & 255) / 255
+        )
+    }
+
+    func testHeroContrastFormulaMatchesKnownRatios() {
+        let white = SettingsHeroContrast.RGB.white
+        XCTAssertEqual(white.contrast(with: .black), 21, accuracy: 0.001)
+        XCTAssertEqual(white.contrast(with: white), 1, accuracy: 0.001)
+        // The old fixed white glyph, even before the 0.45 fade over glass.
+        XCTAssertEqual(heroRGB("#369CAA").contrast(with: white), 3.23, accuracy: 0.01)
+        XCTAssertEqual(heroRGB("#FFFF00").contrast(with: white), 1.07, accuracy: 0.01)
+        XCTAssertEqual(heroRGB("#FFFFFF").contrast(with: white), 1.00, accuracy: 0.01)
+    }
+
+    func testEveryNamedAccentKeepsTheWhiteGlyphAtFourAndAHalfOrBetter() {
+        // Weakest end of the opaque gradient, per named accent in source order:
+        // teal, ocean, violet, coral, moss and graphite are deepened only where
+        // they need it, so the four that started below 4.5 land on it and the
+        // rest keep their own colour.
+        let expected: [AppearanceStore.Accent: Double] = [
+            .modulaTeal: 4.50, .ocean: 4.50, .violet: 5.16,
+            .coral: 4.50, .moss: 4.50, .graphite: 4.97,
+        ]
+        for accent in AppearanceStore.Accent.allCases {
+            let palette = SettingsHeroContrast.palette(for: heroRGB(accent.hex))
+            XCTAssertEqual(palette.glyph, .white, accent.rawValue)
+            XCTAssertGreaterThanOrEqual(palette.minimumContrast, 4.5, accent.rawValue)
+            XCTAssertEqual(palette.minimumContrast, expected[accent]!, accuracy: 0.01, accent.rawValue)
+            // The gradient never lightens back toward the glyph.
+            XCTAssertLessThanOrEqual(palette.bottom.luminance, palette.top.luminance, accent.rawValue)
+        }
+        // An accent already past the target is painted exactly as chosen.
+        XCTAssertEqual(SettingsHeroContrast.palette(for: heroRGB("#7656D6")).top, heroRGB("#7656D6"))
+    }
+
+    func testLightCustomAccentsStayTheirOwnColourWithABlackGlyph() {
+        for (hex, weakest) in [("#FFFFFF", 21.00), ("#FFFF00", 19.56), ("#00FF00", 15.30), ("#FEFEFE", 20.82)] {
+            let palette = SettingsHeroContrast.palette(for: heroRGB(hex))
+            XCTAssertEqual(palette.glyph, .black, hex)
+            XCTAssertEqual(palette.bottom, heroRGB(hex), "the picked colour is not muddied: \(hex)")
+            XCTAssertEqual(palette.minimumContrast, weakest, accuracy: 0.01, hex)
+            XCTAssertGreaterThanOrEqual(palette.top.luminance, palette.bottom.luminance, hex)
+        }
+        let black = SettingsHeroContrast.palette(for: heroRGB("#000000"))
+        XCTAssertEqual(black.glyph, .white)
+        XCTAssertEqual(black.minimumContrast, 21, accuracy: 0.001)
+    }
+
+    func testNoColourFromTheWheelFallsBelowTarget() {
+        // The wheel is unrestricted, so sample the whole cube rather than the
+        // colours someone thought to list. Both targets, both glyph branches.
+        for increased in [false, true] {
+            let target = increased ? 7.0 : 4.5
+            var glyphs = Set<String>()
+            for red in stride(from: 0, through: 255, by: 15) {
+                for green in stride(from: 0, through: 255, by: 15) {
+                    for blue in stride(from: 0, through: 255, by: 15) {
+                        let accent = SettingsHeroContrast.RGB(
+                            red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255
+                        )
+                        let palette = SettingsHeroContrast.palette(for: accent, increasedContrast: increased)
+                        glyphs.insert(palette.glyph == .white ? "white" : "black")
+                        XCTAssertGreaterThanOrEqual(
+                            palette.minimumContrast, target,
+                            "rgb(\(red), \(green), \(blue)) increased=\(increased)"
+                        )
+                    }
+                }
+            }
+            XCTAssertEqual(glyphs, ["white", "black"], "the sample must exercise both branches")
+        }
+    }
+
+    func testIncreasedContrastDeepensTheTileInsteadOfChangingTheGlyph() {
+        let standard = SettingsHeroContrast.palette(for: heroRGB("#369CAA"))
+        let increased = SettingsHeroContrast.palette(for: heroRGB("#369CAA"), increasedContrast: true)
+        XCTAssertEqual(increased.glyph, .white)
+        XCTAssertGreaterThanOrEqual(increased.minimumContrast, 7.0)
+        XCTAssertLessThan(increased.top.luminance, standard.top.luminance)
+        // A light accent already clears 7:1 with a black glyph, so increased
+        // contrast does not repaint it.
+        XCTAssertEqual(
+            SettingsHeroContrast.palette(for: heroRGB("#FFFF00"), increasedContrast: true),
+            SettingsHeroContrast.palette(for: heroRGB("#FFFF00"))
+        )
+    }
+
+    func testLiveAccentColourResolvesThroughTheSamePalette() {
+        // The view hands over a SwiftUI colour, not components, so pin that wire:
+        // a named accent and a custom wheel colour must land on the palette their
+        // hex values produce.
+        XCTAssertEqual(
+            SettingsHeroContrast.palette(for: Color(hex: "#369CAA")).minimumContrast,
+            SettingsHeroContrast.palette(for: heroRGB("#369CAA")).minimumContrast,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(SettingsHeroContrast.palette(for: Color(hex: "#FFFFFF")).glyph, .black)
     }
 }
