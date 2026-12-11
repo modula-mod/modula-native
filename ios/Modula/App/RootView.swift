@@ -210,14 +210,16 @@ struct RootView: View {
             : 0
         ZStack {
             tabs(navigation: navigation, hidesSystemTabBar: true, accessoryClearance: chromeClearance)
-            if expandableBar.state == .panel || expandableBar.state == .menu || expandableBar.state == .accessories {
+            if expandableBar.state == .panel || expandableBar.state == .menu || expandableBar.state == .accessories || expandableBar.state == .spaces {
                 // Scrim over the content only — the bar lives in the inset
                 // below and stays interactive. An outside tap dismisses one
                 // step: menu to panel, panel to resting (DESIGN §2.3).
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { expandableBar.dismiss() }
-                    .accessibilityLabel(expandableBar.state == .accessories ? "Hide tools" : "Dismiss identity panel")
+                    .accessibilityLabel(expandableBar.state == .accessories ? "Hide tools"
+                                        : expandableBar.state == .spaces ? "Hide spaces"
+                                        : "Dismiss identity panel")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { expandableBar.dismiss() }
             }

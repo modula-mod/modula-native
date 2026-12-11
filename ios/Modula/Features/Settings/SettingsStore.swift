@@ -388,33 +388,57 @@ enum AccessoryBarContext: String, CaseIterable, Codable, Identifiable, Sendable 
     }
 }
 
+/// What holding the identity circle does (tab bar v2). Named,
+/// pre-arbitrated choices only — never free-form gesture assignment, and
+/// no choice strands anything: swipe up on the circle always opens the
+/// panel, and VoiceOver always carries both named actions.
+enum IdentityLongPressAction: String, CaseIterable, Codable, Identifiable, Sendable {
+    case focus, panel, off
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .focus: "Focus"
+        case .panel: "Identity panel"
+        case .off: "Off"
+        }
+    }
+}
+
 /// The user's accessory bar, versioned and sanitised on load exactly as the
 /// tab set is. Order is the default: the first enabled context that the
 /// current route can perform is the resting one, so there is no separate
 /// default setting to disagree with the order.
 ///
-/// Deliberately not in v1 of this value: tab scrub and identity long-press
-/// choices. Those gestures are a later slice, and a stored setting for a
-/// gesture that does not exist yet would be a fake knob; the version field
-/// is what lets them arrive without a migration.
+/// v2 of this value adds the identity long-press choice, now that the
+/// gesture exists; a v1 snapshot simply has no key and defaults to Focus.
+/// Deliberately still absent: a tab-scrub toggle. Scrub was not built —
+/// the Modules summon's recogniser re-decides engagement on every change
+/// and judges Reduce Motion / spatial-off only on release, so locking a
+/// horizontal owner at 16 pt would change the loved summon, and the
+/// design gate says Modules wins. A stored setting for a gesture that
+/// does not exist would be a fake knob.
 struct AccessoryBarCustomization: Equatable, Sendable {
-    static let currentVersion = 1
+    static let currentVersion = 2
     var version: Int
     var visibility: AccessoryBarVisibility
     /// Enabled contexts, in the user's order. Never empty after sanitising:
     /// a bar with no contexts is `.off`, said plainly in Settings, not an
     /// empty capsule.
     var contexts: [AccessoryBarContext]
+    /// Hold identity: Focus direct by default, the panel, or off.
+    var identityLongPress: IdentityLongPressAction
 
     static let `default` = AccessoryBarCustomization(
         visibility: .homeOnly, contexts: AccessoryBarContext.allCases)
 
     init(version: Int = AccessoryBarCustomization.currentVersion,
          visibility: AccessoryBarVisibility,
-         contexts: [AccessoryBarContext]) {
+         contexts: [AccessoryBarContext],
+         identityLongPress: IdentityLongPressAction = .focus) {
         self.version = version
         self.visibility = visibility
         self.contexts = contexts
+        self.identityLongPress = identityLongPress
     }
 
     /// Unknown ids and duplicates dropped, empty falls back to all three.
@@ -431,7 +455,8 @@ struct AccessoryBarCustomization: Equatable, Sendable {
         AccessoryBarCustomization(
             version: Self.currentVersion,
             visibility: visibility,
-            contexts: Self.sanitizedContexts(contexts.map(\.rawValue)))
+            contexts: Self.sanitizedContexts(contexts.map(\.rawValue)),
+            identityLongPress: identityLongPress)
     }
 
     /// The contexts this route can actually perform, in the user's order.
@@ -471,7 +496,7 @@ struct AccessoryBarCustomization: Equatable, Sendable {
 }
 
 extension AccessoryBarCustomization: Codable {
-    private enum CodingKeys: String, CodingKey { case version, visibility, contexts }
+    private enum CodingKeys: String, CodingKey { case version, visibility, contexts, identityLongPress }
 
     /// Hand-decoded from raw strings so a context or visibility this build
     /// does not know is dropped/defaulted, never a failed decode that would
@@ -482,9 +507,15 @@ extension AccessoryBarCustomization: Codable {
             .flatMap { $0 }
             .flatMap(AccessoryBarVisibility.init(rawValue:)) ?? .homeOnly
         let ids = (try? container.decodeIfPresent([String].self, forKey: .contexts)) ?? nil
+        // Absent in a v1 snapshot, unknown in a future one: either way
+        // Focus, the default, never a failed decode.
+        let identityLongPress = (try? container.decodeIfPresent(String.self, forKey: .identityLongPress))
+            .flatMap { $0 }
+            .flatMap(IdentityLongPressAction.init(rawValue:)) ?? .focus
         self.init(version: Self.currentVersion,
                   visibility: visibility,
-                  contexts: Self.sanitizedContexts(ids ?? []))
+                  contexts: Self.sanitizedContexts(ids ?? []),
+                  identityLongPress: identityLongPress)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -492,6 +523,7 @@ extension AccessoryBarCustomization: Codable {
         try container.encode(Self.currentVersion, forKey: .version)
         try container.encode(visibility.rawValue, forKey: .visibility)
         try container.encode(contexts.map(\.rawValue), forKey: .contexts)
+        try container.encode(identityLongPress.rawValue, forKey: .identityLongPress)
     }
 }
 
