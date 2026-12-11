@@ -2925,7 +2925,7 @@ final class InMailDomainTests: XCTestCase {
     func testReplyFailureRemovesOptimisticMessage() async {
         let fake = FakeInMailRepository()
         fake.replyDelayNanoseconds = 300_000_000
-        fake.replyError = APIError.invalidResponse
+        fake.replyError = APIError.rejected(403, "FORBIDDEN")
         let store = InMailStore(repository: fake)
         store.replyDrafts["t1"] = "Hi"
         let sending = Task { await store.reply(to: "t1") }
@@ -2961,7 +2961,7 @@ final class InMailDomainTests: XCTestCase {
     /// re-sends the same words with the same key.
     func testReplyFailureRestoresDraftAndClearsInFlight() async {
         let fake = FakeInMailRepository()
-        fake.replyError = APIError.invalidResponse
+        fake.replyError = APIError.rejected(403, "FORBIDDEN")
         let store = InMailStore(repository: fake)
         store.replyDrafts["t1"] = "Hi"
         await store.reply(to: "t1")
@@ -3011,7 +3011,7 @@ final class InMailDomainTests: XCTestCase {
     func testReplyFailureKeepsTextTypedMidFlight() async {
         let fake = FakeInMailRepository()
         fake.replyDelayNanoseconds = 300_000_000
-        fake.replyError = APIError.invalidResponse
+        fake.replyError = APIError.rejected(403, "FORBIDDEN")
         let store = InMailStore(repository: fake)
         store.replyDrafts["t1"] = "Hi"
         let first = Task { await store.reply(to: "t1") }
@@ -3038,7 +3038,7 @@ final class InMailDomainTests: XCTestCase {
     /// failed card, and a second failed reply is its own attempt and key.
     func testFailedReplyRetryFailureDeleteAndSeparateAttempts() async {
         let fake = FakeInMailRepository()
-        fake.replyError = APIError.invalidResponse
+        fake.replyError = APIError.rejected(403, "FORBIDDEN")
         let store = InMailStore(repository: fake)
         store.replyDrafts["t1"] = "One"
         await store.reply(to: "t1")
@@ -3056,12 +3056,14 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.replyAttempts(for: "t1").map(\.body), ["Two"])
     }
 
-    /// The native half of a lost response only: the fake models a server
-    /// that honours the key and answers Retry with the message a refresh
-    /// already brought in, and the store keeps one copy. The real server
-    /// honours the key for external replies and ignores it for internal
-    /// In-Mail today, so this proves nothing about internal dedupe until
-    /// the pending server prerequisite lands and carries its own test.
+    /// The native half of a lost response only: the card is unknown, a
+    /// blind resend is refused, checking the thread is what unlocks the
+    /// explicit send-again, and the fake models a server that honours
+    /// the key and answers with the message the check already brought
+    /// in, so the store keeps one copy. The real server honours the key
+    /// for external replies and ignores it for internal In-Mail today,
+    /// so this proves nothing about internal dedupe or exactly-once
+    /// delivery until server #439 lands and carries its own test.
     func testReplyRetryKeepsOneCopyWhenServerReturnsSameMessage() async {
         let fake = FakeInMailRepository()
         fake.page = InMailPage(items: [InMailFixtures.unread], nextCursor: nil, hasMore: false)
@@ -3069,10 +3071,14 @@ final class InMailDomainTests: XCTestCase {
         let store = InMailStore(repository: fake)
         store.replyDrafts["mail-sophia"] = "Hi"
         await store.reply(to: "mail-sophia")
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .unknown(checked: false))
+        await store.retryReply(store.replyAttempts(for: "mail-sophia").first?.id ?? "")
+        XCTAssertEqual(fake.replyCalls, 1, "an unchecked unknown card is never resent blind")
         fake.threadMessages = [InMailMessage(id: "reply", subject: nil, body: "Hi", sender: MessagingFixtures.me, createdAt: Date(), isOwn: true)]
-        await store.loadThread("mail-sophia")
+        await store.checkReply(store.replyAttempts(for: "mail-sophia").first?.id ?? "")
         XCTAssertEqual(store.messages["mail-sophia"]?.count, 1)
-        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").count, 1, "refresh must not take the failed card")
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").count, 1, "the check must not take or auto-match the card")
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .unknown(checked: true))
         fake.replyError = nil
         await store.retryReply(store.replyAttempts(for: "mail-sophia").first?.id ?? "")
         XCTAssertEqual(fake.replyKeys.first, fake.replyKeys.last)
@@ -3133,7 +3139,7 @@ final class InMailDomainTests: XCTestCase {
         fake.threadMessages = [InMailMessage(id: "m1", subject: nil, body: "One", sender: MessagingFixtures.sophia, createdAt: Date(), isOwn: false)]
         let store = InMailStore(repository: fake)
         await store.loadThread("mail-sophia")
-        fake.replyError = APIError.invalidResponse
+        fake.replyError = APIError.rejected(403, "FORBIDDEN")
         store.replyDrafts["mail-sophia"] = "Failed words"
         await store.reply(to: "mail-sophia")
         store.replyDrafts["mail-sophia"] = "Draft in progress"
@@ -3196,7 +3202,7 @@ final class InMailDomainTests: XCTestCase {
         fake.threadMessages = [first]
         let store = InMailStore(repository: fake)
         await store.loadThread("mail-sophia")
-        fake.replyError = APIError.invalidResponse
+        fake.replyError = APIError.rejected(403, "FORBIDDEN")
         store.replyDrafts["mail-sophia"] = "Older words"
         await store.reply(to: "mail-sophia")
         XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .failed)
@@ -3246,6 +3252,131 @@ final class InMailDomainTests: XCTestCase {
         await store.loadThread("mail-sophia")
         XCTAssertNil(store.actionError)
         XCTAssertEqual(store.replyDrafts["mail-sophia"], "Keep me")
+    }
+
+    /// An outcome this device cannot prove is unknown, never failed:
+    /// transport loss, an invalid response (which can follow a 2xx),
+    /// 5xx, 408 and 409 (a ledger conflict or in-progress attempt may
+    /// have landed). No blind resend is possible from any of them.
+    func testAmbiguousReplyOutcomesAreUnknownWithNoBlindRetry() async {
+        let errors: [Error] = [
+            URLError(.timedOut), URLError(.networkConnectionLost), CancellationError(),
+            APIError.invalidResponse, APIError.rejected(500, "SERVER_ERROR"),
+            APIError.rejected(503, "SERVER_UNAVAILABLE"), APIError.rejected(408, "REQUEST_TIMEOUT"),
+            APIError.rejected(409, "IDEMPOTENCY_CONFLICT"),
+        ]
+        for error in errors {
+            let fake = FakeInMailRepository()
+            fake.replyError = error
+            let store = InMailStore(repository: fake)
+            store.replyDrafts["t1"] = "Hi"
+            await store.reply(to: "t1")
+            XCTAssertEqual(store.replyAttempts(for: "t1").first?.state, .unknown(checked: false), "\(error)")
+            XCTAssertEqual(store.replyAttempts(for: "t1").first?.body, "Hi")
+            await store.retryReply(store.replyAttempts(for: "t1").first?.id ?? "")
+            XCTAssertEqual(fake.replyCalls, 1, "unchecked unknown must not resend: \(error)")
+        }
+    }
+
+    /// Only a refusal that proves the server did not commit is failed,
+    /// so only those cards may Retry at once.
+    func testDefinitiveReplyRefusalsAreFailed() async {
+        let errors: [APIError] = [
+            .unconfigured, .unauthenticated, .secureStorage, .accountChanged,
+            .dependencyRejected(409, "DEPENDENCY_UNSATISFIED", []),
+            .stepUpRequired(StepUpRequirement(action: nil, maxAgeSeconds: nil)),
+            .rejected(400, "VALIDATION_FAILED"), .rejected(403, "FORBIDDEN"),
+            .rejected(404, "NOT_FOUND"), .rejected(422, "VALIDATION_FAILED"),
+        ]
+        for error in errors {
+            let fake = FakeInMailRepository()
+            fake.replyError = error
+            let store = InMailStore(repository: fake)
+            store.replyDrafts["t1"] = "Hi"
+            await store.reply(to: "t1")
+            XCTAssertEqual(store.replyAttempts(for: "t1").first?.state, .failed, "\(error)")
+        }
+    }
+
+    /// A failed check leaves the card unchecked and locked; a successful
+    /// check keeps the card (no body/time matching), unlocks an explicit
+    /// send-again with the identical key, and a second ambiguous outcome
+    /// locks it again until the thread is checked once more.
+    func testUnknownReplyCheckFailureSuccessAndSendAgainKey() async {
+        let fake = FakeInMailRepository()
+        fake.page = InMailPage(items: [InMailFixtures.unread], nextCursor: nil, hasMore: false)
+        fake.threadMessages = [InMailMessage(id: "m1", subject: nil, body: "One", sender: MessagingFixtures.sophia, createdAt: Date(), isOwn: false)]
+        fake.replyError = URLError(.networkConnectionLost)
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["mail-sophia"] = "Maybe sent"
+        await store.reply(to: "mail-sophia")
+        let attemptID = store.replyAttempts(for: "mail-sophia").first?.id ?? ""
+        fake.threadError = APIError.invalidResponse
+        await store.checkReply(attemptID)
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .unknown(checked: false),
+                       "a failed reload is not a check")
+        await store.retryReply(attemptID)
+        XCTAssertEqual(fake.replyCalls, 1)
+        fake.threadError = nil
+        await store.checkReply(attemptID)
+        XCTAssertEqual(store.messages["mail-sophia"]?.map(\.id), ["m1"])
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .unknown(checked: true))
+        // Send-again, ambiguous again: same key, locked again.
+        await store.retryReply(attemptID)
+        XCTAssertEqual(fake.replyCalls, 2)
+        XCTAssertEqual(Set(fake.replyKeys).count, 1, "the key is never re-minted")
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .unknown(checked: false))
+        await store.checkReply(attemptID)
+        fake.replyError = nil
+        await store.retryReply(attemptID)
+        XCTAssertEqual(fake.replyCalls, 3)
+        XCTAssertEqual(Set(fake.replyKeys).count, 1)
+        XCTAssertTrue(store.replyAttempts(for: "mail-sophia").isEmpty)
+        XCTAssertEqual(store.messages["mail-sophia"]?.map(\.id), ["m1", "reply"])
+    }
+
+    /// A load already in flight is not this card's check: loadThread
+    /// would return early, so the card stays unchecked even after that
+    /// load succeeds, until a check reload of its own runs.
+    func testUnknownReplyCheckDuringInFlightLoadDoesNotCount() async {
+        let fake = FakeInMailRepository()
+        fake.page = InMailPage(items: [InMailFixtures.unread], nextCursor: nil, hasMore: false)
+        fake.threadMessages = [InMailMessage(id: "m1", subject: nil, body: "One", sender: MessagingFixtures.sophia, createdAt: Date(), isOwn: false)]
+        fake.replyError = APIError.rejected(409, "IDEMPOTENCY_CONFLICT")
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["mail-sophia"] = "Maybe sent"
+        await store.reply(to: "mail-sophia")
+        let attemptID = store.replyAttempts(for: "mail-sophia").first?.id ?? ""
+        fake.threadDelayNanoseconds = 300_000_000
+        let loading = Task { await store.loadThread("mail-sophia") }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(store.threadState["mail-sophia"], .loading)
+        await store.checkReply(attemptID)
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .unknown(checked: false))
+        await loading.value
+        XCTAssertEqual(store.threadState["mail-sophia"], .loaded)
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .unknown(checked: false),
+                       "someone else's load never unlocks a resend")
+        fake.threadDelayNanoseconds = 0
+        await store.checkReply(attemptID)
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .unknown(checked: true))
+    }
+
+    /// An unconfirmed card survives an ordinary refresh and is deletable
+    /// at the person's own tap, checked or not.
+    func testUnknownReplySurvivesRefreshAndIsDeletable() async {
+        let fake = FakeInMailRepository()
+        fake.page = InMailPage(items: [InMailFixtures.unread], nextCursor: nil, hasMore: false)
+        fake.threadMessages = [InMailMessage(id: "m1", subject: nil, body: "One", sender: MessagingFixtures.sophia, createdAt: Date(), isOwn: false)]
+        fake.replyError = APIError.rejected(500, "SERVER_ERROR")
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["mail-sophia"] = "Maybe sent"
+        await store.reply(to: "mail-sophia")
+        await store.loadThread("mail-sophia")
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").map(\.body), ["Maybe sent"])
+        XCTAssertEqual(store.replyAttempts(for: "mail-sophia").first?.state, .unknown(checked: false))
+        store.deleteFailedReply(store.replyAttempts(for: "mail-sophia").first?.id ?? "")
+        XCTAssertTrue(store.replyAttempts(for: "mail-sophia").isEmpty)
     }
 
     func testExternalDraftPersistsFields() {

@@ -823,7 +823,7 @@ final class InMailStore {
     /// to this so the send button disables and shows a spinner.
     func isReplying(to id: InMailThreadID) -> Bool { replyingIDs.contains(id) }
 
-    /// This thread's sending and failed replies, oldest first.
+    /// This thread's sending, failed and unconfirmed replies, oldest first.
     func replyAttempts(for id: InMailThreadID) -> [InMailReplyAttempt] {
         replyAttempts.filter { $0.threadID == id }
     }
@@ -876,14 +876,44 @@ final class InMailStore {
         await send(attempt)
     }
 
-    /// Re-sends a failed card exactly as it stands: same words, same
-    /// idempotency key, live draft untouched. Whether a lost response
+    /// Reloads the authoritative thread for an unconfirmed card and,
+    /// only when that reload actually ran and succeeded, marks the card
+    /// checked so the person can decide with the thread in front of
+    /// them. It never matches by body or time and never deletes the
+    /// card: identical short replies, clock skew and another device
+    /// would make any such guess a fake success. A load already in
+    /// flight is not this check (loadThread would return early), and a
+    /// failed reload leaves the card unchecked.
+    func checkReply(_ attemptID: String) async {
+        guard let attempt = replyAttempts.first(where: { $0.id == attemptID }),
+              case .unknown(_) = attempt.state else { return }
+        let state = threadState[attempt.threadID]
+        guard state != .loading, state != .refreshing else { return }
+        let epoch = threadEpoch
+        await loadThread(attempt.threadID)
+        guard epoch == threadEpoch,
+              threadState[attempt.threadID] == .loaded,
+              let current = replyAttempts.first(where: { $0.id == attemptID }),
+              case .unknown(_) = current.state else { return }
+        setAttemptState(attemptID, .unknown(checked: true))
+    }
+
+    /// Re-sends a definitively failed card, or an unconfirmed card the
+    /// person has checked against the reloaded thread and explicitly
+    /// chosen to send again: same words, same idempotency key, live
+    /// draft untouched. An unchecked unknown card can never be resent
+    /// blind. The key is never re-minted, because that would defeat the
+    /// external replay that works today; an external card stuck on a
+    /// 409 ledger conflict may therefore conflict again, and Delete is
+    /// its resolution until server #439. Whether a lost response
     /// replays the same message or posts a second one is the server's
     /// half: honoured for external replies, still pending for internal
-    /// In-Mail, so this claims the stable key and nothing more.
+    /// In-Mail, so this claims the stable key and nothing more. A server
+    /// commit landing after the check can still duplicate on send-again;
+    /// the card copy says so, and only #439 removes that residual.
     func retryReply(_ attemptID: String) async {
         guard let attempt = replyAttempts.first(where: { $0.id == attemptID }),
-              attempt.state == .failed,
+              attempt.state == .failed || attempt.state == .unknown(checked: true),
               !replyingIDs.contains(attempt.threadID) else { return }
         guard capabilities.reply else {
             actionError = "Replies aren't available yet."
@@ -893,10 +923,32 @@ final class InMailStore {
         await send(attempt)
     }
 
-    /// Drops a failed card at the person's own tap. A reply still sending
-    /// cannot be deleted out from under its request.
+    /// Drops a failed or unconfirmed card at the person's own tap. A
+    /// reply still sending cannot be deleted out from under its request.
     func deleteFailedReply(_ attemptID: String) {
-        replyAttempts.removeAll { $0.id == attemptID && $0.state == .failed }
+        replyAttempts.removeAll { $0.id == attemptID && $0.state != .sending }
+    }
+
+    /// Definitively not executed, or not knowable from this device.
+    /// Only a refusal that proves the server did not commit the reply
+    /// is `failed`: local/session errors, a dependency or step-up
+    /// refusal, and a 4xx other than 408 (timeout) and 409 (a ledger
+    /// conflict or in-progress attempt may have landed). Everything
+    /// else is unknown: transport errors propagate raw from the client,
+    /// an invalid response can follow a 2xx, and a 5xx can follow a
+    /// commit. There is no capability flag or key lookup to ask, and
+    /// probing by sending mail would be unacceptable.
+    private static func replyOutcome(for error: Error) -> InMailReplyAttempt.State {
+        guard let error = error as? APIError else { return .unknown(checked: false) }
+        switch error {
+        case .unconfigured, .unauthenticated, .secureStorage, .accountChanged,
+             .dependencyRejected, .stepUpRequired:
+            return .failed
+        case .rejected(let status, _) where (400..<500).contains(status) && status != 408 && status != 409:
+            return .failed
+        case .invalidResponse, .rejected:
+            return .unknown(checked: false)
+        }
     }
 
     private func send(_ attempt: InMailReplyAttempt) async {
@@ -918,9 +970,10 @@ final class InMailStore {
             HapticEngine.shared.play(.success)
         } catch {
             guard epoch == threadEpoch else { return }
-            // The card itself is the error, with the words and Retry on it,
-            // so no separate banner repeats it and the live draft stays.
-            setAttemptState(attempt.id, .failed)
+            // The card itself is the error, with the words on it, so no
+            // separate banner repeats it and the live draft stays. An
+            // ambiguous outcome is unknown, never "couldn't send".
+            setAttemptState(attempt.id, Self.replyOutcome(for: error))
             HapticEngine.shared.play(.failure)
         }
     }
