@@ -697,7 +697,7 @@ enum ArticlePublishIdentity {
     static func outcomeIsUnknown(_ error: Error) -> Bool {
         guard let api = error as? APIError else { return true }
         switch api {
-        case .invalidResponse, .accountChanged:
+        case .invalidResponse, .routeNotFound, .accountChanged:
             return true
         case .rejected(let status, _), .dependencyRejected(let status, _, _):
             return status >= 500 || status == 408 || status == 409

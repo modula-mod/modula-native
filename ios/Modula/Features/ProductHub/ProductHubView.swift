@@ -2358,7 +2358,10 @@ struct ProductHubView: View {
     }
 
     /// The real doors at the end of Discover: Gubic itself when games are in
-    /// view, Apps, and the work threshold. Quiet rows, not shelves.
+    /// view, Apps, Handles, and the work threshold. Quiet rows, not shelves.
+    /// Handles is a door, not a district: districts are places and catalogue
+    /// kinds with real counts, and a handle is none of those — nothing there
+    /// is a catalogue item, and nothing is for sale.
     @ViewBuilder private var doors: some View {
         if session.place == .discover, session.query.isEmpty, !session.isWaiting {
             if session.kind == "game", GubicFeature.enabled() {
@@ -2373,6 +2376,7 @@ struct ProductHubView: View {
             }
             if session.kind == nil {
                 MiniAppsProductHubEntry()
+                HandlesProductHubEntry()
                 Button {
                     app.navigation.open(.developer(.studio))
                 } label: {

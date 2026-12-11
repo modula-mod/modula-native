@@ -713,11 +713,13 @@ final class AccountExportModel {
         }
     }
 
-    /// An undeployed route answers 404, or a non-envelope body the client
-    /// maps to `invalidResponse`. Anything else is a real failure.
+    /// An undeployed route answers a non-envelope 404 (the client's
+    /// `routeNotFound`; before that case existed it arrived as
+    /// `invalidResponse`, which stays accepted), or an envelope 404.
+    /// Anything else is a real failure.
     nonisolated static func isMissingCurrentEndpoint(_ error: APIError) -> Bool {
         switch error {
-        case .rejected(404, _), .invalidResponse: true
+        case .rejected(404, _), .routeNotFound, .invalidResponse: true
         default: false
         }
     }
