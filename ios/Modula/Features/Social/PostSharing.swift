@@ -61,10 +61,18 @@ enum PostSharing {
         Task { await app.postActions.recordShare(post) }
     }
 
-    /// `onComplete` runs when the sheet finishes (or immediately if it cannot be shown), so
+    /// Whether a system sheet could be presented right now. Callers whose
+    /// sheet follows a server mutation (Finance share links rotate on the
+    /// server first) check this before mutating anything.
+    static var canPresentSystemSheet: Bool { topViewController() != nil }
+
+    /// True only when a presenter existed and presentation was requested.
+    /// Presentation is not sharing: the person may still cancel the sheet.
+    /// onComplete runs when the sheet finishes (or immediately if it cannot be shown), so
     /// callers sharing a temporary file can delete it instead of leaving a copy behind.
-    static func presentSystemSheet(items: [Any], onComplete: (() -> Void)? = nil) {
-        guard let presenter = topViewController() else { onComplete?(); return }
+    @discardableResult
+    static func presentSystemSheet(items: [Any], onComplete: (() -> Void)? = nil) -> Bool {
+        guard let presenter = topViewController() else { onComplete?(); return false }
         let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
         controller.completionWithItemsHandler = { _, _, _, _ in onComplete?() }
         if let popover = controller.popoverPresentationController {
@@ -73,6 +81,7 @@ enum PostSharing {
             popover.permittedArrowDirections = []
         }
         presenter.present(controller, animated: true)
+        return true
     }
 
     private static func topViewController() -> UIViewController? {

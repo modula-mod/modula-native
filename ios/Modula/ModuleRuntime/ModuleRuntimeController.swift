@@ -456,7 +456,25 @@ enum ModulePolicy {
     static func grant(manifest: ModuleManifest, descriptor: ModuleInstallDescriptor?, supported: Set<String>) -> Grant {
         let declared = Set(manifest.permissions)
         var granted = declared.intersection(supported)
+        // Finance actions are grantable only to the Finance module itself,
+        // whatever another manifest declares.
+        if manifest.id != FinanceBridge.moduleID {
+            granted = granted.filter { !FinanceBridge.isScoped($0) }
+        }
         var withheld: Set<String> = []
+        // Bundled Finance code is not an installation. A nil descriptor is
+        // reachable (catalogue not loaded yet, an installation with no
+        // verified descriptor), and the server deliberately has no
+        // install gate of its own, so this is the mechanism that makes
+        // "not installable until a real published product exists" true in
+        // code: scoped capabilities are granted only under a descriptor
+        // that names the Finance module. They land in withheld, so the
+        // session blocks as permission-denied instead of opening broken.
+        let scoped = granted.filter(FinanceBridge.isScoped)
+        if !scoped.isEmpty, descriptor?.moduleId != FinanceBridge.moduleID {
+            withheld.formUnion(scoped)
+            granted.subtract(scoped)
+        }
         if let descriptor {
             let allowed = Set(descriptor.grantedPermissions)
             for capability in granted where !registryAllows(capability, granted: allowed) {
@@ -518,6 +536,9 @@ enum ModulePolicy {
             return "network"
         case "dimon":
             return "dimon"
+        case "finance":
+            return parts.count == 3 && ["earnings", "bookkeeping"].contains(parts[1])
+                && ["read", "write"].contains(action) ? "finance" : "unrecognized"
         default:
             // Future families stay reviewable without a native rebuild.
             return parts.count >= 2 ? String(head.prefix(40)) : "unrecognized"
@@ -525,6 +546,14 @@ enum ModulePolicy {
     }
 
     static func registryAllows(_ capability: String, granted: Set<String>) -> Bool {
+        if capability.hasPrefix("finance.") {
+            // Earnings and bookkeeping need their registry grant; device
+            // preferences and biometrics touch no account data. An action
+            // outside the closed vocabulary is never allowed.
+            guard FinanceBridge.actions.contains(capability) else { return false }
+            guard let permission = FinanceBridge.registryPermission(for: capability) else { return true }
+            return granted.contains(permission)
+        }
         guard let rule = registryPermission.first(where: { capability.hasPrefix($0.prefix) }) else { return true }
         if granted.contains(rule.permission) { return true }
         guard capability.hasPrefix("backend.records.") else { return false }
