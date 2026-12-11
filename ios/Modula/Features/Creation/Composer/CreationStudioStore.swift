@@ -794,6 +794,10 @@ final class CreationStudioStore {
             persist(debounce: false)
             return nil
         }
+        // Whether the schedule request itself was reached decides what a
+        // failure may claim: an upload failure is a known not-scheduled, a
+        // 5xx after this point is not.
+        var scheduleRequestReached = false
         do {
             HapticEngine.shared.play(.confirmation)
             if !draft.media.isEmpty {
@@ -804,6 +808,7 @@ final class CreationStudioStore {
             draft.state = .publishing
             uploadFraction = nil
             persist(debounce: false)
+            scheduleRequestReached = true
             let scheduled = try await publisher.schedule(draft)
             drafts.markPublished(id: draft.id)
             draft.state = .published
@@ -839,14 +844,24 @@ final class CreationStudioStore {
             resetActiveUploads(to: .failed, message: "Sync required")
             draft.state = .failed
             persist(debounce: false)
-            publishError = Self.scheduleFailureMessage(api)
+            publishError = Self.scheduleFailureMessage(api, requestReached: scheduleRequestReached)
             HapticEngine.shared.play(.failure)
             return nil
         } catch {
             resetActiveUploads(to: .failed, message: "Upload failed")
             draft.state = .failed
             persist(debounce: false)
-            publishError = Self.scheduleKeptDraftMessage
+            // GreenfieldClient does not wrap URLSession failures in
+            // APIError, so a transport error (timeout, connection lost)
+            // lands here. After the schedule request was reached the
+            // server may still have committed, so it gets the same
+            // unknown-outcome sentence as a 5xx. Before it, an
+            // upload-stage error such as MediaUploadError is a known
+            // not-scheduled and keeps the plain sentence. Cancellation
+            // is caught above and never reaches this catch.
+            publishError = scheduleRequestReached
+                ? Self.scheduleUnknownOutcomeMessage
+                : Self.scheduleKeptDraftMessage
             ModulaLog.app.error("create.schedule.failed diagnostic=\(String(describing: error), privacy: .private)")
             HapticEngine.shared.play(.failure)
             return nil
@@ -976,11 +991,38 @@ final class CreationStudioStore {
     /// server, or the 50-pending cap was hit: the draft stays, nothing posts.
     private nonisolated static let scheduleKeptDraftMessage = "Couldn't schedule your post. Your draft is safe."
 
-    private nonisolated static func scheduleFailureMessage(_ error: APIError) -> String {
+    /// The one unknown-outcome sentence, shared by the APIError mapping
+    /// below and the generic catch in schedulePost, so a 5xx and a
+    /// transport timeout after the request can never drift apart.
+    private nonisolated static let scheduleUnknownOutcomeMessage = "We don’t know whether this was scheduled. Your draft is safe, and trying again with the same post won’t schedule it twice."
+
+    nonisolated static func scheduleFailureMessage(_ error: APIError, requestReached: Bool) -> String {
+        guard requestReached else {
+            // Media upload, or anything before it: nothing was scheduled,
+            // and the copy may say so plainly.
+            if error == .accountChanged {
+                return "The account changed before this was scheduled. Your draft is safe."
+            }
+            return error.isGenericServerFailure || error == .invalidResponse
+                ? scheduleKeptDraftMessage : error.userFacingMessage
+        }
         if case .rejected(409, _) = error {
             return "This schedule changed, or you already have 50 posts scheduled. Your draft is safe."
         }
-        return error.isGenericServerFailure ? scheduleKeptDraftMessage : error.userFacingMessage
+        // The one generic failure whose outcome is known: the client's own
+        // unavailable refusal, raised before any request is sent.
+        if error == .rejected(501, "UNAVAILABLE") { return scheduleKeptDraftMessage }
+        // A 5xx or an account change mid-request may still have committed
+        // on the server, so neither may be reported as a plain failure.
+        // The draft keeps its stable idempotency key and the server dedupes
+        // on it, so retrying the same post cannot schedule it twice.
+        if error == .accountChanged {
+            return "The account changed, so we don’t know whether this was scheduled. Your draft is safe."
+        }
+        if error.isGenericServerFailure || error == .invalidResponse {
+            return scheduleUnknownOutcomeMessage
+        }
+        return error.userFacingMessage
     }
 
     /// P13: fetch GET /v1/composer/capabilities at composer launch and drive the
