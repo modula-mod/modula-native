@@ -908,11 +908,13 @@ struct ProfileView: View {
     // MARK: - Creator monetisation (P2)
 
     /// Subscribe / Tip row on other people's profiles; a dashboard link on
-    /// your own. Hidden until the creator status loads — a 404 means
-    /// monetisation isn't live yet, so the buttons stay out of the way.
-    /// Tiers are fixed server config, so Subscribe shows whenever the
-    /// status returns tiers; whether this creator has monetisation enabled
-    /// is enforced by the server when the fan acts.
+    /// your own (the dashboard states its own disabled state). The payment
+    /// buttons show only when the status says payments can actually be
+    /// accepted — monetisation on, provider configured, publishable key
+    /// sent (audit 17; a loaded status alone used to reveal them while
+    /// paid features were off). Whether this creator has monetisation
+    /// enabled is still enforced by the server when the fan acts: there is
+    /// no per-creator probe.
     @ViewBuilder
     private func monetisationSupportRow(_ profile: ModulaProfile) -> some View {
         Group {
@@ -937,7 +939,7 @@ struct ProfileView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("profile.monetisation.dashboard")
-            } else if let status = monetisationStatus {
+            } else if let status = monetisationStatus, status.canAcceptPayments {
                 HStack(spacing: 10) {
                     if !status.tiers.isEmpty {
                         Button {
@@ -945,8 +947,8 @@ struct ProfileView: View {
                             HapticEngine.shared.play(.selection)
                         } label: {
                             Label(
-                                myMonetisationSubscription == nil ? "Subscribe" : "Subscribed",
-                                systemImage: myMonetisationSubscription == nil ? "star" : "star.fill"
+                                myMonetisationSubscription?.viewerStatusLabel ?? "Subscribe",
+                                systemImage: myMonetisationSubscription?.status == "active" ? "star.fill" : "star"
                             )
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
