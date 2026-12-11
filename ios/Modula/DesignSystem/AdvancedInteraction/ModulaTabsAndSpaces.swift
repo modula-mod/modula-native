@@ -316,6 +316,51 @@ private struct ModulaSegmentThumb: View {
     }
 }
 
+/// The shell tab bar's selected-cell background. It lives HERE, in the one
+/// segmented-control home the boundary script enforces, because it is the
+/// same idea as `ModulaSegmentThumb` — one neutral shape that travels to
+/// the selected cell — and the bar must not grow a bespoke sliding
+/// indicator of its own. The bar itself cannot BE a `ModulaSegmentedControl`:
+/// Accessories is an action that never selects, re-taps pop to root, badges
+/// pulse, and Home carries a long-press. So the thumb is shared, the
+/// control is not.
+///
+/// Neutral, never accent-filled: selection is pill + accent icon + weight,
+/// so it survives Differentiate Without Colour and a saturated photo
+/// scrolling through the glass. Under Reduce Motion the matched geometry
+/// is withheld and the shape crossfades at its final cell.
+struct ModulaShellTabSelectionBackground: View {
+    var isSelected: Bool
+    var namespace: Namespace.ID
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if isSelected {
+            Group {
+                if reduceMotion {
+                    shape.transition(.opacity)
+                } else {
+                    shape.matchedGeometryEffect(id: "modula.shell.tab.pill", in: namespace)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var shape: some View {
+        Capsule(style: .continuous).fill(fill)
+    }
+
+    private var fill: Color {
+        let increased = contrast == .increased
+        return scheme == .dark
+            ? Color.white.opacity(increased ? 0.22 : 0.14)
+            : Color.black.opacity(increased ? 0.13 : 0.07)
+    }
+}
+
 /// Groups the segmented track and its glass pill so iOS 26 blends/morphs them as one glass.
 private struct ModulaSegmentGlassContainer<Content: View>: View {
     @ViewBuilder var content: Content

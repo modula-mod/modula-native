@@ -242,12 +242,44 @@ extension View {
     }
 
     /// Home’s progressive top blur. Apply on every page-level ScrollView / List / Form.
+    ///
+    /// Inside the tab shell the bottom half is suppressed by the shell
+    /// itself (2026-12-11, Andrei: no blur on the bottom). That has to be
+    /// an environment decision, not a per-call one: the shell applies this
+    /// helper at the tab stack and every route, and most screens apply it
+    /// again on their own scroll view, so passing `.top` at the shell alone
+    /// would leave each screen quietly re-adding the system soft bottom
+    /// under the floating bar. Outside the shell — sheets, chat, composers,
+    /// page-owned bottom bars — nothing changes. An explicit `edges` wins
+    /// over both.
+    func modulaSoftScrollEdge(edges: Edge.Set? = nil) -> some View {
+        modifier(ModulaSoftScrollEdgeModifier(edges: edges))
+    }
+}
+
+private struct ModulaShellBottomScrollEdgeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Set by RootView on the tab stacks only: content scrolls sharp and
+    /// fully opaque behind and between the tab capsule and identity circle.
+    var modulaShellSuppressesBottomScrollEdge: Bool {
+        get { self[ModulaShellBottomScrollEdgeKey.self] }
+        set { self[ModulaShellBottomScrollEdgeKey.self] = newValue }
+    }
+}
+
+private struct ModulaSoftScrollEdgeModifier: ViewModifier {
+    var edges: Edge.Set?
+    @Environment(\.modulaShellSuppressesBottomScrollEdge) private var shellSuppressesBottom
+
     @ViewBuilder
-    func modulaSoftScrollEdge() -> some View {
+    func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            self.scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+            content.scrollEdgeEffectStyle(.soft, for: edges ?? (shellSuppressesBottom ? .top : [.top, .bottom]))
         } else {
-            self
+            content
         }
     }
 }
@@ -256,7 +288,7 @@ extension View {
 
 extension View {
     /// Apply to every horizontal `ScrollView` rail. The tab shell sets
-    /// `contentMargins(.bottom, accessoryClearance)` and a soft top/bottom scroll-edge effect
+    /// `contentMargins(.bottom, accessoryClearance)` and a soft scroll-edge effect
     /// for the whole NavigationStack; both leaked into horizontal rails, adding an empty
     /// band under the cards with a grey soft-edge blur (the "clipping box" look).
     func modulaHorizontalRail() -> some View {

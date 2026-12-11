@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import UIKit
 @testable import Modula
@@ -44,20 +45,60 @@ final class PostSystemTests: XCTestCase {
         XCTAssertTrue(policy.bottomBarVisible)
         XCTAssertFalse(policy.shellAccessoryVisible)
         XCTAssertFalse(policy.contextRailVisible)
-        // The custom bar (56 pt row + chrome padding), not the retired system bar.
-        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 62)
+        // The floating capsule (60 pt) at its 8 pt bottom offset, not the
+        // retired system bar.
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 68)
     }
 
     @MainActor
-    func testHomeChromeReservesHandleAndCapsuleOnce() {
+    func testHomeChromeReservesTheBarOnceAndNothingAboveIt() {
         let metrics = ShellChromeMetrics.resolve(policy: .policy(for: .home("following")))
-        // 62 pt capsule + 28 pt net tools handle (44 pt target): what RootView reserves inside
-        // each tab's stack, because the TabView ignores the outer safe-area
-        // inset. The permanent Tools row is gone; its tray expands inside
-        // the capsule and reserves nothing at rest.
-        XCTAssertEqual(metrics.occupiedBottomHeight, 90)
-        // Screens add optical clearance only; the handle is not counted twice.
+        // 60 pt capsule + 8 pt offset: what RootView reserves inside each
+        // tab's stack, because the TabView ignores the outer safe-area
+        // inset. No handle, no blur band, nothing permanent above the bar;
+        // the tools tray is a temporary card and reserves nothing at rest,
+        // so Home and every other bar route now reserve the same height.
+        XCTAssertEqual(metrics.occupiedBottomHeight, 68)
+        XCTAssertEqual(metrics.accessoryHeight, 0)
+        // Screens add optical clearance only; nothing is counted twice.
         XCTAssertEqual(metrics.contentBottomInset, 16)
+    }
+
+    @MainActor
+    func testChromeReservationGrowsWithDynamicType() {
+        // The bar the metrics reserve is the bar the view draws, at every
+        // text size — otherwise large type hides content under the glass.
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        for (size, height) in [(DynamicTypeSize.large, 68.0), (.xxxLarge, 76.0), (.accessibility1, 84.0)] {
+            XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: size).occupiedBottomHeight,
+                           height, "occupied height at \(size)")
+            XCTAssertEqual(ShellTabBarMetrics.barHeight(for: size) + ShellTabBarMetrics.bottomOffset, height)
+        }
+    }
+
+    func testTabBarLayoutEqualCellsAtRealWidths() {
+        // Available width is inside the 12 pt side margins. Five labelled
+        // cells plus the identity circle, measured, not waved at.
+        for (screen, capsule, cell) in [(440.0, 348.0, 68.0), (402.0, 310.0, 60.4),
+                                        (393.0, 301.0, 58.6), (375.0, 283.0, 55.0)] {
+            let layout = ShellTabBarMetrics.layout(availableWidth: screen - 24, tabCount: 5, showsSpaces: false)
+            XCTAssertEqual(layout.capsuleWidth, capsule, accuracy: 0.01, "capsule at \(screen)")
+            XCTAssertEqual(layout.cellWidth, cell, accuracy: 0.01, "cell at \(screen)")
+            XCTAssertEqual(layout.identityDiameter, 60)
+            XCTAssertGreaterThanOrEqual(layout.cellWidth, ModulaLayout.minimumTouch)
+        }
+        // The hardest resting row there is: five tabs and a spaces glyph
+        // that can switch, on the narrowest phone. Still real targets.
+        let hardest = ShellTabBarMetrics.layout(availableWidth: 375 - 24, tabCount: 5, showsSpaces: true)
+        XCTAssertEqual(hardest.cellWidth, 46.2, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(hardest.cellWidth, ModulaLayout.minimumTouch)
+        // Fewer tabs shrink the capsule; iPad does not stretch it.
+        let two = ShellTabBarMetrics.layout(availableWidth: 440 - 24, tabCount: 2, showsSpaces: false)
+        XCTAssertEqual(two.cellWidth, ShellTabBarMetrics.maximumCellWidth)
+        XCTAssertEqual(two.capsuleWidth, 160)
+        let pad = ShellTabBarMetrics.layout(availableWidth: 1024 - 24, tabCount: 5, showsSpaces: false)
+        XCTAssertEqual(pad.cellWidth, ShellTabBarMetrics.maximumCellWidth)
+        XCTAssertEqual(pad.capsuleWidth, 388)
     }
 
     func testDecodeUnknownKindDoesNotCrash() {

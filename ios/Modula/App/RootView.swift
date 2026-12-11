@@ -13,6 +13,7 @@ struct RootView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Namespace private var routeTransitions
     // Device preferences that change the shell itself (re-render on change).
@@ -36,7 +37,7 @@ struct RootView: View {
         .environment(\.trailingInteractionInset, clearance.trailing)
         .environment(\.leadingInteractionInset, clearance.leading)
         .environment(\.edgePickerSide, edgeSide)
-        .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: policy))
+        .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize))
         // ChatGPT-style push sidebar: the shell becomes a rounded card that slides right.
         .modulaSidebarContainer()
         // Gesture Navigation System: Profile slides in from the right over a dimmed Home.
@@ -193,7 +194,7 @@ struct RootView: View {
         // content margins (see ShellChromeMetrics). Zero while the chrome is
         // hidden, so focused screens and the keyboard get the full height.
         let chromeClearance = chromeVisible
-            ? ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight
+            ? ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize).occupiedBottomHeight
                 + (app.actingActor.actingIdentityName == nil ? 0 : ShellChromeMetrics.actingPillHeight)
             : 0
         ZStack {
@@ -284,7 +285,11 @@ struct RootView: View {
                 }
                 .contentMargins(.bottom, accessoryClearance, for: .scrollContent)
                 .environment(\.routeTransitionNamespace, routeTransitions)
+                // Top only in the shell: no system soft bottom under the
+                // floating bar, including where a screen re-applies the
+                // helper on its own scroll view (see the helper).
                 .modulaSoftScrollEdge()
+                .environment(\.modulaShellSuppressesBottomScrollEdge, true)
                 .tabItem {
                     if tab == .profile {
                         Image(uiImage: app.profile.tabBarAvatar ?? ProfileTabAvatarRenderer.fallback(
@@ -520,7 +525,10 @@ struct PresentationView: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
+        // A presentation is not the tab shell: its own bottom bars keep
+        // the soft edge the shell suppresses.
         destination.modulaSoftScrollEdge()
+            .environment(\.modulaShellSuppressesBottomScrollEdge, false)
     }
 
     @ViewBuilder

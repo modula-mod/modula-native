@@ -584,8 +584,8 @@ private final class TabAccessoryPlatterHook: UIView {
 struct ShellAccessoryHost: View {
     let route: AppRoute
     var nativeHosted = false
-    /// Inside the tab bar's capsule as its tools tray (2026-12-11 shell
-    /// redesign): no surface or grabber of its own — the capsule is the
+    /// The tab bar's tools tray (2026-12-11 shell redesign): no surface
+    /// or grabber of its own — the card the bar hosts it in is the
     /// surface — and every action carries its name, because a tray the
     /// user opened on purpose has the width to say what things are. The
     /// standalone form (Settings preview, system slot) is unchanged.
@@ -672,7 +672,7 @@ struct ShellAccessoryHost: View {
     }
 
     /// One accessory action: icon-only in the standalone bar, icon over
-    /// its name in the capsule tray.
+    /// its name in the tools tray.
     @ViewBuilder
     private func itemLabel(_ symbol: String, title: String, pulse: Int) -> some View {
         if embedded {
