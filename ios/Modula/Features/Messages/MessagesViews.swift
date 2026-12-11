@@ -3727,6 +3727,7 @@ struct ConversationComposerDock: View {
         MessageComposer(
             text: $text,
             canSend: app.messaging.capabilities.send,
+            hasSendableStagedContent: ChatPendingStickers.hasSendableStickers(pendingStickers),
             showsAttachments: true,
             showsFormatting: true,
             largeText: dynamicTypeSize.isAccessibilitySize,
@@ -4432,7 +4433,13 @@ private struct MessageBubbleInteractions<Swipe: Gesture>: ViewModifier {
 
 struct MessageComposer: View {
     @Binding var text: String
+    /// The host capability flag (may this chat send at all), not the
+    /// composer's content predicate.
     var canSend: Bool
+    /// Pending local stickers in the host strip, which the field cannot
+    /// see: without this a sticker-only message showed a mic and could
+    /// not be sent (audit I13). Both hosts pass it.
+    var hasSendableStagedContent = false
     var showsAttachments: Bool
     var showsFormatting = false
     var largeText: Bool
@@ -4499,6 +4506,7 @@ struct MessageComposer: View {
                 text: $text,
                 prompt: "Message",
                 enabled: canSend,
+                hasSendableStagedContent: hasSendableStagedContent,
                 showsAttachmentButton: showsAttachments,
                 externalFocus: focus,
                 returnSends: enterToSend,
@@ -5378,6 +5386,7 @@ struct DirectMessageView: View {
                     set: { app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: $0, stickers: pendingStickers) }
                 ),
                 canSend: app.messaging.capabilities.startConversation,
+                hasSendableStagedContent: ChatPendingStickers.hasSendableStickers(pendingStickers),
                 showsAttachments: true,
                 showsFormatting: true,
                 largeText: dynamicTypeSize.isAccessibilitySize,

@@ -49,21 +49,39 @@ struct ModulaComposerState: Equatable, Sendable {
     var isSending: Bool
     var attachments: [ModulaComposerAttachment]
     var characterLimit: Int?
+    /// Ready content the host stages outside the field and the shared
+    /// attachment strip, and will include when Send is tapped (chat's
+    /// pending local stickers, audit I13). The host asserts readiness:
+    /// content that is still preparing, has failed, or would not be in
+    /// the payload must not set this.
+    var hasSendableStagedContent: Bool
 
-    init(text: String = "", isEnabled: Bool = true, isSending: Bool = false, attachments: [ModulaComposerAttachment] = [], characterLimit: Int? = nil) {
+    init(text: String = "", isEnabled: Bool = true, isSending: Bool = false, attachments: [ModulaComposerAttachment] = [], characterLimit: Int? = nil, hasSendableStagedContent: Bool = false) {
         self.text = text
         self.isEnabled = isEnabled
         self.isSending = isSending
         self.attachments = attachments
         self.characterLimit = characterLimit
+        self.hasSendableStagedContent = hasSendableStagedContent
     }
 
     var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     var isOverLimit: Bool { characterLimit.map { text.count > $0 } ?? false }
     var attachmentsReady: Bool { attachments.allSatisfy { $0.progress == nil && !$0.failed } }
 
+    /// Anything at all to send, from every source the dock knows about.
+    /// One predicate, so the trailing slot can never show a mic over
+    /// sendable content the field itself cannot see (audit I13).
+    var hasContent: Bool {
+        !trimmed.isEmpty || !attachments.isEmpty || hasSendableStagedContent
+    }
+
+    /// Staged content only ever answers "is there something to send".
+    /// It never overrides the guards: a disabled or sending composer, an
+    /// over-limit field, or an attachment still uploading or failed
+    /// stays unsendable however much is staged.
     var canSend: Bool {
-        isEnabled && !isSending && !isOverLimit && attachmentsReady && (!trimmed.isEmpty || !attachments.isEmpty)
+        isEnabled && !isSending && !isOverLimit && attachmentsReady && hasContent
     }
 
     /// The "@query" being typed at the end of the text, if any.
@@ -163,6 +181,9 @@ struct ModulaComposer: View {
     var enabled = true
     var sending = false
     var attachments: [ModulaComposerAttachment] = []
+    /// Ready host-staged content outside the field and the shared strip
+    /// (chat's pending local stickers); see ModulaComposerState.
+    var hasSendableStagedContent = false
     var showsAttachmentButton = true
     var externalFocus: Binding<Bool>?
     var onAttachment: (() -> Void)?
@@ -242,11 +263,11 @@ struct ModulaComposer: View {
     @Environment(AppEnvironment.self) private var app
 
     private var state: ModulaComposerState {
-        ModulaComposerState(text: text, isEnabled: enabled, isSending: sending, attachments: attachments, characterLimit: characterLimit)
+        ModulaComposerState(text: text, isEnabled: enabled, isSending: sending, attachments: attachments, characterLimit: characterLimit, hasSendableStagedContent: hasSendableStagedContent)
     }
 
     private var showsMic: Bool {
-        (onDictate != nil || dictationEnabled) && state.trimmed.isEmpty && attachments.isEmpty && !sending
+        (onDictate != nil || dictationEnabled) && !state.hasContent && !sending
     }
 
     private var motion: Animation {
