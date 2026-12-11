@@ -127,8 +127,8 @@ struct CreatorSettingsHost: View {
                             Text("Everyone").tag("public")
                             Text("Followers").tag("followers")
                             Text("Only me").tag("private")
-                        }
-                        Toggle("Show insights tip after publish", isOn: $insightsHint)
+                        }.settingsAnchor("settings.creator.defaultAudience")
+                        Toggle("Show insights tip after publish", isOn: $insightsHint).settingsAnchor("settings.creator.showInsightsHint")
                 
                     }
                 }
@@ -201,8 +201,8 @@ struct TranslateSettingsHost: View {
                 SettingsHeroBanner(title: "Translate", subtitle: "On-device translation hints for posts.", symbol: "character.book.closed")
                 SettingsSceneGraphic(style: .ribbon)
                 SettingsToggleCard {
-                    Toggle("Auto-detect language", isOn: $autoDetect)
-                    Toggle("Show Translate on posts", isOn: $showButton)
+                    Toggle("Auto-detect language", isOn: $autoDetect).settingsAnchor("settings.translate.autoDetect")
+                    Toggle("Show Translate on posts", isOn: $showButton).settingsAnchor("settings.translate.showButton")
                     LabeledContent("Target language") {
                         Picker("Target language", selection: $target) {
                             Text("System").tag("system")
@@ -212,7 +212,7 @@ struct TranslateSettingsHost: View {
                             Text("Keep original").tag("original")
                         }
                         .labelsHidden()
-                        .pickerStyle(.menu)
+                        .pickerStyle(.menu).settingsAnchor("settings.translate.target")
                     }
                 }
                 SettingsAPIFootnote(text: "Posts are translated on your iPhone with Apple Translation — the text isn’t sent anywhere. iOS may ask to download a language the first time. “Keep original” hides Translate.")
@@ -332,15 +332,15 @@ struct TimeUnitsSettingsHost: View {
                 SettingsHeroBanner(title: "Time & Units", subtitle: "Clocks and measurement on this device.", symbol: "clock")
                 SettingsSceneGraphic(style: .orbit)
                 SettingsToggleCard {
-                    Toggle("24-hour time", isOn: $use24h)
-                    Toggle("Relative timestamps", isOn: $relative)
+                    Toggle("24-hour time", isOn: $use24h).settingsAnchor("settings.time.use24h")
+                    Toggle("Relative timestamps", isOn: $relative).settingsAnchor("settings.time.relative")
                     LabeledContent("Distance") {
                         Picker("Distance", selection: $distance) {
                             Text("Metric").tag("metric")
                             Text("Imperial").tag("imperial")
                         }
                         .labelsHidden()
-                        .pickerStyle(.menu)
+                        .pickerStyle(.menu).settingsAnchor("settings.units.distance")
                     }
                     LabeledContent("Temperature") {
                         Picker("Temperature", selection: $temperature) {
@@ -348,7 +348,7 @@ struct TimeUnitsSettingsHost: View {
                             Text("Fahrenheit").tag("f")
                         }
                         .labelsHidden()
-                        .pickerStyle(.menu)
+                        .pickerStyle(.menu).settingsAnchor("settings.units.temperature")
                     }
                 }
                 SettingsAPIFootnote(text: "Applies to timestamps across Modula (feed, comments, chats, Activity, drafts) and is shared with modules for distances and temperatures. Doesn’t change your iOS region settings.")

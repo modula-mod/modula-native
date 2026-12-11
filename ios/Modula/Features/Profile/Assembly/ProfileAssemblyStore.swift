@@ -494,7 +494,7 @@ final class ProfileAssemblyApplier {
         for entry in resolved {
             if liveCustoms.contains(where: { Self.matchKey(for: $0) == entry.matchKey }) { continue }
             guard let target = entry.creatableTarget else { continue }
-            _ = await tabStore.create(kind: entry.kind, title: entry.title, icon: entry.icon, target: target)
+            _ = await tabStore.create(kind: entry.entry.kind, title: entry.entry.title, icon: entry.entry.icon, target: target)
         }
         // Built-in hidden flags follow the profile.
         for entry in section where entry.kind == "builtin" {

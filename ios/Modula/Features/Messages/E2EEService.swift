@@ -48,7 +48,7 @@ final class E2EEService {
                 "publicKey": .string(identity.signedPrekeyPublicKey.base64EncodedString()),
                 "signature": .string((try identity.signedPrekeySignature()).base64EncodedString()),
             ]),
-            "oneTimePrekeys": .array(oneTime),
+            "oneTimePrekeys": .array(oneTime.map(JSONValue.object)),
         ]
         for (field, value) in Self.kemUploadFields(for: identity) { body[field] = value }
         _ = try await client.authenticatedJSON("POST", path: "/v1/e2ee/keys", body: .object(body))
@@ -96,7 +96,7 @@ final class E2EEService {
                 "publicKey": .string(identity.signedPrekeyPublicKey.base64EncodedString()),
                 "signature": .string((try identity.signedPrekeySignature()).base64EncodedString()),
             ]),
-            "oneTimePrekeys": .array(oneTime),
+            "oneTimePrekeys": .array(oneTime.map(JSONValue.object)),
         ]
         for (field, value) in Self.kemUploadFields(for: identity) { body[field] = value }
         _ = try await client.authenticatedJSON("POST", path: "/v1/e2ee/keys/rotate", body: .object(body))
@@ -121,7 +121,7 @@ final class E2EEService {
         }
         let body: [String: JSONValue] = [
             "deviceId": .string(identity.deviceID),
-            "oneTimePrekeys": .array(oneTime),
+            "oneTimePrekeys": .array(oneTime.map(JSONValue.object)),
         ]
         _ = try await client.authenticatedJSON("POST", path: "/v1/e2ee/keys/rotate", body: .object(body))
     }

@@ -75,10 +75,7 @@ final class MascotAssistantStore {
            let decoded = try? JSONDecoder().decode([MascotKeywordRule].self, from: data) {
             rules = decoded
         } else {
-            rules = [
-                .fresh(keywords: ["sugar"]),
-                .fresh(keywords: ["hello", "hi", "hey"]),
-            ]
+            rules = Self.defaultRules()
         }
         if let data = UserDefaults.standard.data(forKey: MascotAssistantSettings.contextKey),
            let decoded = try? JSONDecoder().decode(MascotUserContext.self, from: data) {
@@ -89,6 +86,33 @@ final class MascotAssistantStore {
     }
 
     var selection: MascotSelection { MascotSelection.resolve(raw: kindRaw) }
+
+    private static func defaultRules() -> [MascotKeywordRule] {
+        [
+            .fresh(keywords: ["sugar"]),
+            .fresh(keywords: ["hello", "hi", "hey"]),
+        ]
+    }
+
+    /// Account change: this singleton loads enabled/kind/autoSend/rules/context
+    /// once in `init` and `PostCommentsView` reads it live — with auto-send on it
+    /// can post as the user. Purging the defaults alone therefore left the
+    /// previous account's assistant able to draft (and send) for the next one,
+    /// and a later `persistRules`/`persistContext` rewrote the purged keys.
+    /// Reset every field to the fresh-install state, then remove the keys the
+    /// `didSet`s just wrote; the central defaults purge runs after this too.
+    func resetForAccountChange() {
+        enabled = false
+        autoSend = false
+        kindRaw = ModulaMascotKind.pip.rawValue
+        rules = Self.defaultRules()
+        context = MascotUserContext()
+        for key in [MascotAssistantSettings.enabledKey, MascotAssistantSettings.kindKey,
+                    MascotAssistantSettings.autoSendKey, MascotAssistantSettings.rulesKey,
+                    MascotAssistantSettings.contextKey] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
 
     func persistRules() {
         if let data = try? JSONEncoder().encode(rules) {

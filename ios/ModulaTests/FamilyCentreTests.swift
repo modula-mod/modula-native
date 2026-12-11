@@ -406,6 +406,7 @@ final class FamilyCentreTests: XCTestCase {
     /// returns every section to `.idle`, so `loadIfNeeded()` refreshes for
     /// the new account instead of serving the previous account's links,
     /// children and teen-safety settings.
+    @MainActor
     func testStoreResetForAccountChangeClearsAndRearms() async throws {
         let ageValue: JSONValue = .object([
             "ageGroup": .string("young-teen"),
