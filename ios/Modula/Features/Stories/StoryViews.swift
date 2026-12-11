@@ -463,7 +463,7 @@ struct StoryRootPlaceholder: View {
             Text("No stories from people you follow yet").font(.subheadline.weight(.semibold))
             Text("Stories disappear after 24 hours. Share one to get things going.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button(action: create) {
+            Button(action: { create(.camera) }) {
                 Label("Create story", systemImage: "plus")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
@@ -4516,8 +4516,11 @@ struct StoryCreateView: View {
                         Picker("Audience", selection: $visibility) {
                             Label("Everyone", systemImage: "globe").tag("public")
                             Label("Followers", systemImage: "person.2").tag("followers")
-                            if app.stories.capabilities.privacy {
+                            if app.stories.capabilities.privacy || visibility == "close" {
                                 Label("Close Friends", systemImage: "star.circle.fill").tag("close")
+                            }
+                            if visibility == StoryPublishAudience.unknown {
+                                Label("Choose audience", systemImage: "questionmark.circle").tag(StoryPublishAudience.unknown)
                             }
                         }
                         if app.stories.capabilities.closeFriends {
@@ -4593,17 +4596,19 @@ struct StoryCreateView: View {
 
     private var audienceTitle: String {
         switch visibility {
+        case "public": "Everyone"
         case "followers": "Followers"
         case "close": "Close Friends"
-        default: "Everyone"
+        default: "Choose audience"
         }
     }
 
     private var audienceSymbol: String {
         switch visibility {
+        case "public": "globe"
         case "followers": "person.2"
         case "close": "star.circle.fill"
-        default: "globe"
+        default: "questionmark.circle"
         }
     }
 
@@ -4937,19 +4942,35 @@ struct StoryCreateView: View {
     }
 
     private func publish() async {
+        // Claimed synchronously, before the capability probe or any
+        // other await: Share and the audience menu are disabled only
+        // by busy, so a second tap during a slow probe must find the
+        // publish already in flight, not start a duplicate. The defer
+        // releases it on every exit, blocked audiences included.
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
         if videoURL != nil, !canPublishVideo {
             toast = "Video stories aren’t available yet — share a photo instead."
             HapticEngine.shared.play(.failure)
             return
         }
-        busy = true
-        defer { busy = false }
+        // Audit 2: re-probe (a failed probe no longer latches), then fail
+        // closed before baking or uploading anything. Close Friends is
+        // never silently widened to Followers, and an unknown audience
+        // is never Everyone; the draft stays exactly as chosen.
+        await app.stories.probeCapabilities()
+        let audience: String
+        switch StoryPublishAudience.decision(visibility: visibility, closeFriendsEnabled: app.stories.capabilities.closeFriends) {
+        case .publish(let value): audience = value
+        case let blocked:
+            toast = blocked.blockedMessage
+            HapticEngine.shared.play(.failure)
+            return
+        }
         bakeTask?.cancel()
         await bakePrepared()
         guard let prepared else { return }
-        // P8: Close Friends only posts as "close" once the server advertises it;
-        // before that the composer falls back to followers (previous behaviour).
-        let audience = visibility == "close" && !app.stories.capabilities.closeFriends ? "followers" : visibility
         let closesAt = Date().addingTimeInterval(TimeInterval(stickerDurationHours * 3600))
         let stickers = app.stories.capabilities.stickers ? StoryStickerCodec.fromLayers(layers, closesAt: closesAt) : nil
         let music = app.stories.capabilities.music ? musicTrack : nil
@@ -5029,7 +5050,7 @@ struct StoryCreateView: View {
         }
         draftRestored = true
         caption = saved.caption
-        visibility = ["followers", "close"].contains(saved.visibility ?? "") ? (saved.visibility ?? "public") : "public"
+        visibility = StoryPublishAudience.restored(saved.visibility)
         draftMedia = saved.media
         guard let media = saved.media else {
             showsCamera = true

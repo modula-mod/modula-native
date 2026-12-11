@@ -395,3 +395,157 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(LiveRepository.Paths.goLive("abc"), "/v1/live/streams/abc/go-live")
     }
 }
+
+/// I07: a live comment that fails keeps its words, and no completion touches
+/// the next draft. The views only draw this state, so these are the rules the
+/// viewer and the host both run; the request itself is the device fixture.
+final class LiveChatSendStateTests: XCTestCase {
+    func testFailureKeepsTheCommentAndTheNextDraft() throws {
+        var state = LiveChatSendState(draft: "  first  ")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        XCTAssertEqual(attempt.text, "first")
+        XCTAssertEqual(state.draft, "", "the draft changes hands at the tap")
+        state.draft = "second"
+        XCTAssertTrue(state.fail(attempt, message: "Slow mode is on", outcomeUnknown: false))
+        XCTAssertEqual(state.draft, "second", "a late failure never replaces what was typed since")
+        XCTAssertEqual(state.failed.map(\.text), ["first"])
+        XCTAssertNil(state.inFlight)
+    }
+
+    func testSuccessLeavesTheNextDraftAndAStaleCompletionSettlesNothing() throws {
+        var state = LiveChatSendState(draft: "first")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        state.draft = "second"
+        XCTAssertTrue(state.succeed(attempt))
+        XCTAssertEqual(state.draft, "second")
+        // The host counts only a true here, so a repeat or late answer can
+        // neither count twice nor resurrect a failure.
+        XCTAssertFalse(state.succeed(attempt))
+        XCTAssertFalse(state.fail(attempt, message: "late", outcomeUnknown: true))
+        XCTAssertTrue(state.failed.isEmpty)
+    }
+
+    func testNothingToSendOrASendAwayLeavesEverythingAsItWas() throws {
+        var state = LiveChatSendState(draft: "   ")
+        XCTAssertNil(state.begin(streamId: "live-1"))
+        XCTAssertEqual(state.draft, "   ")
+        state.draft = "first"
+        _ = try XCTUnwrap(state.begin(streamId: "live-1"))
+        state.draft = "second"
+        XCTAssertNil(state.begin(streamId: "live-1"), "sends are serialised")
+        XCTAssertEqual(state.draft, "second")
+        XCTAssertFalse(state.canSend)
+    }
+
+    func testRefusedCommentSendsAgainExactlyWithoutReadingTheDraft() throws {
+        var state = LiveChatSendState(draft: "first")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        XCTAssertTrue(state.fail(attempt, message: "refused", outcomeUnknown: false))
+        state.draft = "second"
+        let again = try XCTUnwrap(state.beginAgain(failedId: attempt.id))
+        XCTAssertEqual(again.text, "first")
+        XCTAssertEqual(again.streamId, "live-1")
+        XCTAssertEqual(state.draft, "second")
+        XCTAssertTrue(state.failed.isEmpty)
+        XCTAssertNil(state.beginAgain(failedId: attempt.id))
+    }
+
+    func testUnconfirmedCommentIsKeptButNeverSentAgainOrRedrafted() throws {
+        // No client id or dedupe on the server: a lost answer may be a posted
+        // comment, so the text stays visible and only Discard resolves it.
+        var state = LiveChatSendState(draft: "maybe posted")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        XCTAssertTrue(state.fail(attempt, message: "unconfirmed", outcomeUnknown: true))
+        XCTAssertNil(state.beginAgain(failedId: attempt.id))
+        XCTAssertFalse(state.restoreForEditing(failedId: attempt.id))
+        XCTAssertEqual(state.failed.map(\.text), ["maybe posted"])
+        state.discard(failedId: attempt.id)
+        XCTAssertTrue(state.failed.isEmpty)
+    }
+
+    func testEditOnlyIntoAnEmptyField() throws {
+        var state = LiveChatSendState(draft: "blocked word")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        XCTAssertTrue(state.fail(attempt, message: "refused", outcomeUnknown: false))
+        state.draft = "next"
+        XCTAssertFalse(state.restoreForEditing(failedId: attempt.id))
+        XCTAssertEqual(state.draft, "next")
+        state.draft = ""
+        XCTAssertTrue(state.restoreForEditing(failedId: attempt.id))
+        XCTAssertEqual(state.draft, "blocked word")
+        XCTAssertTrue(state.failed.isEmpty)
+    }
+
+    func testFailuresAccumulateInsteadOfOverwriting() throws {
+        var state = LiveChatSendState()
+        for text in ["one", "two"] {
+            state.draft = text
+            let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+            XCTAssertTrue(state.fail(attempt, message: "refused", outcomeUnknown: false))
+        }
+        XCTAssertEqual(state.failed.map(\.text), ["one", "two"])
+    }
+
+    func testChatOutcomeAndCopy() {
+        XCTAssertFalse(LiveError.chatSlowMode.chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.chatOff.chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.underlying(.rejected(403, "LIVE_CHAT_FORBIDDEN")).chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.underlying(.unauthenticated).chatOutcomeUnknown)
+        XCTAssertTrue(LiveError.underlying(.invalidResponse).chatOutcomeUnknown,
+                      "transport errors and undecodable successes both land here")
+        XCTAssertTrue(LiveError.underlying(.invalidResponse).chatUserFacingMessage.contains("may already be in the chat"))
+        // Chat hits RATE_LIMITED at one message per two seconds; the shared
+        // line is about going live.
+        XCTAssertEqual(LiveError.rateLimited.chatUserFacingMessage,
+                       "You're sending messages too quickly — wait a moment.")
+    }
+
+    func testChatOutcomeUnknownForAccountChangedAndServerFailures() {
+        // GreenfieldClient throws accountChanged after a successful send when
+        // the account epoch changed mid-request, so the comment may already
+        // be posted; Send again would duplicate it, possibly under the newly
+        // active account.
+        XCTAssertTrue(LiveError.from(APIError.accountChanged).chatOutcomeUnknown)
+        XCTAssertTrue(LiveError.from(APIError.accountChanged).chatUserFacingMessage
+            .contains("may already be in the chat"))
+
+        // A 5xx is not a known refusal: envelope errors, the non-envelope
+        // SERVER_UNAVAILABLE a proxy 502/503 becomes, and a 5xx carrying a
+        // code that would otherwise be mapped (and its status discarded).
+        for error in [APIError.rejected(500, "REQUEST_FAILED"),
+                      .rejected(502, "SERVER_UNAVAILABLE"),
+                      .rejected(500, "LIVE_CHAT_OFF"),
+                      .rejected(599, "SERVER_UNAVAILABLE"),
+                      .dependencyRejected(500, "DEPENDENCY_UNSATISFIED", [])] {
+            XCTAssertTrue(LiveError.from(error).chatOutcomeUnknown, "\(error)")
+        }
+
+        // The 503 path: capability copy is kept for the rest of Live, but the
+        // status is carried, so a chat send still reads as unconfirmed.
+        for code in ["CAPABILITY_UNAVAILABLE", "SERVER_UNAVAILABLE", "SOMETHING_ELSE"] {
+            let failure = LiveError.from(APIError.rejected(503, code))
+            XCTAssertTrue(failure.chatOutcomeUnknown, code)
+            XCTAssertEqual(failure.userFacingMessage,
+                           "Live isn't available yet. The streaming service is still being set up.")
+            XCTAssertTrue(failure.chatUserFacingMessage.contains("may already be in the chat"), code)
+        }
+        XCTAssertTrue(LiveError.from(APIError.rejected(500, "CAPABILITY_UNAVAILABLE")).chatOutcomeUnknown)
+
+        // 4xx refusals and local pre-flight stay retryable.
+        for error in [APIError.rejected(400, "VALIDATION_FAILED"),
+                      .rejected(403, "LIVE_CHAT_FORBIDDEN"),
+                      .rejected(404, "NOT_FOUND"),
+                      .rejected(409, "LIVE_INVALID_STATE"),
+                      .rejected(413, "PAYLOAD_TOO_LARGE"),
+                      .rejected(429, "RATE_LIMITED"),
+                      .dependencyRejected(409, "DEPENDENCY_UNSATISFIED", []),
+                      .stepUpRequired(StepUpRequirement(action: nil, maxAgeSeconds: nil)),
+                      .unconfigured, .unauthenticated, .secureStorage] {
+            XCTAssertFalse(LiveError.from(error).chatOutcomeUnknown, "\(error)")
+        }
+        XCTAssertFalse(LiveError.capabilityUnavailable(status: 403).chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.missingLiveKitURL.chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.notFound.chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.rateLimited.chatOutcomeUnknown)
+    }
+}

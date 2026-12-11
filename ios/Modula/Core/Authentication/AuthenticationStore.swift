@@ -1,6 +1,30 @@
 import Foundation
 import Observation
 
+/// Where an account refresh got its answer. There is deliberately no cached case:
+/// a caller deciding what the server now holds must be able to tell a proven
+/// network read from no answer at all, and the offline cache can be older than
+/// changes this device already confirmed in memory.
+enum AccountRefreshOutcome: Equatable {
+    /// `/v1/accounts/me` answered over the network for the captured account, and
+    /// that account was still the signed-in one, so the store adopted it.
+    case network(GreenfieldAccount)
+    /// No network answer. The in-memory account is untouched; the offline cache
+    /// is never served in its place.
+    case failed
+    /// Nobody was signed in when the refresh started, or the captured account was
+    /// no longer the signed-in one (sign-out, switch) or the answer named another
+    /// account by the time it landed. Nothing was adopted.
+    case discarded
+    /// A newer post-change refresh started (or a server-confirmed handle was
+    /// adopted) while this one was in flight, so this refresh is stale whole:
+    /// its answer and its failure alike are dropped, and the caller must not
+    /// apply the handle it was refreshing after or claim any outcome for it.
+    /// Deliberately distinct from `failed` and `discarded`, which both leave
+    /// a server-confirmed handle standing.
+    case superseded
+}
+
 @MainActor @Observable
 final class AuthenticationStore {
     private let client: GreenfieldClient
@@ -78,6 +102,33 @@ final class AuthenticationStore {
         }
     }
     @ObservationIgnored private var revalidationFailurePending = false
+    /// Bumped whenever a post-change refresh starts or a server-confirmed
+    /// handle is adopted. The background launch check captures it and is
+    /// discarded whole — answer and failure alike — if it moved while the
+    /// check was in flight: that check may have been processed by the server
+    /// before the change, so landing last must not let it put the old
+    /// account back, or fail a session the newer refresh already judged.
+    /// `refreshAccount()` captures its own bump the same way, so a slow
+    /// earlier refresh can never land last over a newer one either.
+    @ObservationIgnored private var accountRefreshRevision = 0
+    /// The one account change (the username POST) that may be unsettled at
+    /// a time, across every view: the token `beginAccountChange()` issued
+    /// for it, or nil. The username page's working flag is per-view state
+    /// and its save runs in a task navigation does not cancel, so without
+    /// this a reopened page could submit a second change while the first
+    /// POST was still in flight — and submission order proves intent, not
+    /// commit order: the older POST itself can reach or commit on the
+    /// server after the newer one, leaving no client-side ordering of the
+    /// refreshes that can tell which handle the server holds when a read
+    /// fails. Single-flight at the POST removes the overlap instead of
+    /// trying to order it. The token is monotonic, so a stale release can
+    /// never clear a later change's flight.
+    @ObservationIgnored private var accountChangeSequence = 0
+    @ObservationIgnored private var inFlightAccountChange: Int?
+    /// Whether an account change POST is unsettled, for the page to show:
+    /// a reopened page locks its field and button, with the spinner, until
+    /// the earlier change settles.
+    private(set) var accountChangeInFlight = false
 
     /// Cold launch: adopt the account saved with this session immediately and verify
     /// `/v1/accounts/me` in the background, instead of holding the boot gate on a
@@ -92,15 +143,19 @@ final class AuthenticationStore {
         error = nil
         let client = self.client
         let cachedID = cached.accountId
+        let revision = accountRefreshRevision
         Task { [weak self] in
             do {
                 let fresh = try await client.revalidateAccount()
-                // Signed out / switched while the check was in flight: not ours to touch.
-                guard let self, self.account?.accountId == cachedID else { return }
+                // Signed out / switched while the check was in flight, or a
+                // post-change refresh started after it: not ours to touch.
+                guard let self, self.account?.accountId == cachedID,
+                      self.accountRefreshRevision == revision else { return }
                 if fresh != self.account { self.account = fresh }
             } catch {
                 guard let self, !GreenfieldClient.isConnectivityFailure(error),
-                      self.account?.accountId == cachedID else { return }
+                      self.account?.accountId == cachedID,
+                      self.accountRefreshRevision == revision else { return }
                 if let handler = self.onRevalidationFailed {
                     await handler()
                 } else {
@@ -129,9 +184,119 @@ final class AuthenticationStore {
         }
     }
 
-    /// Re-reads `/v1/accounts/me` after an account change (for example a new username).
-    func refreshAccount() async {
-        if let fresh = try? await client.restore() { account = fresh }
+    /// Re-reads `/v1/accounts/me` after an account change (for example a new username),
+    /// over the network only, and reports where the answer came from.
+    ///
+    /// `restore()` is deliberately not used here: on a connectivity failure it serves
+    /// the offline cached account with no epoch guard and no provenance, so a cache
+    /// older than a change this device already confirmed could be mistaken for a
+    /// newer read (change A to B with the refresh offline, then B to C the same way,
+    /// and the cache still says A). `revalidateAccount()` either gets a network
+    /// answer — epoch-checked by the client, and it refreshes the offline cache on
+    /// success — or throws, leaving the in-memory account as the best known.
+    ///
+    /// The client's revalidation starts its own request rather than joining a
+    /// coalesced GET already in flight, so the answer is proven to postdate
+    /// the call — a slow read the server processed before the change can never
+    /// be handed back as the network answer. Starting the refresh also
+    /// supersedes the background launch check (see `accountRefreshRevision`).
+    ///
+    /// Bound to the account captured at entry: the answer is adopted only while that
+    /// account is still the signed-in one and the answer names it. Sign-out sets
+    /// `account` to nil before the client spends its revocation attempts, so a
+    /// refresh landing in that window (or after a switch) can never resurrect the
+    /// departing account.
+    ///
+    /// Bound to its revision too. Refreshes can still overlap, because the
+    /// single flight covers the POST, not the read after it: change A to B,
+    /// leave and reopen the page while that refresh is still being
+    /// delivered, change to C, and the newer refresh lands first. This
+    /// refresh captures the revision its own start bumped to; if a newer
+    /// refresh (or a confirmed-handle adoption) moved it while the read was
+    /// in flight, the outcome is `superseded` whether the read answered or
+    /// failed — nothing is adopted here, and the caller must not apply its
+    /// older confirmed handle or claim its outcome. The revision is checked
+    /// before the account, so a stale refresh stays inert even if the
+    /// account also moved; the checks and the adoption run on the main actor
+    /// with no suspension between them.
+    ///
+    /// The race one step earlier — an older POST committing or answering
+    /// after a newer one — cannot be ordered here at all: a read started
+    /// after the older response would tell the truth, but a failed one
+    /// could not say which confirmed handle stands, in either submission
+    /// order. It is prevented instead, by `beginAccountChange()`: no
+    /// second change can be submitted while an earlier POST is unsettled,
+    /// and the page releases the flight and enters this refresh in one
+    /// main-actor segment, so a refresh always starts before the next
+    /// change can be submitted. Refresh order is therefore settlement
+    /// order, which is what the revision needs.
+    @discardableResult
+    func refreshAccount() async -> AccountRefreshOutcome {
+        guard let capturedID = account?.accountId else { return .discarded }
+        accountRefreshRevision += 1
+        let revision = accountRefreshRevision
+        let fresh: GreenfieldAccount
+        do {
+            fresh = try await client.revalidateAccount()
+        } catch {
+            if accountRefreshRevision != revision { return .superseded }
+            return account?.accountId == capturedID ? .failed : .discarded
+        }
+        guard accountRefreshRevision == revision else { return .superseded }
+        guard Self.mayAdoptRefresh(capturedAccountID: capturedID,
+                                   currentAccountID: account?.accountId,
+                                   freshAccountID: fresh.accountId) else { return .discarded }
+        account = fresh
+        return .network(fresh)
+    }
+
+    /// Takes the single account-change flight for a change about to be
+    /// submitted, or nil while an earlier change's POST is still unsettled
+    /// — a reopened page cannot submit over it, so two POSTs from this
+    /// device can never commit out of submission order. Taken before the
+    /// first await, with the submission snapshot; the caller releases it
+    /// with `endAccountChange(_:)` the moment the POST settles, answer or
+    /// error alike, before any refresh.
+    func beginAccountChange() -> Int? {
+        guard inFlightAccountChange == nil else { return nil }
+        accountChangeSequence += 1
+        inFlightAccountChange = accountChangeSequence
+        accountChangeInFlight = true
+        return accountChangeSequence
+    }
+
+    /// Releases the flight `beginAccountChange()` issued. Only its own token
+    /// can: a repeat release, or one arriving after a later change took the
+    /// flight, clears nothing.
+    func endAccountChange(_ change: Int) {
+        guard inFlightAccountChange == change else { return }
+        inFlightAccountChange = nil
+        accountChangeInFlight = false
+    }
+
+    /// The adoption rule for `refreshAccount()`, as a seam: only the account that
+    /// was captured when the refresh started, still signed in, and named by the
+    /// answer. A nil current account is sign-out; a different one is a switch.
+    nonisolated static func mayAdoptRefresh(capturedAccountID: String,
+                                            currentAccountID: String?,
+                                            freshAccountID: String) -> Bool {
+        currentAccountID == capturedAccountID && freshAccountID == capturedAccountID
+    }
+
+    /// Adopts a handle the server itself confirmed for this account (the username
+    /// change response), when the refresh after it failed or was discarded.
+    /// Same account only; every other field is kept as read.
+    func applyConfirmedHandle(_ handle: String, accountID: String) {
+        guard let current = account, current.accountId == accountID,
+              !handle.isEmpty, current.primaryHandle != handle else { return }
+        accountRefreshRevision += 1
+        account = GreenfieldAccount(
+            accountId: current.accountId,
+            primaryHandle: handle,
+            status: current.status,
+            email: current.email,
+            displayName: current.displayName
+        )
     }
 
     func signIn(email: String, password: String) async -> Bool {

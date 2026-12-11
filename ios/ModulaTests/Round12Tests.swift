@@ -66,6 +66,82 @@ final class Round12Tests: XCTestCase {
         XCTAssertEqual(CallDetailCopy.title(call(.failed, .outgoing)), "Voice call failed")
     }
 
+    func testCallDetailRowCarriesItsOwnDateAndTime() {
+        let record = call(.ended, .incoming, durationMs: 65_000)
+        XCTAssertEqual(CallDetailCopy.when(record),
+                       record.createdAt.formatted(date: .abbreviated, time: .shortened))
+        // Not the old time-only line that leaned on a header dated by the latest call.
+        XCTAssertNotEqual(CallDetailCopy.when(record),
+                          record.createdAt.formatted(date: .omitted, time: .shortened))
+        var older = call(.missed, .incoming)
+        older = CallRecord(id: older.id, conversationID: older.conversationID, mediaKind: older.mediaKind,
+                           state: older.state, revision: older.revision, initiatorActorID: older.initiatorActorID,
+                           recipientActorID: older.recipientActorID, direction: older.direction, other: older.other,
+                           ringDeadlineAt: nil, createdAt: record.createdAt.addingTimeInterval(-3 * 86_400))
+        XCTAssertNotEqual(CallDetailCopy.when(older), CallDetailCopy.when(record))
+    }
+
+    func testCallDetailConnectionReadsTheServerEvidence() {
+        var connected = call(.ended, .incoming, durationMs: 65_000)
+        connected.connectedAt = connected.createdAt.addingTimeInterval(9)
+        XCTAssertTrue(CallDetailCopy.didConnect(connected))
+        XCTAssertTrue(CallDetailCopy.connection(connected).hasPrefix("Connected at "))
+        XCTAssertEqual(CallDetailCopy.outcome(connected), "1:05")
+
+        // Talk time with no recorded timestamp still proves the connection, without inventing a time.
+        let timed = call(.ended, .outgoing, durationMs: 4_000)
+        XCTAssertEqual(CallDetailCopy.connection(timed), "Connected")
+
+        // A brief connected call with no rounded duration is connected, ended, and not a
+        // call-back-first row.
+        var brief = call(.ended, .incoming)
+        brief.connectedAt = brief.createdAt.addingTimeInterval(3)
+        XCTAssertTrue(CallDetailCopy.didConnect(brief))
+        XCTAssertEqual(CallDetailCopy.outcome(brief), "Ended")
+        XCTAssertFalse(CallDetailCopy.needsCallBack(brief))
+
+        let missed = call(.missed, .incoming)
+        XCTAssertFalse(CallDetailCopy.didConnect(missed))
+        XCTAssertEqual(CallDetailCopy.connection(missed), "Not connected")
+        XCTAssertEqual(CallDetailCopy.outcome(missed), "Missed")
+
+        XCTAssertEqual(CallDetailCopy.connection(call(.ringing, .outgoing)), "Not connected yet")
+        XCTAssertEqual(CallDetailCopy.outcome(call(.ringing, .outgoing)), "In progress")
+        XCTAssertEqual(CallDetailCopy.connection(call(.active, .incoming)), "Connected")
+        XCTAssertEqual(CallDetailCopy.outcome(call(.reconnecting, .incoming)), "In progress")
+        XCTAssertEqual(CallDetailCopy.outcome(call(.ended, .outgoing)), "Not connected")
+    }
+
+    func testNestedContactCardClosesBothSheetsBeforePushing() {
+        // Recents info -> View Contact -> Message: the presenter-supplied dismiss-all
+        // (close card, close Call Details) runs instead of the card's own dismiss,
+        // and the destination pushes only after it.
+        var nested: [String] = []
+        CallsContactNavigation.perform(dismissAll: { nested.append("closeCard"); nested.append("closeDetail") },
+                                       dismiss: { nested.append("dismissCardOnly") },
+                                       navigate: { nested.append("push") })
+        XCTAssertEqual(nested, ["closeCard", "closeDetail", "push"])
+
+        // Presented directly from Contacts there is no dismiss-all: the card's own
+        // dismiss, then the push, exactly as before.
+        var direct: [String] = []
+        CallsContactNavigation.perform(dismissAll: nil,
+                                       dismiss: { direct.append("dismiss") },
+                                       navigate: { direct.append("push") })
+        XCTAssertEqual(direct, ["dismiss", "push"])
+    }
+
+    func testContactCallOnlyLeavesTheSheetsWhenItOpensTheStarterChat() {
+        // No 1:1 chat yet and the kind is allowed: CallsActions pushes the starter
+        // chat, so the sheet(s) must close first.
+        XCTAssertTrue(CallsContactNavigation.callOpensStarterChat(conversationID: nil, canStartCall: true))
+        // A chat exists (always, from Recents): the call dials in place, nothing pushes.
+        XCTAssertFalse(CallsContactNavigation.callOpensStarterChat(conversationID: "c", canStartCall: true))
+        // Not allowed, or already on a call: only a toast, so the card stays up.
+        XCTAssertFalse(CallsContactNavigation.callOpensStarterChat(conversationID: nil, canStartCall: false))
+        XCTAssertFalse(CallsContactNavigation.callOpensStarterChat(conversationID: "c", canStartCall: false))
+    }
+
     func testCallBackOfferedOnlyForCallsThatNeverConnected() {
         XCTAssertTrue(CallDetailCopy.needsCallBack(call(.missed, .incoming)))
         XCTAssertTrue(CallDetailCopy.needsCallBack(call(.missed, .outgoing)))

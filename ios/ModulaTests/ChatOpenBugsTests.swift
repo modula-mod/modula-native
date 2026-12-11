@@ -172,4 +172,153 @@ final class ChatOpenBugsTests: XCTestCase {
         XCTAssertEqual(store.messages(for: "c1-voice-retry").first?.delivery, .failed)
         #endif
     }
+
+    // MARK: - Audit I02: chat send ownership
+    //
+    // An unconfigured client has no session, so every authenticated call
+    // throws locally before any network: these are real failure
+    // completions of the store paths, not a fake seam. In each one the
+    // next message is already in the live draft when the failure lands,
+    // which is exactly the order that used to lose it.
+
+    private var ownershipViewer: ConversationParticipant {
+        ConversationParticipant(id: "me", handle: "me", displayName: "You", avatarURL: nil)
+    }
+
+    private func ownershipStore(send: Bool = true) -> MessagingStore {
+        var caps = MessagingBackendCapabilities()
+        caps.send = send
+        caps.startConversation = true
+        caps.edit = true
+        caps.reply = true
+        caps.idempotentSend = true
+        return MessagingStore(client: GreenfieldClient(baseURL: nil), capabilities: caps)
+    }
+
+    private func ownershipFailedReply(in conversation: ConversationID) -> Message {
+        Message(id: "local-failed-1", conversationID: conversation, sender: ownershipViewer,
+                body: .text("First words"), sentAt: Date(), delivery: .failed, isOwn: true,
+                localDraft: "First words",
+                replyTo: MessageReplyPreview(id: "m-origin", senderName: "Sophia", body: "Original", deleted: false),
+                clientMessageId: "chat-ownership-key-0001")
+    }
+
+    /// Send A as a reply, type B, then A fails: B is still the draft and
+    /// the failed bubble owns A, its reply and its idempotency key.
+    func testFailedChatSendKeepsTheNextDraftAndOwnsItsBubble() async throws {
+        let store = ownershipStore()
+        let id = "c-chat-ownership-send"
+        let origin = Message(id: "m-origin", conversationID: id,
+                             sender: ConversationParticipant(id: "u1", handle: "sophia", displayName: "Sophia", avatarURL: nil),
+                             body: .text("Original"), sentAt: Date(), delivery: .sent, isOwn: false, localDraft: nil)
+        store.drafts[id] = "First words"
+        let attempt = try XCTUnwrap(store.takeDraftForSend(conversation: id, replyTo: origin))
+        XCTAssertEqual(store.drafts[id], "")
+        store.drafts[id] = "Next message"
+        let sent = await store.send(attempt, conversation: id, viewer: ownershipViewer)
+        XCTAssertNil(sent)
+        XCTAssertEqual(store.drafts[id], "Next message")
+        let bubble = try XCTUnwrap(store.messages(for: id).first)
+        XCTAssertEqual(store.messages(for: id).count, 1)
+        XCTAssertEqual(bubble.delivery, .failed)
+        XCTAssertEqual(bubble.localDraft, "First words")
+        XCTAssertEqual(bubble.replyTo?.id, "m-origin")
+        XCTAssertEqual(bubble.clientMessageId, attempt.clientMessageId)
+        XCTAssertNotNil(bubble.clientMessageId)
+    }
+
+    /// Retry with B in the composer: B survives the retry and its failure,
+    /// and the bubble comes back with the same text, reply and key.
+    func testChatRetryNeverOverwritesTheLiveDraftAndKeepsTheReply() async throws {
+        #if DEBUG
+        let store = ownershipStore()
+        let id = "c-chat-ownership-retry"
+        let failed = ownershipFailedReply(in: id)
+        store.installDebugThread(id, messages: [failed])
+        store.drafts[id] = "Next message"
+        await store.retry(message: failed, viewer: ownershipViewer)
+        XCTAssertEqual(store.drafts[id], "Next message")
+        let bubble = try XCTUnwrap(store.messages(for: id).first)
+        XCTAssertEqual(store.messages(for: id).count, 1)
+        XCTAssertEqual(bubble.delivery, .failed)
+        XCTAssertEqual(bubble.localDraft, "First words")
+        XCTAssertEqual(bubble.replyTo, failed.replyTo)
+        XCTAssertEqual(bubble.clientMessageId, "chat-ownership-key-0001")
+        #endif
+    }
+
+    /// A retry refused before it starts leaves the failed bubble itself
+    /// in place, rather than deleting it and parking its words in the draft.
+    func testRefusedChatRetryKeepsTheFailedBubbleAndTheDraft() async {
+        #if DEBUG
+        let store = ownershipStore(send: false)
+        let id = "c-chat-ownership-refused"
+        let failed = ownershipFailedReply(in: id)
+        store.installDebugThread(id, messages: [failed])
+        store.drafts[id] = "Next message"
+        await store.retry(message: failed, viewer: ownershipViewer)
+        XCTAssertEqual(store.drafts[id], "Next message")
+        XCTAssertEqual(store.messages(for: id).map(\.id), ["local-failed-1"])
+        XCTAssertEqual(store.messages(for: id).first?.delivery, .failed)
+        // Taking a draft that cannot be sent leaves it exactly as it was.
+        XCTAssertNil(store.takeDraftForSend(conversation: id))
+        XCTAssertEqual(store.drafts[id], "Next message")
+        #endif
+    }
+
+    /// The attempt rebuilt from a failed bubble is the same logical send;
+    /// the reply id is gated on the wire only, never dropped locally.
+    func testChatSendAttemptFromFailedBubbleCarriesReplyAndKey() throws {
+        let failed = ownershipFailedReply(in: "c-chat-ownership-attempt")
+        let attempt = try XCTUnwrap(ChatSendAttempt(failed: failed))
+        XCTAssertEqual(attempt.text, "First words")
+        XCTAssertEqual(attempt.replyTo, failed.replyTo)
+        XCTAssertEqual(attempt.clientMessageId, "chat-ownership-key-0001")
+        let wire = attempt.wireDraft(conversation: "c-chat-ownership-attempt", replyAllowed: true)
+        XCTAssertEqual(wire.replyToID, "m-origin")
+        XCTAssertEqual(wire.clientMessageId, "chat-ownership-key-0001")
+        XCTAssertNil(attempt.wireDraft(conversation: "c-chat-ownership-attempt", replyAllowed: false).replyToID)
+        var settled = failed
+        settled.delivery = .sent
+        XCTAssertNil(ChatSendAttempt(failed: settled))
+    }
+
+    /// A refused edit is held against its message: the next draft stays,
+    /// editing again can load the refused words, and cancelling drops them.
+    func testFailedEditIsHeldOnTheMessageNotTheLiveDraft() async {
+        let store = ownershipStore()
+        let id = "c-chat-ownership-edit"
+        let message = Message(id: "m-edit", conversationID: id, sender: ownershipViewer,
+                              body: .text("Before"), sentAt: Date(), delivery: .sent, isOwn: true, localDraft: nil)
+        store.drafts[id] = "Next message"
+        let edited = await store.edit(message, text: "After")
+        XCTAssertFalse(edited)
+        XCTAssertEqual(store.drafts[id], "Next message")
+        XCTAssertEqual(store.failedEditText(for: message), "After")
+        store.discardFailedEdit(for: message)
+        XCTAssertNil(store.failedEditText(for: message))
+    }
+
+    /// First message to a new chat, then its retry, with B typed meanwhile.
+    func testFailedFirstMessageAndRetryKeepTheNextDraft() async throws {
+        let store = ownershipStore()
+        let handle = "chat.ownership.first"
+        let key = MessagingStore.pendingDirectKey(handle)
+        store.drafts[key] = "First words"
+        let text = try XCTUnwrap(store.takePendingDirectDraft(handle: handle))
+        XCTAssertEqual(store.drafts[key], "")
+        store.drafts[key] = "Next message"
+        let started = await store.startDirect(handle: handle, viewer: ownershipViewer, text: text)
+        XCTAssertNil(started)
+        XCTAssertEqual(store.drafts[key], "Next message")
+        let failed = try XCTUnwrap(store.messages(for: key).first)
+        XCTAssertEqual(failed.delivery, .failed)
+        XCTAssertEqual(failed.localDraft, "First words")
+        let retried = await store.retryStartDirect(message: failed, handle: handle, viewer: ownershipViewer)
+        XCTAssertNil(retried)
+        XCTAssertEqual(store.drafts[key], "Next message")
+        XCTAssertEqual(store.messages(for: key).count, 1)
+        XCTAssertEqual(store.messages(for: key).first?.localDraft, "First words")
+        XCTAssertEqual(store.messages(for: key).first?.delivery, .failed)
+    }
 }

@@ -2,7 +2,7 @@ import Foundation
 
 /// Host-owned capability broker. Downloaded modules never import native modules directly.
 enum ModuleCapabilityBroker {
-    static let supported: Set<String> = [
+    static let supported: Set<String> = Set([
         "ui.richText@1",
         "ui.textTransform@1",
         "ui.recordRevisions@1",
@@ -40,7 +40,7 @@ enum ModuleCapabilityBroker {
         "backend.records.update",
         "backend.records.delete",
         ModulePolicy.identityUserID,
-    ]
+    ]).union(FinanceBridge.actions) // module-id scoped in ModulePolicy + bridge
 
     /// Frontend files use dotted capability ids. The host implements the same
     /// abilities under the names it already grants.
@@ -68,6 +68,18 @@ enum ModuleCapabilityBroker {
     static func invoke(_ capability: String, session: ModuleSession, localOnly: Bool) -> String {
         let capability = canonical(capability)
         guard session.isValid else { return "REQUEST_DENIED" }
+        // Finance actions (and haptics.confirmation) are in "supported" so the
+        // manifest policy and the bridge can grant and route them, but the
+        // broker is never their executor: its answers are presence
+        // placeholders, and a placeholder "ok" for Face ID or invoice sharing
+        // would be a lie to any session that reached it (declarative
+        // capability.invoke calls the broker directly). ModulaBridge, after
+        // the module-id and grant checks, is the only executor.
+        // hostSupports stays truthful for compatibility checks (a published
+        // Finance package may list these as required); granting is scoped in
+        // ModulePolicy and execution is denied here for every session,
+        // Finance included.
+        guard !FinanceBridge.isScoped(capability) else { return "PERMISSION_DENIED" }
         guard session.grantedCapabilities.contains(capability) || hostSupports(capability) else {
             return "PERMISSION_DENIED"
         }

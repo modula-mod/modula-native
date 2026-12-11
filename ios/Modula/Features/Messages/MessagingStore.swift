@@ -2,6 +2,49 @@ import Foundation
 import Observation
 import SwiftUI
 
+/// Audit I02: one chat send, detached from the composer the moment it is
+/// taken. The attempt owns the exact text, the reply preview and the
+/// idempotency key for its whole life, so a completion that arrives late
+/// (success, failure, a paused E2EE key change) can only settle its own
+/// bubble and can never read or write whatever is in the live draft by
+/// then. A failed bubble carries all three fields, so a retry rebuilds
+/// the same attempt instead of round-tripping through the draft store,
+/// which used to clobber the next message being typed and drop the reply.
+struct ChatSendAttempt: Equatable, Sendable {
+    let text: String
+    let replyTo: MessageReplyPreview?
+    let clientMessageId: String?
+
+    init(text: String, replyTo: MessageReplyPreview?, clientMessageId: String?) {
+        self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.replyTo = replyTo
+        self.clientMessageId = clientMessageId
+    }
+
+    /// The same logical send again, from its failed bubble. Nil for a
+    /// bubble that is not a failed text send with its words still on it.
+    init?(failed message: Message) {
+        guard message.delivery == .failed, let draft = message.localDraft,
+              !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        self.init(text: draft, replyTo: message.replyTo, clientMessageId: message.clientMessageId)
+    }
+
+    /// The reply id only goes on the wire when the server offers replies;
+    /// the preview stays on the bubble either way, exactly as a first send.
+    func wireDraft(conversation: ConversationID, replyAllowed: Bool) -> MessageDraft {
+        MessageDraft(conversationID: conversation, text: text,
+                     replyToID: replyAllowed ? replyTo?.id : nil,
+                     clientMessageId: clientMessageId)
+    }
+
+    func optimisticMessage(id: MessageID, conversation: ConversationID,
+                           sender: ConversationParticipant, sentAt: Date = Date()) -> Message {
+        Message(id: id, conversationID: conversation, sender: sender, body: .text(text),
+                sentAt: sentAt, delivery: .sending, isOwn: true, localDraft: text,
+                replyTo: replyTo, clientMessageId: clientMessageId)
+    }
+}
+
 @MainActor @Observable
 final class MessagingStore {
     private let repository: GreenfieldMessagingRepository
@@ -46,6 +89,27 @@ final class MessagingStore {
     var drafts: [ConversationID: String] = MessagingDraftStore.load() {
         didSet { MessagingDraftStore.scheduleSave(drafts) }
     }
+    /// Bumped by every account reset. A view that holds the previous
+    /// account's words in its own state (the composer dock's field and
+    /// sticker strip, a nickname editor) captures this when it loads, and
+    /// its parting or debounced writes are refused once it no longer
+    /// matches: clearing the store alone cannot stop a still-mounted view
+    /// flushing the old account's draft back after the reset and the
+    /// defaults purge, because the reset is exactly what makes its
+    /// stored-versus-field comparison differ (PR 569 review blocker).
+    private(set) var accountGeneration = 0
+
+    /// The one draft write for view-owned composer state. Fail closed:
+    /// a write begun under a previous account generation never lands,
+    /// so it can neither restore that account's words or sticker tokens
+    /// for the next account nor schedule them back into
+    /// messages.drafts.v1. Returns whether the write landed.
+    @discardableResult
+    func writeDraft(_ value: String, for id: ConversationID, generation: Int) -> Bool {
+        guard generation == accountGeneration else { return false }
+        if drafts[id] ?? "" != value { drafts[id] = value }
+        return true
+    }
     /// Chats pinned to the top of the inbox. Device-only: Greenfield has no conversation pin route.
     private(set) var pinnedIDs: [ConversationID] = MessagingPinStore.load()
     /// Device-only archive list. The mute/archive route already exists; the client previously dropped
@@ -60,6 +124,13 @@ final class MessagingStore {
     /// Local unmute deadlines for timed mute. The server mute flag is still boolean.
     private var muteUntil: [ConversationID: Date] = MessagingDateStore.load("messages.muteUntil.v1")
     private(set) var sendingIDs: Set<MessageID> = []
+    /// Audit I02: the words of an edit the server did not accept, keyed by
+    /// conversation and message. Held here, never written back into the
+    /// live draft, so a late failure cannot replace the next message being
+    /// typed; choosing Edit on that message again loads them. In memory
+    /// only, like a failed bubble, and dropped on success, on cancelling
+    /// the edit, and on an account change.
+    private var failedEditTexts: [String: String] = [:]
 
     private(set) var requests: [MessageRequest] = []
     private(set) var requestState: MessagingLoadState = .idle
@@ -427,11 +498,22 @@ final class MessagingStore {
         } catch { actionError = Self.f4Error(error, fallback: "Couldn't rename the folder.") }
     }
 
-    func setFolderChats(_ folder: ChatFolder, _ ids: [ConversationID]) async {
+    /// Generation is passed by callers whose edit was assembled under one
+    /// account (the folder picker parting edit, an inbox menu tap): the
+    /// check lives here, not only at the call site, so a reset landing
+    /// between the caller guard and this Task running still stops the
+    /// request, and a reset during the request stops its result or its
+    /// error landing on the next account.
+    func setFolderChats(_ folder: ChatFolder, _ ids: [ConversationID], generation: Int? = nil) async {
+        guard generation == nil || generation == accountGeneration else { return }
         do {
             let updated = try await repository.updateFolder(id: folder.id, conversationIDs: Array(ids.prefix(200)))
+            guard generation == nil || generation == accountGeneration else { return }
             adoptFolder(updated)
-        } catch { actionError = Self.f4Error(error, fallback: "Couldn't update the folder.") }
+        } catch {
+            guard generation == nil || generation == accountGeneration else { return }
+            actionError = Self.f4Error(error, fallback: "Couldn't update the folder.")
+        }
     }
 
     private func adoptFolder(_ folder: ChatFolder?) {
@@ -930,13 +1012,35 @@ final class MessagingStore {
         }
     }
 
+    func failedEditText(for message: Message) -> String? {
+        failedEditTexts[Self.failedEditKey(message)]
+    }
+
+    func discardFailedEdit(for message: Message) {
+        failedEditTexts[Self.failedEditKey(message)] = nil
+    }
+
+    private static func failedEditKey(_ message: Message) -> String {
+        message.conversationID + "\u{001F}" + message.id
+    }
+
+    private func rememberFailedEdit(_ text: String, for message: Message) {
+        failedEditTexts[Self.failedEditKey(message)] = text
+    }
+
     func edit(_ message: Message, text: String) async -> Bool {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard capabilities.edit, !clean.isEmpty else { return false }
+        guard !clean.isEmpty else { return false }
+        guard capabilities.edit else {
+            rememberFailedEdit(clean, for: message)
+            actionError = "Couldn't edit message."
+            return false
+        }
         // Audit R5, send side: editing an encrypted message sends an
         // edit envelope (design section 8) and updates the local copy.
         if E2EEEnvelopeMerger.envelopeID(forLocalID: message.id) != nil {
             guard await sendControlEnvelope(kind: "edit", text: clean, target: message) else {
+                rememberFailedEdit(clean, for: message)
                 actionError = "Couldn't edit message."
                 HapticEngine.shared.play(.failure)
                 return false
@@ -947,6 +1051,7 @@ final class MessagingStore {
                             replyTo: m.replyTo, editedAt: Date(), isDeleted: false,
                             kind: m.kind, attachments: m.attachments, mentions: m.mentions, clientMessageId: m.clientMessageId)
             }
+            discardFailedEdit(for: message)
             HapticEngine.shared.play(.success)
             return true
         }
@@ -958,9 +1063,11 @@ final class MessagingStore {
                             replyTo: m.replyTo, editedAt: updated.editedAt ?? Date(), isDeleted: false,
                             kind: m.kind, attachments: m.attachments, mentions: m.mentions, clientMessageId: m.clientMessageId)
             }
+            discardFailedEdit(for: message)
             HapticEngine.shared.play(.success)
             return true
         } catch {
+            rememberFailedEdit(clean, for: message)
             actionError = "Couldn't edit message. You can edit for 15 minutes after sending."
             HapticEngine.shared.play(.failure)
             return false
@@ -1101,7 +1208,16 @@ final class MessagingStore {
     /// it is not a server read receipt and doesn't sync between devices.
     private(set) var lastReadIDs: [ConversationID: MessageID] = MessagingLocalStore.dictionary("messages.lastRead.v1")
 
-    func markReadLocally(_ messageID: MessageID, in id: ConversationID) {
+    /// Generation is required from thread-view callers: the scroll view
+    /// closures close over the items snapshot of the body evaluation that
+    /// rendered them, so after an account reset the parting onDisappear
+    /// still holds the previous account newest message even though the
+    /// loaded thread was cleared, and the cleared anchor guarantees the
+    /// inequality below (PR 569 review 6287492160). A stale generation
+    /// is refused before anything is written or saved. Nil is only the
+    /// DEBUG launch-argument seam, which owns no snapshot.
+    func markReadLocally(_ messageID: MessageID, in id: ConversationID, generation: Int? = nil) {
+        if let generation, generation != accountGeneration { return }
         guard !messageID.hasPrefix("local-"), lastReadIDs[id] != messageID else { return }
         lastReadIDs[id] = messageID
         MessagingLocalStore.save(lastReadIDs, "messages.lastRead.v1")
@@ -1115,7 +1231,11 @@ final class MessagingStore {
         return items[(index + 1)...].first(where: { !$0.isOwn && !$0.isDeleted })?.id
     }
 
-    func setNickname(_ name: String, for id: ConversationID) {
+    /// Generation is required from parting (onDisappear) callers, whose
+    /// field still holds the previous account's nickname after a reset;
+    /// a live user action under the current account passes nil.
+    func setNickname(_ name: String, for id: ConversationID, generation: Int? = nil) {
+        if let generation, generation != accountGeneration { return }
         let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         nicknames[id] = clean.isEmpty ? nil : clean
         MessagingLocalStore.save(nicknames, "messages.nicknames.v1")
@@ -1277,13 +1397,24 @@ final class MessagingStore {
 
     /// Posts `text` to an existing conversation (`POST /v1/conversations/:id/messages`, body `{text}`).
     /// Does not touch the open composer's draft.
-    func sendPrepared(text: String, conversation id: ConversationID) async -> Bool {
+    ///
+    /// `clientMessageId` is the caller's attempt identity (audit 15, the
+    /// share sheet's ShareAttemptLedger): a caller that can retry the same
+    /// logical send passes the same id every time, and the server answers
+    /// a retry with the original message instead of a duplicate. Callers
+    /// with no retry of their own leave it nil and get a fresh id, exactly
+    /// as before. Either way the id only goes on the wire when the server
+    /// has confirmed idempotent send. The encrypted route cannot use it:
+    /// the relay assigns envelope ids and accepts no client identity, so
+    /// an encrypted retry is still a new envelope.
+    func sendPrepared(text: String, conversation id: ConversationID, clientMessageId: String? = nil) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         guard capabilities.send else {
             actionError = "Couldn't send message."
             return false
         }
+        let clientMessageId = capabilities.idempotentSend ? (clientMessageId ?? freshClientMessageId()) : nil
         do {
             var confirmed: Message?
             let (route, sentEnvelopeID) = try await e2eeRouter.performWithEnvelopeID(
@@ -1294,7 +1425,7 @@ final class MessagingStore {
             ) {
                 confirmed = try await repository.send(
                     conversation: id,
-                    message: MessageDraft(conversationID: id, text: text, clientMessageId: freshClientMessageId())
+                    message: MessageDraft(conversationID: id, text: text, clientMessageId: clientMessageId)
                 )
             }
             if route == .encrypted {
@@ -1314,7 +1445,9 @@ final class MessagingStore {
                         isOwn: true,
                         localDraft: nil
                     )
-                    threads[id] = (threads[id] ?? []) + [stored]
+                    if !(threads[id] ?? []).contains(where: { $0.id == stored.id }) {
+                        threads[id] = (threads[id] ?? []) + [stored]
+                    }
                     noteLocalSend(stored, preview: text)
                 }
                 NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
@@ -1331,7 +1464,9 @@ final class MessagingStore {
                 isOwn: true,
                 localDraft: nil
             )
-            if threads[id] != nil {
+            // A deduped retry returns the original message, which a thread
+            // refresh may already have loaded: never show it twice.
+            if threads[id] != nil, !(threads[id] ?? []).contains(where: { $0.id == stored.id }) {
                 var items = threads[id] ?? []
                 items.append(stored)
                 threads[id] = items
@@ -1350,37 +1485,62 @@ final class MessagingStore {
         }
     }
 
-    @discardableResult
-    func send(conversation id: ConversationID, viewer: ConversationParticipant, replyTo: Message? = nil, clientMessageId: String? = nil) async -> Message? {
+    /// Audit I02: hand the composer draft to one send attempt, here and
+    /// now. Synchronous on purpose: the caller takes the draft before it
+    /// starts any Task, so words typed after the tap belong to the next
+    /// message from the first keystroke and no scheduled work can still
+    /// be reading the old draft. Nil, with the draft left exactly as it
+    /// was, when there is nothing to send or sending is unavailable.
+    func takeDraftForSend(conversation id: ConversationID, replyTo: Message? = nil,
+                          clientMessageId: String? = nil) -> ChatSendAttempt? {
         let text = (drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         guard capabilities.send else {
             actionError = "Couldn't send message."
             return nil
         }
-        HapticEngine.shared.play(.lightImpact)
-        let localID = "local-\(UUID().uuidString)"
+        drafts[id] = ""
         // Idempotency: the key is minted once per message and stored on the
-        // optimistic bubble, so `retry` reuses the original key — a send that
+        // optimistic bubble, so retry reuses the original key — a send that
         // committed server-side but lost its response is recognised by the
         // server instead of being duplicated by its own retry.
-        let clientMessageId = clientMessageId ?? freshClientMessageId()
-        let optimistic = Message(
-            id: localID,
-            conversationID: id,
-            sender: viewer,
-            body: .text(text),
-            sentAt: Date(),
-            delivery: .sending,
-            isOwn: true,
-            localDraft: text,
+        return ChatSendAttempt(
+            text: text,
             replyTo: replyTo.map { MessageReplyPreview(id: $0.id, senderName: $0.sender.displayName, body: $0.body.text, deleted: $0.isDeleted) },
-            clientMessageId: clientMessageId
-        )
+            clientMessageId: clientMessageId ?? freshClientMessageId())
+    }
+
+    @discardableResult
+    func send(conversation id: ConversationID, viewer: ConversationParticipant, replyTo: Message? = nil, clientMessageId: String? = nil) async -> Message? {
+        guard let attempt = takeDraftForSend(conversation: id, replyTo: replyTo, clientMessageId: clientMessageId) else { return nil }
+        return await send(attempt, conversation: id, viewer: viewer)
+    }
+
+    /// Deliver one attempt that already owns its words. This path never
+    /// reads or writes the draft store: on failure the bubble itself keeps
+    /// the text, reply preview and idempotency key for its retry, and the
+    /// composer keeps whatever has been typed since. Returns the settled
+    /// message only after the server (or the E2EE relay) has acknowledged
+    /// it, which is what lets callers hold every success signal until then.
+    /// `replacing` is a failed bubble this attempt was rebuilt from; it is
+    /// removed only once the send is known to be starting, so an attempt
+    /// refused up front leaves the failed bubble where it was.
+    @discardableResult
+    func send(_ attempt: ChatSendAttempt, conversation id: ConversationID,
+              viewer: ConversationParticipant, replacing failedMessageID: MessageID? = nil) async -> Message? {
+        let text = attempt.text
+        guard !text.isEmpty else { return nil }
+        guard capabilities.send else {
+            actionError = "Couldn't send message."
+            return nil
+        }
+        HapticEngine.shared.play(.lightImpact)
+        if let failedMessageID { remove(messageID: failedMessageID, in: id) }
+        let localID = "local-\(UUID().uuidString)"
+        let optimistic = attempt.optimisticMessage(id: localID, conversation: id, sender: viewer)
         var items = threads[id] ?? []
         items.append(optimistic)
         threads[id] = items
-        drafts[id] = ""
         sendingIDs.insert(localID)
         do {
             var confirmed: Message?
@@ -1392,7 +1552,7 @@ final class MessagingStore {
             ) {
                 confirmed = try await repository.send(
                     conversation: id,
-                    message: MessageDraft(conversationID: id, text: text, replyToID: capabilities.reply ? replyTo?.id : nil, clientMessageId: clientMessageId)
+                    message: attempt.wireDraft(conversation: id, replyAllowed: capabilities.reply)
                 )
             }
             if route == .encrypted {
@@ -1419,7 +1579,6 @@ final class MessagingStore {
             guard let confirmed else {
                 markFailed(localID: localID, in: id)
                 sendingIDs.remove(localID)
-                drafts[id] = text
                 actionError = "Couldn't send message."
                 HapticEngine.shared.play(.failure)
                 return nil
@@ -1431,12 +1590,12 @@ final class MessagingStore {
         } catch {
             markFailed(localID: localID, in: id)
             sendingIDs.remove(localID)
-            drafts[id] = text
             if (error as? E2EECryptoError) == .identityKeyChanged {
                 // Section 5.4: the key-change gate blocked this send.
                 // Same paused state the banner and the encryption info
-                // screen describe; the draft is restored above and
-                // nothing was sent in plaintext instead.
+                // screen describe; the failed bubble keeps the words for
+                // a retry once the code is accepted, and nothing was
+                // sent in plaintext instead.
                 actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
             } else {
                 actionError = "Couldn't send message."
@@ -1452,8 +1611,11 @@ final class MessagingStore {
     }
 
     /// Creates or reuses a direct conversation through `POST /v1/conversations`.
-    /// When `text` is present GreenField persists it atomically as the first
-    /// message, so share callers must not follow this with a second send.
+    /// When `text` is present GreenField persists it as the first message
+    /// only if this request creates the conversation, and the route takes
+    /// no clientMessageId. Callers that need an idempotent, retryable send
+    /// (the share sheet, audit 15) therefore start with no text and send
+    /// through sendPrepared with their attempt id.
     func startConversation(handle: String, text: String?) async -> Conversation? {
         let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
@@ -1490,6 +1652,14 @@ final class MessagingStore {
     }
 
     private func rememberStartedConversation(_ conversation: Conversation) {
+        // Audit R1, same rule as adoptInbox: the composer router reads the
+        // persisted server encryption state, not this list. A chat reached
+        // through start may already exist and be encrypted (beyond the
+        // loaded inbox pages, say); without recording it here the send
+        // that follows could take the plaintext route into an encrypted
+        // chat. The server would refuse it, but the words would already
+        // have left the device unencrypted.
+        E2EEServerEncryptionStore.record(conversationID: conversation.id, encryption: conversation.encryption)
         conversations.removeAll { $0.id == conversation.id }
         conversations.insert(conversation, at: 0)
         conversationState = .loaded
@@ -1500,11 +1670,12 @@ final class MessagingStore {
         return "Couldn't start this chat."
     }
 
-    /// First send to someone with no chat yet: shows an optimistic bubble, creates the
-    /// conversation with the message via `POST /v1/conversations`, then moves the thread
-    /// under the real id. Returns the conversation on success; on failure the bubble is
-    /// marked failed (tap to retry) and the draft is restored.
-    func startDirect(handle: String, viewer: ConversationParticipant) async -> Conversation? {
+    /// Audit I02, first message: take the new-chat draft synchronously,
+    /// like takeDraftForSend, so the words typed after the tap are the
+    /// next message and a late failure has no draft of its own to restore
+    /// over them. Nil, draft untouched, when empty, already in flight, or
+    /// starting a chat is unavailable.
+    func takePendingDirectDraft(handle: String) -> String? {
         let key = Self.pendingDirectKey(handle)
         let text = (drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let inFlight = (threads[key] ?? []).contains { sendingIDs.contains($0.id) }
@@ -1513,14 +1684,39 @@ final class MessagingStore {
             actionError = "Couldn't start this chat."
             return nil
         }
+        drafts[key] = ""
+        return text
+    }
+
+    func startDirect(handle: String, viewer: ConversationParticipant) async -> Conversation? {
+        guard let text = takePendingDirectDraft(handle: handle) else { return nil }
+        return await startDirect(handle: handle, viewer: viewer, text: text)
+    }
+
+    /// First send to someone with no chat yet: shows an optimistic bubble, creates the
+    /// conversation with the message via `POST /v1/conversations`, then moves the thread
+    /// under the real id. Returns the conversation on success; on failure the bubble is
+    /// marked failed (tap to retry) and keeps its own words, and the live draft is
+    /// never touched. `replacing` follows the chat send rule: a failed bubble is
+    /// removed only once this attempt is known to be starting.
+    func startDirect(handle: String, viewer: ConversationParticipant, text rawText: String,
+                     replacing failedMessageID: MessageID? = nil) async -> Conversation? {
+        let key = Self.pendingDirectKey(handle)
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let inFlight = (threads[key] ?? []).contains { sendingIDs.contains($0.id) }
+        guard !text.isEmpty, !inFlight else { return nil }
+        guard capabilities.startConversation else {
+            actionError = "Couldn't start this chat."
+            return nil
+        }
         HapticEngine.shared.play(.lightImpact)
+        if let failedMessageID { remove(messageID: failedMessageID, in: key) }
         let localID = "local-\(UUID().uuidString)"
         var items = threads[key] ?? []
         items.append(Message(id: localID, conversationID: key, sender: viewer, body: .text(text),
                              sentAt: Date(), delivery: .sending, isOwn: true, localDraft: text))
         threads[key] = items
         threadState[key] = .loaded
-        drafts[key] = ""
         sendingIDs.insert(localID)
         do {
             let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
@@ -1529,12 +1725,35 @@ final class MessagingStore {
             conversations.removeAll { $0.id == conversation.id }
             conversations.insert(conversation, at: 0)
             conversationState = .loaded
-            // Carry the sent bubble over so the thread isn't blank while it reloads.
-            let sent = (threads[key] ?? []).map { m -> Message in
+            // Carry the pending thread over so it isn't blank while it
+            // reloads. Only this attempt becomes sent: a bubble that
+            // failed earlier keeps its failed state and its words, so it
+            // can still be retried in the real chat instead of being
+            // quietly reported as delivered.
+            let carried = (threads[key] ?? []).map { m -> Message in
                 Message(id: m.id, conversationID: conversation.id, sender: m.sender, body: m.body,
-                        sentAt: m.sentAt, delivery: .sent, isOwn: true, localDraft: nil)
+                        sentAt: m.sentAt, delivery: m.id == localID ? .sent : m.delivery,
+                        isOwn: m.isOwn, localDraft: m.id == localID ? nil : m.localDraft,
+                        reactions: m.reactions, replyTo: m.replyTo, editedAt: m.editedAt,
+                        isDeleted: m.isDeleted, kind: m.kind, attachments: m.attachments,
+                        mentions: m.mentions, clientMessageId: m.clientMessageId,
+                        isForwarded: m.isForwarded, forwardedName: m.forwardedName,
+                        expiresAt: m.expiresAt)
             }
-            if threads[conversation.id] == nil { threads[conversation.id] = sent }
+            var merged = threads[conversation.id] ?? []
+            for message in carried where !merged.contains(where: { $0.id == message.id }) {
+                merged.append(message)
+            }
+            threads[conversation.id] = merged
+            // Words typed while the first send was away follow the person
+            // into the real chat, unless that chat already has a draft of
+            // its own, which is never overwritten to make room.
+            let live = drafts[key] ?? ""
+            if !live.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               (drafts[conversation.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                drafts[conversation.id] = live
+                drafts[key] = ""
+            }
             threads[key] = nil
             threadState[key] = nil
             HapticEngine.shared.play(.success)
@@ -1543,7 +1762,6 @@ final class MessagingStore {
         } catch {
             sendingIDs.remove(localID)
             markFailed(localID: localID, in: key)
-            drafts[key] = text
             if let api = error as? APIError {
                 actionError = userMessage(api, fallback: "Couldn't send message.")
             } else {
@@ -1554,29 +1772,28 @@ final class MessagingStore {
         }
     }
 
-    /// Retry a failed first message to `handle`.
+    /// Retry a failed first message to `handle`, from the bubble's own
+    /// words. The live draft is not read and not written.
     func retryStartDirect(message: Message, handle: String, viewer: ConversationParticipant) async -> Conversation? {
-        guard message.delivery == .failed, let draft = message.localDraft, !draft.isEmpty else { return nil }
-        let key = Self.pendingDirectKey(handle)
-        remove(messageID: message.id, in: key)
-        drafts[key] = draft
-        return await startDirect(handle: handle, viewer: viewer)
+        guard message.delivery == .failed, let draft = message.localDraft,
+              !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return await startDirect(handle: handle, viewer: viewer, text: draft, replacing: message.id)
     }
 
     func retry(message: Message, viewer: ConversationParticipant) async {
-        // Voice notes carry no text draft, so the draft path below can never
+        // Voice notes carry no text draft, so the text path below can never
         // fire for them — they retry from the locally stored recording.
         if message.kind == .voice {
             await retryVoice(message: message, viewer: viewer)
             return
         }
-        guard message.delivery == .failed, let draft = message.localDraft, !draft.isEmpty else { return }
-        remove(messageID: message.id, in: message.conversationID)
-        drafts[message.conversationID] = draft
-        // Reuse the failed attempt's idempotency key (stored on the message
-        // at send time); minting a fresh one here would duplicate a send
-        // that actually committed server-side.
-        await send(conversation: message.conversationID, viewer: viewer, clientMessageId: message.clientMessageId)
+        // Audit I02: the attempt is rebuilt from the failed bubble alone,
+        // so the retry carries the original text, reply preview and
+        // idempotency key (minting a fresh key would duplicate a send that
+        // actually committed server-side) and the live draft, whatever is
+        // being typed now, is neither read nor overwritten.
+        guard let attempt = ChatSendAttempt(failed: message) else { return }
+        await send(attempt, conversation: message.conversationID, viewer: viewer, replacing: message.id)
     }
 
     /// Retry a failed voice note. The optimistic bubble stored everything
@@ -1772,7 +1989,10 @@ final class MessagingStore {
             visible = sorted
         }
         // Keep the long-press preview snapshot current whenever a thread is in memory.
-        if !visible.isEmpty { InboxChatPreviewCache.remember(conversationID: id, messages: visible) }
+        // Hand over the UNFILTERED thread: the cache drops deleted/expired lines
+        // itself and records their ids, so an all-expired thread clears the preview
+        // (and suppresses the stale inbox snippet) instead of leaving it standing.
+        if !sorted.isEmpty { InboxChatPreviewCache.remember(conversationID: id, messages: sorted) }
         return visible
     }
 
@@ -1781,6 +2001,10 @@ final class MessagingStore {
     /// Also closes the realtime socket / presence heartbeat, which nothing stopped before
     /// (it kept reconnecting with the revoked session after sign-out).
     func resetForAccountChange() {
+        // First, before anything is cleared: from here on, a still-mounted
+        // view's parting or debounced write under the old generation is
+        // refused, whatever order SwiftUI unmounts it in.
+        accountGeneration += 1
         livePostIDs = []
         pinnedMessages = [:]
         scheduledByConversation = [:]
@@ -1800,6 +2024,13 @@ final class MessagingStore {
         conversationHasMore = false
         conversationState = .idle
         threads = [:]
+        // Unsent words are the previous account's too, new-chat drafts
+        // and their sticker tokens included. The defaults purge removes
+        // messages.drafts.v1, but only clearing memory stops the next
+        // account restoring them here or a later draft write saving
+        // them back; the didSet also replaces any save already pending.
+        drafts = [:]
+        failedEditTexts = [:]
         threadCursors = [:]
         threadHasMore = [:]
         threadState = [:]
@@ -1831,6 +2062,19 @@ final class MessagingStore {
         MessagingDateStore.save([:], "messages.muteUntil.v1")
         wallpapers = [:]
         MessagingLocalStore.save([:], "messages.wallpapers.v1")
+        // Settings audit S01: hidden/archived chats, read anchors and per-chat colours were
+        // the previous account's too, in memory as well as in defaults — without this the
+        // next mutation would re-save them over the central purge.
+        archivedIDs = []
+        archivedSnapshots = [:]
+        hiddenIDs = []
+        lastReadIDs = [:]
+        outgoingColorRaw = [:]
+        MessagingIDSetStore.save([], "messages.archived.v1")
+        MessagingArchiveSnapshotStore.save([:])
+        MessagingIDSetStore.save([], "messages.hidden.v1")
+        MessagingLocalStore.save([:], "messages.lastRead.v1")
+        MessagingLocalStore.save([:], "messages.outgoingColor.v1")
     }
 
     func clearActionError() { actionError = nil }

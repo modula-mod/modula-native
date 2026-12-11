@@ -103,7 +103,7 @@ struct MolibooSettingsView: View {
             case .cards: MolibooCardsHomeView()
             }
         }
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: cheer) { _, _ in haptics }
+        .modulaSensoryFeedback(.impact(flexibility: .soft), trigger: cheer) { _, _ in haptics }
         .sheet(isPresented: $showOnboarding) {
             Group {
                 // Shared-sheet step 5.
@@ -612,8 +612,8 @@ struct MolibooWelcomeSheet: View {
             withAnimation(motionOn ? .spring(response: 0.7, dampingFraction: 0.75) : nil) { appear = true }
             if motionOn { bob = true }
         }
-        .sensoryFeedback(.success, trigger: appear)
-        .sensoryFeedback(.selection, trigger: page)
+        .modulaSensoryFeedback(.success, trigger: appear)
+        .modulaSensoryFeedback(.selection, trigger: page)
     }
 
     /// The floating trio; with "Let's go" the selected one grows into the hero spot (matched geometry morph).

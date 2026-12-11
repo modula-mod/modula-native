@@ -736,6 +736,8 @@ struct PostCommentsView: View {
     @State private var store: PostCommentsStore?
     @FocusState private var composerFocused: Bool
     @State private var mediaPanelActive = false
+    /// Owned here so panel emoji insert at the caret, not the end (I12).
+    @State private var editor = ModulaRichEditorController()
     @State private var attachTrayOpen = false
     @State private var mediaPanelTab: ModulaComposerMediaPanel.Tab = .emoji
     @State private var showsPhotoPicker = false
@@ -1778,10 +1780,19 @@ struct PostCommentsView: View {
         return options
     }
 
+    /// Quote post, Contact, Event and the link and code snippets, at
+    /// the caret as a block on its own line (I12), replacing a
+    /// selection. The editor commit writes the draft through the
+    /// binding; the no-editor fallback is the same pure block insertion
+    /// at the end, which is what this used to append by hand, and
+    /// nothing inserts over an IME composition.
     private func insertIntoDraft(_ snippet: String) {
-        guard let store else { return }
-        let current = store.draft
-        store.draft = current.isEmpty ? snippet : current + (current.hasSuffix("\n") ? "" : "\n") + snippet
+        guard let store, !snippet.isEmpty else { return }
+        if !editor.insertBlock(snippet) {
+            guard !editor.hasMarkedText else { return }
+            let edit = ModulaCaretText.blockInsertion(of: snippet, in: store.draft, selection: nil)
+            store.draft = (store.draft as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+        }
         composerFocused = true
         HapticEngine.shared.play(.selection)
     }
@@ -1916,6 +1927,7 @@ struct PostCommentsView: View {
                         attachTrayOpen = open
                         if open { onExpand?() }
                     },
+                    editorController: editor,
                     onSend: {
                         // I01: no success island, haptic or wording until the
                         // server acknowledged this exact send. The composer
@@ -1977,7 +1989,11 @@ struct PostCommentsView: View {
                     client: app.client,
                     initialTab: mediaPanelTab,
                     initialStickerSection: stickerSection,
-                    onEmoji: { store?.draft.append($0) },
+                    onEmoji: { emoji in
+                        // At the caret, verbatim (I12); appending only when
+                        // there is no editor, never over an IME composition.
+                        if !editor.insert(emoji), !editor.hasMarkedText { store?.draft.append(emoji) }
+                    },
                     onGif: { gif in
                         store?.addGif(gif)
                         mediaPanelActive = false
