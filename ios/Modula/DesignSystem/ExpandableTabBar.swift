@@ -2,8 +2,10 @@ import SwiftUI
 
 // MARK: - Expandable tab bar (tab-bar DESIGN.md)
 //
-// One floating glass capsule in three parts — spaces segment · the user's
-// tab strip · identity capsule — with one state machine shared by both
+// Two floating glass objects — the user's tab capsule and a separate
+// circular identity button (2026-12-11 redesign: no blur or scrim outside
+// the glass, every tab labelled in an equal cell, nothing overlapping the
+// resting bar) — with one state machine shared by both
 // render backends. The material/morph primitive is the only thing that
 // differs by OS version, and it comes from the shared glass kit
 // (`ModulaGlassGroup` / `modulaGlass` / `modulaGlassID`: real Liquid Glass
@@ -20,9 +22,9 @@ import SwiftUI
 /// navigation or a policy change; Suppressed restores Resting only.
 enum ExpandableBarState: Equatable, Sendable {
     case resting
-    /// The route's tools, expanded inside the same capsule. Not a second
-    /// bar: the capsule grows, exactly as it does for the identity panel,
-    /// and the two expansions can never be open at once.
+    /// The route's tools, as a temporary card above the resting bar.
+    /// Not a second bar and never open at the same time as the identity
+    /// panel: one state means the expansions exclude each other.
     case tools
     case panel
     case menu
@@ -99,12 +101,40 @@ final class ExpandableTabBarStore {
 /// layouts then crossfade at fixed geometry instead of one surface
 /// travelling into the other — no travelling avatar, no growing menu.
 private struct ExpandableBarMorphID: ViewModifier {
+    let id: String
     let active: Bool
     let namespace: Namespace.ID
 
     func body(content: Content) -> some View {
         if active {
-            content.modulaGlassID("expandable-tab-bar", in: namespace)
+            content.modulaGlassID(id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+/// The tools door, after the overlapping `...` pill was removed
+/// (2026-12-11): a long-press on the Home tab, and the same action by
+/// name for VoiceOver. Only while Home's tools exist at all — the pill
+/// was Home-only too, so nothing lost a door it had. A long-press is
+/// less discoverable than a pill; that trade is recorded in the PR, and
+/// the tray itself (Summary included) is untouched.
+private struct HomeToolsDoor: ViewModifier {
+    let enabled: Bool
+    let isOpen: Bool
+    let longPress: () -> Void
+    let toggle: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.45)
+                        .onEnded { _ in longPress() }
+                )
+                .accessibilityAction(named: Text(isOpen ? "Hide tools" : "Tools")) { toggle() }
+                .accessibilityHint(isOpen ? "" : "Long-press for this screen's tools")
         } else {
             content
         }
@@ -331,6 +361,19 @@ final class FocusSession {
 
     static let focusPath = "/v1/presence/focus"
 
+    /// Account change: nothing confirmed for the previous account may
+    /// colour the dot, check a row, or answer a panel for the next one.
+    /// The bar keys its loading task to the account id and calls this
+    /// first, so a session that first appeared signed out also gets its
+    /// transport when an account arrives.
+    func reset() {
+        focus = nil
+        preferences = nil
+        applying = false
+        applyError = nil
+        transport = nil
+    }
+
     /// Loads both canonical read-backs. A failure leaves the previous
     /// confirmed state in place — the bar falls back to local truth for
     /// the pre-existing rows and renders nothing unconfirmed for the new
@@ -462,14 +505,23 @@ struct ActingAsPill: View {
 
 // MARK: - Bottom chrome host
 
-/// The shell's bottom chrome: ONE floating glass capsule (tab-bar DESIGN
-/// §1.1). Until 2026-12-11 a full-width Tools bar was stacked permanently
-/// above it — two bars, 116 pt of chrome, and content legible through both
-/// in Andrei's phone video. The route's tools now live inside the capsule:
-/// a small handle on its top edge expands them as a tray in the same glass
-/// surface (the identity panel's own pattern), so at rest the shell is one
-/// capsule and nothing else. No action was removed — the tray hosts the
-/// same `ShellAccessoryHost`, pages and gestures included, with labels.
+/// The shell's bottom chrome (2026-12-11 redesign). At rest it is exactly
+/// two glass objects — the tab capsule and the identity circle — floating
+/// with visible air on every side, and NOTHING behind them: the bottom
+/// edge blur that used to sit here held full-strength triple material
+/// over most of its height, ate the content above the bar, and left the
+/// Liquid Glass sampling pre-blurred grey instead of the feed, which is
+/// most of why the capsule read as a flat slab. Andrei: no blur on the
+/// bottom. The system soft scroll edge is suppressed for the shell in
+/// `modulaSoftScrollEdge`; legibility now comes from the glass itself,
+/// near-primary unselected symbols, and the selected pill — and is a
+/// phone check over real media, not an assumption. Scroll content is
+/// still reachable: RootView reserves the bar's height as content
+/// margins, which is empty scroll space, never a visual overlay.
+///
+/// The acting-as pill and its fallback notice stay: they are identity
+/// invariants, not chrome decoration, and only exist while acting as a
+/// non-primary identity (or after that authorisation dropped).
 struct ExpandableBottomChrome: View {
     let route: AppRoute
     var showsAccessory = true
@@ -510,52 +562,14 @@ struct ExpandableBottomChrome: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(Color.orange.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .padding(.horizontal, ModulaSpacing.xs)
                 .padding(.bottom, ModulaSpacing.xxs)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("shell.actingAsFallback")
             }
-            if showsAccessory, store.state == .resting || store.state == .tools {
-                toolsHandle
-            }
             ExpandableTabBar(route: route, showsAccessory: showsAccessory, store: store)
         }
-        .padding(.horizontal, ModulaSpacing.xs)
-        .padding(.bottom, ModulaSpacing.xxs)
-        .padding(.top, ModulaSpacing.hairline)
-        // Scroll content still passes behind the floating glass mid-scroll;
-        // without a backdrop its text stayed legible through both bars
-        // (2026-12-11 video: "Your modules" readable inside the Tools row).
-        // The shared bottom edge blur fades it out before it reaches them.
-        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.82).padding(.top, -24) }
-    }
-
-    /// The tools door: a centred glass handle merged into the capsule's top
-    /// edge. Net height is `ShellChromeMetrics.toolsHandleHeight`: a full
-    /// 44 pt hit frame (the minimumTouch token) pulled in 8 pt each side,
-    /// raised above the capsule so the whole 44 pt is the handle's — the
-    /// 8 pt it borrows from the 56 pt row still leaves tabs 48 pt.
-    /// VoiceOver gets a named button, not a gesture.
-    private var toolsHandle: some View {
-        let open = store.state == .tools
-        return Button {
-            store.toggleTools()
-            HapticEngine.shared.play(.selection)
-        } label: {
-            Image(systemName: open ? "chevron.down" : "ellipsis")
-                .font(.system(size: 10, weight: .heavy))
-                .foregroundStyle(.secondary)
-                .frame(width: 54, height: 18)
-                .modulaGlass(in: Capsule(), interactive: true)
-                .frame(width: 96, height: ModulaLayout.minimumTouch, alignment: .bottom)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, -8)
-        .zIndex(1)
-        .accessibilityLabel(open ? "Hide tools" : "Tools")
-        .accessibilityHint(open ? "" : "Shows this screen's tools in the bar")
-        .accessibilityIdentifier("tabbar.toolsHandle")
+        .padding(.horizontal, ShellTabBarMetrics.sideMargin)
+        .padding(.bottom, ShellTabBarMetrics.bottomOffset)
     }
 }
 
@@ -568,6 +582,9 @@ struct ExpandableTabBar: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.legibilityWeight) private var legibilityWeight
     @State private var showsSpaces = false
     @State private var showsIdentities = false
     @State private var scrubbedRow: Int?
@@ -576,6 +593,13 @@ struct ExpandableTabBar: View {
     @State private var focusSession = FocusSession()
     @State private var dndOptionsOpen = false
     @Namespace private var glassMorph
+    @Namespace private var selectionThumb
+    /// Latched by the Home long-press and consumed by the next Home
+    /// button action, so the release of that same touch never also
+    /// navigates/reselects however long the finger stays down. A timed
+    /// window expired mid-hold: holding past about 1.05 s collapsed the
+    /// tray the long-press had just opened.
+    @State private var homeReleaseSuppressed = false
 
     private var navigation: NavigationCoordinator { app.navigation }
     private var expanded: Bool { store.state == .panel || store.state == .menu }
@@ -587,38 +611,80 @@ struct ExpandableTabBar: View {
     private var effectiveFocus: ModulaFocusKind {
         ModulaFocus.dotKind(reachability: reachability, quietActive: quietActive)
     }
+    private var barHeight: CGFloat { ShellTabBarMetrics.barHeight(for: dynamicTypeSize) }
+    /// The spaces glyph exists only when it can actually switch. A
+    /// single-space account used to carry a disabled, inert grid in the
+    /// scarcest row in the app; the space itself still lives in the
+    /// switcher surface and Settings. The bar does change width when a
+    /// second space appears — honestly, because a real control arrived.
+    private var showsSpacesGlyph: Bool { app.profileAssemblies.profiles.count > 1 }
+    /// Near-primary, not tertiary grey: with no backdrop slab these symbols
+    /// sit on glass over real content, and faint grey was the first
+    /// casualty. Increase Contrast takes them to full primary.
+    private var unselectedColor: Color {
+        contrast == .increased ? .primary : Color.primary.opacity(scheme == .dark ? 0.78 : 0.82)
+    }
 
     var body: some View {
-        ModulaGlassGroup(spacing: 8) {
-            VStack(spacing: 0) {
+        // One glass container for capsule, circle and any temporary card,
+        // so they share light on iOS 26. Fusion spacing stays below the
+        // real gaps: separate objects must not merge back into one.
+        // No hand-drawn specular rim — the system's own glass edge does
+        // the separation, and a fake rim over it was part of the flat
+        // grey outline. Reduce Transparency and pre-26 keep the shared
+        // kit's opaque/material answer at identical geometry.
+        ModulaGlassGroup(spacing: ShellTabBarMetrics.glassFusionSpacing) {
+            VStack(spacing: ShellTabBarMetrics.expansionGap) {
                 if expanded {
+                    // The panel keeps its insides and its honest wiring;
+                    // only the presentation changed. It is its own glass
+                    // card, anchored to the identity's side, with the
+                    // resting bar still visible and usable underneath —
+                    // Modula's panel does real work (switching, acting-as,
+                    // Focus) and hiding navigation to pretend the bar
+                    // "became" it would be worse, not calmer. No dimming
+                    // scrim: RootView's outside-tap catcher is clear.
+                    // No Spacer beside the panel: a maxWidth cap is not a
+                    // width claim against a Spacer, and the two flexible
+                    // children would split the row roughly in half. The
+                    // flexible panel stack claims up to the cap first,
+                    // then a full-width trailing frame anchors it to the
+                    // identity side: 340 pt at both 375 pt (351 pt inside
+                    // the 12 pt margins) and 440 pt (416 pt inside).
                     panelContent
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                        .frame(maxWidth: ShellTabBarMetrics.panelMaximumWidth)
+                        .modulaGlass(
+                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
+                            interactive: false
+                        )
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
                 if store.state == .tools, showsAccessory {
-                    // The route's tools as a tray in this same capsule: same
-                    // host, same pages (Tools / Modules / Quick), same
-                    // swipe and long-press — labelled, and gone the moment
-                    // the user navigates, taps outside or taps the handle.
-                    VStack(spacing: 0) {
-                        ShellAccessoryHost(route: route, embedded: true)
-                        Divider().padding(.horizontal, ModulaSpacing.md)
-                    }
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                    // The route's tools as a temporary card: same host,
+                    // same pages (Tools / Modules / Quick), same swipe and
+                    // long-press, Summary included — and gone the moment
+                    // the user navigates, taps outside, or long-presses
+                    // Home again. In-flow growth, as before: an overlay
+                    // beyond the inset's bounds is the classic
+                    // visible-but-not-tappable trap.
+                    ShellAccessoryHost(route: route, embedded: true)
+                        .modulaGlass(
+                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
+                            interactive: false
+                        )
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
                 bottomRow
             }
-            .modulaGlass(
-                in: RoundedRectangle(cornerRadius: expanded || store.state == .tools ? 28 : 32, style: .continuous),
-                interactive: false,
-                specular: true
-            )
-            .modifier(ExpandableBarMorphID(active: !reduceMotion, namespace: glassMorph))
         }
-        .animation(
-            reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.42, dampingFraction: 0.86),
-            value: store.state
-        )
+        // Modula's motion tokens, so personality and extra motion
+        // reduction reach the bar too. Selection is animated in its own
+        // right: it used to snap, because only the state was keyed.
+        .animation(ModulaMotion.animation(.morph, personality: app.appearance.motion, reduceMotion: reduceMotion),
+                   value: store.state)
+        .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion, reduceMotion: reduceMotion),
+                   value: navigation.selectedTab)
         .onChange(of: navigation.spatial.isDockOpen) { _, isOpen in
             // The Dock is a spatial surface: any expansion is cancelled the
             // moment it starts opening (DESIGN §3 — cancelled, not animated out).
@@ -627,7 +693,11 @@ struct ExpandableTabBar: View {
         .onChange(of: navigation.spatial.activeSheet) { _, sheet in
             if sheet != nil { store.collapse() }
         }
-        .task {
+        .task(id: app.auth.account?.accountId) {
+            // Keyed to the account: a switch clears the previous
+            // account's confirmed Focus before anything reloads, and a
+            // bar that first appeared signed out gains its transport.
+            focusSession.reset()
             await app.identities.loadIfNeeded()
             await app.profileAssemblies.loadIfNeeded()
             if app.auth.isSignedIn {
@@ -695,153 +765,216 @@ struct ExpandableTabBar: View {
         .accessibilityLabel("Global navigation")
     }
 
-    // MARK: Bottom row (Resting; compressed at the panel's base)
+    // MARK: Resting row — tab capsule + identity circle
 
     private var bottomRow: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            HStack(spacing: ModulaSpacing.xs) {
-                spacesSegment
-                tabStrip
+        GeometryReader { proxy in
+            let layout = ShellTabBarMetrics.layout(
+                availableWidth: proxy.size.width,
+                tabCount: navigation.visibleTabs.count,
+                showsSpaces: showsSpacesGlyph,
+                dynamicTypeSize: dynamicTypeSize
+            )
+            HStack(spacing: ShellTabBarMetrics.capsuleGap) {
+                tabCapsule(layout)
+                identityButton(diameter: layout.identityDiameter)
             }
-            // Gesture origin rule (DESIGN §3): the Dock's swipe-up lives on
-            // the bar EXCEPT the capsule. This container excludes the
-            // capsule, so a drag is claimed by where it begins — decided at
-            // touch-down, never re-decided mid-drag.
-            .modifier(AccessoryModulesLift())
-            identityCapsule
+            // Centred as one group: a short bar floats in the middle with
+            // the identity still one gap from the capsule, rather than
+            // stretching to the edges.
+            .frame(width: proxy.size.width, height: barHeight)
         }
-        .padding(.horizontal, ModulaSpacing.xs)
-        .frame(minHeight: 56)
+        .frame(height: barHeight)
     }
 
-    /// §1.1a: shows the active space (assembly profile) from the same store
-    /// the switcher surface uses, and opens that surface — the Profiles
-    /// surface, in the sheet presentation it already uses in its own homes
-    /// (identity surface, Settings). No second spaces UI is built here:
-    /// `ModulaSpaceSwitcher` is a design-system component whose only live
-    /// use is a Settings catalog demo; the live switching surface is
-    /// `ProfileProfilesView` backed by `ProfileAssemblyStore`, whose
-    /// apply-on-switch is what re-scopes Board layout, tab set and modules.
-    private var spacesSegment: some View {
-        let assemblies = app.profileAssemblies
-        let active = assemblies.activeSummary
-        let canSwitch = assemblies.profiles.count > 1
-        return Button {
-            if canSwitch { showsSpaces = true }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "square.grid.2x2")
-                    .font(.system(size: 16, weight: .medium))
-                // Glyph-only when compressed (panel open), at large Dynamic
-                // Type sizes, or once the bar carries four or more tabs: the
-                // space name was taking the width the selected tab's label
-                // needed, so both truncated ("Andrei mil…" beside "Mod…").
-                // The name stays in the accessibility label and the switcher.
-                if !expanded, navigation.visibleTabs.count <= 3,
-                   !dynamicTypeSize.isAccessibilitySize, let active {
-                    Text(active.name)
-                        .font(.footnote.weight(.medium))
-                        .lineLimit(1)
-                        .frame(maxWidth: 72, alignment: .leading)
-                }
+    private func tabCapsule(_ layout: ShellTabBarMetrics.Layout) -> some View {
+        HStack(spacing: 0) {
+            if showsSpacesGlyph {
+                spacesSegment
             }
-            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
-            .contentShape(Rectangle())
+            tabStrip(cellWidth: layout.cellWidth)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        // A single-space account still shows its space — a fact worth
-        // seeing — but the tap is inert over a list of one (§1.1a).
-        .disabled(!canSwitch)
+        .padding(.horizontal, ShellTabBarMetrics.capsuleInternalPadding)
+        .frame(width: layout.capsuleWidth, height: barHeight)
+        .contentShape(Capsule())
+        // Gesture origin rule (DESIGN §3): the Modules summon drag lives
+        // on the main capsule ONLY. The identity circle is a disjoint
+        // view, the gap between them carries no hit area, and nothing
+        // here has negative padding — so a drag is claimed by where it
+        // begins, decided at touch-down, never re-decided mid-drag.
+        .modifier(AccessoryModulesLift())
+        // A real capsule, exact at every Dynamic Type height, and not
+        // interactive glass: it holds many buttons. Press feedback is
+        // the cell's own dim plus the pill travelling.
+        .modulaGlass(in: Capsule(), interactive: false)
+        .modifier(ExpandableBarMorphID(id: "tab-bar-main", active: !reduceMotion, namespace: glassMorph))
+    }
+
+    /// §1.1a: opens the same switcher surface the store backs — the
+    /// Profiles surface, in the sheet presentation it already uses in its
+    /// own homes (identity surface, Settings). No second spaces UI is
+    /// built here: `ModulaSpaceSwitcher` is a design-system component
+    /// whose only live use is a Settings catalog demo; the live switching
+    /// surface is `ProfileProfilesView` backed by `ProfileAssemblyStore`,
+    /// whose apply-on-switch is what re-scopes Board layout, tab set and
+    /// modules. Glyph-only, like the reference's workspace mark; the name
+    /// stays in the accessibility label and the switcher.
+    private var spacesSegment: some View {
+        let active = app.profileAssemblies.activeSummary
+        return Button {
+            showsSpaces = true
+        } label: {
+            Image(systemName: "square.grid.2x2.fill")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(unselectedColor)
+                .frame(width: ShellTabBarMetrics.spacesWidth, height: barHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
         .accessibilityLabel(active.map { "Space: \($0.name)" } ?? "Space")
-        .accessibilityHint(canSwitch ? "Opens the space switcher" : "")
+        .accessibilityHint("Opens the space switcher")
         .accessibilityIdentifier("tabbar.space")
     }
 
-    private var tabStrip: some View {
+    private func tabStrip(cellWidth: CGFloat) -> some View {
         // Badge counts computed once per body pass, not per tab
         // (speed audit #11, same rule as RootView's system path).
         let badgeCounts = ModulaTabBarCounts.snapshot(app: app)
-        return HStack(spacing: ModulaSpacing.hairline) {
+        return HStack(spacing: 0) {
             ForEach(navigation.visibleTabs) { tab in
-                tabButton(tab, badgeCounts: badgeCounts)
+                tabButton(tab, cellWidth: cellWidth, badgeCounts: badgeCounts)
             }
         }
-        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
-    private func tabButton(_ tab: AppTab, badgeCounts: ModulaTabBarCounts) -> some View {
+    private func tabButton(_ tab: AppTab, cellWidth: CGFloat, badgeCounts: ModulaTabBarCounts) -> some View {
         let custom = TabBarCustomization.shared
         if tab == .accessories {
             // §1.2a: Accessories never becomes the selected tab and never
             // navigates — its tap opens the Modules Dock, the tappable
-            // equivalent of the bar's swipe-up. The accessory host carries
-            // no glyph of its own (its grabber is a plain pill), so the tab
-            // uses the modules-family glyph from the tab model.
+            // equivalent of the capsule's swipe-up. It is labelled like
+            // every other cell; it simply never receives the pill, and
+            // VoiceOver hears a button that opens the Dock, not a tab.
             Button {
                 store.collapse()
                 openDock()
             } label: {
-                Image(systemName: custom.symbol(for: tab, selected: false))
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
-                    .contentShape(Rectangle())
+                tabCell(tab, selected: false, badge: .none, custom: custom, cellWidth: cellWidth)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
             .accessibilityLabel(tab.title)
             .accessibilityHint("Opens the Modules Dock")
             .accessibilityIdentifier("tab.\(tab.rawValue)")
         } else {
             let selected = navigation.selectedTab == tab
+            let badge = ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: custom.badgeStyle)
             Button {
                 select(tab, custom: custom)
             } label: {
-                HStack(spacing: 4) {
-                    ZStack(alignment: .topTrailing) {
-                        tabIcon(tab, selected: selected, custom: custom)
-                        ModulaTabBarBadge(
-                            kind: ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: custom.badgeStyle),
-                            selected: selected
-                        )
-                        .offset(x: 10, y: -8)
-                    }
-                    // The selected tab expands to icon + label; unselected
-                    // tabs stay icon-only (§1.2). At the panel's base the
-                    // strip compresses to icons (§2.2).
-                    if selected, !expanded {
-                        Text(tab.title)
-                            .font(.footnote.weight(.semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-                .foregroundStyle(selected ? app.appearance.liveAccent : .secondary)
-                // Equal shares truncated the one tab carrying a label: the
-                // selected tab takes its intrinsic width and the icon-only
-                // tabs share what is left. No tab is removed to make room.
-                .frame(maxWidth: selected && !expanded ? nil : .infinity,
-                       minHeight: ModulaLayout.minimumTouch)
-                .layoutPriority(selected && !expanded ? 1 : 0)
-                .contentShape(Rectangle())
+                tabCell(tab, selected: selected, badge: badge, custom: custom, cellWidth: cellWidth)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+            .modifier(HomeToolsDoor(
+                enabled: tab == .home && showsAccessory,
+                isOpen: store.state == .tools,
+                longPress: {
+                    homeReleaseSuppressed = true
+                    toggleTools()
+                },
+                toggle: { toggleTools() }
+            ))
             .accessibilityLabel(tab.title)
+            .accessibilityValue(badgeAccessibilityValue(badge))
             .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
             .accessibilityIdentifier("tab.\(tab.rawValue)")
         }
     }
 
+    private func toggleTools() {
+        store.toggleTools()
+        HapticEngine.shared.play(.selection)
+    }
+
+    private func badgeAccessibilityValue(_ badge: ModulaTabBarBadgeKind) -> String {
+        switch badge {
+        case .none: ""
+        case .count(let count): "\(count) new"
+        case .dot: "New"
+        }
+    }
+
+    /// One cell, the same for every tab: icon over a small label, equal
+    /// width, one shared baseline. Selection moves only the inner pill
+    /// and the colours — no cell resizes, no label appears or disappears,
+    /// no icon jumps. The old horizontal selected label consumed another
+    /// tab's width and made the bar's geometry depend on selection and
+    /// localisation; that is the crammed feeling, removed.
+    ///
+    /// The selected label is primary, not accent: a user accent on glass
+    /// is not guaranteed contrast at 10 pt (the brand teal is not, in
+    /// light mode). The accent carries the icon; pill + weight + colour
+    /// together carry the state.
+    private func tabCell(_ tab: AppTab, selected: Bool, badge: ModulaTabBarBadgeKind,
+                         custom: TabBarCustomization, cellWidth: CGFloat) -> some View {
+        let labelSize = ShellTabBarMetrics.labelSize(for: dynamicTypeSize)
+        // Accessibility sizes on a narrow phone: five 13 pt labels cannot
+        // fit, so the selected tab keeps its word and the rest are icons
+        // — only there, with the label line still reserved so every icon
+        // stays on one baseline, and VoiceOver names complete.
+        let showsLabel = !dynamicTypeSize.isAccessibilitySize || selected || cellWidth >= 64
+        let boldText = legibilityWeight == .bold
+        return VStack(spacing: 1) {
+            ZStack(alignment: .topTrailing) {
+                tabIcon(tab, custom: custom)
+                    .foregroundStyle(selected ? app.appearance.liveAccent : unselectedColor)
+                    .frame(width: ShellTabBarMetrics.iconBox, height: ShellTabBarMetrics.iconBox)
+                // Anchored to the icon; a badge never moves the icon or label.
+                ModulaTabBarBadge(kind: badge, selected: selected)
+                    .offset(x: 10, y: -6)
+            }
+            Group {
+                if showsLabel {
+                    Text(tab.title)
+                        .font(.system(size: labelSize,
+                                      weight: selected ? (boldText ? .bold : .semibold)
+                                                       : (boldText ? .semibold : .medium)))
+                        .foregroundStyle(selected ? Color.primary : unselectedColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(height: labelSize + 2)
+        }
+        // Labels have no descenders in most tab names: one point above
+        // mathematical centre is optical centre.
+        .offset(y: -1)
+        .frame(width: cellWidth, height: barHeight)
+        .background {
+            // The shared thumb from the segmented-control home, inset to
+            // a pill inside the cell (52 pt tall at default type).
+            ModulaShellTabSelectionBackground(isSelected: selected, namespace: selectionThumb)
+                .padding(.horizontal, 2)
+                .padding(.vertical, 4)
+        }
+        .contentShape(Rectangle())
+    }
+
     @ViewBuilder
-    private func tabIcon(_ tab: AppTab, selected: Bool, custom: TabBarCustomization) -> some View {
+    private func tabIcon(_ tab: AppTab, custom: TabBarCustomization) -> some View {
         if tab == .profile {
-            ProfileTabIcon(selected: selected, size: 24)
+            ProfileTabIcon(selected: navigation.selectedTab == tab, size: 24)
         } else {
-            Image(systemName: custom.symbol(for: tab, selected: selected))
-                .font(.system(size: 19, weight: selected ? .semibold : .medium))
-                .symbolEffect(.bounce, value: reduceMotion ? false : selected)
-                .contentTransition(reduceMotion ? ContentTransition.opacity : ContentTransition.symbolEffect(.replace))
+            // One symbol family at one weight. "Auto" used to mean a
+            // filled selected icon among hairline unselected ones;
+            // selection is the pill and the colour now, not a weight
+            // change. An explicit Outline choice is still honoured, as
+            // are the user's per-tab icon choices. No bounce.
+            Image(systemName: custom.symbol(for: tab, selected: custom.iconStyle != .outline))
+                .font(.system(size: 20, weight: .medium))
+                .contentTransition(.opacity)
         }
     }
 
@@ -853,6 +986,12 @@ struct ExpandableTabBar: View {
     /// No haptics here: DESIGN §4.1 specifies no haptic on tab
     /// interactions, selection and reselect included.
     private func select(_ tab: AppTab, custom: TabBarCustomization) {
+        // The release after a Home long-press is the tools door closing
+        // its own gesture, not a tap: it must not reselect or pop Home.
+        if tab == .home, homeReleaseSuppressed {
+            homeReleaseSuppressed = false
+            return
+        }
         store.collapse()
         if navigation.selectedTab == tab {
             if !navigation.path(for: tab).isEmpty {
@@ -880,27 +1019,27 @@ struct ExpandableTabBar: View {
         }
     }
 
-    // MARK: Identity capsule (DESIGN §2.1)
+    // MARK: Identity circle (DESIGN §2.1)
 
-    private var identityCapsule: some View {
-        HStack(spacing: 2) {
-            ZStack(alignment: .bottomTrailing) {
-                capsuleAvatar(size: 34)
-                focusDot
-                    .offset(x: 3, y: 3)
-            }
-            Image(systemName: "chevron.up")
-                .font(.system(size: 9, weight: .heavy))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+    /// A person, not a sixth tab: its own circular glass button, the
+    /// identity image centred with visible air around it, the Focus dot
+    /// on the image, and no chevron — a chevron adds no information a
+    /// person-shaped button does not already carry, and at the screen
+    /// edge it read as a third control. Behaviour is unchanged: tap
+    /// opens the identity surface; the swipe up that BEGINS here and the
+    /// long-press open the panel (Q2). All three live on this circle
+    /// alone, disjoint from the capsule's summon drag (§3 origin rule).
+    private func identityButton(diameter: CGFloat) -> some View {
+        ZStack {
+            capsuleAvatar(size: ShellTabBarMetrics.identityImage)
+            focusDot
+                // Centre on the image's lower-right 45° point, inside the
+                // button — never clipped by the screen edge.
+                .offset(x: ShellTabBarMetrics.identityImage * 0.354,
+                        y: ShellTabBarMetrics.identityImage * 0.354)
         }
-        .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
-        .contentShape(Rectangle())
-        // Plain tap keeps today's identity-tab behaviour: it opens the
-        // identity surface (§1.3). The panel's doors are the swipe up that
-        // BEGINS on the capsule and the long-press (Q2) — both attached to
-        // the capsule alone, so the Dock's bar-wide swipe-up never claims
-        // them and they never claim its drags (§3 origin rule).
+        .frame(width: diameter, height: diameter)
+        .contentShape(Circle())
         .onTapGesture {
             store.collapse()
             navigation.select(.profile)
@@ -917,6 +1056,8 @@ struct ExpandableTabBar: View {
                     store.openPanel()
                 }
         )
+        .modulaGlass(in: Circle(), interactive: true)
+        .modifier(ExpandableBarMorphID(id: "tab-bar-identity", active: !reduceMotion, namespace: glassMorph))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(capsuleAccessibilityLabel)
         .accessibilityAction {
@@ -968,14 +1109,17 @@ struct ExpandableTabBar: View {
         }
     }
 
-    /// The Focus dot: the person's effective Focus, shape-coded (§§2.1, 4.3).
+    /// The Focus dot: the person's effective Focus, shape-coded (§§2.1, 4.3),
+    /// never colour alone. Its ring is material, not a hard
+    /// `systemBackground` disc — on clear glass over a photo that read as
+    /// a punched hole.
     private var focusDot: some View {
         ZStack {
             Circle()
-                .fill(Color(uiColor: .systemBackground))
-                .frame(width: 15, height: 15)
+                .fill(.regularMaterial)
+                .frame(width: 13, height: 13)
             Image(systemName: effectiveFocus.symbol)
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(effectiveFocus.tint)
         }
         .accessibilityHidden(true)
@@ -1036,7 +1180,7 @@ struct ExpandableTabBar: View {
                 viewCurrentIdentity()
             } label: {
                 HStack(spacing: ModulaSpacing.sm) {
-                    capsuleAvatar(size: 40)
+                    capsuleAvatar(size: 44)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(headerName)
                             .font(.headline)

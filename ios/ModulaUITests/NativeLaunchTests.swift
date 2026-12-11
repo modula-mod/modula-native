@@ -8,9 +8,11 @@ import UIKit
 func closeToolsTray(_ app: XCUIApplication) {
     let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
     guard accessory.exists else { return }
-    let handle = app.buttons["tabbar.toolsHandle"].firstMatch
-    guard handle.exists else { return }
-    handle.tap()
+    // No overlapping handle any more (2026-12-11): the same Home
+    // long-press that opens the tray closes it.
+    let home = app.buttons["tab.home"].firstMatch
+    guard home.exists else { return }
+    home.press(forDuration: 0.7)
     _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(
         predicate: NSPredicate(format: "exists == false"), object: accessory)], timeout: 5)
 }
@@ -220,7 +222,7 @@ final class N2PolishAccessibilityUITests: XCTestCase {
         showAccessoryToolsPage(app)
         XCTAssertTrue(app.descendants(matching: .any)["accessory.feeds"].firstMatch.isHittable
             || app.descendants(matching: .any)["tab.accessory"].firstMatch.exists)
-        app.buttons["tabbar.toolsHandle"].firstMatch.tap() // tray closed: its scrim covers content
+        closeToolsTray(app) // tray closed: its scrim covers content
         XCTAssertTrue(app.tabBars.buttons["Home"].firstMatch.isHittable)
         XCTAssertTrue(app.descendants(matching: .any)["shell.edge-loop"].firstMatch.isHittable)
         scrubEdgePicker(app, to: "/home/for-you")
@@ -1765,7 +1767,7 @@ final class N3AActivityAuthUITests: XCTestCase {
         scrubEdgePicker(app, to: "/activity/all", forward: false)
 
         // ShellChromePolicy: the accessory is Home-only — Activity has no
-        // handle and no tray.
+        // tray, and no route has an overlapping handle any more.
         XCTAssertFalse(app.buttons["tabbar.toolsHandle"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["tab.accessory"].exists)
         selectTab(app, "Home")
@@ -2472,11 +2474,14 @@ final class POST03CatalogUITests: XCTestCase {
 /// accessibility action) until the tools are on screen.
 @MainActor
 func showAccessoryToolsPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-    // The tools live in the tab capsule's tray now (2026-12-11): open it
-    // from the handle if it is not already open.
+    // The tools are a temporary card above the bar (2026-12-11): open
+    // them with a long-press on Home if they are not already open.
+    // Held well past the old 0.6 s suppression window on purpose: the
+    // release of a long hold must not reselect Home and collapse the
+    // tray it just opened.
     if !app.descendants(matching: .any)["tab.accessory"].firstMatch.exists {
-        let handle = app.buttons["tabbar.toolsHandle"].firstMatch
-        if handle.waitForExistence(timeout: 5) { handle.tap() }
+        let home = app.buttons["tab.home"].firstMatch
+        if home.waitForExistence(timeout: 5) { home.press(forDuration: 1.3) }
     }
     let feeds = app.descendants(matching: .any)["accessory.feeds"].firstMatch
     if feeds.exists && feeds.isHittable { return }

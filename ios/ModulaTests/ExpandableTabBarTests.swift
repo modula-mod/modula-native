@@ -33,19 +33,19 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(store.state, .resting)
     }
 
-    func testToolsTraySharesTheCapsule() {
+    func testToolsTrayAndPanelExcludeEachOther() {
         let store = ExpandableTabBarStore()
         store.toggleTools()
         XCTAssertEqual(store.state, .tools)
         store.openPanel()
-        XCTAssertEqual(store.state, .panel, "Identity capsule works under the tray: tools yields, never both")
+        XCTAssertEqual(store.state, .panel, "Identity circle works under the tray: tools yields, never both")
         store.dismiss()
         store.toggleTools()
         store.dismiss()
         XCTAssertEqual(store.state, .resting, "One outside tap closes the tray")
         store.toggleTools()
         store.toggleTools()
-        XCTAssertEqual(store.state, .resting, "The handle toggles")
+        XCTAssertEqual(store.state, .resting, "The Home long-press toggles")
         store.toggleTools()
         store.collapse()
         XCTAssertEqual(store.state, .resting, "Navigation/keyboard collapse the tray")

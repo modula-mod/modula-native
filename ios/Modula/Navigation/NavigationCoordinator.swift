@@ -641,6 +641,90 @@ struct ShellChromePolicy: Equatable {
     }
 }
 
+/// Bar-local geometry for the floating shell chrome (tab-bar redesign,
+/// 2026-12-11). One home for the numbers the view draws AND the height
+/// `ShellChromeMetrics` reserves, so layout and scroll clearance cannot
+/// drift apart again. Spacing/radius/touch values come from the design
+/// contract where one exists; what is left is genuinely bar geometry.
+enum ShellTabBarMetrics {
+    /// Visible air between the glass and each screen edge.
+    static let sideMargin: CGFloat = ModulaSpacing.sm
+    /// Real gap between the tab capsule and the identity circle. The glass
+    /// container's fusion spacing stays below this, or the two objects
+    /// would visually merge back into one.
+    static let capsuleGap: CGFloat = ModulaSpacing.xs
+    static let glassFusionSpacing: CGFloat = ModulaSpacing.xxs
+    /// Gap above the bottom safe-area inset (never touching the home indicator).
+    static let bottomOffset: CGFloat = ModulaSpacing.xs
+    static let capsuleInternalPadding: CGFloat = ModulaSpacing.xxs
+    /// Fewer tabs shrink the capsule instead of stretching cells cavernous;
+    /// this also caps the bar on iPad instead of running it full width.
+    static let maximumCellWidth: CGFloat = 76
+    /// The spaces glyph, when it can actually switch: glyph-only, one
+    /// minimum touch target, never a labelled sixth tab.
+    static let spacesWidth: CGFloat = ModulaLayout.minimumTouch
+    static let iconBox: CGFloat = 24
+    static let identityImage: CGFloat = 40
+    /// Between the resting row and a temporary expansion card.
+    static let expansionGap: CGFloat = 10
+    static let panelMaximumWidth: CGFloat = 340
+
+    /// 60 pt at default text, growing with the labels to 68 pt at the
+    /// largest non-accessibility size and 76 pt at accessibility sizes.
+    /// Targets never shrink to make room for type.
+    static func barHeight(for size: DynamicTypeSize) -> CGFloat {
+        if size.isAccessibilitySize { return 76 }
+        switch size {
+        case .xLarge: return 62
+        case .xxLarge: return 65
+        case .xxxLarge: return 68
+        default: return 60
+        }
+    }
+
+    /// Tab labels: 10 pt at default, scaling to a 13 pt ceiling. Larger
+    /// would steal the icon's room and truncate every long name.
+    static func labelSize(for size: DynamicTypeSize) -> CGFloat {
+        if size.isAccessibilitySize { return 13 }
+        switch size {
+        case .xLarge: return 11
+        case .xxLarge: return 12
+        case .xxxLarge: return 13
+        default: return 10
+        }
+    }
+
+    /// The identity circle matches the capsule while that stays a button,
+    /// not a plate: at accessibility sizes the row grows past it.
+    static func identityDiameter(for size: DynamicTypeSize) -> CGFloat {
+        min(barHeight(for: size), 68)
+    }
+
+    struct Layout: Equatable, Sendable {
+        var capsuleWidth: CGFloat
+        var cellWidth: CGFloat
+        var identityDiameter: CGFloat
+    }
+
+    /// Equal tab cells inside one capsule, identity circle beside it.
+    /// `availableWidth` is what remains inside the side margins. The
+    /// capsule takes only what its cells need (capped per cell), so a
+    /// two-tab bar and an iPad bar stay floating objects, centred as a
+    /// group with the identity still one gap away.
+    static func layout(availableWidth: CGFloat, tabCount: Int, showsSpaces: Bool,
+                       dynamicTypeSize: DynamicTypeSize = .large) -> Layout {
+        let count = max(tabCount, 1)
+        let identity = identityDiameter(for: dynamicTypeSize)
+        let fixed = capsuleInternalPadding * 2 + (showsSpaces ? spacesWidth : 0)
+        let wanted = fixed + maximumCellWidth * CGFloat(count)
+        let allowed = max(availableWidth - capsuleGap - identity, fixed)
+        let capsule = min(wanted, allowed)
+        return Layout(capsuleWidth: capsule,
+                      cellWidth: (capsule - fixed) / CGFloat(count),
+                      identityDiameter: identity)
+    }
+}
+
 /// One source of truth for content clearance around persistent shell chrome.
 /// The custom chrome sits in a `safeAreaInset` OUTSIDE the system TabView, and
 /// the TabView does not propagate that inset into its tabs' scroll views
@@ -656,8 +740,8 @@ struct ShellChromeMetrics: Equatable, Sendable {
 
     var occupiedBottomHeight: CGFloat { bottomBarHeight + accessoryHeight }
     var contentBottomInset: CGFloat {
-        // RootView reserves the whole occupied region (tools handle included), so
-        // a screen adding the accessory height again would double-count it.
+        // RootView reserves the whole occupied region, so a screen adding
+        // the accessory height again would double-count it.
         containerReservesOccupiedRegion ? opticalClearance : occupiedBottomHeight + opticalClearance
     }
 
@@ -665,20 +749,19 @@ struct ShellChromeMetrics: Equatable, Sendable {
     /// RootView adds it to the reserved region only while it is shown.
     static let actingPillHeight: CGFloat = 28
 
-    /// Net height of the tools handle on the capsule's top edge. The tools
-    /// themselves expand inside the capsule as a tray, over the content,
-    /// for as long as the user keeps them open — only the handle is
-    /// permanent chrome, so only the handle is reserved.
-    static let toolsHandleHeight: CGFloat = 28 // 44 pt target, 8 pt borrowed each side
-
-    static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true) -> Self {
+    static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true,
+                        dynamicTypeSize: DynamicTypeSize = .large) -> Self {
         Self(
-            // The custom bar, not the retired 49 pt system bar: 56 pt row
-            // plus the chrome's 2 pt top and 4 pt bottom padding.
-            bottomBarHeight: policy.bottomBarVisible ? 62 : 0,
-            // The tools handle only: the full-width Tools row is gone
-            // (2026-12-11), its actions live in the capsule's tray.
-            accessoryHeight: policy.shellAccessoryVisible ? toolsHandleHeight : 0,
+            // The floating capsule + identity circle and the offset they
+            // float at, from the same metrics the bar draws with. Dynamic
+            // Type grows both together or content hides under the glass.
+            bottomBarHeight: policy.bottomBarVisible
+                ? ShellTabBarMetrics.barHeight(for: dynamicTypeSize) + ShellTabBarMetrics.bottomOffset
+                : 0,
+            // Nothing permanent above the bar any more: the overlapping
+            // tools handle is gone (2026-12-11) and its tray is a
+            // temporary expansion, which reserves nothing at rest.
+            accessoryHeight: 0,
             containerReservesOccupiedRegion: containerReservesOccupiedRegion,
             opticalClearance: policy.bottomBarVisible ? 16 : 8
         )
