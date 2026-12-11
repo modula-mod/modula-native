@@ -331,11 +331,13 @@ struct PostDetailView: View {
         }
     }
 
-    /// Send-a-gift row for other people's posts. Shown only once the gift
-    /// catalogue loads — a 404 means monetisation isn't live yet, so the
-    /// row stays out of the way. Gifts go to the post's author; whether
-    /// that author has monetisation enabled is enforced by the server
-    /// when the gift is sent.
+    /// Send-a-gift row for other people's posts. Shown only when the
+    /// status says payments can actually be accepted (monetisation on,
+    /// provider configured, publishable key sent — audit 17; a loaded
+    /// catalogue alone used to reveal it while paid features were off)
+    /// and the catalogue is non-empty. Gifts go to the post's author;
+    /// whether that author has monetisation enabled is enforced by the
+    /// server when the gift is sent.
     @ViewBuilder
     private func giftRow(_ post: SocialPost) -> some View {
         if !isOwn, app.auth.isSignedIn, giftsLive, let author = post.author {
@@ -366,9 +368,18 @@ struct PostDetailView: View {
     }
 
     private func loadGiftState() async {
-        guard let handle = post?.author?.handle, !handle.isEmpty else { return }
+        guard app.auth.isSignedIn, let handle = post?.author?.handle, !handle.isEmpty else {
+            giftsLive = false
+            return
+        }
         do {
-            let catalogue = try await MonetisationService(client: app.client).giftCatalogue()
+            let service = MonetisationService(client: app.client)
+            guard try await service.status().canAcceptPayments else {
+                giftsLive = false
+                return
+            }
+            let catalogue = try await service.giftCatalogue()
+            guard post?.author?.handle == handle else { return }
             giftsLive = !catalogue.isEmpty
         } catch {
             giftsLive = false

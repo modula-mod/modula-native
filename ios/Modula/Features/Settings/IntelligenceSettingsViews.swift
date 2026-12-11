@@ -306,6 +306,7 @@ struct IntelligencePrivacySettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var remotePermitted = false
     @State private var includeNodusInBackup = NodusBackupPreference.isIncluded()
+    @State private var backupChangeError: String?
 
     var body: some View {
         SettingsScrollCanvas {
@@ -317,10 +318,18 @@ struct IntelligencePrivacySettingsView: View {
             
             }
             SettingsGroup(title: "Device backups") {
-                    Toggle("Include Moliboo memory in device backups", isOn: $includeNodusInBackup)
-                    Text("Your Moliboo’s memory, what it has learned, and your conversations with it are kept only on this iPhone and are never sent to Modula’s servers. With this on, they are also included in your iPhone backup (such as iCloud Backup), so they survive if this phone is lost or replaced. Turn it off to keep them only on this device.")
+                    Toggle("Include Moliboo memory in device backups", isOn: Binding(
+                        get: { includeNodusInBackup },
+                        set: { setBackupIncluded($0) }
+                    ))
+                    Text("Your Moliboo’s memory, what it has learned, and your conversations with it are kept only on this iPhone and are never sent to Modula’s servers. With this on, they are also included in your iPhone backup (such as iCloud Backup), so they survive if this phone is lost or replaced. Turn it off to keep them only on this device. Turning it off applies to future backups only — it doesn’t remove copies already inside earlier backups. To remove those, delete the earlier backup itself.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if let backupChangeError {
+                        Text(backupChangeError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
 
             }
             SettingsGroup(title: "Off-device processing") {
@@ -349,10 +358,22 @@ struct IntelligencePrivacySettingsView: View {
         .task {
             remotePermitted = await app.intelligence.isRemoteIntelligencePermitted()
         }
-        .onChange(of: includeNodusInBackup) { _, newValue in
-            NodusBackupPreference.setIncluded(newValue)
-        }
         .accessibilityIdentifier("settings.intelligence.privacy")
+    }
+
+    /// The toggle moves only when the filesystem verified the new flag
+    /// on every existing Nodus directory and file (S10); on failure it
+    /// stays where the still-recorded preference says, with the reason
+    /// visible on this page.
+    private func setBackupIncluded(_ included: Bool) {
+        do {
+            try NodusBackupPreference.setIncluded(included)
+            includeNodusInBackup = included
+            backupChangeError = nil
+        } catch {
+            includeNodusInBackup = NodusBackupPreference.isIncluded()
+            backupChangeError = "Modula couldn’t verify that change on this iPhone, so nothing was changed. Try again."
+        }
     }
 
     private func policyTitle(_ policy: IntelligencePrivacy) -> String {

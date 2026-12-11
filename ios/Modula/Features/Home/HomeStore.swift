@@ -282,7 +282,9 @@ final class HomeStore {
 
     func ingestPublished(_ post: SocialPost) {
         posts.upsert(post)
-        let isPublic = post.visibility == .public || post.audience == "public" || post.audience == nil
+        // Only an explicit public from the server. A missing audience
+        // used to count as public and insert the post into Following.
+        let isPublic = AudienceSelection.known(greenfield: post.audience) == .everyone
         guard isPublic else { return }
         var state = self.state(for: .following)
         if let index = state.items.firstIndex(where: { $0.id == post.id }) {

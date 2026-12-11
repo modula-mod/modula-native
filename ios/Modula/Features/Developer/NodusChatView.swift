@@ -869,8 +869,7 @@ struct NodusChatView: View {
         .padding(.horizontal, ModulaSpacing.sm)
         .padding(.top, ModulaSpacing.xs)
         .padding(.bottom, 10)
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: sendTick)
-        .sensoryFeedback(.selection, trigger: model.thinkStep)
+        .modulaSensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: sendTick)
     }
 
     @ViewBuilder
@@ -1155,6 +1154,8 @@ struct NodusChatView: View {
             symbol: "brain",
             selected: model.thinkStep != .standard
         ) {
+            // User action, not a thinkStep trigger: switching conversation must not tick.
+            HapticEngine.shared.play(.selection)
             Task {
                 await model.setReasoningMode(model.thinkStep.reasoningMode == .deep ? .standard : .deep)
             }

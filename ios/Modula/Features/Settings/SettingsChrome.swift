@@ -799,20 +799,6 @@ enum SettingsInsets {
     static let bottom: CGFloat = 120
 }
 
-/// Routes that only preview features without a backend. Shown in DEBUG only.
-enum SettingsAudit {
-    static func previewOnly(_ route: SettingsRoute) -> Bool {
-        switch route {
-        case .privacy(.glassPrivacy), .connectors, .integrations, .monetisation, .family,
-             .widgets, .location, .passkeys, .labs, .developer, .features, .updates:
-            return true
-        default:
-            return false
-        }
-    }
-}
-
-
 /// Gestures + Typing + Search + Sharing + Photos + Focus: six thin pages folded into one.
 /// Same storage keys as the old pages. The composer-tool-swipe toggle is not shown:
 /// no composer behaviour ever read it, and it was removed entirely in the no-fakes pass.
