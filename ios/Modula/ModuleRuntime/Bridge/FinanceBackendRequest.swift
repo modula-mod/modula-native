@@ -13,6 +13,10 @@ import CoreFoundation
 /// for ownership, totals, transitions and provider settlement.
 enum FinanceBridge {
     static let moduleID = "digital.modula.finance"
+    /// Debug-only, zero-grant look at the bundled screens. The host, not
+    /// JavaScript, decides whether this path may open (see
+    /// `ModuleRuntimeController.prepare`); it is never an installation.
+    static let previewPath = "/preview"
 
     /// Backend actions. Host actions (biometrics, device preferences, the
     /// quiet confirmation haptic) are dispatched by `ModulaBridge` itself.

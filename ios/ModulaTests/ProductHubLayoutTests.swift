@@ -47,6 +47,20 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertEqual(ProductHubCatalogue.comingSoon([ready, later]).map(\.id), [later.id])
     }
 
+    func testPlaceholdersAreNotBrowsableRecommendedOrCollected() {
+        let notes = product("digital.modula.vault-notes", name: "Vault Notes", installable: true)
+        let crm = product("crm", name: "CRM", installable: false)
+        let tasks = product("tasks", name: "Tasks", installable: false)
+        let installedLater = product("old", name: "Old", installable: false)
+        let all = [crm, notes, tasks, installedLater]
+        XCTAssertEqual(ProductHubCatalogue.browsable(all, installed: [installedLater.id]).map(\.id), [notes.id, installedLater.id])
+        XCTAssertEqual(ProductHubCatalogue.discoverable(all, installed: [installedLater.id]).map(\.id), [notes.id])
+        XCTAssertEqual(ProductHubCatalogue.featured(in: [crm, tasks], installed: [])?.id, nil)
+        XCTAssertFalse(ProductHubCollections.make(all).contains { $0.id == "soon" })
+        // Still reachable where the label is honest.
+        XCTAssertEqual(ProductHubCatalogue.comingSoon(all).map(\.id), [crm.id, tasks.id, installedLater.id])
+    }
+
     func testQueryMatchesNameAndIgnoresOtherKinds() {
         let notes = product("digital.modula.vault-notes", name: "Vault Notes", kind: "module")
         let game = product("digital.modula.game", name: "Vault Game", kind: "game")

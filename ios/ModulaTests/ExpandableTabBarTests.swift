@@ -33,6 +33,27 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(store.state, .resting)
     }
 
+    func testToolsTraySharesTheCapsule() {
+        let store = ExpandableTabBarStore()
+        store.toggleTools()
+        XCTAssertEqual(store.state, .tools)
+        store.openPanel()
+        XCTAssertEqual(store.state, .panel, "Identity capsule works under the tray: tools yields, never both")
+        store.dismiss()
+        store.toggleTools()
+        store.dismiss()
+        XCTAssertEqual(store.state, .resting, "One outside tap closes the tray")
+        store.toggleTools()
+        store.toggleTools()
+        XCTAssertEqual(store.state, .resting, "The handle toggles")
+        store.toggleTools()
+        store.collapse()
+        XCTAssertEqual(store.state, .resting, "Navigation/keyboard collapse the tray")
+        store.applyPolicy(bottomBarVisible: false)
+        store.toggleTools()
+        XCTAssertEqual(store.state, .suppressed, "Nothing expands while suppressed")
+    }
+
     func testCollapseGoesStraightToResting() {
         let store = ExpandableTabBarStore()
         store.openPanel()
@@ -267,6 +288,36 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(navigation.selectedTab, .activity, "Accessories never becomes the selected tab")
         XCTAssertEqual(navigation.presented, .installedModules,
                        "Without spatial navigation the Dock request is the installed-modules sheet")
+    }
+
+    // MARK: Moliboo World entry (2026-12-11 phone check)
+
+    func testMolibooWorldEntryNamesTheWorldAndOpensItsRoute() {
+        XCTAssertEqual(MolibooWorldEntry.title, "Moliboo World")
+        XCTAssertEqual(MolibooWorldEntry.route, .settings(.moliboo),
+                       "the Settings Moliboo route is the one that renders MolibooWorldView")
+        XCTAssertEqual(AppTab.moliboo.defaultRoute, MolibooWorldEntry.route,
+                       "the optional tab and the always-present entries open the same World")
+    }
+
+    func testMolibooWorldIsOfferedAndFindableInSettings() {
+        let destination = SettingsRegistry.destination(for: .moliboo)
+        XCTAssertEqual(destination?.title, "Moliboo World",
+                       "Settings search must name the World, not a 2D companion")
+        XCTAssertTrue(destination?.searchTerms.contains("world") ?? false)
+        XCTAssertEqual(
+            SettingsEligibility.decision(forRoute: .moliboo, developerMode: false),
+            .available,
+            "Moliboo World stays available in Release, never developer-only or in-flow")
+    }
+
+    func testMolibooTabIsOfferedRightAfterTheDefaultFive() {
+        XCTAssertEqual(
+            Array(AppTab.barCandidates.prefix(6)),
+            AppTab.defaultBar + [.moliboo],
+            "Custom navigation offers Moliboo first among the optional tabs")
+        XCTAssertEqual(AppTab.sanitizedBar([.home, .moliboo]), [.home, .moliboo],
+                       "a bar the user customised to include Moliboo keeps it")
     }
 
     func testAccessoriesSurvivesSanitising() {

@@ -978,7 +978,7 @@ struct IslandSendLayer: View {
     var body: some View {
         ZStack {
             if let start {
-                TimelineView(.animation) { ctx in
+                TimelineView(.animation(minimumInterval: 1.0 / 60)) { ctx in
                     let t = min(1, ctx.date.timeIntervalSince(start) / (calm ? 0.45 : duration))
                     if calm { calmFrame(t) } else { frame(t, time: ctx.date.timeIntervalSince(start)) }
                 }

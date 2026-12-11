@@ -19,7 +19,7 @@ struct RecapEntryCard: View {
                         .foregroundStyle(.white)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Your \(year) in Review")
+                    Text("Your \(String(year)) in Review")
                         .font(.headline)
                         .foregroundStyle(.primary)
                     Text("Your top posts, Moliboo moments and year in numbers.")
@@ -36,7 +36,7 @@ struct RecapEntryCard: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Your \(year) in Review")
+        .accessibilityLabel("Your \(String(year)) in Review")
         .accessibilityHint("Opens your shareable year in review")
     }
 }
@@ -75,7 +75,7 @@ struct RecapViewerView: View {
     private var loadingView: some View {
         VStack(spacing: 16) {
             ProgressView()
-            Text("Putting your \(year) together…")
+            Text("Putting your \(String(year)) together…")
                 .font(.headline)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -88,7 +88,7 @@ struct RecapViewerView: View {
             Image(systemName: "sparkles")
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
-            Text("Your \(year) in Review is being prepared")
+            Text("Your \(String(year)) in Review is being prepared")
                 .font(.headline)
                 .multilineTextAlignment(.center)
             Text("Check back in December — your top posts, Moliboo moments and year in numbers will appear here.")
@@ -305,7 +305,7 @@ struct RecapCardContent: View {
                     .font(.title2)
                     .foregroundStyle(.white.opacity(0.9))
                 Spacer()
-                Text("Modula · \(year)")
+                Text("Modula · \(String(year))")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.75))
             }

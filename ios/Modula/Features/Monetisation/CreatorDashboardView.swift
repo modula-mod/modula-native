@@ -123,13 +123,17 @@ struct CreatorDashboardView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    Text("You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts. Tips are yours in full.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if status.providerConfigured {
+                        Text("You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts. Tips are yours in full.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 } else {
                     Label("Monetisation is off", systemImage: "heart.slash")
                         .font(.subheadline.weight(.semibold))
-                    Text("Turn it on so fans can subscribe, tip and send gifts. You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts; tips are yours in full.")
+                    Text(status.providerConfigured
+                         ? "Turn it on so fans can subscribe, tip and send gifts. You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts; tips are yours in full."
+                         : "No payment provider is connected yet, so nothing can be sold, earned or paid out. Turning monetisation on now only saves your choice for when one is.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Button {
@@ -176,7 +180,11 @@ struct CreatorDashboardView: View {
         }
     }
 
+    @ViewBuilder
     private func tiersSection(_ status: MonetisationStatus) -> some View {
+        // Priced tiers with no provider behind them are a shop window with
+        // no shop: nobody can pay them. They appear when payments can.
+        if status.providerConfigured {
         SettingsGroup(title: "Subscription tiers", subtitle: "Tiers are set by Modula. Fans pay monthly for a tier.") {
             if status.tiers.isEmpty {
                 Text("No tiers are available right now.")
@@ -204,6 +212,7 @@ struct CreatorDashboardView: View {
                     }
                 }
             }
+        }
         }
     }
 

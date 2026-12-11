@@ -27,13 +27,12 @@ import SwiftUI
 
 // MARK: - Moliboo row
 
-/// Your Moliboo, first in the list: the figure and its name, from the same
+/// Moliboo World, first in the list: your Moliboo's figure, from the same
 /// identity the Home card uses (the local mascot kind + today's mood for the
 /// pose — no new fetch). The mood sentence is gone from here: Andrei filmed
 /// it three times in six seconds, and a row is a place to go, not a card to
-/// read. Tapping opens the Moliboo world. Signed out, or with no Moliboo
-/// yet, the row reads "Meet your Moliboo" — an honest empty state, never a
-/// fabricated Moliboo.
+/// read. Tapping opens Moliboo World. Signed out, or with no Moliboo yet,
+/// the sparkles stand in for the figure — never a fabricated Moliboo.
 struct QuickAccessMolibooRow: View {
     let closePanel: () -> Void
     @Environment(AppEnvironment.self) private var app
@@ -46,7 +45,7 @@ struct QuickAccessMolibooRow: View {
         let dayMood = MolibooDayMood.resolve(now: Date(), kind: kind, streak: MascotProgressStore.shared.streak)
         Button {
             closePanel()
-            app.navigation.open(.settings(.moliboo))
+            app.navigation.open(MolibooWorldEntry.route)
             HapticEngine.shared.play(.navigation)
         } label: {
             HStack(spacing: ModulaSpacing.sm) {
@@ -61,7 +60,11 @@ struct QuickAccessMolibooRow: View {
                         .frame(width: 28)
                         .accessibilityHidden(true)
                 }
-                Text(kind.map(\.name) ?? "Meet your Moliboo")
+                // Named for the place, not only the companion (#589): a
+                // row headed with the Moliboo's name read as a status
+                // strip and the World behind it went unfound. Still one
+                // plain row at the list's weight — no card, no mood line.
+                Text(MolibooWorldEntry.title)
                     .font(.body)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -70,9 +73,9 @@ struct QuickAccessMolibooRow: View {
             .frame(minHeight: 50)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(kind.map { "Your Moliboo, \($0.name)" } ?? "Meet your Moliboo")
-        .accessibilityHint("Opens your Moliboo world")
+        .buttonStyle(.panelRow)
+        .accessibilityLabel(kind.map { "\(MolibooWorldEntry.title), \($0.name)" } ?? MolibooWorldEntry.title)
+        .accessibilityHint(MolibooWorldEntry.blurb)
         .accessibilityIdentifier("quickaccess.moliboo")
     }
 }
@@ -135,7 +138,7 @@ struct QuickAccessRecentChats: View {
                         .frame(minHeight: 50)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.panelRow)
                     .accessibilityLabel("\(conversation.title), \(ConversationRow.relative(conversation.updatedAt))")
                     .accessibilityHint("Opens the conversation")
                     .accessibilityIdentifier("quickaccess.recent.chat.\(conversation.id)")

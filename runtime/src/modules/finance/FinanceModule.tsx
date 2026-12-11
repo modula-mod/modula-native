@@ -673,7 +673,102 @@ function SettingsTab({theme, host, prefs, setPrefs}: Props) {
   </>;
 }
 
-export function FinanceModule({context, host}: {context: ModuleContext; host: Host; lifecycle: string}) {
+/**
+ * Debug-only look at the screens, opened by the host with NO Finance
+ * capability granted (ModulePolicy strips every scoped action for
+ * /preview, so the bridge would deny them anyway). This component makes
+ * no finance.* call at all, shows no figure that could be mistaken for
+ * data — dashes, never a zero — and saves nothing: the keypad and fields
+ * are local state, discarded on close. Not an installation.
+ */
+function FinancePreview({theme, host}: {theme: ModuleTheme; host: Host}) {
+  const [tab, setTab] = useState<Tab>('overview');
+  const [look, setLook] = useState<'home' | 'expense' | 'invoice'>('home');
+  const [minor, setMinor] = useState(0);
+  const [text, setText] = useState('');
+  const [client, setClient] = useState('');
+  const [status, setStatus] = useState('all');
+  const [invoiceStatus, setInvoiceStatus] = useState('all');
+  const banner = <InlineNotice theme={theme} tone="neutral"
+    message="Preview — Finance isn’t installed and the server isn’t connected, so there is no data here. Nothing you type is saved."/>;
+  if (look === 'expense') return <Page theme={theme} title="Add expense" onBack={() => setLook('home')}>
+    {banner}
+    <AmountKeypad theme={theme} host={host} minor={minor} currency="GBP" onChange={setMinor}/>
+    <FormField theme={theme} label="What was it?" value={text} onChangeText={setText}/>
+    <ThemedText theme={theme} role="caption" secondary>
+      In the real module this saves through the server and only counts up once the server confirms it. Here there is no Save, because there is nowhere honest to save to.</ThemedText>
+  </Page>;
+  if (look === 'invoice') return <Page theme={theme} title="New invoice" onBack={() => setLook('home')}>
+    {banner}
+    <FormField theme={theme} label="Client" value={client} onChangeText={setClient}/>
+    <Section theme={theme} title="Lines">
+      <ModuleCard theme={theme}>
+        <ThemedText theme={theme} secondary>Lines, tax and discount go here; the server computes the real total, numbers the invoice when you mark it as sent, and Modula sends no email — you share it yourself.</ThemedText>
+      </ModuleCard>
+    </Section>
+  </Page>;
+  return <Page theme={theme} title="Finance">
+    {banner}
+    <SegmentedControl theme={theme} label="Finance sections" value={tab} onChange={setTab}
+      options={[{value: 'overview', label: 'Overview'}, {value: 'activity', label: 'Activity'},
+        {value: 'invoices', label: 'Get Paid'}, {value: 'settings', label: 'Settings'}]}/>
+    {tab === 'overview' ? <>
+      <ModuleCard theme={theme}>
+        <ThemedText theme={theme} role="caption" secondary>Creator earnings</ThemedText>
+        <ThemedText theme={theme} role="title">—</ThemedText>
+        <ThemedText theme={theme} role="caption" secondary>
+          Confirmed by Modula, pending shown separately, tap the figure to hide amounts. No figure is shown in a preview.</ThemedText>
+      </ModuleCard>
+      <View style={[styles.row, {gap: theme.spacing.sm}]}>
+        <View style={{flex: 1}}><ModuleButton theme={theme} title="Look at a new invoice" onPress={() => setLook('invoice')}/></View>
+        <View style={{flex: 1}}><ModuleButton theme={theme} title="Look at the keypad" variant="secondary" onPress={() => setLook('expense')}/></View>
+      </View>
+      <ModuleCard theme={theme}>
+        <ThemedText theme={theme} role="caption" secondary>This month</ThemedText>
+        <View style={[styles.row, {gap: theme.spacing.lg}]}>
+          <View style={{flex: 1}}>
+            <ThemedText theme={theme} role="caption" secondary>In</ThemedText>
+            <ThemedText theme={theme} role="title">—</ThemedText>
+          </View>
+          <View style={{flex: 1}}>
+            <ThemedText theme={theme} role="caption" secondary>Out</ThemedText>
+            <ThemedText theme={theme} role="title">—</ThemedText>
+          </View>
+        </View>
+        <ThemedText theme={theme} role="caption" secondary>Invoices due and overdue, per currency, from the server.</ThemedText>
+      </ModuleCard>
+      <Empty theme={theme} message="Sprout is ready when Finance is real. No rows are invented to fill the space."/>
+    </> : tab === 'activity' ? <>
+      <SegmentedControl theme={theme} label="Activity filter" value={status} onChange={setStatus}
+        options={[{value: 'all', label: 'All'}, {value: 'income', label: 'In'}, {value: 'expense', label: 'Out'},
+          {value: 'invoices', label: 'Invoices'}, {value: 'creator', label: 'Earnings'}, {value: 'receipts', label: 'Receipts'}]}/>
+      <Empty theme={theme} message="Activity and receipts, each row labelled Confirmed by Modula, Pending, or Recorded by you. Nothing to show until the server is connected."/>
+    </> : tab === 'invoices' ? <>
+      <SegmentedControl theme={theme} label="Invoice status" value={invoiceStatus} onChange={setInvoiceStatus}
+        options={[{value: 'all', label: 'All'}, {value: 'draft', label: 'Draft'}, {value: 'sent', label: 'Sent'},
+          {value: 'overdue', label: 'Overdue'}, {value: 'paid', label: 'Paid'}]}/>
+      <ModuleButton theme={theme} title="Look at a new invoice" onPress={() => setLook('invoice')}/>
+      <Empty theme={theme} message="No invoices — this is a preview, not your bookkeeping."/>
+    </> : <Section theme={theme} title="Finance settings"
+        footer="Face ID for Finance is a device lock, not server authorisation.">
+      <KeyValueList theme={theme} items={[
+        {label: 'Hide amounts', value: 'After install'},
+        {label: 'Face ID for Finance', value: 'After install'},
+        {label: 'Default currency', value: 'After install'},
+        {label: 'Invoice number prefix', value: 'After install'},
+        {label: 'Business details', value: 'After install'},
+      ]}/>
+    </Section>}
+  </Page>;
+}
+
+export function FinanceModule({context, host, lifecycle}: {context: ModuleContext; host: Host; lifecycle: string}) {
+  const theme = useMemo(() => moduleTheme(context.environment), [context.environment]);
+  if (context.initialPath === '/preview') return <FinancePreview theme={theme} host={host}/>;
+  return <InstalledFinanceModule context={context} host={host} lifecycle={lifecycle}/>;
+}
+
+function InstalledFinanceModule({context, host}: {context: ModuleContext; host: Host; lifecycle: string}) {
   const theme = useMemo(() => moduleTheme(context.environment), [context.environment]);
   const alive = useAlive();
   const [prefs, setPrefs] = useState<DevicePreferences | null>(null);

@@ -17,6 +17,10 @@ struct CreatorStudioView: View {
     @State private var repliesError: String?
     @State private var payouts: PayoutsLedgerResponse?
     @State private var payoutsError: String?
+    /// LIVE follows the server capability probe, exactly like the
+    /// Command Center / Reels Go Live entries — never a hardcoded claim.
+    @State private var liveGate: LiveBroadcastGate?
+    @State private var showsLive = false
 
     /// Home window is fixed at 28 days; the best-post window is 7 days.
     /// The detail screen offers 7 / 28 / 90.
@@ -34,6 +38,7 @@ struct CreatorStudioView: View {
         }
         .navigationTitle("Creator Studio")
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
         .task { await load() }
         .refreshable { await load() }
     }
@@ -79,10 +84,18 @@ struct CreatorStudioView: View {
     }
 
     private var nextUpSubtitle: String {
-        guard let replies else { return "Create, reply, grow" }
-        if replies.waiting == 0 { return "Nothing waiting — create something" }
-        let count = replies.hasMore ? "\(replies.waiting)+" : "\(replies.waiting)"
-        return "\(count) \(replies.waiting == 1 ? "reply" : "replies") waiting"
+        // Drafts are waiting too: the card listed "Drafts — 1 waiting"
+        // directly above "Nothing waiting" because this counted replies only.
+        var parts: [String] = []
+        if draftCount > 0 {
+            parts.append("\(draftCount) \(draftCount == 1 ? "draft" : "drafts")")
+        }
+        if let replies, replies.waiting > 0 {
+            let count = replies.hasMore ? "\(replies.waiting)+" : "\(replies.waiting)"
+            parts.append("\(count) \(replies.waiting == 1 ? "reply" : "replies")")
+        }
+        if parts.isEmpty { return replies == nil ? "Create, reply, grow" : "Nothing waiting — create something" }
+        return parts.joined(separator: " · ") + " waiting"
     }
 
     private var draftCount: Int {
@@ -277,14 +290,6 @@ struct CreatorStudioView: View {
         SettingsGroup(title: "Monetisation", subtitle: "Earnings and payouts") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 if let payouts {
-                    checklistRow(
-                        title: "Payouts",
-                        subtitle: payouts.payoutsEnabled
-                            ? (payouts.provider.map { "Enabled via \($0)" } ?? "Enabled")
-                            : (payouts.reason ?? "Not available yet"),
-                        symbol: "banknote",
-                        ok: payouts.payoutsEnabled
-                    )
                     if let provider = payouts.provider {
                         checklistRow(title: "Provider", subtitle: provider, symbol: "creditcard", ok: true)
                     } else {
@@ -306,7 +311,7 @@ struct CreatorStudioView: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
-                SettingsNavigationRow(title: "Payouts", subtitle: "Creator balance", symbol: "banknote") {
+                SettingsNavigationRow(title: "Payouts", subtitle: payoutsSubtitle, symbol: "banknote") {
                     app.navigation.open(.settings(.monetisation(.payouts)))
                 }
                 SettingsNavigationRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext") {
@@ -314,6 +319,16 @@ struct CreatorStudioView: View {
                 }
             }
         }
+    }
+
+    /// One Payouts row: the server's real status/reason is its subtitle,
+    /// not a second checklist row with the same title above it.
+    private var payoutsSubtitle: String {
+        guard let payouts else { return "Creator balance" }
+        if payouts.payoutsEnabled {
+            return payouts.provider.map { "Enabled via \($0)" } ?? "Enabled"
+        }
+        return payouts.reason ?? "Not available yet"
     }
 
     private func checklistRow(title: String, subtitle: String, symbol: String, ok: Bool) -> some View {
@@ -336,10 +351,19 @@ struct CreatorStudioView: View {
     private var liveCard: some View {
         SettingsGroup(title: "LIVE", subtitle: "Go live with your audience") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                Text("There’s no live-streaming in Modula yet.")
-                    .font(.subheadline.weight(.medium))
-                Text("When it arrives, you’ll be able to stream to your followers from here. Until then, the closest thing is a voice call.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                if liveGate?.canBroadcast == true {
+                    SettingsNavigationRow(title: "Go Live", subtitle: "Live video to your followers", symbol: "dot.radiowaves.left.and.right") {
+                        showsLive = true
+                    }
+                } else if liveGate != nil {
+                    // Live exists (broadcaster, viewer, /v1/live/*); this
+                    // server simply has it switched off. Say that, not
+                    // that Modula has no live-streaming.
+                    Text("Live streaming isn’t enabled on this server yet.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
                 SettingsNavigationRow(title: "Voice calls", subtitle: "Talk live, one to one", symbol: "phone") {
                     app.navigation.open(.messages(.calls))
                 }
@@ -351,6 +375,11 @@ struct CreatorStudioView: View {
 
     private func load() async {
         guard app.auth.isSignedIn else { error = "Sign in to see your Studio."; return }
+        if liveGate == nil {
+            let gate = LiveBroadcastGate(client: app.client)
+            await gate.load()
+            liveGate = gate
+        }
         do {
             let value = try await app.client.authenticatedJSON("GET", path: "/v1/creator/insights?days=\(window)")
             insights = try GreenfieldValueDecoder.decode(CreatorInsightsResponse.self, from: value)

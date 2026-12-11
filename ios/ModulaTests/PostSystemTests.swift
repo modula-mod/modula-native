@@ -49,12 +49,14 @@ final class PostSystemTests: XCTestCase {
     }
 
     @MainActor
-    func testHomeChromeReservesToolsRowAndTabBarOnce() {
+    func testHomeChromeReservesHandleAndCapsuleOnce() {
         let metrics = ShellChromeMetrics.resolve(policy: .policy(for: .home("following")))
-        // 62 pt bar + 54 pt Tools row: what RootView reserves inside each
-        // tab's stack, because the TabView ignores the outer safe-area inset.
-        XCTAssertEqual(metrics.occupiedBottomHeight, 116)
-        // Screens add optical clearance only; the Tools row is not counted twice.
+        // 62 pt capsule + 28 pt net tools handle (44 pt target): what RootView reserves inside
+        // each tab's stack, because the TabView ignores the outer safe-area
+        // inset. The permanent Tools row is gone; its tray expands inside
+        // the capsule and reserves nothing at rest.
+        XCTAssertEqual(metrics.occupiedBottomHeight, 90)
+        // Screens add optical clearance only; the handle is not counted twice.
         XCTAssertEqual(metrics.contentBottomInset, 16)
     }
 

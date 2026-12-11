@@ -103,12 +103,29 @@ final class ModuleRuntimeController {
         let cached = activation?.active(accountID: accountID, moduleId: moduleID)
         let bundled = manifests.first(where: { $0.id == moduleID })
         guard let manifest = cached?.hostManifest ?? bundled else { return nil }
+        #if DEBUG
+        // Finance UI preview, Debug builds only. The code is already in
+        // this binary (the Connect/diagnostic bundled-preview precedent),
+        // but unlike Connect it gets NO data capability at all: the
+        // descriptor is forced nil and the policy strips every scoped
+        // Finance action, so the bridge denies earnings, bookkeeping,
+        // biometrics and preferences alike. It creates no installation,
+        // writes no catalogue state, and an untrusted release still
+        // blocks below. Release builds take the ordinary gate, unchanged.
+        let isFinancePreview = moduleID == FinanceBridge.moduleID
+            && initialLocalPath == FinanceBridge.previewPath && cached == nil && bundled != nil
+        #else
+        let isFinancePreview = false
+        #endif
         let gate = installationGate?(moduleID)
         let descriptor: ModuleInstallDescriptor? = {
+            if isFinancePreview { return nil }
             if case .runnable(let d)? = gate { return d }
             return cached?.descriptor
         }()
-        let policy = ModulePolicy.grant(manifest: manifest, descriptor: descriptor, supported: Self.supportedCapabilities)
+        let policy = ModulePolicy.grant(manifest: manifest, descriptor: descriptor,
+                                        supported: Self.supportedCapabilities,
+                                        bundledPreview: isFinancePreview)
         let session = ModuleSession(manifest: manifest, environment: environment, accountID: accountID,
                                     initialLocalPath: initialLocalPath, granted: policy.granted, now: now())
         session.deniedCapabilities = policy.denied
@@ -124,7 +141,7 @@ final class ModuleRuntimeController {
         case .moduleOutdated:
             return blocked(session, .updateRequired, "This version of \(manifest.name) is too old for this app. Update it in Product Hub.")
         }
-        if gate == .notInstalled {
+        if gate == .notInstalled, !isFinancePreview {
             return blocked(session, .notInstalled, "\(manifest.name) isn’t installed on your account. Install it from Product Hub to open it.")
         }
         if gate == .untrustedRelease {
@@ -453,7 +470,8 @@ enum ModulePolicy {
 
     struct Grant: Equatable { let granted: Set<String>; let denied: [String]; let requiredDenied: [String] }
 
-    static func grant(manifest: ModuleManifest, descriptor: ModuleInstallDescriptor?, supported: Set<String>) -> Grant {
+    static func grant(manifest: ModuleManifest, descriptor: ModuleInstallDescriptor?, supported: Set<String>,
+                      bundledPreview: Bool = false) -> Grant {
         let declared = Set(manifest.permissions)
         var granted = declared.intersection(supported)
         // Finance actions are grantable only to the Finance module itself,
@@ -471,7 +489,13 @@ enum ModulePolicy {
         // that names the Finance module. They land in withheld, so the
         // session blocks as permission-denied instead of opening broken.
         let scoped = granted.filter(FinanceBridge.isScoped)
-        if !scoped.isEmpty, descriptor?.moduleId != FinanceBridge.moduleID {
+        if bundledPreview, manifest.id == FinanceBridge.moduleID {
+            // Zero-grant preview: scoped actions are removed, not granted
+            // and not "required", so the screens can be looked at while
+            // every Finance bridge call still answers PERMISSION_DENIED.
+            // A descriptor, even a real one, changes nothing here.
+            granted.subtract(scoped)
+        } else if !scoped.isEmpty, descriptor?.moduleId != FinanceBridge.moduleID {
             withheld.formUnion(scoped)
             granted.subtract(scoped)
         }

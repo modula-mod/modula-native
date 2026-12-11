@@ -98,6 +98,50 @@ final class FinanceBridgeTests: XCTestCase {
         XCTAssertFalse(ModulePolicy.registryAllows("finance.unknown", granted: ["finance:bookkeeping:write"]))
     }
 
+    /// The Debug UI preview is zero-grant: no scoped action survives it,
+    /// with or without a descriptor, and it blocks nothing — while the
+    /// ordinary nil-descriptor session above still blocks. A foreign
+    /// manifest cannot use the preview flag to keep anything either.
+    func testBundledPreviewGrantsNoFinanceAndRequiresNothing() throws {
+        for descriptor in [nil, try descriptor()] as [ModuleInstallDescriptor?] {
+            let grant = ModulePolicy.grant(manifest: financeManifest, descriptor: descriptor,
+                                           supported: ModuleCapabilityBroker.supported,
+                                           bundledPreview: true)
+            XCTAssertEqual(grant.granted, ["haptics.selection"])
+            XCTAssertTrue(grant.requiredDenied.isEmpty)
+            XCTAssertTrue(grant.granted.isDisjoint(with: FinanceBridge.actions))
+        }
+        let foreign = ModuleManifest(id: "com.example.other", name: "Other", version: "1.0.0",
+                                     runtime: "react-native", entry: "other",
+                                     permissions: ["finance.overview", "haptics.selection"],
+                                     minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: nil)
+        XCTAssertEqual(ModulePolicy.grant(manifest: foreign, descriptor: nil,
+                                          supported: ModuleCapabilityBroker.supported,
+                                          bundledPreview: true).granted, ["haptics.selection"])
+    }
+
+    /// Host-side preview gate (Debug test builds): /preview opens the
+    /// bundled screens with no Finance capability even when the catalogue
+    /// says not installed; the ordinary path still blocks as not-installed,
+    /// and an untrusted release blocks the preview too.
+    func testPreviewSessionIsZeroGrantAndOrdinaryGateUnchanged() {
+        let environment = ModuleEnvironment(colorScheme: "light", oled: false, reduceMotion: false, textScale: 1)
+        let runtime = ModuleRuntimeController(manifests: [financeManifest])
+        runtime.installationGate = { _ in .notInstalled }
+        let preview = runtime.prepare(moduleID: FinanceBridge.moduleID, environment: environment,
+                                      initialLocalPath: FinanceBridge.previewPath)
+        XCTAssertNotNil(preview)
+        XCTAssertNotEqual(preview?.state, .notInstalled)
+        XCTAssertNotEqual(preview?.state, .permissionDenied)
+        XCTAssertTrue(preview?.grantedCapabilities.isDisjoint(with: FinanceBridge.actions) == true)
+        XCTAssertEqual(runtime.prepare(moduleID: FinanceBridge.moduleID, environment: environment)?.state,
+                       .notInstalled)
+        runtime.installationGate = { _ in .untrustedRelease }
+        XCTAssertEqual(runtime.prepare(moduleID: FinanceBridge.moduleID, environment: environment,
+                                       initialLocalPath: FinanceBridge.previewPath)?.state,
+                       .integrityFailed)
+    }
+
     func testRegistryGrantsGateEarningsAndBookkeepingSeparately() {
         XCTAssertFalse(ModulePolicy.registryAllows("finance.overview", granted: ["finance:bookkeeping:write"]))
         XCTAssertTrue(ModulePolicy.registryAllows("finance.overview", granted: ["finance:earnings:read"]))

@@ -259,7 +259,7 @@ struct MolibooLivingStudioView: View {
         if let kind = ModulaMascotKind(rawValue: characterID) {
             let s: CGFloat = 150
             let live = !photoMode || !reduceMotion
-            TimelineView(.animation(paused: reduceMotion || scenePhase != .active || !live)) { tl in
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active || !live)) { tl in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 let breathe = reduceMotion ? 0 : CGFloat(sin(t * 2 * .pi / 3.2))
                 let hopUp = max(0, hopUntil.timeIntervalSince(tl.date)) / 0.45

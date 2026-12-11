@@ -86,7 +86,7 @@ struct DiscoverTopic: Identifiable, Hashable, Sendable {
 
     var postCountLabel: String? {
         guard let postCount else { return nil }
-        return Self.formatCount(postCount) + " posts"
+        return Self.formatCount(postCount) + (postCount == 1 ? " post" : " posts")
     }
 
     static func formatCount(_ value: Int) -> String {
@@ -197,14 +197,16 @@ enum HashtagTag {
 }
 
 extension DiscoverTopic {
-    /// Dashboard trending topics arrive with a display label ("Profile OS") and a
-    /// slug-like id ("topic-profile-os"); the topic's hashtag is the id slug when
+    /// Dashboard trending topics arrive with a hashtag label ("#modula") and a
+    /// slug-like id ("topic-tag-modula"); the topic's hashtag is the id slug when
     /// it carries one, else the label with whitespace stripped. Only for dashboard
     /// trending topics — curated topic feeds (GET /v1/topics) are keyed by slug
     /// and open their own feed, not a hashtag timeline.
     var hashtagTag: String {
-        if id.hasPrefix("topic-") {
-            let slug = String(id.dropFirst("topic-".count))
+        // Longest prefix first: worker rows are "topic-tag-<tag>", and
+        // stripping only "topic-" would open the hashtag "tag-<tag>".
+        for prefix in ["topic-tag-", "topic-"] where id.hasPrefix(prefix) {
+            let slug = String(id.dropFirst(prefix.count))
             if HashtagTag.isValid(slug) { return HashtagTag.normalized(slug) }
         }
         let compact = label.filter { !$0.isWhitespace }
@@ -516,7 +518,17 @@ struct TopicFilters: Equatable, Hashable, Sendable {
 enum DiscoverPayloadDecoder {
     static func dashboard(from value: JSONValue) -> DiscoverDashboard {
         let people = (value["suggestedProfiles"]?.array ?? []).compactMap(person)
-        let topics = (value["trendingTopics"]?.array ?? []).compactMap(topic)
+        // Only worker-computed topics are trending. The server's preview
+        // seeds ("Profile OS", 1,840 posts and friends) were hand-written
+        // with invented counts and keep the migration default score of 0;
+        // the trending pass always writes a positive decayed score and an
+        // honest post count, and it leaves the seeds in place when the
+        // window holds no hashtagged posts. A topic with no computed score
+        // is not evidence of anything trending, so it is not shown.
+        let topics = (value["trendingTopics"]?.array ?? []).compactMap { entry -> DiscoverTopic? in
+            guard let score = entry["score"]?.number, score > 0 else { return nil }
+            return topic(entry)
+        }
         let featured = (value["featuredModules"]?.array ?? []).compactMap(featuredModule)
         let media = (value["media"]?.array ?? []).compactMap(mediaItem)
         let reels = (value["reels"]?.array ?? []).compactMap(ReelPayloadDecoder.reel)

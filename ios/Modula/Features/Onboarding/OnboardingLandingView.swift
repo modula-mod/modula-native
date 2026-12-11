@@ -113,7 +113,7 @@ struct OnboardingLandingView: View {
     // MARK: Stage
 
     private var stage: some View {
-        TimelineView(.animation(paused: reduceMotion || scenePhase != .active)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { context in
             stageFrame(time: time(at: context.date))
         }
         .contentShape(Rectangle())

@@ -460,7 +460,7 @@ struct ProfileCustomTabContent: View {
         switch tab.kind {
         case "collection":
             if let collectionId = tab.target.collectionId {
-                CollectionDetailView(collectionID: collectionId)
+                CollectionDetailView(collectionID: collectionId, embedded: true)
             } else {
                 unresolvedState
             }
