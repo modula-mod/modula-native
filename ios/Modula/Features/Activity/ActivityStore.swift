@@ -217,6 +217,9 @@ final class ActivityStore {
         // the previous account's events after the reset.
         for mode in Array(generations.keys) { generations[mode, default: 0] += 1 }
         modes = modes.mapValues { _ in ActivityModeState() }
+        // Settings audit S01: dismissed event ids are the previous account's activity.
+        dismissedIDs = []
+        UserDefaults.standard.removeObject(forKey: "activity.dismissed.v1")
         actionError = nil
         isOfflineHint = false
     }

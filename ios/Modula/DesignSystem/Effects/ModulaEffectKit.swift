@@ -11,10 +11,58 @@ import UIKit
 // - Animated shaders pause when scrolled off-screen or when the app is inactive.
 // - Shaders are single-pass (see ModulaEffectKit.metal) to hold 60/120 fps.
 
+/// The one motion decision (M02/M03): iOS Reduce Motion OR Modula's own
+/// Extra motion reduction (Settings, Battery and Data). Timing alone was
+/// never enough -- a shortened slide is still a slide -- so the policy also
+/// chooses the effect: reduced means no decorative slide, scale, bounce,
+/// pulse, orbit or symbol replacement, only an opacity transition (or no
+/// animation at all where the caller animates a state change itself).
+/// Pure and value-typed, so the whole matrix is unit-tested without a device.
+/// Functional motion the person drives directly (scrolling, a drag under
+/// their finger) is not decorative and is not governed here.
+struct ModulaMotionPolicy: Equatable, Sendable {
+    let systemReduceMotion: Bool
+    let extraMotionReduction: Bool
+
+    var isReduced: Bool { systemReduceMotion || extraMotionReduction }
+    var allowsDecorativeMotion: Bool { !isReduced }
+
+    /// The live policy: the view's system environment value plus the in-app
+    /// setting, read at the moment the code path runs (the same on-demand
+    /// read every ModulaPreferences consumer makes).
+    static func current(systemReduceMotion: Bool) -> ModulaMotionPolicy {
+        ModulaMotionPolicy(systemReduceMotion: systemReduceMotion,
+                           extraMotionReduction: ModulaPreferences.extraMotionReduction)
+    }
+
+    /// A decorative state-change animation: none at all when reduced, so an
+    /// entrance, an automatic dismissal and a layout change all land still.
+    func animation(_ full: Animation) -> Animation? { isReduced ? nil : full }
+
+    /// An insertion or removal: opacity only when reduced, never a move or
+    /// a scale. With no animation in the transaction the fade is instant.
+    func transition(_ full: AnyTransition) -> AnyTransition { isReduced ? .opacity : full }
+
+    /// Symbol replacement: an identity swap when reduced.
+    var symbolContentTransition: ContentTransition {
+        isReduced ? .identity : .symbolEffect(.replace)
+    }
+
+    /// A symbol-effect trigger, frozen at a still value when reduced so a
+    /// bounce can never fire, whatever the underlying state does.
+    func trigger<Value>(_ value: Value, still: Value) -> Value { isReduced ? still : value }
+
+    /// A repeating or continuous effect (pulse, orbit) runs only when its
+    /// own condition holds and motion is permitted.
+    func isActive(_ condition: Bool) -> Bool { condition && allowsDecorativeMotion }
+}
+
 enum ModulaEffectGate {
     /// System Reduce Motion or Modula's extra motion reduction.
+    /// Kept for the effect kit's existing callers; the decision itself lives
+    /// in ModulaMotionPolicy so there is exactly one source for it.
     static func reduceMotion(_ system: Bool) -> Bool {
-        system || ModulaPreferences.extraMotionReduction
+        ModulaMotionPolicy.current(systemReduceMotion: system).isReduced
     }
 }
 

@@ -4,6 +4,9 @@ import UIKit
 struct SettingsGroup<Content: View>: View {
     let title: String
     var subtitle: String? = nil
+    /// Search anchor for this group; it lands on the heading itself, so
+    /// VoiceOver reads the group name rather than an unlabelled container.
+    var anchor: String? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -11,6 +14,10 @@ struct SettingsGroup<Content: View>: View {
             if !title.isEmpty {
                 Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.8))
                     .textCase(.uppercase).padding(.leading, 14)
+                    // M05: a real heading, so the VoiceOver Headings rotor can
+                    // move group to group on a long Settings page.
+                    .accessibilityAddTraits(.isHeader)
+                    .settingsAnchor(ifPresent: anchor)
             }
             SettingsGlassCard { content }
                 .environment(\.settingsInsideCard, true)
@@ -192,226 +199,7 @@ struct SettingsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-                if isSearching {
-                    // Atlas v5 09.002: grouped matches, each with its breadcrumb; unavailable
-                    // destinations say so instead of looking like working settings.
-                    // Speed: one registry search per render (it ran twice: once for isEmpty, once to group).
-                    let groups = searchGroups
-                    if groups.isEmpty {
-                        SettingsGroup(title: "Results") {
-                            ModulaEmptyState(title: "No settings for “\(debouncedQuery)”", message: "Try a broader word, like privacy or theme.", symbol: "magnifyingglass")
-                                .frame(minHeight: 220)
-                            SettingsDidYouMean(query: query) { query = $0 }
-                        }
-                    } else {
-                        let totalResults = groups.reduce(0) { $0 + $1.items.count }
-                        Text("\(totalResults) result\(totalResults == 1 ? "" : "s")")
-                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            .contentTransition(.numericText())
-                            .accessibilityIdentifier("settings.search.count")
-                        ForEach(Array(groups.enumerated()), id: \.element.category) { gi, group in
-                            SettingsGroup(title: group.category) {
-                                ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category), symbol: item.symbol, highlight: query) {
-                                        SettingsRecentSearches.add(query)
-                                        openSearchResult(item)
-                                    }
-                                    if index < group.items.count - 1 { SettingsDivider() }
-                                }
-                            }
-                            .modulaAppear(delay: Double(min(gi, 5)) * 0.04)
-                        }
-                    }
-                } else if searchPresented {
-                    suggestedSearches
-                } else {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Settings")
-                            .font(.largeTitle.bold())
-                            .opacity(collapse > 0.55 ? 0 : 1)
-                            .accessibilityAddTraits(.isHeader)
-                        Text("Personalise your Modula experience.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .opacity(collapse > 0.35 ? 0 : 1)
-                    }
-                    .accessibilityIdentifier("settings.heading")
-
-                    settingsHeader
-
-                    if identityAvatarURL == nil, app.auth.account != nil {
-                        SettingsGroup(title: "") {
-                            SettingsTileRow(title: "Set Profile Photo", symbol: "camera.fill") { openProfileEdit() }
-                        }
-                    }
-
-                    // Atlas v5 08.01 / 09.001: one pinned 2D Moliboo feature card, launch shortcuts,
-                    // then the numbered categories, each destination listed once.
-                    molibooHero
-
-                    SettingsGroup(title: "Account & Membership") {
-                        SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
-                        SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
-                        SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Your Stats", symbol: "chart.line.uptrend.xyaxis") {
-                            app.navigation.open(.settings(.creator(.insights)))
-                        }
-                        if PremiumFeatureFlags.premiumEnabled() {
-                            SettingsDivider()
-                            SettingsTileRow(title: "Modula Premium", value: PremiumEntitlementStore.shared.plan.shortTitle, symbol: "sun.horizon.fill") {
-                                app.navigation.open(.settings(.premium(.root)))
-                            }
-                            .accessibilityIdentifier("settings.premium")
-                        }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Verification", symbol: "checkmark.seal.fill") {
-                            app.navigation.open(.settings(.verification))
-                        }
-                        .accessibilityIdentifier("settings.verification.open")
-                    }
-
-                    if query.isEmpty { SettingsRecentsCard() }
-
-                    SettingsGroup(title: "Appearance & Accessibility") {
-                            // A plain row into the Appearance page (the inline preview block is gone).
-                            SettingsTileRow(title: "Appearance", value: themeValue, symbol: "paintbrush.fill") { app.navigation.open(.settings(.appearance(.root))) }
-                                .accessibilityIdentifier("settings.appearance")
-                            SettingsDivider()
-                            SettingsTileRow(title: "Personalisation", symbol: "slider.horizontal.3") { app.navigation.open(.settings(.personalisation(.root))) }
-                            SettingsDivider()
-                            SettingsTileRow(title: "Accessibility", symbol: "accessibility") { app.navigation.open(.settings(.accessibility(.root))) }
-                            SettingsDivider()
-                            SettingsTileRow(title: "Language", symbol: "globe") { app.navigation.open(.settings(.language(.root))) }
-                    }
-
-                    SettingsGroup(title: "Notifications & Communication") {
-                        SettingsTileRow(title: "Notifications and Sounds", symbol: "bell.fill") { app.navigation.open(.settings(.notifications(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill") { app.navigation.open(.settings(.chats(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill") { app.navigation.open(.settings(.audio(.root))) }
-                    }
-
-                    SettingsGroup(title: "Privacy & Security") {
-                        SettingsTileRow(title: "Privacy and Security", symbol: "lock.fill") { app.navigation.open(.settings(.privacy(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Security Center", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
-                            .accessibilityIdentifier("settings.security-center.open")
-                        SettingsDivider()
-                        SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
-                            .accessibilityIdentifier("settings.family-centre.open")
-                        SettingsDivider()
-                        SettingsTileRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill") { showsPrivacyDashboard = true }
-                            .accessibilityIdentifier("settings.privacy-dashboard.open")
-                    }
-
-                    SettingsGroup(title: "Content, Social & Activity") {
-                        SettingsTileRow(title: "Saved", symbol: "bookmark.fill") { app.navigation.open(.saved(.root)) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount > 0 ? "\(app.activity.state(for: .all).unreadCount) new" : nil, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Feed", value: feedValue, symbol: "rectangle.stack.fill") { app.navigation.open(.settings(.feed(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled") { app.navigation.open(.settings(.media(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill") { app.navigation.open(.settings(.gestures(.root))) }
-                    }
-
-                    SettingsGroup(title: "Modules & Intelligence") {
-                        SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Intelligence", value: intelligenceStatus, symbol: "brain") { app.navigation.open(.settings(.intelligence(.root))) }
-                    }
-
-                    SettingsGroup(title: "Devices, Storage & Sync") {
-                        SettingsTileRow(title: "Devices", symbol: "laptopcomputer") { app.navigation.open(.settings(.account(.sessions))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Data and Storage", symbol: "internaldrive.fill") { app.navigation.open(.settings(.dataStorage(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Power Saving", value: dataSaver ? "On" : "Off", symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
-                        SettingsDivider()
-                        // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
-                        SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
-                            .accessibilityHint("Move your account to another GreenField node. Explanation only for now.")
-                            .accessibilityIdentifier("settings.migration")
-                    }
-
-                    SettingsGroup(title: "Help, Legal & About") {
-                        SettingsTileRow(title: "Help and Status", symbol: "questionmark.bubble.fill") { app.navigation.open(.settings(.help(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "What’s New", symbol: "sparkles") { app.navigation.open(.settings(.whatsNew(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "About", value: shortVersion, symbol: "info.circle.fill") { app.navigation.open(.settings(.about(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Changed Settings", value: changedCount == 0 ? "None" : "\(changedCount)", symbol: "arrow.uturn.backward.circle.fill") { showsChanged = true }
-                            .accessibilityHint("Settings on this device that differ from their defaults")
-                            .accessibilityIdentifier("settings.changed.open")
-                    }
-
-                    #if DEBUG
-                    SettingsGroup(title: "Developer", subtitle: "Debug builds only — includes previews of features without a backend.") {
-                        row("Developer", "hammer.fill", value: nil, .developer(.root))
-                        SettingsDivider()
-                        row("Labs", "flask.fill", value: nil, .labs(.root))
-                        SettingsDivider()
-                        SettingsTileRow(title: "Component Catalog", symbol: "square.grid.3x3.fill") { app.navigation.open(.developer(.components)) }
-                        SettingsDivider()
-                        row("Runtime diagnostics", "stethoscope", value: nil, .developer(.runtime))
-                            .accessibilityIdentifier("settings.runtime")
-                        SettingsDivider()
-                        tinted("Glass Privacy (preview)", "eye.slash.circle.fill", .teal, .privacy(.glassPrivacy))
-                        SettingsDivider()
-                        tinted("Connectors & Integrations (preview)", "link.circle.fill", .blue, .connectors(.root))
-                        SettingsDivider()
-                        tinted("Monetisation (preview)", "creditcard.fill", .green, .monetisation(.root))
-                        SettingsDivider()
-                        tinted("Widgets & Location (preview)", "location.square.fill", .purple, .widgets(.root))
-                    }
-                    #endif
-
-                    // Pack 3.5.2: sign out / delete at the bottom, red, with confirmation.
-                    // The Account page keeps its own copies; this is the findable one.
-                    if app.auth.account != nil {
-                        SettingsGroup(title: "Session") {
-                            Button("Sign Out", role: .destructive) {
-                                confirmSignOut = true
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                            .disabled(app.auth.busy)
-                            .accessibilityIdentifier("settings.sign-out")
-                            .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                                Button("Sign Out", role: .destructive) {
-                                    Task { await app.performSignOut() }
-                                }
-                                Button("Cancel", role: .cancel) {}
-                            } message: {
-                                Text("Signing out clears the session on this device. You can sign back in any time.")
-                            }
-                            SettingsDivider()
-                            SettingsTileRow(title: "Delete Account", symbol: "trash.fill") {
-                                app.navigation.open(.settings(.account(.deleteAccount)))
-                            }
-                            .accessibilityIdentifier("settings.delete-account")
-                        }
-                    }
-
-                    Text(versionSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
-                        // Long-press to copy the exact version/build for bug reports.
-                        .contextMenu {
-                            Button {
-                                UIPasteboard.general.string = versionSummary
-                                HapticEngine.shared.play(.success)
-                            } label: { Label("Copy version", systemImage: "doc.on.doc") }
-                        }
-                        .accessibilityIdentifier("settings.footer.version")
-                }
+            settingsCanvasContent
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
             // Only -280…150 drives anything (stretch / collapse); past that, stop re-rendering.
@@ -535,6 +323,252 @@ struct SettingsView: View {
         }
         #endif
         .accessibilityIdentifier("settings.root")
+    }
+
+    // Build repair: the canvas content is split into opaque ViewBuilder
+    // stages because the compiler could not type-check the whole body
+    // expression in reasonable time. Same views, same order; ViewBuilder
+    // stages keep the LazyVStack children flat.
+    @ViewBuilder
+    private var settingsCanvasContent: some View {
+        if isSearching {
+            settingsSearchResults
+        } else if searchPresented {
+            suggestedSearches
+        } else {
+            settingsHomeTop
+            settingsHomeMiddle
+            settingsHomeBottom
+        }
+    }
+
+    @ViewBuilder
+    private var settingsSearchResults: some View {
+                    // Atlas v5 09.002: grouped matches, each with its breadcrumb; unavailable
+                    // destinations say so instead of looking like working settings.
+                    // Speed: one registry search per render (it ran twice: once for isEmpty, once to group).
+                    let groups: [(category: String, items: [SettingsSearchItem])] = searchGroups
+                    if groups.isEmpty {
+                        SettingsGroup(title: "Results") {
+                            ModulaEmptyState(title: "No settings for “\(debouncedQuery)”", message: "Try a broader word, like privacy or theme.", symbol: "magnifyingglass")
+                                .frame(minHeight: 220)
+                            SettingsDidYouMean(query: query) { query = $0 }
+                        }
+                    } else {
+                        let totalResults = groups.reduce(0) { $0 + $1.items.count }
+                        Text("\(totalResults) result\(totalResults == 1 ? "" : "s")")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
+                            .accessibilityIdentifier("settings.search.count")
+                        ForEach(Array(groups.enumerated()), id: \.element.category) { gi, group in
+                            SettingsGroup(title: group.category) {
+                                ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category), symbol: item.symbol, highlight: query) {
+                                        SettingsRecentSearches.add(query)
+                                        openSearchResult(item)
+                                    }
+                                    if index < group.items.count - 1 { SettingsDivider() }
+                                }
+                            }
+                            .modulaAppear(delay: Double(min(gi, 5)) * 0.04)
+                        }
+                    }
+    }
+
+    @ViewBuilder
+    private var settingsHomeTop: some View {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Settings")
+                            .font(.largeTitle.bold())
+                            .opacity(collapse > 0.55 ? 0 : 1)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Personalise your Modula experience.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .opacity(collapse > 0.35 ? 0 : 1)
+                    }
+                    .accessibilityIdentifier("settings.heading")
+
+                    settingsHeader
+
+                    if identityAvatarURL == nil, app.auth.account != nil {
+                        SettingsGroup(title: "") {
+                            SettingsTileRow(title: "Set Profile Photo", symbol: "camera.fill") { openProfileEdit() }
+                        }
+                    }
+
+                    // Atlas v5 08.01 / 09.001: one pinned 2D Moliboo feature card, launch shortcuts,
+                    // then the numbered categories, each destination listed once.
+                    molibooHero
+
+                    SettingsGroup(title: "Account & Membership") {
+                        SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
+                        SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
+                        SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Your Stats", symbol: "chart.line.uptrend.xyaxis") {
+                            app.navigation.open(.settings(.creator(.insights)))
+                        }
+                        if PremiumFeatureFlags.premiumEnabled() {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Modula Premium", value: PremiumEntitlementStore.shared.plan.shortTitle, symbol: "sun.horizon.fill") {
+                                app.navigation.open(.settings(.premium(.root)))
+                            }
+                            .accessibilityIdentifier("settings.premium")
+                        }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Verification", symbol: "checkmark.seal.fill") {
+                            app.navigation.open(.settings(.verification))
+                        }
+                        .accessibilityIdentifier("settings.verification.open")
+                    }
+
+                    if query.isEmpty { SettingsRecentsCard() }
+
+                    SettingsGroup(title: "Appearance & Accessibility") {
+                            // A plain row into the Appearance page (the inline preview block is gone).
+                            SettingsTileRow(title: "Appearance", value: themeValue, symbol: "paintbrush.fill") { app.navigation.open(.settings(.appearance(.root))) }
+                                .accessibilityIdentifier("settings.appearance")
+                            SettingsDivider()
+                            SettingsTileRow(title: "Personalisation", symbol: "slider.horizontal.3") { app.navigation.open(.settings(.personalisation(.root))) }
+                            SettingsDivider()
+                            SettingsTileRow(title: "Accessibility", symbol: "accessibility") { app.navigation.open(.settings(.accessibility(.root))) }
+                            SettingsDivider()
+                            SettingsTileRow(title: "Language", symbol: "globe") { app.navigation.open(.settings(.language(.root))) }
+                    }
+    }
+
+    @ViewBuilder
+    private var settingsHomeMiddle: some View {
+                    SettingsGroup(title: "Notifications & Communication") {
+                        SettingsTileRow(title: "Notifications and Sounds", symbol: "bell.fill") { app.navigation.open(.settings(.notifications(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill") { app.navigation.open(.settings(.chats(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill") { app.navigation.open(.settings(.audio(.root))) }
+                    }
+
+                    SettingsGroup(title: "Privacy & Security") {
+                        SettingsTileRow(title: "Privacy and Security", symbol: "lock.fill") { app.navigation.open(.settings(.privacy(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Security Center", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
+                            .accessibilityIdentifier("settings.security-center.open")
+                        SettingsDivider()
+                        SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
+                            .accessibilityIdentifier("settings.family-centre.open")
+                        SettingsDivider()
+                        SettingsTileRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill") { showsPrivacyDashboard = true }
+                            .accessibilityIdentifier("settings.privacy-dashboard.open")
+                    }
+
+                    SettingsGroup(title: "Content, Social & Activity") {
+                        SettingsTileRow(title: "Saved", symbol: "bookmark.fill") { app.navigation.open(.saved(.root)) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount.flatMap { $0 > 0 ? "\($0) new" : nil }, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Feed", value: feedValue, symbol: "rectangle.stack.fill") { app.navigation.open(.settings(.feed(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled") { app.navigation.open(.settings(.media(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill") { app.navigation.open(.settings(.gestures(.root))) }
+                    }
+
+                    SettingsGroup(title: "Modules & Intelligence") {
+                        SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Intelligence", value: intelligenceStatus, symbol: "brain") { app.navigation.open(.settings(.intelligence(.root))) }
+                    }
+
+                    SettingsGroup(title: "Devices, Storage & Sync") {
+                        SettingsTileRow(title: "Devices", symbol: "laptopcomputer") { app.navigation.open(.settings(.account(.sessions))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Data and Storage", symbol: "internaldrive.fill") { app.navigation.open(.settings(.dataStorage(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Power Saving", value: dataSaver ? "On" : "Off", symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
+                        SettingsDivider()
+                        // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
+                        SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
+                            .accessibilityHint("Move your account to another GreenField node. Explanation only for now.")
+                            .accessibilityIdentifier("settings.migration")
+                    }
+    }
+
+    @ViewBuilder
+    private var settingsHomeBottom: some View {
+                    SettingsGroup(title: "Help, Legal & About") {
+                        SettingsTileRow(title: "Help and Status", symbol: "questionmark.bubble.fill") { app.navigation.open(.settings(.help(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "What’s New", symbol: "sparkles") { app.navigation.open(.settings(.whatsNew(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "About", value: shortVersion, symbol: "info.circle.fill") { app.navigation.open(.settings(.about(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Changed Settings", value: changedCount == 0 ? "None" : "\(changedCount)", symbol: "arrow.uturn.backward.circle.fill") { showsChanged = true }
+                            .accessibilityHint("Settings on this device that differ from their defaults")
+                            .accessibilityIdentifier("settings.changed.open")
+                    }
+
+                    #if DEBUG
+                    SettingsGroup(title: "Developer", subtitle: "Debug builds only — includes previews of features without a backend.") {
+                        row("Developer", "hammer.fill", value: nil, .developer(.root))
+                        SettingsDivider()
+                        row("Labs", "flask.fill", value: nil, .labs(.root))
+                        SettingsDivider()
+                        SettingsTileRow(title: "Component Catalog", symbol: "square.grid.3x3.fill") { app.navigation.open(.developer(.components)) }
+                        SettingsDivider()
+                        row("Runtime diagnostics", "stethoscope", value: nil, .developer(.runtime))
+                            .accessibilityIdentifier("settings.runtime")
+                        SettingsDivider()
+                        tinted("Glass Privacy (preview)", "eye.slash.circle.fill", .teal, .privacy(.glassPrivacy))
+                        SettingsDivider()
+                        tinted("Connectors & Integrations (preview)", "link.circle.fill", .blue, .connectors(.root))
+                        SettingsDivider()
+                        tinted("Monetisation (preview)", "creditcard.fill", .green, .monetisation(.root))
+                        SettingsDivider()
+                        tinted("Widgets & Location (preview)", "location.square.fill", .purple, .widgets(.root))
+                    }
+                    #endif
+
+                    // Pack 3.5.2: sign out / delete at the bottom, red, with confirmation.
+                    // The Account page keeps its own copies; this is the findable one.
+                    if app.auth.account != nil {
+                        SettingsGroup(title: "Session") {
+                            Button("Sign Out", role: .destructive) {
+                                confirmSignOut = true
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                            .disabled(app.auth.busy)
+                            .accessibilityIdentifier("settings.sign-out")
+                            .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                                Button("Sign Out", role: .destructive) {
+                                    Task { await app.performSignOut() }
+                                }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Signing out clears the session on this device. You can sign back in any time.")
+                            }
+                            SettingsDivider()
+                            SettingsTileRow(title: "Delete Account", symbol: "trash.fill") {
+                                app.navigation.open(.settings(.account(.deleteAccount)))
+                            }
+                            .accessibilityIdentifier("settings.delete-account")
+                        }
+                    }
+
+                    Text(versionSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
+                        // Long-press to copy the exact version/build for bug reports.
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = versionSummary
+                                HapticEngine.shared.play(.success)
+                            } label: { Label("Copy version", systemImage: "doc.on.doc") }
+                        }
+                        .accessibilityIdentifier("settings.footer.version")
     }
 
     /// 0 → 1 as the hero name scrolls under the nav bar.
@@ -911,9 +945,13 @@ struct SettingsView: View {
     /// settings page (with the focus anchor when the destination can scroll to it).
     private func openSearchResult(_ item: SettingsSearchItem) {
         if let appRoute = item.appRoute {
+            // Saved and Recent Activity are not Settings pages: no anchor
+            // may survive into whatever Settings page comes next.
+            app.navigation.settingsFocusAnchor = nil
             app.navigation.open(appRoute)
         } else if let route = item.route {
-            app.navigation.settingsFocusAnchor = item.anchor
+            app.navigation.settingsFocusAnchor = SettingsAnchorResolver.anchor(
+                for: route, registered: item.anchor, query: debouncedQuery)
             app.navigation.open(.settings(route))
         }
     }
@@ -1412,7 +1450,7 @@ struct AppearanceSettingsView: View {
                 AppearanceLivePreview(scheme: previewScheme(store))
                 SettingsGroup(title: "Colour") {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Theme").font(.subheadline.weight(.semibold))
+                        Text("Theme").font(.subheadline.weight(.semibold)).settingsAnchor("appearance.theme")
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 8) {
                                 AppearanceChoice(title: "System", symbol: "circle.lefthalf.filled", value: .system, selection: $store.theme)
@@ -1434,7 +1472,7 @@ struct AppearanceSettingsView: View {
                             }
                         }
                         Divider()
-                        Text("Accent").font(.subheadline.weight(.semibold))
+                        Text("Accent").font(.subheadline.weight(.semibold)).settingsAnchor("appearance.accent")
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12)], spacing: 12) {
                             ForEach(AppearanceStore.Accent.allCases) { accent in
                                 Button {
@@ -1456,7 +1494,7 @@ struct AppearanceSettingsView: View {
                             }
                         }
                         Divider()
-                        AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display)
+                        AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display).settingsAnchor("appearance.contrastTransparency")
                     }
                 }
                 SettingsGroup(title: "Logo", subtitle: "Shown at the top of Home. Both follow your theme and accent.") {
@@ -1469,11 +1507,11 @@ struct AppearanceSettingsView: View {
                         }
                     }
                 }
-                SettingsGroup(title: "Typography", subtitle: "Every sample responds to Dynamic Type.") {
+                SettingsGroup(title: "Typography", subtitle: "Every sample responds to Dynamic Type.", anchor: "appearance.typography") {
                     VStack(spacing: 0) {
-                        AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: display)
+                        AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: display).settingsAnchor("appearance.fontFamily")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display)
+                        AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display).settingsAnchor("appearance.textSize")
                         Divider().padding(.vertical, 12)
                         TypographyPreviewCard(family: store.fontFamily)
                     }
@@ -1482,21 +1520,21 @@ struct AppearanceSettingsView: View {
                     VStack(spacing: 0) {
                         GlassIntensityRow()
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display)
+                        AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display).settingsAnchor("appearance.density")
                         SettingsDivider()
                         MediaGridSizeSettingsRow()
                         SettingsDivider()
                         ReadableWidthSettingsRow()
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display)
+                        AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display).settingsAnchor("appearance.motion")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Haptics", symbol: "hand.tap", selection: $store.haptics, options: AppearanceStore.HapticIntensity.allCases, label: display)
+                        AppearanceMenuRow(title: "Haptics", symbol: "hand.tap", selection: $store.haptics, options: AppearanceStore.HapticIntensity.allCases, label: display).settingsAnchor("appearance.haptics")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display)
+                        AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display).settingsAnchor("appearance.iconStyle")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display)
+                        AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display).settingsAnchor("appearance.interfaceShape")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display)
+                        AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display).settingsAnchor("appearance.moduleBranding")
                     }
                 }
                 SettingsGroup(title: "Preview & Defaults") {
@@ -1519,6 +1557,7 @@ struct AppearanceSettingsView: View {
             .padding(.top, 10)
             .padding(.bottom, 28)
         }
+        .settingsAnchorScrolling()
         .modulaSoftScrollEdge()
         .modulaCanvas()
         .navigationTitle(display(focus.rawValue))
@@ -2206,6 +2245,7 @@ private struct SettingsGlassSearchBar: View {
     var onSubmit: () -> Void = {}
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
 
     private var active: Bool { focused || !text.isEmpty }
 
@@ -2250,12 +2290,12 @@ private struct SettingsGlassSearchBar: View {
                     .buttonStyle(.plain)
                     .modulaGlass(in: Capsule(), interactive: true)
                     .accessibilityIdentifier("settings.search.cancel")
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
+                    .transition(motionPolicy.transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading))))
                 }
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: active)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: text.isEmpty)
+        .animation(motionPolicy.animation(.snappy(duration: 0.25)), value: active)
+        .animation(motionPolicy.animation(.easeOut(duration: 0.15)), value: text.isEmpty)
         // The collapsed-header magnifying glass still "presents" search: focus the field.
         .onChange(of: presented) { _, isPresented in
             if isPresented != focused { focused = isPresented }
@@ -2306,6 +2346,7 @@ enum SettingsV5Category {
 struct CustomNavigationSettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var notice: String?
     @State private var noticeToken = 0
     @State private var editingTab: AppTab?
@@ -2397,7 +2438,7 @@ struct CustomNavigationSettingsView: View {
                 .padding(.vertical, 10)
                 .modulaGlass(in: Capsule(), interactive: false)
                 .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(motionPolicy.transition(.move(edge: .bottom).combined(with: .opacity)))
         }
     }
 
@@ -2570,7 +2611,7 @@ struct CustomNavigationSettingsView: View {
     }
 
     private func animated<Value>(_ binding: Binding<Value>) -> Binding<Value> {
-        reduceMotion ? binding : binding.animation(.snappy)
+        binding.animation(motionPolicy.animation(.snappy))
     }
 
     private func add(_ tab: AppTab) {
@@ -2618,18 +2659,20 @@ struct CustomNavigationSettingsView: View {
 
     private func commit(_ bar: [AppTab]) {
         let clean = AppTab.sanitizedBar(bar)
-        if reduceMotion { app.appearance.tabBar = clean } else { withAnimation(.snappy) { app.appearance.tabBar = clean } }
+        withAnimation(motionPolicy.animation(.snappy)) { app.appearance.tabBar = clean }
     }
 
     private func flash(_ message: String) {
         if custom.haptics { HapticEngine.shared.play(.warning) }
         noticeToken += 1
         let token = noticeToken
-        withAnimation(reduceMotion ? nil : .snappy) { notice = message }
+        withAnimation(motionPolicy.animation(.snappy)) { notice = message }
         UIAccessibility.post(notification: .announcement, argument: message)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             guard token == noticeToken else { return }
-            withAnimation(.snappy) { notice = nil }
+            // The automatic dismissal follows the same policy as the
+            // entrance (M03): it used to slide out unconditionally.
+            withAnimation(motionPolicy.animation(.snappy)) { notice = nil }
         }
     }
 }
@@ -2637,6 +2680,7 @@ struct CustomNavigationSettingsView: View {
 /// Per-tab icon + colour picker (Custom navigation → tap a tab).
 private struct TabAppearanceSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     let tab: AppTab
     @Environment(\.dismiss) private var dismiss
     private var custom: TabBarCustomization { TabBarCustomization.shared }
@@ -2653,7 +2697,7 @@ private struct TabAppearanceSheet: View {
                             .foregroundStyle(tint ?? Color.primary)
                             .frame(width: 76, height: 76)
                             .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(motionPolicy.symbolContentTransition)
                         Text(tab.title).font(.headline)
                     }
                     .frame(maxWidth: .infinity)
@@ -2665,7 +2709,7 @@ private struct TabAppearanceSheet: View {
                             let on = custom.iconIndex(for: tab) == index
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(reduceMotion ? nil : .snappy) { custom.setIconIndex(index, for: tab) }
+                                withAnimation(motionPolicy.animation(.snappy)) { custom.setIconIndex(index, for: tab) }
                             } label: {
                                 Image(systemName: on ? choice.filled : choice.outline)
                                     .font(.system(size: 22, weight: .semibold))
@@ -2689,7 +2733,7 @@ private struct TabAppearanceSheet: View {
                             let on = custom.tint(for: tab) == option
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(reduceMotion ? nil : .snappy) { custom.setTint(option, for: tab) }
+                                withAnimation(motionPolicy.animation(.snappy)) { custom.setTint(option, for: tab) }
                             } label: {
                                 VStack(spacing: 6) {
                                     swatch(option)
@@ -2741,6 +2785,7 @@ private struct CustomNavigationRowGlass: View {
 /// Live, non-interactive copy of the bottom bar for the Custom navigation page.
 private struct CustomNavigationPreviewBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     let tabs: [AppTab]
 
     var body: some View {
@@ -2752,7 +2797,7 @@ private struct CustomNavigationPreviewBar: View {
                     Image(systemName: custom.symbol(for: tab, selected: selected))
                         .font(.system(size: custom.showLabels ? 18 : 21, weight: selected ? .semibold : .medium))
                         .foregroundStyle(custom.tint(for: tab).color ?? (selected ? Color.primary : Color.secondary))
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(motionPolicy.symbolContentTransition)
                     if custom.showLabels {
                         Text(tab.title)
                             .font(.caption2.weight(selected ? .semibold : .medium))
@@ -2762,7 +2807,7 @@ private struct CustomNavigationPreviewBar: View {
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: custom.size == .compact ? 44 : 54)
-                .transition(.scale.combined(with: .opacity))
+                .transition(motionPolicy.transition(.scale.combined(with: .opacity)))
             }
         }
         .padding(.horizontal, 8)
