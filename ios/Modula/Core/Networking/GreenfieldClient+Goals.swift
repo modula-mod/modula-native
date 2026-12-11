@@ -198,12 +198,14 @@ struct RecordGoalProgressOutcome: Equatable, Sendable {
 /// formatting always emits the fractional form the route schemas
 /// accept (maxLength 64).
 enum GoalISODate {
-    private static let fractional: ISO8601DateFormatter = {
+    // Never mutated after creation; formatters are thread-safe for
+    // parsing/formatting (same pattern as ModulaISODate).
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
     }()
-    private static let plain: ISO8601DateFormatter = {
+    nonisolated(unsafe) private static let plain: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         return f

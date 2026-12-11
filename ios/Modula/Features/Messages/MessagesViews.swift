@@ -1896,7 +1896,33 @@ struct ConversationView: View {
     /// Sticker drawer open or a voice note recording: floating thread controls step aside.
     @State private var composerBusy = false
 
-    var body: some View {
+    /// Explicitly typed titles, kept out of the long modifier chain
+    /// below: an inline ternary inside Text made the compiler give up
+    /// type-checking the whole body in reasonable time (CI 2026-12-10).
+    private var selectionTitle: String {
+        selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected"
+    }
+
+    private var conversationNavigationTitle: String {
+        selectingMessages ? selectionTitle : (conversation?.title ?? "Conversation")
+    }
+
+    @ViewBuilder private var principalToolbarContent: some View {
+        if selectingMessages {
+            Text(selectionTitle)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+        } else {
+            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+        }
+    }
+
+    /// Body split into three opaque stages (decorated, presented,
+    /// lifecycle): as one several-hundred-line modifier chain the
+    /// compiler could not type-check it in reasonable time, and the
+    /// error only moved when single expressions were extracted
+    /// (CI 2026-12-10). Modifier order is unchanged.
+    private var decoratedThread: some View {
         thread
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Round 8: celebration words + send/receive flourishes (ChatAmbientWallpapers.swift).
@@ -2041,6 +2067,10 @@ struct ConversationView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { chatLock.relockAll() }
             }
+    }
+
+    private var presentedThread: some View {
+        decoratedThread
             .confirmationDialog("Remind me", isPresented: Binding(get: { remindFor != nil }, set: { if !$0 { remindFor = nil } }),
                                 titleVisibility: .visible, presenting: remindFor) { message in
                 ForEach(MessageReminders.When.allCases) { when in
@@ -2152,22 +2182,12 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
             .modulaSoftScrollEdge()
-            .navigationTitle(selectingMessages
-                             ? (selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
-                             : (conversation?.title ?? "Conversation"))
+            .navigationTitle(conversationNavigationTitle)
             // t217u #21: no shared glass slab behind the avatar/name (it showed as a blank grey
             // capsule beside the back button while the push animated).
             // Round 60: the chat name sits on the LEFT beside Back (avatar, name, last seen); the
             // principal slot stays empty so no centred title competes with it.
-            .messagesPrincipalToolbar {
-                if selectingMessages {
-                    Text(selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-                } else {
-                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-                }
-            }
+            .messagesPrincipalToolbar { principalToolbarContent }
             .messagesLeadingToolbar(isPresented: !selectingMessages) {
                 // One leading item: custom Back + avatar + name. A name sitting in a
                 // *second* leading item next to the system Back was clipped to nothing
@@ -2239,6 +2259,10 @@ struct ConversationView: View {
                     }
                 }
             }
+    }
+
+    var body: some View {
+        presentedThread
         .task {
             #if DEBUG
             if MessagingDebugFixture.isEnabled {
