@@ -1277,13 +1277,24 @@ final class MessagingStore {
 
     /// Posts `text` to an existing conversation (`POST /v1/conversations/:id/messages`, body `{text}`).
     /// Does not touch the open composer's draft.
-    func sendPrepared(text: String, conversation id: ConversationID) async -> Bool {
+    ///
+    /// `clientMessageId` is the caller's attempt identity (audit 15, the
+    /// share sheet's ShareAttemptLedger): a caller that can retry the same
+    /// logical send passes the same id every time, and the server answers
+    /// a retry with the original message instead of a duplicate. Callers
+    /// with no retry of their own leave it nil and get a fresh id, exactly
+    /// as before. Either way the id only goes on the wire when the server
+    /// has confirmed idempotent send. The encrypted route cannot use it:
+    /// the relay assigns envelope ids and accepts no client identity, so
+    /// an encrypted retry is still a new envelope.
+    func sendPrepared(text: String, conversation id: ConversationID, clientMessageId: String? = nil) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         guard capabilities.send else {
             actionError = "Couldn't send message."
             return false
         }
+        let clientMessageId = capabilities.idempotentSend ? (clientMessageId ?? freshClientMessageId()) : nil
         do {
             var confirmed: Message?
             let (route, sentEnvelopeID) = try await e2eeRouter.performWithEnvelopeID(
@@ -1294,7 +1305,7 @@ final class MessagingStore {
             ) {
                 confirmed = try await repository.send(
                     conversation: id,
-                    message: MessageDraft(conversationID: id, text: text, clientMessageId: freshClientMessageId())
+                    message: MessageDraft(conversationID: id, text: text, clientMessageId: clientMessageId)
                 )
             }
             if route == .encrypted {
@@ -1314,7 +1325,9 @@ final class MessagingStore {
                         isOwn: true,
                         localDraft: nil
                     )
-                    threads[id] = (threads[id] ?? []) + [stored]
+                    if !(threads[id] ?? []).contains(where: { $0.id == stored.id }) {
+                        threads[id] = (threads[id] ?? []) + [stored]
+                    }
                     noteLocalSend(stored, preview: text)
                 }
                 NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
@@ -1331,7 +1344,9 @@ final class MessagingStore {
                 isOwn: true,
                 localDraft: nil
             )
-            if threads[id] != nil {
+            // A deduped retry returns the original message, which a thread
+            // refresh may already have loaded: never show it twice.
+            if threads[id] != nil, !(threads[id] ?? []).contains(where: { $0.id == stored.id }) {
                 var items = threads[id] ?? []
                 items.append(stored)
                 threads[id] = items
@@ -1452,8 +1467,11 @@ final class MessagingStore {
     }
 
     /// Creates or reuses a direct conversation through `POST /v1/conversations`.
-    /// When `text` is present GreenField persists it atomically as the first
-    /// message, so share callers must not follow this with a second send.
+    /// When `text` is present GreenField persists it as the first message
+    /// only if this request creates the conversation, and the route takes
+    /// no clientMessageId. Callers that need an idempotent, retryable send
+    /// (the share sheet, audit 15) therefore start with no text and send
+    /// through sendPrepared with their attempt id.
     func startConversation(handle: String, text: String?) async -> Conversation? {
         let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
@@ -1490,6 +1508,14 @@ final class MessagingStore {
     }
 
     private func rememberStartedConversation(_ conversation: Conversation) {
+        // Audit R1, same rule as adoptInbox: the composer router reads the
+        // persisted server encryption state, not this list. A chat reached
+        // through start may already exist and be encrypted (beyond the
+        // loaded inbox pages, say); without recording it here the send
+        // that follows could take the plaintext route into an encrypted
+        // chat. The server would refuse it, but the words would already
+        // have left the device unencrypted.
+        E2EEServerEncryptionStore.record(conversationID: conversation.id, encryption: conversation.encryption)
         conversations.removeAll { $0.id == conversation.id }
         conversations.insert(conversation, at: 0)
         conversationState = .loaded
