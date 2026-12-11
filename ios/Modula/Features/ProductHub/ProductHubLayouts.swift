@@ -1,28 +1,363 @@
+import AVFoundation
+import Observation
 import SwiftUI
+import UIKit
 
-/// Local presentation of the Product Hub. The catalogue itself always comes from
-/// `GET /v1/registry/products` and `GET /v1/modules/installed`.
-enum ProductHubLayout: String, CaseIterable, Identifiable, Codable {
-    case story, list, space, store
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .story: "Story"
-        case .list: "List"
-        case .space: "Your space"
-        case .store: "Store"
-        }
-    }
-}
+// MARK: - Product Hub core (overhaul 2026-12-11)
+//
+// One Hub, one layout, one truth model. This file used to hold four whole
+// layouts (Story / List / Your space / Store) re-skinning the same few
+// products, a "FEATURED" carousel that was simply the first row, and a
+// "Recommended for you" rail that was literally `discover + installed`.
+// All of that is gone. What remains is the model the single Hub renders:
+//
+//   * registry products and Gubic games as ONE deduped item list, so search,
+//     kind shelves and counts read the same loaded list (a missing
+//     source is said out loud, never passed off as complete);
+//   * sections that earn their place — at today's catalogue size the Hub is
+//     one honest list with each product exactly once, and kind shelves only
+//     appear when there is enough to shelve;
+//   * honesty thresholds in one place (verified seal, ratings, charts);
+//   * a session that keeps place, kind, query and sort while you go into a
+//     product and come back, so the Hub is one continuous place rather than
+//     a stack of unrelated screens.
+//
+// The lifecycle engine (`ProductHubStore`), package plans, permission review
+// and version switching are untouched. Gubic's own detail, Library and
+// module settings are owned by their files; this file only reads Gubic data.
 
-enum ProductHubSpaceSegment: String, CaseIterable, Identifiable {
-    case discover, installed, updates
+/// Where in the Hub you are. Changing place changes a layer of one surface;
+/// it never pushes a different screen.
+enum ProductHubPlace: String, CaseIterable, Identifiable {
+    case discover, yours, updates
     var id: String { rawValue }
     var title: String {
         switch self {
         case .discover: "Discover"
-        case .installed: "Installed"
+        case .yours: "Yours"
         case .updates: "Updates"
+        }
+    }
+}
+
+/// Nameable sorts only. There is no ranking signal on the server, so there
+/// is no "best" or "trending" order to offer.
+enum ProductHubSort: String, CaseIterable, Identifiable {
+    case name, yoursFirst
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .name: "Name"
+        case .yoursFirst: "Yours first"
+        }
+    }
+}
+
+/// The Hub's memory for the session, scoped to one identity: place, kind,
+/// query and sort persist across detail, install and back. Clearing them is
+/// an explicit act, never a side effect of navigation. Scroll position is
+/// the navigation stack's own — the Hub view stays mounted under a pushed
+/// detail, so back lands exactly where you left.
+@MainActor @Observable
+final class ProductHubSession {
+    static let shared = ProductHubSession()
+
+    var place = ProductHubPlace.discover
+    /// Normalised kind, nil for everything.
+    var kind: String?
+    var query = ""
+    var sort = ProductHubSort.name
+    /// The Coming soon collection route: only records that cannot be had
+    /// yet. A Discover-only layer (review 6307658573 B): it is never
+    /// effective in Yours or Updates, and a manual place change clears
+    /// it, so it cannot scope another place to not-available records or
+    /// resurrect when you come back.
+    var waitingOnly = false
+    var isWaiting: Bool { waitingOnly && place == .discover }
+
+    /// The one manual place change (segment, swipe, empty-state button).
+    /// While the District Spine is the control, places are districts and
+    /// only Discover has kind districts — so a neighbouring swipe (or
+    /// Browse) must clear the kind, or it lands on (Yours, Modules),
+    /// which is no district and the spine would vanish under the
+    /// gesture (review 6307956112 #2). With segment + rail showing,
+    /// the kind filter persists across places, as the rail displays it.
+    func select(_ newPlace: ProductHubPlace, spinePresent: Bool = false) {
+        if newPlace != place {
+            waitingOnly = false
+            if spinePresent { kind = nil }
+        }
+        place = newPlace
+    }
+    private var accountID: String?
+    private var adopted = false
+
+    /// Identity scope: a different account starts with a clean Hub. Nothing
+    /// of the previous identity's filters or place lingers.
+    /// Returns true when the identity actually changed (and the session was
+    /// reset), so the caller can re-apply its route on the clean session.
+    @discardableResult
+    func adopt(accountID: String?) -> Bool {
+        guard adopted else {
+            adopted = true
+            self.accountID = accountID
+            return false
+        }
+        guard accountID != self.accountID else { return false }
+        self.accountID = accountID
+        reset()
+        return true
+    }
+
+    /// One specific route, every layer defined. A route never inherits a
+    /// kind, query, sort or waiting filter from wherever the Hub was before,
+    /// so Coming soon followed by Installed cannot show an empty Yours.
+    /// Returns true when the route wants the search field presented. The
+    /// tab's own route (featured) and routes other surfaces own leave the
+    /// session as it is.
+    @discardableResult
+    func apply(_ route: ProductHubRoute) -> Bool {
+        func land(_ place: ProductHubPlace, kind: String? = nil, query: String = "", waitingOnly: Bool = false) {
+            self.place = place
+            self.kind = kind
+            self.query = query
+            self.sort = .name
+            self.waitingOnly = waitingOnly
+        }
+        switch route {
+        case .collection(.installed): land(.yours)
+        case .collection(.updates): land(.updates)
+        case .collection(.comingSoon): land(.discover, waitingOnly: true)
+        case .collection(.modules): land(.discover, kind: "module")
+        case .collection(.tools): land(.discover, kind: "tool")
+        case .collection(.functions): land(.discover, kind: "function")
+        case .collection(.plugins): land(.discover, kind: "plugin")
+        case .collection(.connections): land(.discover, kind: "connector")
+        case .collection(.widgets): land(.discover, kind: "widget")
+        case .category(let id): land(.discover, kind: ProductHubKinds.normalize(id))
+        case .search(let text):
+            land(.discover, query: text ?? "")
+            return true
+        case .collection(.featured), .collection(.developer), .gubic, .publisher, .module:
+            break
+        }
+        return false
+    }
+
+    func reset() {
+        place = .discover
+        kind = nil
+        query = ""
+        sort = .name
+        waitingOnly = false
+    }
+
+    var hasFilters: Bool {
+        isWaiting || kind != nil || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sort != .name
+    }
+
+    func clearFilters() {
+        kind = nil
+        query = ""
+        sort = .name
+        waitingOnly = false
+    }
+}
+
+// MARK: Kinds — one vocabulary
+
+/// User-facing kind language. The registry has fourteen kind words and the
+/// old Hub capitalised them raw ("3 modules" under a Games tile). Kinds a
+/// person can choose get a name, a plural and an honest empty sentence;
+/// internal kinds (function, service, engine…) only appear if the server
+/// actually sends a product of that kind.
+enum ProductHubKinds {
+    /// Consumer kinds in stable rail order. New arrivals do not reshuffle
+    /// learned positions; kinds present in data but not listed here are
+    /// appended after, in name order.
+    static let consumer = ["module", "game", "panel", "tool", "plugin", "extension", "widget", "connector", "theme", "addon"]
+
+    static func normalize(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "games": "game"
+        case "modules": "module"
+        case "panels", "composerpanel": "panel"
+        case "tools", "utility", "utilities", "power-up", "powerup": "tool"
+        case "plugins": "plugin"
+        case "extensions", "browserextension", "browser-extension": "extension"
+        case "widgets": "widget"
+        case "connectors", "connection", "connections", "integration": "connector"
+        case "themes": "theme"
+        case "addons", "add-on": "addon"
+        case let other: other
+        }
+    }
+
+    static func singular(_ kind: String) -> String {
+        switch kind {
+        case "module": "Module"
+        case "game": "Game"
+        case "panel": "Panel"
+        case "tool": "Power-Up"
+        case "plugin": "Plugin"
+        case "extension": "Browser extension"
+        case "widget": "Widget"
+        case "connector": "Connector"
+        case "theme": "Theme"
+        case "addon": "Add-on"
+        default: kind.replacingOccurrences(of: "-", with: " ").capitalized
+        }
+    }
+
+    static func plural(_ kind: String) -> String {
+        switch kind {
+        case "module": "Modules"
+        case "game": "Games"
+        case "panel": "Panels"
+        case "tool": "Power-Ups"
+        case "plugin": "Plugins"
+        case "extension": "Browser extensions"
+        case "widget": "Widgets"
+        case "connector": "Connectors"
+        case "theme": "Themes"
+        case "addon": "Add-ons"
+        default: singular(kind) + "s"
+        }
+    }
+
+    static func symbol(_ kind: String) -> String {
+        switch kind {
+        case "game": "gamecontroller"
+        case "panel": "rectangle.bottomhalf.inset.filled"
+        case "tool": "wand.and.stars"
+        case "plugin": "puzzlepiece.extension"
+        case "extension": "safari"
+        case "widget": "square.dashed"
+        case "connector": "link"
+        case "theme": "paintpalette"
+        case "addon": "plus.square.on.square"
+        case "function": "function"
+        default: "square.grid.2x2"
+        }
+    }
+
+    /// One true sentence for an empty kind. Never "coming soon" theatre,
+    /// never ghost tiles — what is not here, said plainly.
+    static func emptyMessage(_ kind: String) -> String {
+        switch kind {
+        case "game": "No games are published yet. The first ones will live here, inside the Hub."
+        case "panel": "No panels are published yet."
+        case "tool": "No Power-Ups are published yet."
+        case "plugin": "No plugins are available yet."
+        case "extension": "No browser extensions are published yet."
+        case "widget": "No widgets are published yet."
+        case "connector": "No connectors are published yet."
+        case "theme": "No themes are published yet."
+        case "addon": "No add-ons are available yet."
+        case "module": "No modules are published yet."
+        default: "Nothing of this kind is published yet."
+        }
+    }
+
+    /// Rail order for the kinds on offer: every consumer kind (an empty kind
+    /// says so honestly rather than vanishing), then any extra kind the
+    /// server actually sent.
+    static func rail(present: Set<String>) -> [String] {
+        consumer + present.subtracting(consumer).sorted()
+    }
+}
+
+// MARK: Honesty thresholds
+
+/// The rules that keep store theatre out, stated once and tested. A chart
+/// of one is not a chart; one rating is not a 5.0; a seal is not decoration.
+enum ProductHubHonesty {
+    /// Ratings render only from this many real ratings.
+    static let ratingMinimum = 10
+    /// A chart rank renders only in a category at least this large, with
+    /// the category size known.
+    static let chartMinimum = 20
+
+    static func showsRating(count: Int, average: Double?) -> Bool {
+        count >= ratingMinimum && average != nil
+    }
+
+    static func showsChart(rank: Int?, total: Int?) -> Bool {
+        guard let rank, let total else { return false }
+        return total >= chartMinimum && rank >= 1 && rank <= total
+    }
+
+    /// The verified seal, only for a trust level the server actually
+    /// verified. A publisher whose name merely contains "Modula" earns
+    /// nothing.
+    static func isVerified(trust: String?) -> Bool {
+        trust == "firstParty" || trust == "verifiedPublisher"
+    }
+
+    static func trustTitle(_ trust: String) -> String {
+        switch trust {
+        case "firstParty": "Made by Modula"
+        case "verifiedPublisher": "Verified publisher"
+        case "reviewedCommunity": "Reviewed community publisher"
+        default: "Publisher not verified"
+        }
+    }
+}
+
+// MARK: One item model
+
+/// One thing in the Hub, whatever silo served it. A game that exists in
+/// both the registry and Gubic is ONE item (registry identity and install
+/// state, enriched with Gubic facts), never two products.
+struct ProductHubItem: Identifiable, Equatable, Sendable {
+    enum State: Equatable, Sendable {
+        /// In the catalogue, not yours.
+        case available
+        /// Installed for this identity, or in your Gubic library.
+        case yours
+        /// Yours, and a newer version is offered — an offer, never a nag.
+        case updateOffered
+        /// A real record that cannot be had yet, with the plain reason.
+        case notAvailable(String)
+        /// A caller said installed but no installation row verifies it.
+        /// Never dressed as enabled, available or yours.
+        case unknown
+
+        var isYours: Bool { self == .yours || self == .updateOffered }
+        var isBrowsable: Bool { if case .notAvailable = self { false } else { true } }
+    }
+
+    let id: String
+    let kind: String
+    let name: String
+    let summary: String
+    let publisher: String
+    let publisherVerified: Bool
+    let state: State
+    /// Your installed version, never the latest dressed as yours.
+    let yourVersion: String?
+    let latestVersion: String?
+    /// Registry identity when there is one (detail, install, versions).
+    let product: CatalogueProduct?
+    /// Gubic facts when this is a game Gubic knows.
+    let game: GubicGame?
+
+    /// Everything search may match beyond name/publisher/kind.
+    var searchText: String {
+        [summary, game?.genre ?? "", (game?.categories ?? []).joined(separator: " "),
+         ProductHubKinds.singular(kind), ProductHubKinds.plural(kind)]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// The quiet state line on a cell. Words, never colour alone.
+    var stateLine: String? {
+        switch state {
+        case .available: nil
+        case .yours: yourVersion.map { "Yours · version \($0)" } ?? (game != nil ? "In your library" : "Yours")
+        case .updateOffered:
+            if let latestVersion { "Version \(latestVersion) is available" } else { "An update is available" }
+        case .notAvailable(let reason): reason
+        case .unknown: "Installation state couldn’t be verified"
         }
     }
 }
@@ -32,37 +367,15 @@ struct ProductHubPurpose: Equatable, Identifiable, Sendable {
     let kind: String
     let title: String
     let count: Int
-
-    var symbol: String {
-        switch kind.lowercased() {
-        case "game": "gamecontroller"
-        case "tool", "utility", "utilities": "wrench.and.screwdriver"
-        case "function": "function"
-        case "plugin": "puzzlepiece.extension"
-        case "widget": "square.dashed"
-        case "connection": "link"
-        default: "square.grid.2x2"
-        }
-    }
+    var symbol: String { ProductHubKinds.symbol(kind) }
 }
 
 enum ProductHubCatalogue {
-    /// What the hub may present as a product: installable now, or already
-    /// installed. Registry placeholder rows (CRM, GAIA Atlas, Tasks and
-    /// friends, none installable) used to fill "Recommended for you", the
-    /// featured rail, the derived collections and the category counts —
-    /// three letter tiles wearing a recommendation engine's costume. They
-    /// stay reachable only through the explicit Coming soon collection
-    /// and search, where the label says what they are.
+    /// What the Hub may present as a product: installable now, or already
+    /// installed. Placeholder rows stay reachable only where the label says
+    /// what they are.
     static func browsable(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
         products.filter { $0.installable || installed.contains($0.id) }
-    }
-
-    static func featured(in products: [CatalogueProduct], installed: Set<String>) -> CatalogueProduct? {
-        let browsable = browsable(products, installed: installed)
-        return browsable.first(where: { $0.installable && !installed.contains($0.id) })
-            ?? browsable.first { $0.moduleId == "digital.modula.vault-notes" }
-            ?? browsable.first
     }
 
     static func installedProducts(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
@@ -75,8 +388,7 @@ enum ProductHubCatalogue {
 
     /// The one update definition, shared by the Hub, the detail page and
     /// the Modules Dock: both versions published and the registry version
-    /// newer. The dock used to read the server's `updateAvailable` status
-    /// instead, so panel and Hub could disagree about the same module.
+    /// newer.
     static func hasUpdate(_ product: CatalogueProduct, installations: [String: ModuleInstallation]) -> Bool {
         guard let current = installations[product.id]?.version, let latest = product.latestVersion else { return false }
         return ModuleVersion.isOlder(current, than: latest)
@@ -90,17 +402,17 @@ enum ProductHubCatalogue {
         var counts: [String: Int] = [:]
         var order: [String] = []
         for product in products {
-            let kind = product.productKind.trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind = ProductHubKinds.normalize(product.productKind)
             guard !kind.isEmpty else { continue }
             if counts[kind] == nil { order.append(kind) }
             counts[kind, default: 0] += 1
         }
-        return order.map { ProductHubPurpose(kind: $0, title: $0.replacingOccurrences(of: "-", with: " ").capitalized, count: counts[$0] ?? 0) }
+        return order.map { ProductHubPurpose(kind: $0, title: ProductHubKinds.plural($0), count: counts[$0] ?? 0) }
     }
 
     static func matching(_ products: [CatalogueProduct], query: String, kind: String?) -> [CatalogueProduct] {
         products.filter { product in
-            let matchesKind = kind == nil || product.productKind == kind
+            let matchesKind = kind == nil || ProductHubKinds.normalize(product.productKind) == kind
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard matchesKind else { return false }
             guard !trimmed.isEmpty else { return true }
@@ -113,740 +425,661 @@ enum ProductHubCatalogue {
     static func comingSoon(_ products: [CatalogueProduct]) -> [CatalogueProduct] {
         products.filter { !$0.installable }
     }
-}
 
-struct ProductHubVariantView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let layout: ProductHubLayout
-    let products: [CatalogueProduct]
-    let installedIDs: Set<String>
-    let installations: [String: ModuleInstallation]
-    var category: String?
-    @Binding var segment: ProductHubSpaceSegment
-    var onCategory: (String) -> Void
-    var onOpen: (CatalogueProduct) -> Void
-    var onWhatsNew: (CatalogueProduct) -> Void
-    var onUpdates: () -> Void
-    @State private var recommendedExpanded = false
+    // MARK: The unified list
 
-    private var catalogue: [CatalogueProduct] { ProductHubCatalogue.browsable(products, installed: installedIDs) }
-    private var scoped: [CatalogueProduct] { ProductHubCatalogue.matching(catalogue, query: "", kind: category) }
-    private var installed: [CatalogueProduct] { ProductHubCatalogue.installedProducts(scoped, installed: installedIDs) }
-    private var discover: [CatalogueProduct] { ProductHubCatalogue.discoverable(scoped, installed: installedIDs) }
-    private var updates: [CatalogueProduct] { ProductHubCatalogue.updates(products: scoped, installations: installations) }
-    private var purposes: [ProductHubPurpose] { ProductHubCatalogue.purposes(in: catalogue) }
-
-    var body: some View {
-        if scoped.isEmpty {
-            ModulaEmptyState(title: "No modules in this category", message: "The registry has no products of this kind.", symbol: "square.grid.2x2")
-            purposeGrid
-        } else {
-            switch layout {
-            case .story: story
-            case .list: list
-            case .space: space
-            case .store: store
-            }
-        }
-    }
-
-    @ViewBuilder private var story: some View {
-        ProductHubFeaturedCarousel(
-            products: featuredRail,
-            installedIDs: installedIDs,
-            onOpen: onOpen,
-            onCategory: onCategory,
-            onWhatsNew: onWhatsNew
-        )
-        ProductHubChipRow(purposes: purposes, total: catalogue.count, selected: category, onCategory: onCategory)
-        let recent = ProductHubRecents.load().compactMap { id in installed.first { $0.id == id } }
-        if !recent.isEmpty {
-            sectionHeader("Continue where you left off")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(recent.prefix(6)) { product in
-                        ProductHubContinueCard(product: product) { onOpen(product) }
-                    }
-                }
-            }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
-        }
-        let saved = ProductHubSaved.load().compactMap { id in products.first { $0.id == id } }
-        if !saved.isEmpty {
-            sectionHeader("Saved")
-            ForEach(saved) { product in
-                ProductCard(product: product, installed: installedIDs.contains(product.id)) { onOpen(product) }
-                    .modulaScrollReveal(depth: true)
-            }
-        }
-        if !updates.isEmpty {
-            HStack(spacing: 8) {
-                ModulaSectionHeader(title: "Updates available").fixedSize(horizontal: true, vertical: false)
-                Text("\(updates.count)").font(.caption.weight(.bold)).foregroundStyle(Color.modulaOnPrimary)
-                    .padding(.horizontal, 8).frame(height: 22).modulaPrimaryCTA()
-                Spacer()
-            }
-            VStack(spacing: 8) {
-                ForEach(updates) { product in
-                    ProductHubVersionRow(product: product, installation: installations[product.id]) { onOpen(product) }
-                }
-            }
-        }
-        if !discover.isEmpty || !installed.isEmpty {
-            let recommended = discover + installed
-            HStack(alignment: .firstTextBaseline) {
-                Text("Recommended for you").font(.title3.bold())
-                Spacer()
-                if recommended.count > 4 {
-                    Button(recommendedExpanded ? "Show less" : "See all") {
-                        withAnimation(reduceMotion ? nil : .snappy) { recommendedExpanded.toggle() }
-                        HapticEngine.shared.play(.selection)
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("product-hub.recommended.see-all")
-                }
-            }
-            .accessibilityAddTraits(.isHeader)
-            if recommendedExpanded {
-                // See all: the full list, as full-width cards, in place. No new route —
-                // the same products, the same open action, just all of them.
-                VStack(spacing: 10) {
-                    ForEach(recommended) { product in
-                        ProductCard(product: product, installed: installedIDs.contains(product.id)) { onOpen(product) }
-                    }
-                }
+    /// Registry + Gubic, deduped by id, with account state resolved once.
+    /// Dedupe by id is the server contract, not an assumption: Gubic's
+    /// catalogue is built from registry releases and emits
+    /// `gameId: resolveCanonicalModuleId(item.moduleId)`
+    /// (gubic-service.ts), and library game ids are canonicalised the same
+    /// way, so a game and its registry product share one canonical id.
+    /// State resolves BOTH sources: a registry game in the Gubic library
+    /// is yours even with no module installation row, and a game Gubic
+    /// says is unavailable is never offered as available on the registry
+    /// copy's word alone.
+    static func items(
+        products: [CatalogueProduct],
+        games: [GubicGame],
+        installations: [String: ModuleInstallation],
+        libraryIDs: Set<String>
+    ) -> [ProductHubItem] {
+        let gamesByID = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        var out: [ProductHubItem] = []
+        for product in products where seen.insert(product.id).inserted {
+            let game = gamesByID[product.id]
+            let installation = installations[product.id]
+            let installed = installation?.isPresent == true
+            let inLibrary = libraryIDs.contains(product.id)
+            let state: ProductHubItem.State
+            if installed {
+                state = hasUpdate(product, installations: installations) ? .updateOffered : .yours
+            } else if inLibrary {
+                // Yours through Gubic. No installation row means no verified
+                // version, so no update is claimed either.
+                state = .yours
+            } else if let game, game.availability != "available" {
+                state = .notAvailable(gameUnavailableReason(game.availability))
+            } else if product.installable {
+                state = .available
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(recommended.prefix(10)) { product in
-                            ProductHubRecommendedCard(product: product, installed: installedIDs.contains(product.id), onOpen: onOpen)
-                        }
-                    }
-                }
-                .modulaHorizontalRail()
-                .scrollClipDisabled()
+                state = .notAvailable(unavailableReason(product))
             }
+            out.append(ProductHubItem(
+                id: product.id,
+                kind: ProductHubKinds.normalize(product.productKind),
+                name: product.name,
+                summary: product.displayDescription,
+                publisher: product.publisherName,
+                publisherVerified: ProductHubHonesty.isVerified(trust: product.trustLevel) || game?.publisherVerified == true,
+                state: state,
+                yourVersion: installed ? installation?.version : nil,
+                latestVersion: product.latestVersion,
+                product: product,
+                game: game
+            ))
         }
-        let withShots = scoped.filter { !($0.presentation?.screenshots ?? []).compactMap(\.url).isEmpty }
-        if !withShots.isEmpty {
-            sectionHeader("Module previews")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(withShots.prefix(6)) { product in
-                        ProductHubPreviewCard(product: product) { onOpen(product) }
-                    }
-                }
+        for game in games where seen.insert(game.id).inserted {
+            let state: ProductHubItem.State
+            if libraryIDs.contains(game.id) {
+                state = .yours
+            } else if game.availability == "available" {
+                state = .available
+            } else {
+                state = .notAvailable(gameUnavailableReason(game.availability))
             }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
+            out.append(ProductHubItem(
+                id: game.id,
+                kind: "game",
+                name: game.title,
+                summary: game.summary,
+                publisher: game.publisher,
+                publisherVerified: game.publisherVerified,
+                state: state,
+                yourVersion: nil,
+                latestVersion: game.version.isEmpty ? nil : game.version,
+                product: nil,
+                game: game
+            ))
         }
-        ForEach(ProductHubCollections.make(scoped)) { collection in
-            sectionHeader(collection.title)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(collection.products.prefix(8)) { product in
-                        ProductHubRecommendedCard(product: product, installed: installedIDs.contains(product.id), onOpen: onOpen)
-                    }
-                }
-            }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
-        }
-        if !installed.isEmpty {
-            HStack(spacing: 8) {
-                ModulaSectionHeader(title: "Installed").fixedSize(horizontal: true, vertical: false)
-                Text("\(installed.count)")
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .padding(.horizontal, 8).frame(height: 22)
-                    .modulaGlass(in: Capsule(), interactive: false)
-                Spacer()
-                Button(action: onUpdates) {
-                    Label("Updates", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 12).frame(height: 34)
-                        .frame(minHeight: 44)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .modulaGlass(in: Capsule(), interactive: true)
-            }
-            VStack(spacing: 10) {
-                ForEach(installed) { product in
-                    ProductHubInstalledRow(product: product, version: installations[product.id]?.version ?? product.latestVersion, onOpen: onOpen)
-                }
-            }
-        }
-        categorySprout
-    }
-
-    private var featuredRail: [CatalogueProduct] {
-        var out: [CatalogueProduct] = []
-        if let f = ProductHubCatalogue.featured(in: scoped, installed: installedIDs) { out.append(f) }
-        for p in scoped where !out.contains(where: { $0.id == p.id }) && out.count < 5 { out.append(p) }
         return out
     }
 
-    @ViewBuilder private var list: some View {
-        if let featured = ProductHubCatalogue.featured(in: scoped, installed: installedIDs) {
-            ProductHero(product: featured) { onOpen(featured) }
-        }
-        if !installed.isEmpty {
-            sectionHeader("Installed", action: "Updates", handler: onUpdates)
-            Text("Your modules, ready to open").font(.subheadline).foregroundStyle(.secondary)
-            ForEach(installed) { product in
-                ProductCard(product: product, installed: true) { onOpen(product) }
-            }
-        }
-        if !discover.isEmpty {
-            sectionHeader("Discover something new")
-            Text("From the registry").font(.subheadline).foregroundStyle(.secondary)
-            LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
-                ForEach(discover.prefix(4)) { product in
-                    ProductHubDiscoverCard(product: product, installed: false, prominent: true) { onOpen(product) }
-                }
-            }
-        }
-        categorySprout
+    /// A card outside the Hub. When the caller says installed but the store
+    /// has no installation row, the state is explicitly unknown — an
+    /// enabled installation is never fabricated to make the card render.
+    static func cardItem(_ product: CatalogueProduct, installed: Bool, installation: ModuleInstallation?) -> ProductHubItem? {
+        guard let item = items(products: [product], games: [],
+                               installations: installation.map { [product.id: $0] } ?? [:],
+                               libraryIDs: []).first else { return nil }
+        guard installed, installation?.isPresent != true else { return item }
+        return ProductHubItem(id: item.id, kind: item.kind, name: item.name, summary: item.summary,
+                              publisher: item.publisher, publisherVerified: item.publisherVerified,
+                              state: .unknown, yourVersion: nil, latestVersion: item.latestVersion,
+                              product: item.product, game: item.game)
     }
 
-    @ViewBuilder private var space: some View {
-        SpaceHeader()
-        ModulaSegmentedControl("Library", selection: $segment, segments: [(ProductHubSpaceSegment.discover, "Discover"), (ProductHubSpaceSegment.installed, "Installed \(installed.count)"), (ProductHubSpaceSegment.updates, "Updates")])
-        .accessibilityIdentifier("product-hub.segments")
-        switch segment {
-        case .discover:
-            if !installed.isEmpty {
-                sectionHeader("Ready when you are", action: "Updates", handler: onUpdates)
-                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
-                    ForEach(installed.prefix(4)) { product in
-                        ProductHubInstalledTile(product: product, installed: true) { onOpen(product) }
-                    }
-                }
-            }
-            purposeGrid
-            if !discover.isEmpty {
-                sectionHeader("Discover next")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(discover.prefix(8)) { product in
-                            ProductHubDiscoverCard(product: product, installed: false) { onOpen(product) }
-                        }
-                    }
-                }
-                .modulaHorizontalRail()
-                .scrollClipDisabled()
-            }
-        case .installed:
-            if installed.isEmpty {
-                ModulaEmptyState(title: "Nothing installed", message: "Modules you install on this account show up here.", symbol: "square.and.arrow.down")
-            } else {
-                ForEach(installed) { product in
-                    ProductCard(product: product, installed: true) { onOpen(product) }
-                }
-                updatesButton
-            }
-        case .updates:
-            updatesList
-        }
-        categorySprout
-    }
-
-    @ViewBuilder private var store: some View {
-        let featured = Array(ProductHubCatalogue.discoverable(scoped, installed: installedIDs).prefix(5))
-        if !featured.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(Array(featured.enumerated()), id: \.element.id) { index, product in
-                        ProductHero(product: product, marksFeatured: index == 0) { onOpen(product) }
-                            .frame(width: 320)
-                    }
-                }
-            }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
-        }
-        ProductCategoryChips(products: catalogue, selected: category, onOpen: onCategory)
-        categorySprout
-        if !discover.isEmpty {
-            sectionHeader("Recommended for you")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(discover.prefix(8)) { product in
-                        ProductHubDiscoverCard(product: product, installed: installedIDs.contains(product.id)) { onOpen(product) }
-                            .frame(width: 150)
-                    }
-                }
-            }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
-        }
-        if !installed.isEmpty {
-            sectionHeader("Installed \(installed.count)", action: "Updates", handler: onUpdates)
-            ForEach(installed) { product in
-                ProductHubVersionRow(product: product, installation: installations[product.id]) { onOpen(product) }
-            }
+    /// Plain words for the server's installability, never its reason codes.
+    static func unavailableReason(_ product: CatalogueProduct) -> String {
+        switch product.installability?.status.lowercased() {
+        case "coming_soon", "comingsoon": "Coming soon"
+        case "quarantined": "Temporarily unavailable"
+        default:
+            product.status.lowercased() == "planned" ? "Coming soon" : "Not available yet"
         }
     }
 
-    @ViewBuilder private var purposeGrid: some View {
-        if !purposes.isEmpty {
-            sectionHeader("Explore by purpose")
-            LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
-                ForEach(purposes) { purpose in
-                    Button {
-                        onCategory(purpose.kind)
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(purpose.title).font(.headline).foregroundStyle(.primary)
-                                Text("\(purpose.count) \(purpose.count == 1 ? "module" : "modules")")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            Image(systemName: purpose.symbol).foregroundStyle(.secondary)
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-                        .background(Color.primary.opacity(category == purpose.kind ? 0.1 : 0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("product-hub.purpose.\(purpose.kind)")
-                    .accessibilityAddTraits(category == purpose.kind ? .isSelected : [])
-                }
-            }
+    static func gameUnavailableReason(_ availability: String) -> String {
+        switch availability {
+        case "coming-soon": "Coming soon"
+        case "region-restricted": "Not available in your region"
+        default: "Not available yet"
         }
     }
+}
 
-    @ViewBuilder private var categorySprout: some View {
-        if let category, let sprout = SproutIllustration.matching(text: category) {
-            SproutIllustrationView(illustration: sprout, height: 132)
-                .accessibilityIdentifier("product-hub.category.sprout")
-        }
-    }
+// MARK: Sections that earn their place
 
-    private var updatesButton: some View {
-        Button(action: onUpdates) {
-            Label("Check for updates", systemImage: "arrow.triangle.2.circlepath")
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
-        }
-        .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
-        .accessibilityIdentifier("product-hub.updates")
-    }
+struct ProductHubSection: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    var subtitle: String?
+    let items: [ProductHubItem]
+    /// Continue rows launch the product; every other row opens its detail
+    /// in place. A row that says Resume must resume.
+    var launches = false
+}
 
-    @ViewBuilder private var updatesList: some View {
-        if updates.isEmpty {
-            ModulaEmptyState(
-                title: "No updates",
-                message: "Installed modules match the latest version the registry published, or a version wasn’t included.",
-                symbol: "checkmark.circle"
-            )
-            .accessibilityIdentifier("product-hub.updates.empty")
+enum ProductHubSections {
+    /// Below this many browsable products, Discover is one list — no hero,
+    /// no shelves, no product twice. Small is designed, not padded.
+    static let shelfThreshold = 9
+
+    /// The collection counts describe, for one place under the active
+    /// query: Discover counts only what can be had (not-available records
+    /// are a labelled section, not a number), Yours counts only yours
+    /// (Saved bookmarks are shown, never counted as yours), and the
+    /// waiting view counts only waiting records. Segment and rail both
+    /// derive from this, so they cannot disagree.
+    static func counted(_ items: [ProductHubItem], place: ProductHubPlace, query: String, waitingOnly: Bool) -> [ProductHubItem] {
+        let scoped: [ProductHubItem]
+        if waitingOnly, place == .discover {
+            scoped = items.filter { !$0.state.isBrowsable }
         } else {
-            ForEach(updates) { product in
-                ProductHubVersionRow(product: product, installation: installations[product.id]) { onOpen(product) }
+            switch place {
+            case .discover: scoped = items.filter { $0.state.isBrowsable }
+            case .yours: scoped = items.filter { $0.state.isYours }
+            case .updates: scoped = items.filter { $0.state == .updateOffered }
             }
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? scoped : ProductHubSearch.rank(scoped, query: trimmed)
+    }
+
+    static func make(
+        items: [ProductHubItem],
+        place: ProductHubPlace,
+        kind: String?,
+        query: String,
+        sort: ProductHubSort,
+        recents: [String],
+        saved: [String]
+    ) -> [ProductHubSection] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scoped = items.filter { kind == nil || $0.kind == kind }
+        let ordered = trimmed.isEmpty ? sorted(scoped, by: sort) : ProductHubSearch.rank(scoped, query: trimmed)
+
+        switch place {
+        case .updates:
+            let offered = ordered.filter { $0.state == .updateOffered }
+            return offered.isEmpty ? [] : [ProductHubSection(
+                id: "updates", title: "Updates offered",
+                subtitle: "Your version stays yours. Update when you want, or stay.",
+                items: offered)]
+        case .yours:
+            return yours(ordered, kind: kind, searching: !trimmed.isEmpty, recents: recents, saved: saved)
+        case .discover:
+            return discover(ordered, kind: kind, searching: !trimmed.isEmpty)
         }
     }
 
-    private func sectionHeader(_ title: String, action: String? = nil, handler: @escaping () -> Void = {}) -> some View {
-        ModulaSectionHeader(title: title, actionTitle: action, action: action == nil ? nil : handler)
+    private static func discover(_ ordered: [ProductHubItem], kind: String?, searching: Bool) -> [ProductHubSection] {
+        let browsable = ordered.filter { $0.state.isBrowsable }
+        let waiting = ordered.filter { !$0.state.isBrowsable }
+        var sections: [ProductHubSection] = []
+        if searching {
+            if !browsable.isEmpty {
+                sections.append(ProductHubSection(id: "results", title: "Results", items: browsable))
+            }
+        } else if let kind {
+            if !browsable.isEmpty {
+                sections.append(ProductHubSection(id: "kind.\(kind)", title: ProductHubKinds.plural(kind), items: browsable))
+            }
+        } else if browsable.count < shelfThreshold {
+            if !browsable.isEmpty {
+                sections.append(ProductHubSection(id: "hub", title: "In the Hub", items: browsable))
+            }
+        } else {
+            // Enough to shelve: one shelf per kind that has something real,
+            // in stable rail order, each product exactly once.
+            let present = Set(browsable.map(\.kind))
+            for shelfKind in ProductHubKinds.rail(present: present) {
+                let shelf = browsable.filter { $0.kind == shelfKind }
+                guard !shelf.isEmpty else { continue }
+                sections.append(ProductHubSection(id: "kind.\(shelfKind)", title: ProductHubKinds.plural(shelfKind), items: shelf))
+            }
+        }
+        if !waiting.isEmpty {
+            sections.append(ProductHubSection(
+                id: "waiting", title: "Not available yet",
+                subtitle: "Real records you cannot install yet — labelled, not dressed up.",
+                items: waiting))
+        }
+        return sections
+    }
+
+    private static func yours(_ ordered: [ProductHubItem], kind: String?, searching: Bool, recents: [String], saved: [String]) -> [ProductHubSection] {
+        let mine = ordered.filter { $0.state.isYours }
+        var sections: [ProductHubSection] = []
+        var rest = mine
+        if !searching, kind == nil {
+            // Continue is functional, not a second showing: recent products
+            // move up here and leave the list below.
+            let recent = recents.compactMap { id in mine.first { $0.id == id && $0.product != nil } }
+            if !recent.isEmpty {
+                sections.append(ProductHubSection(id: "continue", title: "Continue", items: recent, launches: true))
+                let recentIDs = Set(recent.map(\.id))
+                rest = mine.filter { !recentIDs.contains($0.id) }
+            }
+        }
+        if !rest.isEmpty {
+            sections.append(ProductHubSection(id: "yours", title: sections.isEmpty ? "Yours" : "Everything else of yours", items: rest))
+        }
+        if !searching {
+            let bookmarked = saved.compactMap { id in ordered.first { $0.id == id && !$0.state.isYours } }
+            if !bookmarked.isEmpty {
+                sections.append(ProductHubSection(id: "saved", title: "Saved", items: bookmarked))
+            }
+        }
+        return sections
+    }
+
+    static func sorted(_ items: [ProductHubItem], by sort: ProductHubSort) -> [ProductHubItem] {
+        items.sorted { lhs, rhs in
+            if sort == .yoursFirst, lhs.state.isYours != rhs.state.isYours { return lhs.state.isYours }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
     }
 }
 
-private struct SpaceHeader: View {
-    @Environment(AppEnvironment.self) private var app
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            switch app.appearance.brandWordmark {
-            case .modula: ModulaWordmark(height: 22)
-            case .moliboos: MoliboosWordmark(height: 26)
-            }
-            Text("PRODUCT HUB")
-                .font(.caption.weight(.bold))
-                .tracking(1.1)
-                .foregroundStyle(app.appearance.liveAccent)
-            Text("Your space.\nYour modules.")
-                .font(.largeTitle.bold())
-            Text("Make Modula work the way you do.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+// MARK: Empty states — filter and failure first
+
+/// What an empty Hub may say (review 6307658573 B). A failed source that
+/// affects the view outranks every confident sentence: Modula cannot say
+/// nothing is published, nothing matches or nothing is yours when part of
+/// the list never arrived. Then the active filter (search, then the
+/// Discover-only waiting layer), and only then place, kind and Hub.
+enum ProductHubEmptyContent: Equatable {
+    case sourceFailed, noMatches, nothingWaiting, updates, yours, kind(String), hub
+
+    /// Whether a failed source affects this exact view. The catalogue
+    /// carries every kind, so it always does. Games and the library only
+    /// touch All/Games, and never Updates, which no game can enter.
+    static func sourceFailed(catalogue: Bool, games: Bool, library: Bool,
+                             place: ProductHubPlace, kind: String?) -> Bool {
+        if catalogue { return true }
+        guard kind == nil || kind == "game", place != .updates else { return false }
+        return games || library
+    }
+
+    static func resolve(place: ProductHubPlace, kind: String?, query: String,
+                        waitingOnly: Bool, sourceFailed: Bool) -> ProductHubEmptyContent {
+        if sourceFailed { return .sourceFailed }
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .noMatches }
+        if waitingOnly, place == .discover { return .nothingWaiting }
+        switch place {
+        case .updates: return .updates
+        case .yours: return .yours
+        case .discover: return kind.map(ProductHubEmptyContent.kind) ?? .hub
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Product Hub. Your space. Your modules.")
     }
 }
 
-struct ProductHubInstalledTile: View {
-    let product: CatalogueProduct
-    let installed: Bool
-    var action: () -> Void
+// MARK: Gestures and motion
+//
+// Conflict map, checked against the shell before adding anything:
+//   * Left edge 22pt is the sidebar at a tab root and the system Back
+//     gesture when pushed; right edge 28pt is the profile strip. The Hub
+//     swipe refuses 44pt at both edges, and those strips sit above the
+//     content anyway, so an edge finger is never ours.
+//   * Modules (up), Search (down), pull actions and ordinary scrolling
+//     are vertical. This pan only begins when horizontal velocity beats
+//     vertical by 1.8x, decided once by the recogniser delegate (the
+//     ActivityHorizontalPan pattern), so a scroll or a pull that turns
+//     sideways late never becomes a place change. Pull actions also need
+//     over 36pt of downward travel, which a horizontal pan cannot give.
+//   * The kind rail is a horizontal scroll view in the chrome; the swipe
+//     is attached only to content sections and the empty state, never to
+//     chrome, the rail, the segment or the tab capsule above it. Kinds
+//     therefore stay a tap on a visible chip — a second horizontal swipe
+//     axis for kinds would fight both the rail and this one.
+//   * A recognised pan cancels touches in the card under it, so a swipe
+//     ending inside a wide card cannot also tap it. Long-press is the
+//     system context menu, which scroll and tap already arbitrate.
+//   * Every gesture is an accelerator: the segment changes place, a tap
+//     opens a card, and the visible ellipsis menu carries the same
+//     actions as the long-press. Search being presented disables swipe.
+//
+// Performance budget: during a swipe one section moves by a damped
+// transform and at most 12% opacity — no layout, blur, shadow or material
+// is animated, laziness is preserved (no container forces the list to
+// realise), and the offset state lives in the modifier, so a drag frame
+// never recomputes the catalogue in the Hub body. Place/kind changes
+// crossfade with an 8pt rise; Reduce Motion keeps the swipe's outcome
+// with no tracking, no rise and no spring.
 
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top) {
-                    ProductArtwork(product: product, size: 48)
-                    Spacer(minLength: 0)
-                }
-                Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
-                Text(product.displayDescription).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                HStack {
-                    Label("Installed", systemImage: "circle.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.green)
-                        .labelStyle(.titleAndIcon)
-                    Spacer(minLength: 4)
-                    ProductGetOpenControl(product: product, installed: installed)
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 148, alignment: .leading)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("product.\(product.moduleId)")
+enum ProductHubGesture {
+    static let edgeExclusion: CGFloat = 44
+    static let commitDistance: CGFloat = 64
+
+    static func shouldBegin(startX: CGFloat, windowWidth: CGFloat, velocity: CGSize) -> Bool {
+        startX >= edgeExclusion && startX <= windowWidth - edgeExclusion
+            && abs(velocity.width) > abs(velocity.height) * 1.8
+    }
+
+    /// Left is the next place, right the previous, never wrapping: at
+    /// Updates a left swipe resists and stays. A clear flick in the same
+    /// direction commits shorter; a flick back against the travel does not.
+    static func destination(from place: ProductHubPlace, translationX: CGFloat,
+                            velocityX: CGFloat) -> ProductHubPlace? {
+        let flick = abs(translationX) >= 28 && abs(velocityX) >= 700
+            && (translationX < 0) == (velocityX < 0)
+        guard abs(translationX) >= commitDistance || flick else { return nil }
+        let places = ProductHubPlace.allCases
+        guard let index = places.firstIndex(of: place) else { return nil }
+        let next = index + (translationX < 0 ? 1 : -1)
+        return places.indices.contains(next) ? places[next] : nil
+    }
+
+    static func canMove(from place: ProductHubPlace, translationX: CGFloat) -> Bool {
+        translationX < 0 ? place != .updates : place != .discover
+    }
+
+    /// Finger-following but bounded, with firmer resistance at an end.
+    static func damped(_ translationX: CGFloat, canMove: Bool) -> CGFloat {
+        let limit: CGFloat = canMove ? 56 : 20
+        return max(-limit, min(limit, translationX * 0.45))
     }
 }
 
-struct ProductHubDiscoverCard: View {
-    let product: CatalogueProduct
-    let installed: Bool
-    var prominent = false
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                ProductArtwork(product: product, size: prominent ? 56 : 44)
-                Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
-                Text(product.displayDescription).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                if installed {
-                    Text("Installed").font(.caption2.weight(.semibold)).foregroundStyle(.green)
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: prominent ? 160 : 132, alignment: .leading)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+/// Direction-locked pan, the ActivityHorizontalPan shape: the delegate
+/// decides once, so vertical scroll keeps every vertical finger.
+struct ProductHubHorizontalPan: UIGestureRecognizerRepresentable {
+    var onChange: (CGFloat) -> Void
+    var onEnd: (CGFloat, CGFloat) -> Void
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .changed: onChange(pan.translation(in: pan.view).x)
+        case .ended: onEnd(pan.translation(in: pan.view).x, pan.velocity(in: pan.view).x)
+        case .cancelled, .failed: onEnd(0, 0)
+        default: break
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("product-hub.discover.\(product.moduleId)")
+    }
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer, let window = pan.view?.window
+            else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return ProductHubGesture.shouldBegin(
+                startX: pan.location(in: window).x, windowWidth: window.bounds.width,
+                velocity: CGSize(width: velocity.x, height: velocity.y))
+        }
     }
 }
 
-struct ProductHubVersionRow: View {
-    let product: CatalogueProduct
-    let installation: ModuleInstallation?
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ProductArtwork(product: product, size: 52)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
-                    Text(product.displayDescription).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    Text(versionLine).font(.caption2).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 6)
-                ProductGetOpenControl(product: product, installed: true)
-            }
-            .padding(12)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("product.\(product.moduleId)")
-    }
-
-    private var versionLine: String {
-        let publisher = product.publisherName
-        if let installed = installation?.version {
-            return "\(publisher) · installed \(installed)"
-        }
-        if let latest = product.latestVersion {
-            return "\(publisher) · \(latest)"
-        }
-        return publisher
-    }
-}
-
-
-// MARK: - Reference-style Product Hub pieces (real registry + installation data only)
-
-struct ProductHubFeaturedCarousel: View {
-    let products: [CatalogueProduct]
-    let installedIDs: Set<String>
-    var onOpen: (CatalogueProduct) -> Void
-    var onCategory: (String) -> Void
-    var onWhatsNew: (CatalogueProduct) -> Void
-    @Environment(AppEnvironment.self) private var app
+struct ProductHubPlaceSwipe: ViewModifier {
+    let place: ProductHubPlace
+    let enabled: Bool
+    var select: (ProductHubPlace) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var page = 0
+    @State private var offset: CGFloat = 0
 
-    var body: some View {
-        if !products.isEmpty {
-            VStack(spacing: 8) {
-                TabView(selection: $page) {
-                    ForEach(Array(products.enumerated()), id: \.element.id) { index, product in
-                        card(product).tag(index).padding(.horizontal, 2)
-                    }
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: 300)
-                HStack(spacing: 6) {
-                    ForEach(products.indices, id: \.self) { i in
-                        Capsule().fill(i == page ? app.appearance.liveAccent : Color.primary.opacity(0.18))
-                            .frame(width: i == page ? 18 : 6, height: 6)
-                            .animation(reduceMotion ? nil : .snappy, value: page)
-                    }
-                }
-                .accessibilityHidden(true)
-            }
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .offset(x: reduceMotion ? 0 : offset)
+                .opacity(reduceMotion ? 1 : 1 - min(abs(offset) / 56, 1) * 0.12)
+                .gesture(ProductHubHorizontalPan(onChange: changed, onEnd: ended))
+        } else {
+            content
         }
     }
 
-    private func card(_ product: CatalogueProduct) -> some View {
-        let installed = installedIDs.contains(product.id)
-        return ZStack(alignment: .trailing) {
-            Button { onOpen(product); HapticEngine.shared.play(.navigation) } label: {
-                ZStack(alignment: .leading) {
-                    ProductBackdrop(product: product)
-                    LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing)
-                    HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(installed ? "INSTALLED" : "FEATURED")
-                                .font(.caption2.weight(.bold)).foregroundStyle(.white)
-                                .padding(.horizontal, 10).frame(height: 24)
-                                .modulaGlass(in: Capsule(), interactive: false)
-                            Text(product.name).font(.system(size: 30, weight: .bold, design: .rounded)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-                            Text(product.displayDescription).font(.subheadline).foregroundStyle(.white.opacity(0.88)).lineLimit(3)
-                            HStack(spacing: 8) { Text("View module"); Image(systemName: "arrow.right") }
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.black.opacity(0.85))
-                                .padding(.horizontal, 16).frame(height: 40)
-                                .background(.white, in: Capsule())
-                        }
-                        Spacer(minLength: 8)
-                        ProductArtwork(product: product, size: 96)
-                            .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
-                    }
-                    .padding(20)
-                    // Clear the floating action stack on the right edge.
-                    .padding(.trailing, 52)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.8))
+    private func changed(_ dx: CGFloat) {
+        guard !reduceMotion else { return }
+        offset = ProductHubGesture.damped(dx, canMove: ProductHubGesture.canMove(from: place, translationX: dx))
+    }
+
+    private func ended(_ dx: CGFloat, _ velocity: CGFloat) {
+        guard let destination = ProductHubGesture.destination(
+            from: place, translationX: dx, velocityX: velocity) else {
+            withAnimation(reduceMotion ? nil : .snappy) { offset = 0 }
+            return
+        }
+        HapticEngine.shared.play(.selection)
+        if reduceMotion {
+            offset = 0
+            select(destination)
+        } else {
+            withAnimation(.snappy) {
+                select(destination)
+                offset = 0
             }
-            .buttonStyle(.modulaPressTilt)
-            .accessibilityLabel("Featured: \(product.name)")
-            // Three quick actions down the right edge, siblings of the card button
-            // (never nested inside it): install/open, filter by this kind, what's new.
-            VStack(spacing: 10) {
-                Button {
-                    HapticEngine.shared.play(.navigation)
-                    if installed { app.openInstalledModule(product.id) } else { onOpen(product) }
-                } label: {
-                    Image(systemName: installed ? "arrow.up.forward.app" : "arrow.down.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .modulaGlass(in: Circle(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(installed ? "Open \(product.name)" : "Install \(product.name)")
-                Button {
-                    HapticEngine.shared.play(.selection)
-                    onCategory(product.productKind)
-                } label: {
-                    Image(systemName: "tag")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .modulaGlass(in: Circle(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("More \(product.productKind) modules")
-                Button {
-                    HapticEngine.shared.play(.navigation)
-                    onWhatsNew(product)
-                } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .modulaGlass(in: Circle(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("What’s new in \(product.name)")
-            }
-            .padding(.trailing, 12)
         }
     }
 }
 
-struct ProductHubChipRow: View {
-    let purposes: [ProductHubPurpose]
+// MARK: Kind rail
+
+/// Flat chips on canvas — glass belongs to chrome, and a rail of glass
+/// capsules is a sampling pass per kind. Counts come from the same item
+/// list the shelves render.
+struct ProductHubKindRail: View {
+    let kinds: [String]
+    let counts: [String: Int]
     let total: Int
     let selected: String?
-    var onCategory: (String) -> Void
-
-    /// "" = All. Shared segmented control; scrolls past 5 kinds and keeps the selection in view.
-    var body: some View {
-        ModulaSegmentedControl(
-            segments: [.init(id: "", title: "All \(total)", systemImage: "square.grid.2x2")]
-                + purposes.map { .init(id: $0.kind, title: $0.title, systemImage: $0.symbol) },
-            selection: Binding(get: { selected ?? "" }, set: { next in
-                if next.isEmpty { if let selected { onCategory(selected) } } else { onCategory(next) }
-            }),
-            accessibilityLabel: "Product kind",
-            identifier: { "producthub.kind.\($0.isEmpty ? "all" : $0)" }
-        )
-    }
-}
-
-struct ProductHubRecommendedCard: View {
-    let product: CatalogueProduct
-    let installed: Bool
-    var onOpen: (CatalogueProduct) -> Void
+    var onSelect: (String?) -> Void
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button { onOpen(product) } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    ProductArtwork(product: product, size: 72)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(app.appearance.liveAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-                    Text(product.productKind.replacingOccurrences(of: "-", with: " ").capitalized).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip(title: "All", symbol: "square.grid.2x2", count: total, kind: nil)
+                ForEach(kinds, id: \.self) { kind in
+                    chip(title: ProductHubKinds.plural(kind), symbol: ProductHubKinds.symbol(kind),
+                         count: counts[kind] ?? 0, kind: kind)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .padding(.vertical, 2)
+        }
+        .modulaHorizontalRail()
+        .accessibilityIdentifier("product-hub.kinds")
+    }
+
+    private func chip(title: String, symbol: String, count: Int, kind: String?) -> some View {
+        let isSelected = selected == kind
+        return Button {
+            HapticEngine.shared.play(.selection)
+            onSelect(kind)
+        } label: {
             HStack(spacing: 6) {
-                // The pill is a real action, not a label: Open goes straight into the
-                // module; Install goes to the module page, where the permission review
-                // lives (installing must never skip it).
-                Button {
-                    HapticEngine.shared.play(.navigation)
-                    if installed { app.openInstalledModule(product.id) } else { onOpen(product) }
-                } label: {
-                    Group {
-                        if installed {
-                            Label("Installed", systemImage: "checkmark.circle.fill")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.green)
-                                .frame(maxWidth: .infinity).frame(height: 30)
-                                .background(Color.green.opacity(0.12), in: Capsule())
-                        } else {
-                            Text(product.installable ? "Install" : "Soon")
-                                .font(.caption.weight(.bold))
-                                .frame(maxWidth: .infinity).frame(height: 30)
-                                .modulaPrimaryCTA()
-                        }
-                    }
+                Image(systemName: symbol).font(.caption.weight(.semibold))
+                Text(title).font(.subheadline.weight(.semibold))
+                if count > 0 {
+                    Text("\(count)").font(.caption.weight(.bold).monospacedDigit()).opacity(0.7)
                 }
-                .buttonStyle(.plain)
-                .disabled(!installed && !product.installable)
-                .accessibilityLabel(installed ? "Open \(product.name)" : (product.installable ? "Install \(product.name)" : "\(product.name) coming soon"))
-                Menu {
-                    Button("View module", systemImage: "square.grid.2x2") { onOpen(product) }
-                    Button("What’s New", systemImage: "sparkles") {
-                        app.navigation.open(.productHub(.module(product.id, .whatsNew)))
-                    }
-                    Button("Share", systemImage: "square.and.arrow.up") {
-                        app.navigation.presented = .universalShare(.module(id: product.id, name: product.name, publisher: product.publisherName))
-                    }
-                    // No Uninstall here on purpose: uninstall (with its confirmation
-                    // dialog and password step-up for delete-data) lives on the module
-                    // page, and a menu item labelled Uninstall that only opened the
-                    // page would be a lie.
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30)
-                        .modulaGlass(in: Circle(), interactive: true)
-                }
-                .accessibilityLabel("More actions for \(product.name)")
             }
-            .padding(.top, 2)
+            .foregroundStyle(isSelected ? Color.modulaOnPrimary : .primary)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(isSelected ? app.appearance.liveAccent : Color.primary.opacity(0.06), in: Capsule())
+            .contentShape(Capsule())
         }
-        .padding(10)
-        .frame(width: 150)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
-        .accessibilityLabel("\(product.name), \(installed ? "installed" : "not installed")")
+        .buttonStyle(.plain)
+        // Transform only, and only the chip that changed.
+        .scaleEffect(reduceMotion || isSelected ? 1 : 0.98)
+        .animation(reduceMotion ? nil : .snappy, value: isSelected)
+        .accessibilityIdentifier("producthub.kind.\(kind ?? "all")")
+        .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-struct ProductHubInstalledRow: View {
-    let product: CatalogueProduct
-    let version: String?
+// MARK: The one cell
+
+/// Every kind, one cell: real art, name, kind and publisher (seal only when
+/// verified), a human line, and the state in words. Flat surface, no glass,
+/// no blur, no shadow — artwork provides the colour. Tapping a registry
+/// product zooms this exact cell into its detail (the shared hero morph);
+/// a Gubic-only game opens Gubic's own detail.
+struct ProductHubItemCard: View {
+    let item: ProductHubItem
+    var launches = false
+    var gubicStore: GubicStore?
+    /// Hub cards carry a visible ellipsis menu and the same actions on
+    /// long-press, with the cell itself as the preview. Cards borrowed by
+    /// Search, Discover and publisher keep their plain tap.
+    var showsActions = false
     var onOpen: (CatalogueProduct) -> Void
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.modulaHeroScope) private var heroScope
+    @State private var savedOverride: Bool?
+
+    private var isSaved: Bool { savedOverride ?? ProductHubSaved.contains(item.id) }
+
     var body: some View {
-        HStack(spacing: 10) {
-            Button { onOpen(product) } label: {
-                HStack(spacing: 12) {
-                    ProductArtwork(product: product, size: 56)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(product.name).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
-                        Text(product.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark.seal.fill").font(.caption2)
-                            Text([product.publisherName, version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · "))
+        if showsActions {
+            core
+                .overlay(alignment: .trailing) {
+                    Menu {
+                        cardActions
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Actions for \(item.name)")
+                    .accessibilityIdentifier("product.actions.\(item.id)")
+                }
+                .contextMenu {
+                    cardActions
+                } preview: {
+                    // The real cell at a fixed readable width: one cell,
+                    // no extra fetch, no invented detail.
+                    cell.frame(width: 320)
+                }
+        } else {
+            core
+        }
+    }
+
+    /// One action list for the button and the long-press, so they cannot
+    /// drift. Opening stays the card tap itself for a Gubic-only game;
+    /// saving is the real on-device Saved list the Yours section renders.
+    @ViewBuilder private var cardActions: some View {
+        if let product = item.product {
+            if launches {
+                Button("Open", systemImage: "play") { app.openInstalledModule(product.id) }
+            }
+            Button("View details", systemImage: "info.circle") { onOpen(product) }
+        }
+        Button(isSaved ? "Remove from Saved" : "Save",
+               systemImage: isSaved ? "bookmark.slash" : "bookmark") {
+            savedOverride = ProductHubSaved.toggle(item.id)
+            HapticEngine.shared.play(.selection)
+        }
+    }
+
+    private var core: some View {
+        Group {
+            if let product = item.product {
+                Button {
+                    if launches {
+                        app.openInstalledModule(product.id)
+                    } else {
+                        ModulaHeroMorph.arm(
+                            ModulaHeroMorph.sourceID(scope: heroScope, kind: "product", key: product.id),
+                            for: .productHub(.module(product.id, .overview)))
+                        onOpen(product)
+                    }
+                } label: { cell.modulaHeroSource("product", key: product.id) }
+                .buttonStyle(.modulaPress)
+                .accessibilityLabel(accessibilityText)
+            } else if let game = item.game, let gubicStore {
+                NavigationLink {
+                    GubicGameDetailView(gameId: game.id, initial: game, store: gubicStore)
+                } label: { cell }
+                .buttonStyle(.modulaPress)
+                .accessibilityLabel(accessibilityText)
+            } else {
+                // No action to take: one combined, non-interactive element.
+                cell
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(accessibilityText)
+            }
+        }
+        .accessibilityIdentifier("product.\(item.id)")
+    }
+
+    private var accessibilityText: String {
+        [item.name, ProductHubKinds.singular(item.kind), item.publisher.isEmpty ? nil : item.publisher,
+         item.publisherVerified ? "verified publisher" : nil, item.stateLine]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    private var cell: some View {
+        HStack(spacing: 14) {
+            artwork
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.name).font(.headline).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 4) {
+                    Text(ProductHubKinds.singular(item.kind))
+                    if !item.publisher.isEmpty {
+                        Text("·")
+                        Text(item.publisher).lineLimit(1)
+                        if item.publisherVerified {
+                            Image(systemName: "checkmark.seal.fill").accessibilityHidden(true)
                         }
-                        .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                if !item.summary.isEmpty {
+                    Text(item.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let line = item.stateLine {
+                    Text(line)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(item.state == .updateOffered ? app.appearance.liveAccent : Color.secondary)
+                }
             }
-            .buttonStyle(.plain)
-            Button { app.openInstalledModule(product.id) } label: {
-                Text("Open")
+            Spacer(minLength: 6)
+            if showsActions {
+                // Room for the 44pt ellipsis button overlaid above, so
+                // text never runs under it. The card tap still opens.
+                if launches {
+                    Image(systemName: "play.fill").font(.caption.weight(.bold))
+                        .foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+                Color.clear.frame(width: 36, height: 1).accessibilityHidden(true)
+            } else {
+                Image(systemName: launches ? "play.fill" : "chevron.right")
                     .font(.caption.weight(.bold))
-                    .padding(.horizontal, 14).frame(height: 32)
-                    .modulaPrimaryCTA()
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Open \(product.name)")
-            Menu {
-                Button("View module", systemImage: "square.grid.2x2") { onOpen(product) }
-                Button("What’s New", systemImage: "sparkles") {
-                    app.navigation.open(.productHub(.module(product.id, .whatsNew)))
-                }
-                Button("Version History", systemImage: "clock.arrow.circlepath") {
-                    app.navigation.open(.productHub(.module(product.id, .versionHistory)))
-                }
-                Button("Share", systemImage: "square.and.arrow.up") {
-                    app.navigation.presented = .universalShare(.module(id: product.id, name: product.name, publisher: product.publisherName))
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .modulaGlass(in: Circle(), interactive: true)
-            }
-            .accessibilityLabel("More actions for \(product.name)")
         }
-        .padding(12)
-        .frame(minHeight: 80)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
-        .accessibilityLabel("\(product.name), open")
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ModulaPalette.resolve(app.appearance, scheme: scheme).surface,
+                    in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous)
+            .stroke(Color.primary.opacity(0.07), lineWidth: 0.75))
+        .contentShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .opacity(item.state.isBrowsable ? 1 : 0.72)
+    }
+
+    @ViewBuilder private var artwork: some View {
+        if let product = item.product {
+            ProductArtwork(product: product, size: 64)
+        } else if let game = item.game {
+            ModuleArtImage(source: game.iconURL.map(ModuleArtSource.remote), maximumPixelSize: 256) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color(hex: "#343752"))
+                    Image(systemName: "gamecontroller").font(.title3).foregroundStyle(.white.opacity(0.85))
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .accessibilityHidden(true)
+        }
     }
 }
 
-
-// MARK: - Continue / previews / collections (real data; on-device recents)
+// MARK: Continue / saved (real data; on-device)
 
 /// Modules the user opened from the Hub, newest first. Stored on this iPhone only — there is no
 /// "recently used modules" route.
@@ -880,7 +1113,8 @@ enum ProductHubRecents {
 }
 
 /// Modules the user bookmarked from a module page, newest first. Stored on this
-/// iPhone only, same pattern as recents — there is no "saved modules" route.
+/// iPhone only, same pattern as recents — there is no "saved modules" route
+/// the Hub consumes yet.
 enum ProductHubSaved {
     static let key = "productHub.savedModules"
     static func load() -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
@@ -924,75 +1158,474 @@ extension AppEnvironment {
     }
 }
 
-struct ProductHubContinueCard: View {
-    let product: CatalogueProduct
-    var action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                ProductArtwork(product: product, size: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-                    Text("Resume").font(.caption).foregroundStyle(.secondary)
-                }
-                Image(systemName: "play.fill").font(.caption.weight(.bold))
-                    .frame(width: 32, height: 32).modulaPrimaryCTA(in: Circle())
-            }
-            .padding(10)
-            .frame(minHeight: 64)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+// MARK: - The District Spine (edge reel, 2026-12-11)
+//
+// Modula's own control, designed from the Hub's geography: a hairline
+// track with one node per real district — Discover, each kind that
+// actually has something browsable (plus Gubic, whose empty state is a
+// designed place), Yours, and Updates, because Updates is a real place
+// in the live Hub and a control that loses it would be a regression.
+// No Studio node (work mode is a deliberate threshold), no node for an
+// empty kind, no "0", no looping: the ends are ends.
+//
+// Conflict map, verified against the live shell on this head, and why
+// this is the safe bounded version rather than true edge arbitration:
+//   * Right edge: `SpatialSurfaceContainer` lays a 28pt strip
+//     (`SpatialSheetMetrics.edgeActivationWidth`) ABOVE the content with
+//     a high-priority drag, below the top bar and above the bottom
+//     chrome, live at tab roots. `spatial.canBegin` exclusion regions
+//     are only consulted when that drag ENDS — the strip still absorbs
+//     every touch under it, so registering an exclusion rectangle
+//     cannot hand touches to a content-level spine, and axis
+//     arbitration would mean rewriting the shell strip's hit testing.
+//   * Left edge: `ShellSidebarContainer` lays the same shape at 22pt
+//     (stack roots only); pushed screens belong to system Back.
+//   * So the spine claims a bounded window just INSIDE those strips
+//     (30pt from the right, 24pt from the left) and never touches the
+//     shell's gestures at all: sidebar, identity sheet, Back, Modules
+//     and Search panels behave precisely as before, from the real edge.
+//     The cost, stated plainly: a horizontal drag that starts on the
+//     spine itself is rejected rather than opening a shell surface —
+//     start it on the edge, as today. True in-window axis arbitration
+//     belongs in the spatial coordinator as its own reviewed change.
+//   * A touch starting in the spine's window is the spine's; anywhere
+//     else the shelf scrolls. Axis is decided once, early, and locked.
+//   * The spine exists only while browsing districts: detail is pushed
+//     over it, panels cover it, Hub search hides it, and the Coming
+//     soon collection (not a district) falls back to segment + rail.
+//
+// Known bound: the live Hub is one ScrollView with no per-district
+// scroll anchors, so scrubbing keeps the one offset (clamped by the
+// shelf) rather than restoring each district's place. Query, sort and
+// filters persist because they are the one session's, and a scrub never
+// fetches — every district renders from the warm item list.
+
+enum ProductHubSpineSide: String, CaseIterable, Identifiable {
+    case right, left, off
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .right: "Right"
+        case .left: "Left"
+        case .off: "Off"
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Continue \(product.name)")
+    }
+    /// Clearance from the physical edge: the shell's strip plus a breath.
+    var edgeClearance: CGFloat { self == .left ? 24 : 30 }
+}
+
+enum ProductHubSpinePreferences {
+    static let sideKey = "productHub.spine.side"
+    static let hapticsKey = "productHub.spine.haptics"
+    static let soundsKey = "productHub.spine.sounds"
+}
+
+struct ProductHubDistrict: Equatable, Identifiable {
+    let place: ProductHubPlace
+    let kind: String?
+    let title: String
+    let symbol: String
+    /// Under the active query, from the same counted collection the
+    /// shelves render. Zero is never printed as a number.
+    let count: Int
+    var id: String { "\(place.rawValue).\(kind ?? "all")" }
+}
+
+enum ProductHubDistricts {
+    static let pitch: CGFloat = 44
+    static let maximumVisible = 7
+    static let minimum = 4
+    static let cancelDistance: CGFloat = 72
+
+    static func make(items: [ProductHubItem], query: String, gubicEnabled: Bool) -> [ProductHubDistrict] {
+        let browsable = items.filter { $0.state.isBrowsable }
+        let present = Set(browsable.map(\.kind))
+        let ordered = ProductHubKinds.consumer
+            + present.subtracting(ProductHubKinds.consumer).sorted()
+        let discover = ProductHubSections.counted(items, place: .discover, query: query, waitingOnly: false)
+        let kindCounts = Dictionary(grouping: discover, by: \.kind).mapValues(\.count)
+        var districts = [ProductHubDistrict(
+            place: .discover, kind: nil, title: "Discover", symbol: "house", count: discover.count)]
+        // Gubic's designed empty place earns a node only while the
+        // feature is enabled — a disabled feature gets no node, even
+        // if a game record is in the list (review 6307956112 #4).
+        for kind in ordered where (present.contains(kind) || kind == "game")
+            && (kind != "game" || gubicEnabled) {
+            districts.append(ProductHubDistrict(
+                place: .discover, kind: kind,
+                title: kind == "game" ? "Gubic" : ProductHubKinds.plural(kind),
+                symbol: ProductHubKinds.symbol(kind), count: kindCounts[kind] ?? 0))
+        }
+        districts.append(ProductHubDistrict(
+            place: .yours, kind: nil, title: "Yours", symbol: "books.vertical",
+            count: ProductHubSections.counted(items, place: .yours, query: query, waitingOnly: false).count))
+        districts.append(ProductHubDistrict(
+            place: .updates, kind: nil, title: "Updates", symbol: "arrow.triangle.2.circlepath",
+            count: ProductHubSections.counted(items, place: .updates, query: query, waitingOnly: false).count))
+        return districts
+    }
+
+    /// The honest minimum: enough districts AND at least one browsable
+    /// kind behind them. Discover + Gubic + Yours + Updates are always
+    /// four on their own, so the count alone could never fail — a Hub
+    /// of nothing but not-available records gets segment + rail, not
+    /// a spine of promises (review 6307956112 #4).
+    static func meetsMinimum(districts: [ProductHubDistrict], items: [ProductHubItem]) -> Bool {
+        districts.count >= minimum && items.contains { $0.state.isBrowsable }
+    }
+
+    /// The named panel is capped at the nodes' own window and scrolls
+    /// inside it, so it can never outgrow the free window or reach the
+    /// tab capsule (review 6307956112 #3).
+    static func panelHeight(count: Int) -> CGFloat {
+        min(CGFloat(max(count, 0)) * pitch, CGFloat(maximumVisible) * pitch)
+    }
+
+    static func index(of districts: [ProductHubDistrict], place: ProductHubPlace, kind: String?) -> Int? {
+        districts.firstIndex { $0.place == place && $0.kind == kind }
+    }
+
+    /// A fixed scrubber, not a reel (review 6307956112 #1): the nodes
+    /// keep their places in the bounded window, so the selection is
+    /// the moving thing and it follows the finger — drag down towards
+    /// the node below and the selection goes there, exactly as a tap
+    /// on that node would. Clamped, never wrapping.
+    static func detent(start: Int, translationY: CGFloat, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return min(max(start + Int((translationY / pitch).rounded()), 0), count - 1)
+    }
+
+    /// How far the selection ring sits from the current node's centre.
+    /// Only the ring moves — the track and nodes never offset, so there
+    /// is no whole-spine sawtooth. The ring's absolute position
+    /// (detent x pitch + this) is the finger's, continuous across a
+    /// detent; past either end it resists and stops just past half a pitch,
+    /// with no tick — silence is the edge of the map.
+    static func ringOffset(start: Int, translationY: CGFloat, count: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        let index = detent(start: start, translationY: translationY, count: count)
+        let raw = translationY - CGFloat(index - start) * pitch
+        let limit = pitch / 2
+        guard abs(raw) > limit else { return raw }
+        // Reachable only clamped at an end: damped, then held.
+        let damped = limit + (abs(raw) - limit) / 3
+        return (raw < 0 ? -1 : 1) * min(damped, limit + 6)
+    }
+
+    static func window(count: Int, current: Int) -> Range<Int> {
+        guard count > maximumVisible else { return 0..<max(count, 0) }
+        let lower = min(max(current - maximumVisible / 2, 0), count - maximumVisible)
+        return lower..<(lower + maximumVisible)
+    }
+
+    /// Sliding well away from the edge, inward, abandons the scrub.
+    static func isCancel(translationX: CGFloat, side: ProductHubSpineSide) -> Bool {
+        side == .left ? translationX > cancelDistance : translationX < -cancelDistance
+    }
+
+    /// Nil while undecided; then vertical (the spine's) or not, once.
+    static func isVertical(translation: CGSize) -> Bool? {
+        guard max(abs(translation.width), abs(translation.height)) > 10 else { return nil }
+        return abs(translation.height) >= abs(translation.width) / 1.2
     }
 }
 
-/// Registry screenshots only. Ratings aren't shown: the registry has no ratings field or route.
-struct ProductHubPreviewCard: View {
-    let product: CatalogueProduct
-    var action: () -> Void
+/// One synthesised tick, Modula's own: a short low-passed noise burst
+/// over a dry body decay, identical at every detent — no pitch ladder,
+/// no sampled or system sound. Ambient and mixed, so the silent switch
+/// silences it and nothing is ducked; it refuses to reconfigure a
+/// session something else owns (a call, playback), stays silent under
+/// VoiceOver, and is rate-limited so a flick cannot machine-gun.
+@MainActor
+final class ProductHubSpineTick {
+    static let shared = ProductHubSpineTick()
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private var buffer: AVAudioPCMBuffer?
+    private var prepared = false
+    private var lastTick = Date.distantPast
+
+    func play() {
+        guard !UIAccessibility.isVoiceOverRunning,
+              Date().timeIntervalSince(lastTick) >= 0.04 else { return }
+        let session = AVAudioSession.sharedInstance()
+        guard session.category == .ambient || session.category == .soloAmbient else { return }
+        lastTick = Date()
+        if !prepared {
+            guard let made = Self.synthesise() else { return }
+            buffer = made
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: made.format)
+            prepared = true
+        }
+        guard let buffer else { return }
+        if session.category != .ambient {
+            try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+        }
+        try? session.setActive(true)
+        if !engine.isRunning { try? engine.start() }
+        guard engine.isRunning else { return }
+        if !player.isPlaying { player.play() }
+        player.scheduleBuffer(buffer, at: nil)
+    }
+
+    private static func synthesise() -> AVAudioPCMBuffer? {
+        let sampleRate = 44_100.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                            frameCapacity: AVAudioFrameCount(sampleRate * 0.035)),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = buffer.frameCapacity
+        var seed: UInt64 = 0x4D6F64756C61
+        var lowPassed = 0.0
+        for frame in 0..<Int(buffer.frameLength) {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let noise = Double(Int64(bitPattern: seed) >> 33) / Double(Int32.max)
+            lowPassed += (noise - lowPassed) * 0.35
+            let time = Double(frame) / sampleRate
+            let body = sin(2 * .pi * 1_650 * time) * 0.35
+            samples[frame] = Float((lowPassed * 0.8 + body) * exp(-time * 180) * 0.22)
+        }
+        return buffer
+    }
+}
+
+struct ProductHubDistrictSpine: View {
+    let districts: [ProductHubDistrict]
+    let currentIndex: Int
+    let side: ProductHubSpineSide
+    let query: String
+    let haptics: Bool
+    let sounds: Bool
+    /// Owned by the Hub, so an outside tap and any district or
+    /// search change underneath can dismiss it.
+    @Binding var panelOpen: Bool
+    var onSelect: (ProductHubDistrict) -> Void
+
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var startIndex: Int?
+    @State private var candidate: Int?
+    @State private var applied: Int?
+    @State private var startWindowLower = 0
+    @State private var ringOffset: CGFloat = 0
+    @State private var rejected = false
+    @State private var axisLocked = false
+    @State private var cancelling = false
+    @State private var awake = false
+    @State private var awakeToken = 0
+
+    private var effective: Int { cancelling ? (startIndex ?? currentIndex) : (candidate ?? currentIndex) }
+    private var district: ProductHubDistrict { districts[min(max(effective, 0), districts.count - 1)] }
+
     var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array((product.presentation?.screenshots ?? []).compactMap { $0.url.flatMap(URL.init(string:)) }.prefix(3).enumerated()), id: \.offset) { _, url in
-                            ModulaRemoteImage(url: url, cacheKey: "hub-shot:\(url.absoluteString)", maximumPixelSize: 600) { phase in
-                                switch phase {
-                                case .success(let image): Image(uiImage: image).resizable().scaledToFill()
-                                default: Color.primary.opacity(0.06)
-                                }
-                            }
-                            .frame(width: 96, height: 180)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        HStack(spacing: 8) {
+            if side == .left {
+                spine
+                inward
+            } else {
+                inward
+                spine
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy, value: panelOpen)
+        .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: awake)
+    }
+
+    @ViewBuilder private var inward: some View {
+        if panelOpen {
+            ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(districts.enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        panelOpen = false
+                        if index != currentIndex { commit(index) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.symbol).frame(width: 24)
+                            Text(flagText(item)).font(.subheadline.weight(index == currentIndex ? .bold : .regular))
+                            Spacer(minLength: 12)
+                            if index == currentIndex { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
                         }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("product-hub.spine.district.\(item.id)")
+                }
+            }
+            .frame(width: 220)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: 220, height: ProductHubDistricts.panelHeight(count: districts.count))
+            .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
+            .transition(.opacity)
+        } else if awake {
+            Text(cancelling ? "Release to stay" : flagText(district))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 40)
+                .background { surface(Capsule()) }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity)
+        }
+    }
+
+    /// Shared glass, which is already opaque under Reduce Transparency.
+    private func surface(_ shape: some Shape) -> some View {
+        Color.clear.modulaGlass(in: shape, interactive: false)
+    }
+
+    private func flagText(_ item: ProductHubDistrict) -> String {
+        if item.count > 0 { return "\(item.title) · \(item.count)" }
+        return query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? item.title : "\(item.title) · nothing matches"
+    }
+
+    private var spine: some View {
+        let range = ProductHubDistricts.window(count: districts.count, current: effective)
+        return VStack(spacing: 0) {
+            ForEach(range, id: \.self) { index in
+                node(index)
+            }
+        }
+        .frame(width: 48)
+        .background {
+            ZStack {
+                surface(Capsule())
+                Capsule().fill(Color.primary.opacity(reduceTransparency ? 0.35 : 0.16))
+                    .frame(width: 2)
+                    .padding(.vertical, 16)
+            }
+        }
+        .clipShape(Capsule())
+        .contentShape(Rectangle())
+        .gesture(scrub)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Hub district")
+        .accessibilityValue("\(flagText(district)), \(effective + 1) of \(districts.count)")
+        .accessibilityHint("Swipe up or down to change district")
+        .accessibilityIdentifier("product-hub.spine")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: if currentIndex + 1 < districts.count { commit(currentIndex + 1) }
+            case .decrement: if currentIndex > 0 { commit(currentIndex - 1) }
+            @unknown default: break
+            }
+        }
+        .accessibilityActions {
+            ForEach(Array(districts.enumerated()), id: \.element.id) { index, item in
+                Button(item.title) { commit(index) }
+            }
+        }
+    }
+
+    private func node(_ index: Int) -> some View {
+        let isCurrent = index == effective
+        return Image(systemName: districts[index].symbol)
+            .font(.system(size: isCurrent ? 18 : 14, weight: .semibold))
+            .foregroundStyle(isCurrent ? app.appearance.liveAccent : .secondary)
+            .frame(width: isCurrent ? 36 : 28, height: isCurrent ? 36 : 28)
+            .background {
+                if isCurrent {
+                    Circle().fill(app.appearance.liveAccent.opacity(0.16))
+                        .overlay { Circle().stroke(app.appearance.liveAccent, lineWidth: 1.5) }
+                        .offset(y: reduceMotion ? 0 : ringOffset)
+                }
+            }
+            .frame(width: 48, height: ProductHubDistricts.pitch)
+    }
+
+    private var scrub: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if startIndex == nil {
+                    startIndex = currentIndex
+                    applied = currentIndex
+                    startWindowLower = ProductHubDistricts.window(
+                        count: districts.count, current: currentIndex).lowerBound
+                    rejected = false
+                    axisLocked = false
+                    cancelling = false
+                    awake = true
+                    awakeToken += 1
+                }
+                guard !rejected, let start = startIndex else { return }
+                if !axisLocked {
+                    guard let vertical = ProductHubDistricts.isVertical(translation: value.translation) else { return }
+                    guard vertical else {
+                        // Horizontal belongs to the shell's edge, decided once.
+                        rejected = true
+                        awake = false
+                        return
+                    }
+                    axisLocked = true
+                }
+                panelOpen = false
+                let index = ProductHubDistricts.detent(
+                    start: start, translationY: value.translation.height, count: districts.count)
+                candidate = index
+                cancelling = ProductHubDistricts.isCancel(translationX: value.translation.width, side: side)
+                ringOffset = cancelling ? 0 : ProductHubDistricts.ringOffset(
+                    start: start, translationY: value.translation.height, count: districts.count)
+                let target = cancelling ? start : index
+                if target != applied {
+                    applied = target
+                    onSelect(districts[target])
+                    if !cancelling {
+                        if haptics { HapticEngine.shared.play(.selection) }
+                        if sounds { ProductHubSpineTick.shared.play() }
                     }
                 }
-                .modulaHorizontalRail()
-                HStack(spacing: 8) {
-                    ProductArtwork(product: product, size: 32)
-                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .onEnded { value in
+                defer {
+                    startIndex = nil
+                    candidate = nil
+                    applied = nil
+                    ringOffset = 0
+                    rejected = false
+                    axisLocked = false
+                    cancelling = false
+                    restSoon()
+                }
+                guard !rejected, let start = startIndex else { return }
+                if !axisLocked {
+                    // A tap: a node goes there; the current node opens the
+                    // named list, so dragging is never required.
+                    let visible = ProductHubDistricts.window(count: districts.count, current: start).count
+                    let tapped = startWindowLower
+                        + min(max(Int(value.startLocation.y / ProductHubDistricts.pitch), 0), visible - 1)
+                    if tapped == start {
+                        panelOpen.toggle()
+                    } else {
+                        panelOpen = false
+                        commit(tapped)
+                    }
+                } else if !cancelling, applied != start, haptics {
+                    HapticEngine.shared.play(.drop)
                 }
             }
-            .padding(10)
-            .frame(width: 320, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(product.name) previews")
     }
-}
 
-/// Collections derived from registry fields (publisher, kind, installability). There is no
-/// editorial collections route, so nothing is hand-picked.
-struct ProductHubDerivedCollection: Identifiable { let id: String; let title: String; let products: [CatalogueProduct] }
-enum ProductHubCollections {
-    static func make(_ products: [CatalogueProduct]) -> [ProductHubDerivedCollection] {
-        var out: [ProductHubDerivedCollection] = []
-        let modula = products.filter { $0.publisherName.localizedCaseInsensitiveContains("modula") }
-        if modula.count >= 2 { out.append(.init(id: "modula", title: "Made by Modula", products: modula)) }
-        let games = products.filter { $0.productKind.lowercased() == "game" }
-        if games.count >= 2 { out.append(.init(id: "games", title: "Games", products: games)) }
-        return out
+    private func commit(_ index: Int) {
+        guard districts.indices.contains(index) else { return }
+        onSelect(districts[index])
+        if haptics { HapticEngine.shared.play(.navigation) }
+        awake = true
+        restSoon()
+    }
+
+    private func restSoon() {
+        awakeToken += 1
+        let token = awakeToken
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1_200))
+            if awakeToken == token, startIndex == nil { awake = false }
+        }
     }
 }

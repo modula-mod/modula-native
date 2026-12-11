@@ -28,6 +28,11 @@ struct ModuleVersionsSection: View {
                         .accessibilityIdentifier("module.versions.installed")
                 }
             }
+            // Andrei's version doctrine, as the surface's own words: change
+            // is offered, never imposed, and going back is always real.
+            Text("Your version stays yours. Update if you want, stay if you don't — and you can always go back to a version you liked.")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             content
         }
         .accessibilityElement(children: .contain)
@@ -67,9 +72,9 @@ struct ModuleVersionsSection: View {
             }
             .accessibilityElement(children: .combine)
         } else if list != nil {
-            Text("The registry has no other versions of this module.").foregroundStyle(.secondary)
+            Text("No other versions of this product are published.").foregroundStyle(.secondary)
         } else if installedVersion == nil {
-            Text("Install the module to switch between its versions.").foregroundStyle(.secondary)
+            Text("Install it to switch between its versions.").foregroundStyle(.secondary)
         } else {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)

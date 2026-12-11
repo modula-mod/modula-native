@@ -265,6 +265,8 @@ struct ModuleListing: Equatable, Sendable {
     var installCount: Int?
     var chartRank: Int?
     var chartCategory: String?
+    /// Category size behind the rank; without it a rank means nothing.
+    var chartTotal: Int?
     var publishedAt: Date?
     var sizeBytes: Int?
     var releaseNotes: [String] = []
@@ -301,6 +303,7 @@ struct ModuleListing: Equatable, Sendable {
         installCount = market?["installations"]?["count"]?.int
         chartRank = market?["chart"]?["rank"]?.int
         chartCategory = market?["chart"]?["category"]?.string
+        chartTotal = market?["chart"]?["totalModules"]?.int
         let release = market?["release"]
         publishedAt = Self.date(release?["publishedAt"]?.string ?? json["publishedAt"]?.string)
         sizeBytes = release?["sizeBytes"]?.int ?? json["releaseSizeBytes"]?.int
@@ -508,17 +511,25 @@ enum ModuleHostPermissions {
             ModulePermissionRecord(
                 capability: permission,
                 purpose: purpose(for: permission),
-                state: "Declared · enforced by HostBridge"
+                state: "Declared by the product, enforced by Modula"
             )
         }
     }
 
     static func purpose(for permission: String) -> String {
         switch permission {
-        case "backend.records.list", "backend.records.get", "storage:records":
+        case "backend.records.list", "backend.records.get":
             return "Read records this module stores on your account"
-        case "backend.records.create", "backend.records.update", "backend.records.delete":
-            return "Create or change records this module stores on your account"
+        case "backend.records.create":
+            return "Create records this module stores on your account"
+        case "backend.records.update":
+            return "Change records this module stores on your account"
+        case "backend.records.delete":
+            return "Delete records this module stores on your account"
+        case "storage:records":
+            // ModulePolicy.registryAllows: this one registry grant covers
+            // every backend.records action. Never read-only wording.
+            return "Read, create, change and delete records this module stores on your account"
         case "settings:register":
             return "Register settings screens. This does not allow reading or writing settings values."
         case "settings:read":
@@ -540,9 +551,249 @@ enum ModuleHostPermissions {
         case "backgroundTask":
             return "Run a short background task for this module"
         default:
-            if permission.contains(":read") { return "Read \(permission)" }
-            if permission.contains(":write") { return "Write \(permission)" }
-            return "Requested capability: \(permission)"
+            // Registry vocabulary (records/finance/media/sharing) and the
+            // remaining host actions share the consent map below, so
+            // Technical details can never say less than the install sheet.
+            // Unknown identifiers fail honest, never raw as the main text.
+            return ProductHubPermissionLanguage.singleLine(permission)
+                ?? "A capability Modula can't describe yet."
         }
+    }
+}
+
+// MARK: - Permissions in human language
+
+/// People grant; manifests request. Capabilities are grouped by meaning —
+/// "Data in your account", "Your Finance", "Notifications" — with the raw
+/// identifiers kept behind a Technical details disclosure. An identifier
+/// this map does not know fails honest ("a capability Modula can't describe
+/// yet"), never silently hidden and never shown raw as the main text.
+enum ProductHubPermissionLanguage {
+    struct Group: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let symbol: String
+        let line: String
+        let permissions: [ModuleListing.Permission]
+        var hasHighRisk: Bool { permissions.contains { ["high", "restricted"].contains($0.risk.lowercased()) } }
+    }
+
+    /// Verified grant state for the detail page, fail-closed. "Granted" is
+    /// said only when a verified grant list covers the declared set;
+    /// loading, failed-with-nothing-verified, failed-with-last-verified
+    /// and partial are distinct states, and none of them guesses.
+    enum GrantSummary: Equatable {
+        case notInstalled
+        case checking
+        /// Fetch failed and nothing was ever verified.
+        case unverified
+        case allGranted(lastVerifiedOnly: Bool)
+        case partial(missing: Int, total: Int, lastVerifiedOnly: Bool)
+    }
+
+    static func grantSummary(installed: Bool, declared: [String], verifiedGrants: [String]?, failed: Bool) -> GrantSummary {
+        guard installed else { return .notInstalled }
+        guard let verifiedGrants else { return failed ? .unverified : .checking }
+        let missing = declared.filter { !verifiedGrants.contains($0) }.count
+        return missing == 0
+            ? .allGranted(lastVerifiedOnly: failed)
+            : .partial(missing: missing, total: declared.count, lastVerifiedOnly: failed)
+    }
+
+    private struct Known {
+        let group: String
+        let title: String
+        let symbol: String
+        /// Exactly this capability, no more. Records capabilities share a
+        /// verb-aggregated line instead (see `recordsLine`).
+        let line: String
+    }
+
+    /// The exact capabilities this build can describe. Detail and the
+    /// install sheet render listing.permissions, which is REGISTRY
+    /// vocabulary first (review 6307658573 A): storage:records, the three
+    /// FinanceBridge.registryPermission grants, and the records/media/
+    /// sharing patterns ModulePolicy actually honours (knownEntry). Host
+    /// bridge actions stay, because a manifest can declare them. Anything
+    /// else is honest unknown. This is consent UI: no line is inferred
+    /// from a loose prefix, a registry pattern must match ModulePolicy's
+    /// shape exactly, and finance.invoices.delete alone says only that it
+    /// can delete invoices.
+    private static let known: [String: Known] = [
+        "backend.records.list": records, "backend.records.get": records,
+        "backend.records.create": records, "backend.records.update": records,
+        "backend.records.delete": records, "storage:records": records,
+
+        // The three registry Finance grants, each naming every action
+        // FinanceBridge.registryPermission maps onto it — no less.
+        "finance:earnings:read": finance("See your Finance overview and creator earnings."),
+        "finance:bookkeeping:read": finance("Read your Finance activity, settings, entries and invoices."),
+        "finance:bookkeeping:write": finance("Change your Finance settings; create, change and delete Finance entries and invoices; mark invoices sent or void; record or void invoice payments; and create or revoke invoice share links."),
+
+        "finance.overview": finance("See your Finance overview."),
+        "finance.activity.list": finance("See your Finance activity."),
+        "finance.creator.get": finance("See your creator Finance summary."),
+        "finance.creator.entries": finance("See your creator Finance entries."),
+        "finance.settings.get": finance("Read your Finance settings."),
+        "finance.settings.update": finance("Change your Finance settings."),
+        "finance.entries.get": finance("Read a Finance entry."),
+        "finance.entries.create": finance("Create Finance entries."),
+        "finance.entries.update": finance("Change Finance entries."),
+        "finance.entries.delete": finance("Delete Finance entries."),
+        "finance.invoices.list": finance("List your invoices."),
+        "finance.invoices.get": finance("Read an invoice."),
+        "finance.invoices.create": finance("Create invoices."),
+        "finance.invoices.update": finance("Change invoices."),
+        "finance.invoices.delete": finance("Delete invoices."),
+        "finance.invoices.markSent": finance("Mark invoices as sent."),
+        "finance.invoices.void": finance("Void invoices."),
+        "finance.invoices.recordPayment": finance("Record payments on invoices."),
+        "finance.invoices.voidPayment": finance("Void payments recorded on invoices."),
+        "finance.invoices.share": finance("Create share links for invoices."),
+        "finance.invoices.shareRevoke": finance("Revoke invoice share links."),
+        "finance.preferences.get": finance("Read Finance preferences on this iPhone."),
+        "finance.preferences.update": finance("Change Finance preferences on this iPhone."),
+        "finance.biometric.confirm": Known(group: "security", title: "Security on this iPhone", symbol: "faceid",
+                                           line: "Ask you to confirm with Face ID or Touch ID."),
+
+        "settings:register": Known(group: "settings", title: "Its settings", symbol: "gearshape",
+                                   line: "Register its own settings screens. This does not allow reading or writing settings values."),
+        "settings:read": Known(group: "settings", title: "Its settings", symbol: "gearshape",
+                               line: "Read its own settings."),
+        "settings:write": Known(group: "settings", title: "Its settings", symbol: "gearshape",
+                                line: "Change its own settings."),
+        "notifications": Known(group: "notifications", title: "Notifications", symbol: "bell",
+                               line: "Notify you about its activity."),
+        "mediaPicker": Known(group: "files", title: "Files and photos", symbol: "photo.on.rectangle",
+                             line: "Open the system photo or file picker."),
+        "share": Known(group: "sharing", title: "Sharing", symbol: "square.and.arrow.up",
+                       line: "Open the system share sheet."),
+        "biometrics": Known(group: "security", title: "Security on this iPhone", symbol: "faceid",
+                            line: "Use Face ID or Touch ID."),
+        "secureStorage": Known(group: "security", title: "Security on this iPhone", symbol: "faceid",
+                               line: "Store secrets for it in the Keychain."),
+        "localIntelligence": Known(group: "intelligence", title: "On-device intelligence", symbol: "brain",
+                                   line: "Use on-device Nodus. Content marked local-only never leaves this iPhone."),
+        "backgroundTask": Known(group: "background", title: "In the background", symbol: "moon",
+                                line: "Run a short background task."),
+
+        "navigation.open": inside("Open screens inside Modula."),
+        "haptics.selection": inside("Use a gentle selection haptic."),
+        "haptics.confirmation": inside("Use a confirmation haptic."),
+        "diagnostics.ready": inside("Tell Modula it loaded."),
+        "diagnostics.dataReady": inside("Tell Modula its data is ready."),
+        "diagnostics.fail": inside("Tell Modula something failed."),
+    ]
+
+    private static let records = Known(group: "records", title: "Data in your account", symbol: "tray.full", line: "")
+    private static func finance(_ line: String) -> Known {
+        Known(group: "finance", title: "Your Finance", symbol: "banknote", line: line)
+    }
+    private static func inside(_ line: String) -> Known {
+        Known(group: "inside", title: "Inside Modula", symbol: "square.grid.2x2", line: line)
+    }
+
+    /// Exact entry for one identifier: the table above, or a registry
+    /// pattern in precisely the shape ModulePolicy.classify accepts
+    /// (family:subject:action, nothing empty) with an action the host
+    /// honours. Media and sharing say only what the host proves
+    /// (ModulePolicy.hostCapabilities: the picker, the share sheet) —
+    /// a read/write suffix never becomes a library claim.
+    private static func knownEntry(_ id: String) -> Known? {
+        if let entry = known[id] { return entry }
+        let parts = id.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 3, parts.allSatisfy({ !$0.isEmpty }),
+              let action = parts.last else { return nil }
+        switch parts[0] {
+        case "records" where ["read", "write", "delete"].contains(action):
+            return records
+        case "media" where ["read", "write"].contains(action):
+            return Known(group: "files", title: "Files and photos", symbol: "photo.on.rectangle",
+                         line: "Open the system photo or file picker.")
+        case "sharing" where ["read", "write"].contains(action):
+            return Known(group: "sharing", title: "Sharing", symbol: "square.and.arrow.up",
+                         line: "Open the system share sheet.")
+        default:
+            return nil
+        }
+    }
+
+    /// One identifier's exact line, for Technical details. Nil is unknown.
+    static func singleLine(_ id: String) -> String? {
+        guard let entry = knownEntry(id) else { return nil }
+        return entry.group == "records"
+            ? recordsLine([ModuleListing.Permission(permission: id, risk: "", reason: "")])
+            : entry.line
+    }
+
+    static func groups(_ permissions: [ModuleListing.Permission]) -> [Group] {
+        var order: [String] = []
+        var buckets: [String: (title: String, symbol: String, items: [ModuleListing.Permission])] = [:]
+        for permission in permissions {
+            let entry = knownEntry(permission.permission)
+            let id = entry?.group ?? "other"
+            if buckets[id] == nil {
+                order.append(id)
+                buckets[id] = (entry?.title ?? "Other capabilities",
+                               entry?.symbol ?? "questionmark.circle", [])
+            }
+            buckets[id]?.items.append(permission)
+        }
+        return order.compactMap { id in
+            guard let bucket = buckets[id] else { return nil }
+            let line: String
+            switch id {
+            case "records": line = recordsLine(bucket.items)
+            case "other":
+                line = bucket.items.count == 1
+                    ? "A capability Modula can't describe yet. The exact identifier is in Technical details."
+                    : "Capabilities Modula can't describe yet. The exact identifiers are in Technical details."
+            default:
+                // Each declared capability's own exact line, once.
+                var seen = Set<String>()
+                line = bucket.items.compactMap { knownEntry($0.permission)?.line }
+                    .filter { seen.insert($0).inserted }
+                    .joined(separator: " ")
+            }
+            return Group(id: id, title: bucket.title, symbol: bucket.symbol,
+                         line: line, permissions: bucket.items)
+        }
+    }
+
+    /// Verbs from the exact records capabilities declared: a read-only
+    /// product never claims it can delete, and storage:records — which
+    /// ModulePolicy.registryAllows treats as covering every
+    /// backend.records action — never reads as read-only. A registry
+    /// records grant takes its verb from the suffix the host honours:
+    /// read is list/get, write is create/update, delete is delete.
+    private static func recordsLine(_ items: [ModuleListing.Permission]) -> String {
+        var canRead = false, canCreate = false, canChange = false, canDelete = false
+        for id in Set(items.map(\.permission)) {
+            switch id {
+            case "backend.records.list", "backend.records.get": canRead = true
+            case "backend.records.create": canCreate = true
+            case "backend.records.update": canChange = true
+            case "backend.records.delete": canDelete = true
+            case "storage:records":
+                canRead = true; canCreate = true; canChange = true; canDelete = true
+            default:
+                guard knownEntry(id)?.group == "records" else { continue }
+                switch id.split(separator: ":").last {
+                case "read": canRead = true
+                case "write": canCreate = true; canChange = true
+                case "delete": canDelete = true
+                default: break
+                }
+            }
+        }
+        var verbs: [String] = []
+        if canRead { verbs.append("read") }
+        if canCreate { verbs.append("create") }
+        if canChange { verbs.append("change") }
+        if canDelete { verbs.append("delete") }
+        guard !verbs.isEmpty else { return "A capability Modula can't describe yet." }
+        let joined = verbs.count == 1 ? verbs[0]
+            : verbs.dropLast().joined(separator: ", ") + " and " + verbs[verbs.count - 1]
+        return "\(joined.prefix(1).uppercased())\(joined.dropFirst()) the data it stores in your account."
     }
 }
