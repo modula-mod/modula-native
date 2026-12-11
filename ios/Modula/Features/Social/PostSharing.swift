@@ -61,9 +61,12 @@ enum PostSharing {
         Task { await app.postActions.recordShare(post) }
     }
 
-    static func presentSystemSheet(items: [Any]) {
-        guard let presenter = topViewController() else { return }
+    /// `onComplete` runs when the sheet finishes (or immediately if it cannot be shown), so
+    /// callers sharing a temporary file can delete it instead of leaving a copy behind.
+    static func presentSystemSheet(items: [Any], onComplete: (() -> Void)? = nil) {
+        guard let presenter = topViewController() else { onComplete?(); return }
         let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in onComplete?() }
         if let popover = controller.popoverPresentationController {
             popover.sourceView = presenter.view
             popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)

@@ -209,3 +209,330 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertTrue(PasskeySupport.nativeCreationReady(bundleID: "digital.modula.app", hasEntitlement: true))
     }
 }
+
+// MARK: - Settings audit S01/S05: typed allowlist device export / restore
+
+@MainActor
+final class DeviceSettingsBackupTests: XCTestCase {
+    private func makeDefaults() -> UserDefaults {
+        let name = "modula.tests.device-backup.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    private func plist(_ payload: [String: Any]) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)
+    }
+
+    private func file(version: Int = DeviceSettingsBackup.currentVersion,
+                      values: [String: Any],
+                      extra: [String: Any] = [:]) throws -> Data {
+        var payload: [String: Any] = ["format": "modula.device-settings", "version": version, "values": values]
+        for (key, value) in extra { payload[key] = value }
+        return try plist(payload)
+    }
+
+    /// S01 fixture: a device full of private activity exports none of it.
+    func testExportContainsOnlyAllowlistedSafePreferences() throws {
+        let defaults = makeDefaults()
+        let secrets: [String: Any] = [
+            "messages.inbox.previewLines.v1": Data("decrypted-e2ee-text".utf8),
+            "messages.drafts.v1": "unsent draft",
+            "messages.scheduled.v1": "scheduled secret",
+            "messages.pinnedMessages.v1": "pinned excerpt",
+            "messages.lockedChats.v1": ["chat-1"],
+            "messages.hidden.v1": ["chat-2"],
+            "messages.nicknames.v1": ["chat-1": "nickname"],
+            "messages.v2.disabled": true,
+            "browser.history.v1": ["https://example.com/private"],
+            "browser.extensions.installed": ["ext-1"],
+            "search.saved.v1": ["private query"],
+            "composer.mascot.assistant.context": "name, birthday, notes",
+            "composer.mascot.assistant.rules": "rules",
+            "composer.mascot.assistant.autoSend": true,
+            "board.mood.v1": "mood",
+            "community.local.settings": Data("blocked words".utf8),
+            "calls.notes.v1": "call note",
+            "push.registeredDeviceID": "voip-id",
+            "reels.remix.drafts.v1": Data("remix".utf8),
+            "saved.folders.v1": ["folder"],
+            "moliboo.care.v1.pip": "care",
+            "activity.dismissed.v1": ["event-1"],
+            // Device settings that are still never exported: a restore must not widen an
+            // audience, re-enable link previews, or keep photo location metadata.
+            ModulaPreferences.Key.creatorDefaultAudience: "close",
+            ModulaPreferences.Key.chatsLinkPreviews: false,
+            ModulaPreferences.Key.mediaSaveOriginals: true,
+            ModulaPreferences.Key.sharingIncludeHandle: true,
+            ModulaPreferences.Key.focusFilterActive: true,
+            ModulaPreferences.Key.labsVerboseLogging: true,
+        ]
+        for (key, value) in secrets { defaults.set(value, forKey: key) }
+        defaults.set(true, forKey: ModulaPreferences.Key.batteryDataSaver)
+        defaults.set("high", forKey: ModulaPreferences.Key.mediaVideoQuality)
+        defaults.set(1.5, forKey: ModulaPreferences.Key.audioVoicePlaybackSpeed)
+        // A corrupt stored value is dropped, not exported.
+        defaults.set("ultra", forKey: ModulaPreferences.Key.cameraFormat)
+
+        let export = try DeviceSettingsBackup.exportData(defaults)
+        XCTAssertEqual(export.count, 3)
+        let text = String(decoding: export.data, as: UTF8.self)
+        for key in secrets.keys { XCTAssertFalse(text.contains(key), "export leaked \(key)") }
+        for fragment in ["decrypted-e2ee-text", "unsent draft", "scheduled secret", "private query",
+                         "birthday", "voip-id", "example.com"] {
+            XCTAssertFalse(text.contains(fragment), "export leaked \(fragment)")
+        }
+        let plan = try DeviceSettingsBackup.plan(from: export.data)
+        XCTAssertEqual(Set(plan.items.map(\.key)),
+                       [ModulaPreferences.Key.batteryDataSaver, ModulaPreferences.Key.mediaVideoQuality,
+                        ModulaPreferences.Key.audioVoicePlaybackSpeed])
+    }
+
+    func testSchemaHasNoContentAccountOrProtectionKeys() {
+        let banned = ["messages.", "browser.", "search.", "board.", "calls.", "community.", "reels.",
+                      "saved.", "moliboo.", "activity.", "composer.", "home.", "chat.", "display.",
+                      "push.", "e2ee", "lock", "token", "secret", "audience", "linkPreviews",
+                      "saveOriginals", "extension", "disabled", "autoSend", "quietHours", "digests", "labs"]
+        for field in DeviceSettingsBackup.fields {
+            for fragment in banned {
+                XCTAssertFalse(field.key.contains(fragment), "\(field.key) contains \(fragment)")
+            }
+        }
+        XCTAssertEqual(Set(DeviceSettingsBackup.fields.map(\.key)).count, DeviceSettingsBackup.fields.count)
+    }
+
+    func testRoundTripAppliesOnlyListedSettings() throws {
+        let source = makeDefaults()
+        source.set(false, forKey: ModulaPreferences.Key.timeRelative)
+        source.set("imperial", forKey: ModulaPreferences.Key.unitsDistance)
+        let plan = try DeviceSettingsBackup.plan(from: DeviceSettingsBackup.exportData(source).data)
+        XCTAssertEqual(plan.items.count, 2)
+        XCTAssertNotNil(plan.exportedAt)
+
+        let target = makeDefaults()
+        target.set(true, forKey: ModulaPreferences.Key.batteryDataSaver)
+        target.set("keep me", forKey: "messages.drafts.v1")
+        XCTAssertEqual(try DeviceSettingsBackup.apply(plan, into: target), 2)
+        XCTAssertEqual(target.object(forKey: ModulaPreferences.Key.timeRelative) as? Bool, false)
+        XCTAssertEqual(target.string(forKey: ModulaPreferences.Key.unitsDistance), "imperial")
+        // Absent from the file: untouched, including data a restore must never reach.
+        XCTAssertEqual(target.object(forKey: ModulaPreferences.Key.batteryDataSaver) as? Bool, true)
+        XCTAssertEqual(target.string(forKey: "messages.drafts.v1"), "keep me")
+    }
+
+    /// S05 crafted files: every one is rejected whole, before any write.
+    func testCraftedFilesAreRejected() throws {
+        let safe = ModulaPreferences.Key.batteryDataSaver
+        let cases: [(String, Data)] = [
+            ("version 1", try file(version: 1, values: [safe: true])),
+            ("future version", try file(version: 99, values: [safe: true])),
+            ("scheduled injection", try file(values: [safe: true, "messages.scheduled.v1": "send this"])),
+            ("e2ee disable", try file(values: ["messages.v2.disabled": true])),
+            ("chat locks", try file(values: ["messages.lockedChats.v1": [String]() ])),
+            ("assistant autoSend", try file(values: ["composer.mascot.assistant.autoSend": true])),
+            ("extensions", try file(values: ["browser.extensions.installed": ["ext"]])),
+            ("audience widening", try file(values: [ModulaPreferences.Key.creatorDefaultAudience: "public"])),
+            ("unknown top level", try file(values: [safe: true], extra: ["accountID": "someone"])),
+            ("integer is not bool", try file(values: [safe: 1])),
+            ("string is not bool", try file(values: [safe: "yes"])),
+            ("choice outside set", try file(values: [ModulaPreferences.Key.mediaVideoQuality: "ultra"])),
+            ("number out of range", try file(values: [ModulaPreferences.Key.audioVoicePlaybackSpeed: 40.0])),
+            ("bool is not number", try file(values: [ModulaPreferences.Key.audioVoicePlaybackSpeed: true])),
+            ("empty values", try file(values: [:])),
+            ("wrong format", try plist(["format": "other", "version": 2, "values": [safe: true]])),
+            ("not a plist", Data("hello".utf8)),
+            ("oversized", Data(repeating: 65, count: DeviceSettingsBackup.maxBytes + 1)),
+        ]
+        for (name, data) in cases {
+            XCTAssertThrowsError(try DeviceSettingsBackup.plan(from: data), name)
+        }
+    }
+
+    func testVersionOneIsNamedAsUnsupported() throws {
+        XCTAssertThrowsError(try DeviceSettingsBackup.plan(from: file(version: 1, values: ["board.mood.v1": "x"]))) { error in
+            XCTAssertEqual(error as? DeviceSettingsBackup.BackupError, .unsupportedVersion(1))
+        }
+    }
+
+    func testRollbackRestoresPreviousValuesOnMismatch() throws {
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: ModulaPreferences.Key.timeRelative)
+        let plan = try DeviceSettingsBackup.plan(from: file(values: [
+            ModulaPreferences.Key.timeRelative: false,
+            ModulaPreferences.Key.batteryDataSaver: true,
+        ]))
+        XCTAssertThrowsError(try DeviceSettingsBackup.apply(plan, into: defaults) { defaults, key, value in
+            // One write lands wrong; the whole restore must be put back.
+            defaults.set(key == ModulaPreferences.Key.batteryDataSaver ? "wrong" : value, forKey: key)
+        }) { error in
+            XCTAssertEqual(error as? DeviceSettingsBackup.BackupError, .applyFailed)
+        }
+        XCTAssertEqual(defaults.object(forKey: ModulaPreferences.Key.timeRelative) as? Bool, true)
+        XCTAssertNil(defaults.object(forKey: ModulaPreferences.Key.batteryDataSaver))
+    }
+
+    func testAccountSwitchPurgeCoversAuditGaps() {
+        let keys = Set(AccountScopedDefaultsPurge.accountKeys)
+        for key in ["reels.remix.drafts.v1", "reels.series.v1", "reels.retention.v1", "activity.dismissed.v1",
+                    "messages.hidden.v1", "messages.archived.v1", "messages.lastRead.v1",
+                    "messages.outgoingColor.v1", "community.local.settings",
+                    "composer.mascot.assistant.context", "composer.mascot.assistant.rules",
+                    "composer.mascot.assistant.autoSend", "composer.mascot.assistant.enabled",
+                    "composer.mascot.assistant.kind", "moliboo.modes.conversations",
+                    "settings.quietHours.manualActive", "settings.quietHours.manualUntil",
+                    "messages.inbox.previewLines.v1"] {
+            XCTAssertTrue(keys.contains(key), "purge missing \(key)")
+        }
+    }
+
+    /// Decrypted / disappearing text must never reach plaintext defaults again.
+    func testPreviewCacheNeverPersistsMessageText() {
+        InboxChatPreviewCache.clear()
+        let message = Message(id: "m-e2ee", conversationID: "chat-e2ee", sender: MessagingFixtures.sophia,
+                              body: .text("decrypted secret"), sentAt: MessagingFixtures.now,
+                              delivery: .sent, isOwn: false)
+        InboxChatPreviewCache.remember(conversationID: "chat-e2ee", messages: [message])
+        XCTAssertNil(UserDefaults.standard.object(forKey: "messages.inbox.previewLines.v1"))
+        InboxChatPreviewCache.clear()
+    }
+
+    func testPreviewCacheDropsExpiredDisappearingMessages() {
+        InboxChatPreviewCache.clear()
+        var expired = Message(id: "m-old", conversationID: "chat-ttl", sender: MessagingFixtures.sophia,
+                              body: .text("gone"), sentAt: Date(timeIntervalSinceNow: -3600),
+                              delivery: .sent, isOwn: false)
+        expired.expiresAt = Date(timeIntervalSinceNow: -60)
+        let live = Message(id: "m-live", conversationID: "chat-ttl", sender: MessagingFixtures.sophia,
+                           body: .text("still here"), sentAt: Date(), delivery: .sent, isOwn: false)
+        let conversation = Conversation(id: "chat-ttl", kind: .direct, participants: [MessagingFixtures.sophia],
+                                        lastMessage: nil, unreadCount: 0, updatedAt: Date(), titleOverride: nil)
+        XCTAssertEqual(InboxChatPreviewCache.build(conversation: conversation, messages: [expired, live]).map(\.text),
+                       ["still here"])
+        InboxChatPreviewCache.clear()
+    }
+    /// Review 6285738877 Blocking 1: the live singleton, not just its defaults.
+    /// With auto-send on it can post as the user, so nothing may survive.
+    func testAssistantSharedStoreDoesNotSurviveAccountChange() {
+        let store = MascotAssistantStore.shared
+        store.enabled = true
+        store.autoSend = true
+        store.kindRaw = "previous-account-kind"
+        store.rules = [.fresh(keywords: ["zebra-secret"])]
+        store.context = MascotUserContext(name: "Previous", bio: "private bio", notes: "private notes")
+        store.persistRules()
+        store.persistContext()
+
+        store.resetForAccountChange()
+
+        XCTAssertFalse(store.enabled)
+        XCTAssertFalse(store.autoSend)
+        XCTAssertEqual(store.kindRaw, ModulaMascotKind.pip.rawValue)
+        XCTAssertNil(store.match(in: "zebra-secret"))
+        XCTAssertTrue(store.context.isEmpty)
+        // The didSets wrote defaults on the way through; none may be left behind.
+        for key in [MascotAssistantSettings.enabledKey, MascotAssistantSettings.kindKey,
+                    MascotAssistantSettings.autoSendKey, MascotAssistantSettings.rulesKey,
+                    MascotAssistantSettings.contextKey] {
+            XCTAssertNil(UserDefaults.standard.object(forKey: key), "assistant key survived: \(key)")
+        }
+    }
+
+    func testEmptyExportIsExplainedAndVersionCopySplitsOlderFromNewer() {
+        XCTAssertThrowsError(try DeviceSettingsBackup.exportData(makeDefaults())) { error in
+            XCTAssertEqual(error as? DeviceSettingsBackup.BackupError, .nothingToExport)
+        }
+        XCTAssertTrue(DeviceSettingsBackup.BackupError.unsupportedVersion(1).userMessage.contains("older"))
+        XCTAssertTrue(DeviceSettingsBackup.BackupError.unsupportedVersion(99).userMessage.contains("newer"))
+        XCTAssertFalse(DeviceSettingsBackup.BackupError.unsupportedVersion(99).userMessage.contains("older"))
+    }
+
+    // MARK: Preview revalidation (review 6285738877 Blocking 3)
+
+    private func previewConversation(id: String, snippet: MessagePreview? = nil,
+                                     ttl: Int? = nil) -> Conversation {
+        Conversation(id: id, kind: .direct, participants: [MessagingFixtures.sophia],
+                     lastMessage: snippet, unreadCount: 0, updatedAt: Date(), titleOverride: nil,
+                     disappearingTtlSeconds: ttl)
+    }
+
+    private func previewMessage(_ id: String, _ chat: String, _ text: String, at: Date) -> Message {
+        Message(id: id, conversationID: chat, sender: MessagingFixtures.sophia,
+                body: .text(text), sentAt: at, delivery: .sent, isOwn: false)
+    }
+
+    /// A line remembered while live, read back after its deadline with no thread
+    /// loaded: neither the line nor the same message's snippet may show.
+    func testRememberedPreviewLineExpiresInMemoryAndSnippetDoesNotReviveIt() {
+        InboxChatPreviewCache.clear()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var message = previewMessage("m-ttl", "chat-expiry", "disappearing", at: start)
+        message.expiresAt = start.addingTimeInterval(60)
+        InboxChatPreviewCache.remember(conversationID: "chat-expiry", messages: [message], now: start)
+        let conversation = previewConversation(
+            id: "chat-expiry",
+            snippet: MessagePreview(id: "m-ttl", body: "disappearing", sentAt: start, senderID: nil))
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [], now: start).map(\.text),
+                       ["disappearing"])
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [],
+                                                   now: start.addingTimeInterval(61)), [])
+        InboxChatPreviewCache.clear()
+    }
+
+    /// All-expired and all-deleted loaded threads preview as empty, and the stale
+    /// snippet stays suppressed once the thread is no longer loaded.
+    func testAllExpiredOrDeletedThreadClearsPreviewAndSnippet() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        for deleted in [false, true] {
+            InboxChatPreviewCache.clear()
+            let chat = deleted ? "chat-deleted" : "chat-all-expired"
+            var message = previewMessage("m-gone", chat, "gone", at: start)
+            if deleted { message.isDeleted = true } else { message.expiresAt = start.addingTimeInterval(-1) }
+            let conversation = previewConversation(
+                id: chat,
+                snippet: MessagePreview(id: "m-gone", body: "gone", sentAt: start, senderID: nil))
+            XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [message], now: start), [])
+            XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [], now: start), [])
+        }
+        InboxChatPreviewCache.clear()
+    }
+
+    /// A deletion inside a still-live thread changes the visible tail, so no
+    /// cache hit can return the pre-deletion lines.
+    func testPreviewCacheHitCannotReturnDeletedLine() {
+        InboxChatPreviewCache.clear()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let keep = previewMessage("m-keep", "chat-hit", "keep", at: start)
+        var gone = previewMessage("m-gone", "chat-hit", "gone", at: start.addingTimeInterval(1))
+        let conversation = previewConversation(id: "chat-hit")
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [keep, gone], now: start).map(\.text),
+                       ["keep", "gone"])
+        gone.isDeleted = true
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [keep, gone], now: start).map(\.text),
+                       ["keep"])
+        InboxChatPreviewCache.clear()
+    }
+
+    /// Snippet-only chats: the disappearing timer and a server-blanked deleted
+    /// body both suppress the snippet (and any remembered line for it).
+    func testSnippetTimerAndBlankedDeletedBodyAreSuppressed() {
+        InboxChatPreviewCache.clear()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let timed = previewConversation(
+            id: "chat-snippet-ttl",
+            snippet: MessagePreview(id: "m1", body: "timed", sentAt: start, senderID: nil), ttl: 60)
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: timed, messages: [], now: start).map(\.text), ["timed"])
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: timed, messages: [],
+                                                   now: start.addingTimeInterval(61)), [])
+
+        let live = previewConversation(
+            id: "chat-snippet-deleted",
+            snippet: MessagePreview(id: "m2", body: "before", sentAt: start, senderID: nil))
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: live, messages: [], now: start).map(\.text), ["before"])
+        let blanked = previewConversation(
+            id: "chat-snippet-deleted",
+            snippet: MessagePreview(id: "m2", body: "", sentAt: start, senderID: nil))
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: blanked, messages: [], now: start), [])
+        InboxChatPreviewCache.clear()
+    }
+}
