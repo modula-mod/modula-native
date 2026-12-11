@@ -1,5 +1,4 @@
 import SwiftUI
-import AVFoundation
 import Network
 #if canImport(FoundationModels)
 import FoundationModels
@@ -72,88 +71,27 @@ final class MascotContext {
 @MainActor
 final class MascotSound {
     static let shared = MascotSound()
-    enum Cue: CaseIterable { case hop, pick, send, wake, tick, pop }
-
-    private var engine: AVAudioEngine?
-    private var player: AVAudioPlayerNode?
-    private var buffers: [Cue: AVAudioPCMBuffer] = [:]
-    private var idleStop: Task<Void, Never>?
-    private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+    enum Cue: String, CaseIterable { case hop, pick, send, wake, tick, pop }
 
     var enabled: Bool { UserDefaults.standard.object(forKey: ModulaMascotSettings.soundsKey) as? Bool ?? true }
 
+    /// Synthesis lives in `ModulaSoundSynthesiser` (the design system's one
+    /// engine); the mascot keeps its six cues, its own "Moliboo sounds" toggle
+    /// and identical tones.
     func play(_ cue: Cue) {
-        #if targetEnvironment(simulator)
-        // CoreSimulator's audio service can time out inside AVAudioEngine setup and
-        // abort the whole app. Mascot cues are optional; keep the UI available.
-        return
-        #else
         guard enabled else { return }
-        let session = AVAudioSession.sharedInstance()
-        // Respect the silent switch: only ever play in the ambient category, and never
-        // hijack a session another feature (video, voice notes) has configured.
-        if session.category == .soloAmbient { try? session.setCategory(.ambient, options: [.mixWithOthers]) }
-        guard session.category == .ambient else { return }
-        if engine == nil { setUp() }
-        guard let engine, let player, let buffer = buffers[cue] else { return }
-        if !engine.isRunning { try? engine.start() }
-        player.scheduleBuffer(buffer, at: nil, options: [.interrupts])
-        if !player.isPlaying { player.play() }
-        idleStop?.cancel()
-        idleStop = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            self?.player?.stop()
-            self?.engine?.pause()
-        }
-        #endif
+        ModulaSoundSynthesiser.shared.play(key: "mascot.\(cue.rawValue)", tones: Self.tones(cue))
     }
 
-    private func setUp() {
-        let engine = AVAudioEngine()
-        let player = AVAudioPlayerNode()
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
-        engine.mainMixerNode.outputVolume = 0.55
-        self.engine = engine
-        self.player = player
-        buffers[.hop] = synth([Tone(from: 520, to: 880, dur: 0.09, gain: 0.32)])
-        buffers[.pick] = synth([Tone(from: 784, to: 784, dur: 0.07, gain: 0.28), Tone(from: 1175, to: 1175, dur: 0.12, gain: 0.26)])
-        buffers[.send] = synth([Tone(from: 440, to: 990, dur: 0.12, gain: 0.26, noise: 0.25), Tone(from: 1320, to: 1320, dur: 0.1, gain: 0.18)])
-        buffers[.wake] = synth([Tone(from: 380, to: 300, dur: 0.08, gain: 0.25), Tone(from: 420, to: 700, dur: 0.14, gain: 0.25)])
-        buffers[.tick] = synth([Tone(from: 1500, to: 1400, dur: 0.025, gain: 0.12)])
-        buffers[.pop] = synth([Tone(from: 300, to: 1200, dur: 0.05, gain: 0.3)])
-    }
-
-    private struct Tone { var from: Double; var to: Double; var dur: Double; var gain: Double; var noise: Double = 0 }
-
-    /// Soft sine chirps with a second harmonic, short attack and exponential decay.
-    private func synth(_ tones: [Tone]) -> AVAudioPCMBuffer? {
-        let rate = format.sampleRate
-        let total = tones.reduce(0) { $0 + $1.dur } + 0.03
-        let frames = AVAudioFrameCount(total * rate)
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames), let data = buffer.floatChannelData?[0] else { return nil }
-        buffer.frameLength = frames
-        for i in 0..<Int(frames) { data[i] = 0 }
-        var offset = 0
-        var phase = 0.0
-        var seed: UInt32 = 12345
-        for tone in tones {
-            let n = Int(tone.dur * rate)
-            for i in 0..<n {
-                let u = Double(i) / Double(n)
-                let f = tone.from + (tone.to - tone.from) * u
-                phase += 2 * .pi * f / rate
-                let attack = min(1, Double(i) / (rate * 0.006))
-                let env = attack * exp(-u * 4.2)
-                seed = seed &* 1664525 &+ 1013904223
-                let noise = (Double(seed) / Double(UInt32.max) * 2 - 1) * tone.noise
-                let sample = (sin(phase) * 0.8 + sin(phase * 2) * 0.2 + noise) * env * tone.gain
-                if offset + i < Int(frames) { data[offset + i] += Float(sample) }
-            }
-            offset += n
+    private static func tones(_ cue: Cue) -> [ModulaSynthTone] {
+        switch cue {
+        case .hop: [ModulaSynthTone(from: 520, to: 880, dur: 0.09, gain: 0.32)]
+        case .pick: [ModulaSynthTone(from: 784, to: 784, dur: 0.07, gain: 0.28), ModulaSynthTone(from: 1175, to: 1175, dur: 0.12, gain: 0.26)]
+        case .send: [ModulaSynthTone(from: 440, to: 990, dur: 0.12, gain: 0.26, noise: 0.25), ModulaSynthTone(from: 1320, to: 1320, dur: 0.1, gain: 0.18)]
+        case .wake: [ModulaSynthTone(from: 380, to: 300, dur: 0.08, gain: 0.25), ModulaSynthTone(from: 420, to: 700, dur: 0.14, gain: 0.25)]
+        case .tick: [ModulaSynthTone(from: 1500, to: 1400, dur: 0.025, gain: 0.12)]
+        case .pop: [ModulaSynthTone(from: 300, to: 1200, dur: 0.05, gain: 0.3)]
         }
-        return buffer
     }
 }
 
