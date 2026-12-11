@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -31,6 +32,27 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(store.state, .resting, "Second outside tap collapses the panel")
         store.dismiss()
         XCTAssertEqual(store.state, .resting)
+    }
+
+    func testAccessoriesPanelAndIdentityPanelExcludeEachOther() {
+        let store = ExpandableTabBarStore()
+        store.toggleAccessories()
+        XCTAssertEqual(store.state, .accessories)
+        store.openPanel()
+        XCTAssertEqual(store.state, .panel, "Identity circle works under the panel: accessories yields, never both")
+        store.dismiss()
+        store.toggleAccessories()
+        store.dismiss()
+        XCTAssertEqual(store.state, .resting, "One outside tap closes the panel")
+        store.toggleAccessories()
+        store.toggleAccessories()
+        XCTAssertEqual(store.state, .resting, "The Home long-press toggles")
+        store.toggleAccessories()
+        store.collapse()
+        XCTAssertEqual(store.state, .resting, "Navigation/keyboard collapse the panel")
+        store.applyPolicy(bottomBarVisible: false)
+        store.toggleAccessories()
+        XCTAssertEqual(store.state, .suppressed, "Nothing expands while suppressed")
     }
 
     func testCollapseGoesStraightToResting() {
@@ -189,12 +211,14 @@ final class ExpandableTabBarTests: XCTestCase {
         session.transport = { _, _, _ in
             .object(["invisible": .bool(true), "idlePinned": .bool(false), "effectiveStatus": .string("invisible")])
         }
-        XCTAssertTrue(await session.applyReachability(.invisible))
+        let appliedInvisible = await session.applyReachability(.invisible)
+        XCTAssertTrue(appliedInvisible)
         XCTAssertEqual(session.focus?.effectiveStatus, .invisible)
         XCTAssertEqual(session.reachability, .invisible)
         struct Offline: Error {}
         session.transport = { _, _, _ in throw Offline() }
-        XCTAssertFalse(await session.applyReachability(.online), "A failed apply does not report success")
+        let appliedOnline = await session.applyReachability(.online)
+        XCTAssertFalse(appliedOnline, "A failed apply does not report success")
         XCTAssertEqual(session.focus?.effectiveStatus, .invisible, "The confirmed state is untouched by the failure")
         XCTAssertNotNil(session.applyError, "The failure is surfaced for the menu to show")
     }
@@ -203,7 +227,8 @@ final class ExpandableTabBarTests: XCTestCase {
         let session = FocusSession()
         struct Offline: Error {}
         session.transport = { _, _, _ in throw Offline() }
-        XCTAssertFalse(await session.applyDoNotDisturb(until: nil))
+        let appliedDoNotDisturb = await session.applyDoNotDisturb(until: nil)
+        XCTAssertFalse(appliedDoNotDisturb)
         XCTAssertNil(session.preferences, "No preferences were confirmed")
         XCTAssertNotNil(session.applyError)
     }
@@ -266,8 +291,257 @@ final class ExpandableTabBarTests: XCTestCase {
                        "Without spatial navigation the Dock request is the installed-modules sheet")
     }
 
+    // MARK: Moliboo World entry (2026-12-11 phone check)
+
+    func testMolibooWorldEntryNamesTheWorldAndOpensItsRoute() {
+        XCTAssertEqual(MolibooWorldEntry.title, "Moliboo World")
+        XCTAssertEqual(MolibooWorldEntry.route, .settings(.moliboo),
+                       "the Settings Moliboo route is the one that renders MolibooWorldView")
+        XCTAssertEqual(AppTab.moliboo.defaultRoute, MolibooWorldEntry.route,
+                       "the optional tab and the always-present entries open the same World")
+    }
+
+    func testMolibooWorldIsOfferedAndFindableInSettings() {
+        let destination = SettingsRegistry.destination(for: .moliboo)
+        XCTAssertEqual(destination?.title, "Moliboo World",
+                       "Settings search must name the World, not a 2D companion")
+        XCTAssertTrue(destination?.searchTerms.contains("world") ?? false)
+        XCTAssertEqual(
+            SettingsEligibility.decision(forRoute: .moliboo, developerMode: false),
+            .available,
+            "Moliboo World stays available in Release, never developer-only or in-flow")
+    }
+
+    func testMolibooTabIsOfferedRightAfterTheDefaultFive() {
+        XCTAssertEqual(
+            Array(AppTab.barCandidates.prefix(6)),
+            AppTab.defaultBar + [.moliboo],
+            "Custom navigation offers Moliboo first among the optional tabs")
+        XCTAssertEqual(AppTab.sanitizedBar([.home, .moliboo]), [.home, .moliboo],
+                       "a bar the user customised to include Moliboo keeps it")
+    }
+
     func testAccessoriesSurvivesSanitising() {
         let bar = AppTab.sanitizedBar([.home, .modules, .accessories, .activity])
         XCTAssertEqual(bar, [.home, .modules, .accessories, .activity])
+    }
+    // MARK: Tab bar v2 accessory bar
+
+    func testAccessoryExpandYieldsIdentityPanel() {
+        let store = ExpandableTabBarStore()
+        store.openPanel()
+        store.openMenu()
+        store.openAccessories()
+        XCTAssertEqual(store.state, .accessories,
+                       "The bar stays interactive under the identity panel; one state, never both")
+        store.applyPolicy(bottomBarVisible: false)
+        store.openAccessories()
+        XCTAssertEqual(store.state, .suppressed)
+    }
+
+    func testAccessoryCustomizationSanitising() {
+        XCTAssertEqual(AccessoryBarCustomization.sanitizedContexts(["quick", "nope", "quick", "tools"]),
+                       [.quick, .tools], "Unknown ids and duplicates dropped, order kept")
+        XCTAssertEqual(AccessoryBarCustomization.sanitizedContexts([]), AccessoryBarContext.allCases,
+                       "No contexts falls back to all three, never an empty capsule")
+        XCTAssertEqual(AccessoryBarCustomization.sanitizedContexts(["future"]), AccessoryBarContext.allCases)
+        XCTAssertEqual(AccessoryBarCustomization.default.visibility, .homeOnly)
+        XCTAssertEqual(AccessoryBarCustomization.default.contexts, [.tools, .modules, .quick])
+    }
+
+    func testAccessoryCustomizationDecodesUnknownValuesSafely() throws {
+        let json = Data(#"{"version":99,"visibility":"everywhere","contexts":["quick","hologram","quick"]}"#.utf8)
+        let decoded = try JSONDecoder().decode(AccessoryBarCustomization.self, from: json)
+        XCTAssertEqual(decoded.visibility, .homeOnly, "An unknown visibility defaults, never fails the snapshot")
+        XCTAssertEqual(decoded.contexts, [.quick])
+        XCTAssertEqual(decoded.version, AccessoryBarCustomization.currentVersion)
+        let roundTrip = try JSONDecoder().decode(
+            AccessoryBarCustomization.self,
+            from: JSONEncoder().encode(AccessoryBarCustomization(visibility: .allTabs, contexts: [.modules, .tools])))
+        XCTAssertEqual(roundTrip.visibility, .allTabs)
+        XCTAssertEqual(roundTrip.contexts, [.modules, .tools], "Order is the default and survives relaunch")
+    }
+
+    func testAccessoryVisibilityPolicyFirst() {
+        let home = AccessoryBarCustomization.default
+        XCTAssertTrue(home.showsBar(bottomBarVisible: true, isHome: true))
+        XCTAssertFalse(home.showsBar(bottomBarVisible: true, isHome: false), "Home only is the default")
+        XCTAssertFalse(home.showsBar(bottomBarVisible: false, isHome: true),
+                       "Policy hides the chrome, the accessory bar goes with it")
+        let all = AccessoryBarCustomization(visibility: .allTabs, contexts: [.tools, .modules, .quick])
+        XCTAssertTrue(all.showsBar(bottomBarVisible: true, isHome: false))
+        XCTAssertEqual(all.availableContexts(isHome: false), [.modules, .quick],
+                       "Off Home, Modules and Quick only — no invented route tools")
+        XCTAssertEqual(all.availableContexts(isHome: true), [.tools, .modules, .quick])
+        let toolsOnly = AccessoryBarCustomization(visibility: .allTabs, contexts: [.tools])
+        XCTAssertFalse(toolsOnly.showsBar(bottomBarVisible: true, isHome: false),
+                       "Nothing this route can perform means no empty capsule")
+        XCTAssertFalse(AccessoryBarCustomization(visibility: .off, contexts: [.tools])
+            .showsBar(bottomBarVisible: true, isHome: true))
+    }
+
+    func testAccessoryContextCycleAndSwipeSteps() {
+        let available: [AccessoryBarContext] = [.tools, .modules, .quick]
+        XCTAssertEqual(AccessoryBarCustomization.cycled(after: .quick, in: available), .tools,
+                       "The context button wraps")
+        XCTAssertNil(AccessoryBarCustomization.cycled(after: .tools, in: [.tools]))
+        XCTAssertEqual(AccessoryBarCustomization.neighbour(of: .tools, step: 1, in: available), .modules)
+        XCTAssertNil(AccessoryBarCustomization.neighbour(of: .quick, step: 1, in: available),
+                     "A swipe past the end does nothing, never teleports")
+        XCTAssertNil(AccessoryBarCustomization.neighbour(of: .tools, step: -1, in: available))
+    }
+
+    func testAccessoryGestureArbitration() {
+        func outcome(_ dx: CGFloat, _ dy: CGFloat, vx: CGFloat = 0, vy: CGFloat = 0)
+            -> AccessoryBarGesture.Outcome? {
+            AccessoryBarGesture.outcome(translation: CGSize(width: dx, height: dy),
+                                        velocity: CGSize(width: vx, height: vy))
+        }
+        XCTAssertEqual(outcome(0, -60), .expand)
+        XCTAssertEqual(outcome(-60, 4), .switchContext(step: 1), "Swipe left, next context")
+        XCTAssertEqual(outcome(60, -4), .switchContext(step: -1))
+        XCTAssertNil(outcome(0, 60), "Downward at rest is nobody's")
+        XCTAssertNil(outcome(-20, 0), "Under commit, no action")
+        XCTAssertNil(outcome(0, -20), "A short lift is not an expand")
+        XCTAssertEqual(outcome(-18, 0, vx: -800), .switchContext(step: 1), "A clear flick commits")
+        XCTAssertNil(outcome(-18, 0, vx: 800), "A flick back across the origin cancels")
+        XCTAssertNil(outcome(-50, -50), "A true diagonal has no dominant axis")
+        XCTAssertTrue(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 2, height: 60), velocity: .zero))
+        XCTAssertFalse(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 60, height: 10), velocity: .zero))
+    }
+
+    func testAccessoryMetricsAt375AndDynamicType() {
+        // 351 pt inside the margins; Quick's four actions are the hardest case.
+        XCTAssertEqual(ShellTabBarMetrics.accessoryCellWidth(barWidth: 375 - 24, actionCount: 4),
+                       63.75, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(
+            ShellTabBarMetrics.accessoryCellWidth(barWidth: 375 - 24, actionCount: 4),
+            ModulaLayout.minimumTouch)
+        XCTAssertGreaterThanOrEqual(ShellTabBarMetrics.accessoryExpandWidth, ModulaLayout.minimumTouch)
+        XCTAssertGreaterThan(ShellTabBarMetrics.accessoryGap, ShellTabBarMetrics.glassFusionSpacing,
+                             "The capsules must not fuse into one slab")
+        XCTAssertEqual(ShellTabBarMetrics.accessoryBarHeight(for: .large), 48)
+        XCTAssertEqual(ShellTabBarMetrics.accessoryBarHeight(for: .xxxLarge), 54)
+        XCTAssertEqual(ShellTabBarMetrics.accessoryBarHeight(for: .accessibility1), 58)
+    }
+
+    func testPresetsNeverStrandTheDock() {
+        for preset in TabBarPreset.allCases {
+            XCTAssertTrue(preset.tabs.contains(.accessories),
+                          "\(preset.title) keeps the Modules Dock's visible door")
+            XCTAssertEqual(AppTab.sanitizedBar(preset.tabs), preset.tabs)
+        }
+        // Customisation still wins by hand.
+        XCTAssertEqual(AppTab.sanitizedBar([.home, .activity]), [.home, .activity])
+    }
+
+    func testAccessoryContextsNameOnlyRealActions() {
+        XCTAssertEqual(AccessoryBarContext.allCases.map(\.title), ["Tools", "Modules", "Quick"])
+        XCTAssertTrue(AccessoryBarContext.tools.blurb.contains("Summary"),
+                      "Summary has no other live entry; the bar is its home")
+    }
+
+    // MARK: Tab bar v2 PR2 — Spaces panel, Focus direct, gesture choice
+
+    func testFocusOpensDirectlyInMenu() {
+        let store = ExpandableTabBarStore()
+        store.openFocus()
+        XCTAssertEqual(store.state, .menu, "One long-press to the Focus rows, not two gestures")
+        store.dismiss()
+        XCTAssertEqual(store.state, .panel, "One outside tap still steps menu to panel")
+        store.openFocus()
+        XCTAssertEqual(store.state, .menu, "The circle works with its own panel standing")
+        store.collapse()
+        store.openAccessories()
+        store.openFocus()
+        XCTAssertEqual(store.state, .menu, "Accessories yields; one state, never both")
+        store.toggleSpaces()
+        store.openFocus()
+        XCTAssertEqual(store.state, .menu, "Spaces yields the same way")
+        store.applyPolicy(bottomBarVisible: false)
+        store.openFocus()
+        XCTAssertEqual(store.state, .suppressed, "Nothing expands while suppressed")
+    }
+
+    func testSpacesPanelExcludesEveryOtherExpansion() {
+        let store = ExpandableTabBarStore()
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .spaces)
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .resting, "The glyph toggles its panel")
+        store.openPanel()
+        store.openMenu()
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .spaces, "The glyph stays interactive under the identity panel")
+        store.openPanel()
+        XCTAssertEqual(store.state, .panel, "And the identity circle under Spaces")
+        store.openAccessories()
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .spaces)
+        store.dismiss()
+        XCTAssertEqual(store.state, .resting, "One outside tap closes Spaces")
+        store.toggleSpaces()
+        store.collapse()
+        XCTAssertEqual(store.state, .resting, "Navigation/keyboard/spatial collapse Spaces too")
+        store.toggleSpaces()
+        store.applyPolicy(bottomBarVisible: false)
+        XCTAssertEqual(store.state, .suppressed)
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .suppressed, "Nothing expands while suppressed")
+        store.applyPolicy(bottomBarVisible: true)
+        XCTAssertEqual(store.state, .resting, "Policy restore never resurrects the panel")
+    }
+
+    func testPanelHeaderSwipeDownRule() {
+        // The one pure rule every anchored panel header closes by.
+        XCTAssertTrue(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 0, height: 60), velocity: .zero))
+        XCTAssertTrue(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 2, height: 18), velocity: CGSize(width: 0, height: 800)),
+            "A clear flick down commits")
+        XCTAssertFalse(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 0, height: -60), velocity: .zero),
+            "Up is never a close")
+        XCTAssertFalse(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 0, height: 20), velocity: .zero),
+            "Under commit, the panel stays")
+        XCTAssertFalse(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 60, height: 60), velocity: .zero),
+            "A true diagonal has no dominant axis")
+    }
+
+    func testIdentityLongPressChoicePersistsAndDefaults() throws {
+        XCTAssertEqual(AccessoryBarCustomization.default.identityLongPress, .focus,
+                       "Focus direct is the default")
+        // A v1 snapshot has no key; a future one may name a gesture this
+        // build does not know. Both default, neither fails the snapshot.
+        let v1 = try JSONDecoder().decode(
+            AccessoryBarCustomization.self,
+            from: Data(#"{"version":1,"visibility":"allTabs","contexts":["quick"]}"#.utf8))
+        XCTAssertEqual(v1.identityLongPress, .focus)
+        XCTAssertEqual(v1.visibility, .allTabs, "The rest of the v1 choice survives")
+        let future = try JSONDecoder().decode(
+            AccessoryBarCustomization.self,
+            from: Data(#"{"version":99,"visibility":"off","contexts":["tools"],"identityLongPress":"teleport"}"#.utf8))
+        XCTAssertEqual(future.identityLongPress, .focus)
+        for choice in IdentityLongPressAction.allCases {
+            let roundTrip = try JSONDecoder().decode(
+                AccessoryBarCustomization.self,
+                from: JSONEncoder().encode(AccessoryBarCustomization(
+                    visibility: .homeOnly, contexts: [.tools], identityLongPress: choice)))
+            XCTAssertEqual(roundTrip.identityLongPress, choice, "The choice survives relaunch")
+            XCTAssertEqual(roundTrip.sanitized.identityLongPress, choice,
+                           "Sanitising contexts never rewrites the gesture")
+        }
+        XCTAssertEqual(IdentityLongPressAction.allCases.map(\.title),
+                       ["Focus", "Identity panel", "Off"])
+    }
+
+    func testSpacesPanelMetric() {
+        XCTAssertEqual(ShellTabBarMetrics.spacesPanelMaximumWidth, 320)
+        XCTAssertLessThan(ShellTabBarMetrics.spacesPanelMaximumWidth, 375 - 24,
+                          "The cap fits the narrowest phone inside the margins")
     }
 }

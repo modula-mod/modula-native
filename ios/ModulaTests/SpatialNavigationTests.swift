@@ -87,17 +87,14 @@ final class SpatialNavigationTests: XCTestCase {
     // MARK: Full-body geometry
 
     func testDockPanelGeometryIsFullBody() {
-        // The settled panel covers the whole screen: full width, full height,
-        // top edge at the top of the screen — not the old 46 % / 88 % detents.
-        let settled = SpatialDockGeometry.panelRect(containerWidth: 402, containerHeight: 852, progress: 1)
-        XCTAssertEqual(settled, CGRect(x: 0, y: 0, width: 402, height: 852))
-        // Parked, it sits exactly below the screen at full size, ready to slide up.
-        let parked = SpatialDockGeometry.panelRect(containerWidth: 402, containerHeight: 852, progress: 0)
-        XCTAssertEqual(parked, CGRect(x: 0, y: 852, width: 402, height: 852))
-        // Mid-drag it is part-way up, still full size — progress moves the
-        // panel, it never resizes it.
-        let mid = SpatialDockGeometry.panelRect(containerWidth: 402, containerHeight: 852, progress: 0.5)
-        XCTAssertEqual(mid, CGRect(x: 0, y: 426, width: 402, height: 852))
+        // The frosted backdrop is the whole screen at EVERY progress:
+        // nothing arrives, so there is no leading edge, inset, corner or
+        // detent to read as a sheet (Andrei, 2026-12-11).
+        for progress in [CGFloat(0), 0.25, 0.5, 1] {
+            XCTAssertEqual(SpatialDockGeometry.panelRect(containerWidth: 402, containerHeight: 852,
+                                                         progress: progress),
+                           CGRect(x: 0, y: 0, width: 402, height: 852))
+        }
     }
 
     // MARK: Horizontal settle
@@ -509,18 +506,178 @@ final class SpatialSearchTests: XCTestCase {
 
     // MARK: Full-body geometry
 
-    func testSearchPanelGeometryIsFullBody() {
-        // The settled panel covers the whole screen: full width, full height,
-        // top edge at the top of the screen — not the 95 % / 92 % sheet.
-        let metrics = IslandBannerMetrics.resolve(safeAreaTop: 59, containerWidth: 402)
-        let rect = SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: 402,
-                                                      panelWidth: 402, panelHeight: 852, morph: 1)
-        XCTAssertEqual(rect, CGRect(x: 0, y: 0, width: 402, height: 852))
-        // And it still grows out of the island: at morph 0 it is the seed, not a panel.
-        let seed = SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: 402,
-                                                      panelWidth: 402, panelHeight: 852, morph: 0)
-        XCTAssertEqual(seed.height, 0)
-        XCTAssertEqual(seed.width, metrics.seedWidth, accuracy: 0.5)
+    func testFullBodyContentArrivesModestlyAndMirrors() {
+        // Settled: no offset either way.
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 1, edge: .bottom), 0)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 1, edge: .top), 0)
+        // Closed: Modules content a little below, Search a little above —
+        // 64 pt of direction, never a screen-height slab.
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0, edge: .bottom), 64)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0, edge: .top), -64)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0.5, edge: .bottom), 32)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0.5, edge: .top), -32)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: -0.3, edge: .bottom), 64)
+    }
+
+    func testSidebarIsTheSamePanelFromTheLeft() {
+        // The whole sidebar redone full-body (2026-12-11): the leading edge
+        // is the same math along x, never a second motion. Closed, its
+        // content is a little to the left; settled, exactly in place.
+        XCTAssertTrue(FullBodyPanelEdge.leading.isHorizontal)
+        XCTAssertFalse(FullBodyPanelEdge.bottom.isHorizontal)
+        XCTAssertFalse(FullBodyPanelEdge.top.isHorizontal)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 1, edge: .leading), 0)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0, edge: .leading), -64)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0.5, edge: .leading), -32)
+        // Dragged left 200 of 800 is a quarter out, like Search pushed up;
+        // dragged right past settled only rubber-bands.
+        XCTAssertEqual(FullBodyPanelMath.dismissProgress(translation: -200, distance: 800, edge: .leading), 0.75)
+        XCTAssertGreaterThan(FullBodyPanelMath.dismissProgress(translation: 120, distance: 800, edge: .leading), 1)
+        // A leftward flick closes from almost settled, a rightward summon
+        // flick opens from almost nothing, slow drags keep the hysteresis.
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.95, velocity: -900, edge: .leading, startingOpen: true))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.05, velocity: 900, edge: .leading, startingOpen: false))
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.15, velocity: 0, edge: .leading, startingOpen: false))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.3, velocity: 0, edge: .leading, startingOpen: false))
+        XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: -800, distance: 800, edge: .leading), -1)
+        // Its interaction distance reads the width, bounded like the rest.
+        XCTAssertEqual(FullBodyPanelMath.interactionDistance(container: 402), 220)
+        XCTAssertEqual(FullBodyPanelMath.interactionDistance(container: 1366), 360)
+    }
+
+    func testFocusTracksOneProgress() {
+        // Backdrop frost and content fade ramp together; content sharpens
+        // as it arrives and is exactly sharp at rest.
+        XCTAssertEqual(FullBodyPanelMath.backdropOpacity(progress: 0), 0)
+        XCTAssertEqual(FullBodyPanelMath.backdropOpacity(progress: 0.5), 0.5)
+        XCTAssertEqual(FullBodyPanelMath.backdropOpacity(progress: 1), 1)
+        XCTAssertEqual(FullBodyPanelMath.contentOpacity(progress: 0.5), 0.5)
+        XCTAssertEqual(FullBodyPanelMath.contentBlurRadius(progress: 0), 8)
+        XCTAssertEqual(FullBodyPanelMath.contentBlurRadius(progress: 0.5), 4)
+        XCTAssertEqual(FullBodyPanelMath.contentBlurRadius(progress: 1), 0)
+        // Rubber band never over-frosts or re-blurs.
+        XCTAssertEqual(FullBodyPanelMath.backdropOpacity(progress: 1.07), 1)
+        XCTAssertEqual(FullBodyPanelMath.contentBlurRadius(progress: 1.07), 0)
+        // The finger maps the whole focus change over a bounded distance,
+        // not the screen height: iPhone, landscape and iPad alike.
+        XCTAssertEqual(FullBodyPanelMath.interactionDistance(containerHeight: 852), 357.84, accuracy: 0.001)
+        XCTAssertEqual(FullBodyPanelMath.interactionDistance(containerHeight: 402), 220)
+        XCTAssertEqual(FullBodyPanelMath.interactionDistance(containerHeight: 1366), 360)
+        XCTAssertEqual(FullBodyPanelMath.interactionDistance(containerHeight: 0), 220)
+    }
+
+    func testDismissDragTracksTheFingerOverTheInteractionDistance() {
+        let height: CGFloat = 800
+        // Modules pulled down 200 pt is a quarter out; Search pushed up the
+        // same 200 pt is the same quarter.
+        XCTAssertEqual(FullBodyPanelMath.dismissProgress(translation: 200, distance: height, edge: .bottom), 0.75)
+        XCTAssertEqual(FullBodyPanelMath.dismissProgress(translation: -200, distance: height, edge: .top), 0.75)
+        XCTAssertEqual(FullBodyPanelMath.dismissProgress(translation: 0, distance: height, edge: .bottom), 1)
+        // Past the whole screen it is closed, never negative.
+        XCTAssertEqual(FullBodyPanelMath.dismissProgress(translation: 1200, distance: height, edge: .bottom), 0)
+        XCTAssertEqual(FullBodyPanelMath.dismissProgress(translation: 100, distance: 0, edge: .bottom), 1)
+    }
+
+    func testRubberBandGivesLessThanTheFingerAndIsBounded() {
+        XCTAssertEqual(FullBodyPanelMath.rubberBandedOvershoot(0), 0)
+        XCTAssertEqual(FullBodyPanelMath.rubberBandedOvershoot(-40), 0)
+        // 120 pt of finger past the edge gives 24 pt of panel.
+        XCTAssertEqual(FullBodyPanelMath.rubberBandedOvershoot(120), 24, accuracy: 0.001)
+        var previous: CGFloat = 0
+        for overshoot in [CGFloat(10), 30, 60, 120, 300, 1000, 10000] {
+            let given = FullBodyPanelMath.rubberBandedOvershoot(overshoot)
+            XCTAssertGreaterThan(given, previous, "Monotonic: more finger, a little more panel")
+            XCTAssertLessThan(given, overshoot, "Always resistance, never 1:1 past the edge")
+            XCTAssertLessThan(given, FullBodyPanelMath.rubberBandLimit)
+            previous = given
+        }
+        // Dragging a settled panel the wrong way only just passes settled.
+        let height: CGFloat = 852
+        let progress = FullBodyPanelMath.dismissProgress(translation: -120, distance: height, edge: .bottom)
+        XCTAssertGreaterThan(progress, 1)
+        // Content only just passes settled: 24 pt of progress overshoot
+        // over an 852 pt distance is under 2 pt of content travel.
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: progress, edge: .bottom),
+                       -64 * 24 / 852, accuracy: 0.001)
+        let search = FullBodyPanelMath.dismissProgress(translation: 120, distance: height, edge: .top)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: search, edge: .top),
+                       64 * 24 / 852, accuracy: 0.001)
+    }
+
+    func testAFlickBeatsDistanceInBothDirections() {
+        // Barely moved, flicked out: closed. Nearly out, flicked back: open.
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.95, velocity: 900, edge: .bottom, startingOpen: true))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.3, velocity: -900, edge: .bottom, startingOpen: true))
+        // Search mirrors: up is out.
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.95, velocity: -900, edge: .top, startingOpen: true))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.3, velocity: 900, edge: .top, startingOpen: true))
+        // A summon flick opens from almost nothing.
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.05, velocity: -900, edge: .bottom, startingOpen: false))
+    }
+
+    func testSlowDragsSettleByDistanceWithHysteresis() {
+        // Let go gently: more than 28 % out dismisses a settled panel —
+        // never half the screen.
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.8, velocity: 0, edge: .bottom, startingOpen: true))
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.7, velocity: 0, edge: .bottom, startingOpen: true))
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.7, velocity: 0, edge: .top, startingOpen: true))
+        // A summon drag needs a fifth of the screen, so a panel let go in
+        // the middle stays where it came from either way.
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.15, velocity: 0, edge: .bottom, startingOpen: false))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.3, velocity: 0, edge: .bottom, startingOpen: false))
+        // Rubber-banded past settled always comes back.
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 1.03, velocity: 0, edge: .bottom, startingOpen: true))
+    }
+
+    func testReleaseVelocityBecomesProgressVelocity() {
+        let height: CGFloat = 800
+        // Flicking Modules down at 800 pt/s leaves at -1 progress/s.
+        XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: 800, distance: height, edge: .bottom), -1)
+        XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: -800, distance: height, edge: .top), -1)
+        XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: -400, distance: height, edge: .bottom), 0.5)
+        // Clamped, so a wild flick cannot throw the spring.
+        XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: 20000, distance: height, edge: .bottom), -4)
+        XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: 800, distance: 0, edge: .bottom), 0)
+    }
+
+    func testSpringVelocityIsRelativeToTheRemainingDistanceAndSignedTowardsTheTarget() {
+        // The review's case: Modules flicked down at 800 pt/s from 0.95.
+        // Absolute progress velocity is -1, but the spring takes whole
+        // remaining distances per second towards the target — positive,
+        // and a little over 1. The old code passed -1 and the spring
+        // started by moving back open.
+        let dismiss = FullBodyPanelMath.progressVelocity(velocity: 800, distance: 800, edge: .bottom)
+        XCTAssertEqual(dismiss, -1)
+        let relative = FullBodyPanelMath.relativeSpringVelocity(progressVelocity: dismiss,
+                                                                 progress: 0.95, target: 0)
+        XCTAssertGreaterThan(relative, 0, "Towards closed is positive for the spring")
+        XCTAssertEqual(relative, 1 / 0.95, accuracy: 0.001)
+        // Search mirrors: flicked up, same positive relative velocity.
+        let search = FullBodyPanelMath.progressVelocity(velocity: -800, distance: 800, edge: .top)
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: search,
+                                                                 progress: 0.95, target: 0),
+                       relative, accuracy: 0.001)
+        // Settle-open divides by what is left: +0.5 progress/s from 0.85
+        // is 0.5 / 0.15 remaining distances per second, not 0.5.
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: 0.5,
+                                                                 progress: 0.85, target: 1),
+                       0.5 / 0.15, accuracy: 0.001)
+        // A summon fallback (moving closed, target 0) is positive too, and
+        // a finger moving against the settle stays honestly negative.
+        XCTAssertGreaterThan(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: -0.4,
+                                                                       progress: 0.2, target: 0), 0)
+        XCTAssertLessThan(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: -0.4,
+                                                                    progress: 0.2, target: 1), 0)
+        // No distance left, no velocity; wild values clamp.
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: -1,
+                                                                 progress: 0, target: 0), 0)
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: 4,
+                                                                 progress: 0.99, target: 1), 8)
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: -4,
+                                                                 progress: 0.99, target: 1), -8)
+        // At rest is at rest either way: the tap spring.
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: 0,
+                                                                 progress: 0.5, target: 1), 0)
     }
 
     // MARK: NavigationCoordinator integration

@@ -110,7 +110,7 @@ struct IdentityMoveCounts: Equatable, Sendable {
             following: value["following"]?.int ?? value["followingCount"]?.int,
             posts: value["posts"]?.int ?? value["postCount"]?.int,
             communities: value["communities"]?.int ?? value["communityCount"]?.int,
-            channels: value["channels"]?.int ?? value["channelCount"]?.int,
+            channels: value["channels"]?.int ?? value["channelCount"]?.int ?? value["broadcastChannels"]?.int,
             publishers: value["publishers"]?.int ?? value["publisherCount"]?.int
         )
     }

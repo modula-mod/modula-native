@@ -18,13 +18,13 @@ struct ModuleDetailV2View: View {
     @State private var expandedDescription = false
     @State private var zoomedShot: ModuleScreenshot?
     @State private var showAllPermissions = false
-    @State private var installationGrants: [String]?
+    @State private var grantFetch = ModuleDetailFetch<[String]>()
     @State private var allowingPermissions = false
     @State private var versionTarget: ModuleVersionOption?
     @State private var versionPhase: ModuleVersionSwitchSheet.Phase = .loading
     @State private var versionPackagePlan: PackageInstallPlan?
     @State private var installFeedback: String?
-    @State private var dependencyResolution: ModuleDependencyResolution?
+    @State private var dependencyFetch = ModuleDetailFetch<ModuleDependencyResolution>()
     @State private var isSaved = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -34,6 +34,10 @@ struct ModuleDetailV2View: View {
     private var listing: ModuleListing? { app.catalogue.listings[moduleID] }
     private var installed: Bool { app.catalogue.installedIDs.contains(moduleID) }
     private var installedVersion: String? { installed ? app.catalogue.installations[moduleID]?.version : nil }
+    /// Last verified values for THIS module only (audit 11); the fetch states
+    /// carry failure separately, so nil here never means "empty" or "none".
+    private var installationGrants: [String]? { grantFetch.lastVerified(for: moduleID) }
+    private var dependencyResolution: ModuleDependencyResolution? { dependencyFetch.lastVerified(for: moduleID) }
 
     var body: some View {
         Group {
@@ -280,6 +284,12 @@ struct ModuleDetailV2View: View {
             .refreshable {
                 await app.catalogue.load()
                 await app.catalogue.loadListing(moduleID, force: true)
+                // Audit 11: a refresh re-verifies the sections that can fail,
+                // too — it used to leave a failed fetch failed for good.
+                async let dependencyLoad: Void = loadDependencyResolution()
+                async let grantLoad: Void = loadPermissionGrants()
+                await dependencyLoad
+                await grantLoad
             }
             .task(id: listing?.dependencies.isEmpty == false) {
                 await loadDependencyResolution()
@@ -813,7 +823,19 @@ struct ModuleDetailV2View: View {
                     Text("\(listing.highRiskCount) high risk").font(.caption.weight(.semibold)).foregroundStyle(.red)
                 }
             }
-            if !missing.isEmpty {
+            if grantFetch.failed(for: moduleID), !declared.isEmpty {
+                verificationFailure(
+                    installationGrants == nil
+                        ? "Couldn’t verify which permissions are granted for this installation."
+                        : "Couldn’t verify permission grants just now. Showing the last verified grants.",
+                    identifier: "module.permissions.couldnt-verify",
+                    isLoading: grantFetch.isLoading(for: moduleID)
+                ) { Task { await loadPermissionGrants() } }
+            }
+            // No count and no Allow button while the grants are unverified:
+            // the rows keep the last verified state, a mutation waits for a
+            // fresh one. The server review gate itself is unchanged.
+            if !grantFetch.failed(for: moduleID), !missing.isEmpty {
                 Text("\(missing.count) of \(declared.count) permissions are not granted for this installation.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -830,7 +852,7 @@ struct ModuleDetailV2View: View {
                 .modulaPrimaryCTA()
                 .disabled(allowingPermissions)
                 .accessibilityIdentifier("module.permissions.allow-remaining")
-            } else if installationGrants != nil, !declared.isEmpty {
+            } else if !grantFetch.failed(for: moduleID), installationGrants != nil, !declared.isEmpty {
                 Text(declared.count == 1 ? "The 1 permission is granted." : "All \(declared.count) permissions are granted.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -888,12 +910,50 @@ struct ModuleDetailV2View: View {
         switch risk { case "high", "restricted": .red; case "medium": .orange; default: .green }
     }
 
+    /// Audit 11's one failure shape for the read sections: what could not be
+    /// verified, in words, with a retry that stays put. Never a silent
+    /// fallback dressed as a valid state.
+    private func verificationFailure(_ message: String, identifier: String, isLoading: Bool, retry: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button {
+                retry()
+            } label: {
+                Text(isLoading ? "Trying again…" : "Try again")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isLoading)
+            .accessibilityIdentifier("\(identifier).retry")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(identifier)
+    }
+
     /// Fetches the caller-relative dependency states for the detail page.
-    /// A failure is quiet: the section falls back to the declared listing
-    /// data (with its resolved versions) and the page is never blocked.
+    /// Audit 11: a failure is said out loud ("couldn't verify", with retry)
+    /// and keeps the last verified resolution; it is never collapsed into
+    /// nil for the rows to guess Installed / Unavailable from. Read UI only —
+    /// the install and package-plan gates re-verify on the server.
     private func loadDependencyResolution() async {
-        guard let listing, !listing.dependencies.isEmpty else { return }
-        dependencyResolution = try? await app.client.moduleDependencyResolution(moduleID)
+        guard let listing, !listing.dependencies.isEmpty else {
+            dependencyFetch = ModuleDetailFetch()
+            return
+        }
+        let attempt = dependencyFetch.begin(subject: moduleID)
+        do {
+            dependencyFetch.succeed(try await app.client.moduleDependencyResolution(moduleID), attempt: attempt)
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                dependencyFetch.cancel(attempt: attempt)
+            } else {
+                dependencyFetch.fail(attempt: attempt)
+            }
+        }
     }
 
     @ViewBuilder
@@ -902,6 +962,15 @@ struct ModuleDetailV2View: View {
         let optional = listing.dependencies.filter { $0.optional }
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Dependencies")
+            if dependencyFetch.failed(for: moduleID) {
+                verificationFailure(
+                    dependencyResolution == nil
+                        ? "Couldn’t verify dependency state. These are the dependencies this module declares; whether they are installed or available is unknown."
+                        : "Couldn’t verify dependency state just now. Showing the last verified state.",
+                    identifier: "module.dependencies.couldnt-verify",
+                    isLoading: dependencyFetch.isLoading(for: moduleID)
+                ) { Task { await loadDependencyResolution() } }
+            }
             if !required.isEmpty {
                 ModulaCard {
                     VStack(alignment: .leading, spacing: 12) {
@@ -951,26 +1020,23 @@ struct ModuleDetailV2View: View {
         } else {
             parts.append("\(dependency.moduleId) · version \(dependency.versionRange)")
         }
-        let resolved = dependencyResolution?.dependencies.first { $0.moduleId == dependency.moduleId }?.resolvedVersion
-            ?? dependency.resolvedVersion
+        // A verified resolution answers for itself, nil included; the
+        // listing's declared version only stands in before one exists.
+        let resolved: String?
+        if let dependencyResolution {
+            resolved = dependencyResolution.dependencies.first { $0.moduleId == dependency.moduleId }?.resolvedVersion
+        } else {
+            resolved = dependency.resolvedVersion
+        }
         if let resolved { parts.append("resolves to \(resolved)") }
         return parts.joined(separator: " · ")
     }
 
-    /// Caller state for one dependency: the resolution endpoint's state when
-    /// it answered, otherwise the local installation state plus the declared
-    /// resolved version.
+    /// Caller state for one dependency (audit 11): only a verified
+    /// resolution claims a state; checking and couldn't-verify are their
+    /// own words, never a local Installed / Unavailable guess.
     private func dependencyStateText(_ dependency: ModuleListing.Dependency) -> String {
-        if let resolved = dependencyResolution?.dependencies.first(where: { $0.moduleId == dependency.moduleId }),
-           let text = resolved.stateText {
-            return text
-        }
-        if let installation = app.catalogue.installations[dependency.moduleId], installation.isPresent {
-            return installation.needsEnable ? "Installed - disabled" : "Installed"
-        }
-        let resolvedVersion = dependencyResolution?.dependencies.first { $0.moduleId == dependency.moduleId }?.resolvedVersion
-            ?? dependency.resolvedVersion
-        return resolvedVersion == nil ? "Unavailable" : "Needs install"
+        dependencyFetch.dependencyStateText(subject: moduleID, moduleId: dependency.moduleId)
     }
 
     private func information(_ product: CatalogueProduct, state: ModuleDetailPresentation) -> some View {
@@ -1116,8 +1182,15 @@ struct ModuleDetailV2View: View {
     }
 
     private func grantLabel(_ permission: String) -> String {
-        guard let installationGrants else { return ModulePolicy.classify(permission) }
-        return installationGrants.contains(permission) ? "Granted" : "Not granted · \(ModulePolicy.classify(permission))"
+        if let installationGrants {
+            return installationGrants.contains(permission) ? "Granted" : "Not granted · \(ModulePolicy.classify(permission))"
+        }
+        // Not installed: the policy label is the honest whole story. Installed
+        // with no verified grants, it is not — say which it is (audit 11).
+        guard installed else { return ModulePolicy.classify(permission) }
+        return grantFetch.failed(for: moduleID)
+            ? "Couldn’t verify · \(ModulePolicy.classify(permission))"
+            : "Checking…"
     }
 
     private func grantSymbol(_ permission: String) -> String {
@@ -1135,8 +1208,20 @@ struct ModuleDetailV2View: View {
     }
 
     private func loadPermissionGrants() async {
-        guard installed else { installationGrants = nil; return }
-        installationGrants = try? await app.client.grantedModulePermissions(moduleID)
+        guard installed else {
+            grantFetch = ModuleDetailFetch()
+            return
+        }
+        let attempt = grantFetch.begin(subject: moduleID)
+        do {
+            grantFetch.succeed(try await app.client.grantedModulePermissions(moduleID), attempt: attempt)
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                grantFetch.cancel(attempt: attempt)
+            } else {
+                grantFetch.fail(attempt: attempt)
+            }
+        }
     }
 
     private func allowRemaining(_ permissions: [String]) async {
@@ -1174,12 +1259,14 @@ struct ModuleDetailV2View: View {
         }
         let ready = app.moduleActivation.active(accountID: account, moduleId: moduleID)?.version
         guard installed == nil || ready == installed else { return }
+        ProductHubRecents.note(moduleID)
         app.navigation.open(.module(moduleID, localPath: nil))
     }
 
     private func runRedownload(approvedPlan: PackageInstallPlan?) async {
         if await app.catalogue.redownloadInstalledPackage(moduleID, approvedPlan: approvedPlan) {
             HapticEngine.shared.play(.success)
+            ProductHubRecents.note(moduleID)
             app.navigation.open(.module(moduleID, localPath: nil))
         } else {
             HapticEngine.shared.play(.failure)

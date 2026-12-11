@@ -1382,7 +1382,6 @@ struct CallsRecentsList: View {
     @AppStorage("calls.recents.kind") private var kindFilterRaw = ""
     @State private var editing = false
     @State private var confirmClear = false
-    @State private var detail: CallsContact?
     /// Round 12: Call Details for one Recents row (all the calls it groups).
     @State private var callDetail: CallsRecentGroup?
     @State private var noteFor: CallRecord?
@@ -1505,20 +1504,11 @@ struct CallsRecentsList: View {
                 }
             }
         }
-        .sheet(item: $detail) { contact in 
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .full) {
-                    CallsContactCard(contact: contact)
-                }
-            }
-            .modulaSheetStyle()
-        }
         .sheet(item: $callDetail) { group in 
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .form) {
-                    CallDetailSheet(records: group.records)
+                    CallDetailSheet(records: group.records, contact: contact(for: group.latest))
                 }
             }
             .modulaSheetStyle()
@@ -1583,11 +1573,14 @@ struct CallsRecentsList: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Calls back")
-            Button { detail = contact(for: record) } label: {
+            // The iPhone convention, and the flow asked for: info is this call's details
+            // (when, connected or not, call back, message); the contact card is inside it.
+            Button { callDetail = group } label: {
                 Image(systemName: "info.circle").font(.title3).foregroundStyle(.primary).frame(width: 36, height: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Details for \(record.other.name)")
+            .accessibilityLabel("Call details for \(record.other.name)")
+            .accessibilityIdentifier("calls.recent.details.\(record.id)")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calls.recent.\(record.id)")
@@ -2216,9 +2209,34 @@ struct CallsMyCardQRSheet: View {
     }
 }
 
+/// How a contact-card action that pushes a destination leaves its sheet(s) first.
+/// Presented directly (Contacts), the card's own dismiss is the only sheet there is.
+/// Presented from inside Call Details, dismiss() would close only the card and the
+/// destination would push underneath the still-present detail sheet, because
+/// NavigationCoordinator.push does not dismiss SwiftUI sheets — so the presenter
+/// hands in a dismiss-all that closes the card and the detail sheet, and only then
+/// does the destination push.
+enum CallsContactNavigation {
+    static func perform(dismissAll: (() -> Void)?, dismiss: () -> Void, navigate: () -> Void) {
+        if let dismissAll { dismissAll() } else { dismiss() }
+        navigate()
+    }
+
+    /// CallsActions.call(contact:) pushes a destination in exactly one case: no 1:1
+    /// chat yet and the kind is allowed, where it opens the starter chat instead of
+    /// dialling. With a chat it dials in place; not allowed, it only flashes a toast.
+    static func callOpensStarterChat(conversationID: String?, canStartCall: Bool) -> Bool {
+        conversationID == nil && canStartCall
+    }
+}
+
 /// Contact detail: big avatar, handle, actions, recent calls with them, shared groups, block/remove.
 struct CallsContactCard: View {
     let contact: CallsContact
+    /// Supplied only when the card is nested inside another sheet (Call Details):
+    /// closes this card and the sheet presenting it. Nil when presented directly,
+    /// where the card's own dismiss is the whole story.
+    var dismissAll: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2230,6 +2248,22 @@ struct CallsContactCard: View {
     }
     private var groups: [Conversation] {
         app.messaging.conversations.filter { $0.kind == .group && $0.participants.contains { $0.id == contact.personID } }
+    }
+
+    /// Every action that pushes a destination goes through here, so none of them can
+    /// strand that destination under a sheet that is still up. Done, Block and Remove
+    /// push nothing and keep the plain dismiss, returning to whatever presented the card.
+    private func navigate(_ destination: () -> Void) {
+        CallsContactNavigation.perform(dismissAll: dismissAll, dismiss: { dismiss() }, navigate: destination)
+    }
+
+    private func call(_ kind: CallMediaKind) {
+        if CallsContactNavigation.callOpensStarterChat(conversationID: contact.conversationID,
+                                                       canStartCall: app.calls.canStartCall(kind)) {
+            navigate { CallsActions.call(contact, kind: kind, app: app) }
+        } else {
+            CallsActions.call(contact, kind: kind, app: app)
+        }
     }
 
     var body: some View {
@@ -2274,10 +2308,10 @@ struct CallsContactCard: View {
 
     private var actions: some View {
         HStack(spacing: 10) {
-            action("Message", "message.fill") { dismiss(); CallsActions.message(contact, app: app) }
-            action("Call", "phone.fill") { CallsActions.call(contact, kind: .audio, app: app) }
-            action("Video", "video.fill") { CallsActions.call(contact, kind: .video, app: app) }
-            action("In-Mail", "envelope.fill") { dismiss(); app.navigation.push(.messages(.inMail(.compose))) }
+            action("Message", "message.fill") { navigate { CallsActions.message(contact, app: app) } }
+            action("Call", "phone.fill") { call(.audio) }
+            action("Video", "video.fill") { call(.video) }
+            action("In-Mail", "envelope.fill") { navigate { app.navigation.push(.messages(.inMail(.compose))) } }
         }
     }
 
@@ -2321,7 +2355,7 @@ struct CallsContactCard: View {
     private var sharedGroups: some View {
         section("Groups in common") {
             ForEach(groups) { chat in
-                Button { dismiss(); app.navigation.push(.messages(.conversation(chat.id))) } label: {
+                Button { navigate { app.navigation.push(.messages(.conversation(chat.id))) } } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "person.3.fill").frame(width: 22).foregroundStyle(.secondary)
                         Text(app.messaging.title(for: chat)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
@@ -2343,7 +2377,7 @@ struct CallsContactCard: View {
                     app.calls.toggleFavourite(id)
                 }
             }
-            row("View Profile", "person.crop.circle") { dismiss(); CallsActions.profile(contact, app: app) }
+            row("View Profile", "person.crop.circle") { navigate { CallsActions.profile(contact, app: app) } }
             if !contact.handle.isEmpty { row("Copy Handle", "doc.on.doc") { CallsActions.copyHandle(contact, app: app) } }
             if let link = contact.profileLink {
                 ShareLink(item: link, subject: Text(contact.name), message: Text("\(contact.name) on Modula")) {
@@ -3229,26 +3263,25 @@ struct ConnectPhoneNumbersRow: View {
     }
 }
 
-/// Modules Dock: a built-in tile for the Connect preview (it isn't a catalogue product).
+/// Modules Dock: a built-in row for the Connect preview (it isn't a catalogue
+/// product). A row like every other in the panel, not a glass card.
 struct ConnectDockTile: View {
     var open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 12) {
-                ModulaConnectMark(size: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Modula Connect").font(.subheadline.weight(.semibold))
+            HStack(spacing: ModulaSpacing.sm) {
+                ModulaConnectMark(size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Modula Connect").font(.body).foregroundStyle(.primary)
                     Text("Get your Modula Number · Preview").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            .padding(12)
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .buttonStyle(.plain)
         .accessibilityIdentifier("accessory.module.connect")
     }
 }

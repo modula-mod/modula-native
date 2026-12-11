@@ -256,9 +256,13 @@ struct MolibooWorldView: View {
             // progressive bottom blur; the inset also pads the scroll content so nothing hides beneath it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if shows("composer") {
-                    // Floating field and buttons only: no bar or blur strip behind them.
                     composer
                         .padding(.horizontal, ModulaSpacing.md).padding(.top, 10).padding(.bottom, ModulaSpacing.xs)
+                        // The inset reserves the composer's height at the end of
+                        // the scroll, but mid-scroll the care and feeling cards
+                        // showed straight through the floating field. The shared
+                        // bottom edge blur fades them out behind it.
+                        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.72).padding(.top, -28) }
                 }
             }
             // Header (back · moliboos title · sparkle · more) is pinned below the safe area (never under
@@ -396,59 +400,48 @@ struct MolibooWorldView: View {
                 await focusSession.load()
             }
             if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
-            // Presence S6 (§5.2): THE celebration seam — arriving at
-            // World, with the visit's real inputs now loaded (Genesis
-            // companion, server bonding state, Focus read-back). The
-            // restraint engine inside the store decides: once-only
-            // against the server ledger, suppressed under the Focus
-            // mode (S3) or the user's Do Not Disturb (waiting, never
-            // consumed), deferred when the ledger is unreachable. Not
-            // run while the first-visit welcome or a pushed route owns
-            // the screen — never over another surface.
+            // Presence arrival order: the visit mode is resolved
+            // BEFORE either arrival check, through MolibooWorldArrival.
+            // currentMode starts at Companion, so checking first (the
+            // old order for celebrations) read Companion suppression
+            // on a cold open even when Focus was saved — a pending
+            // milestone could present and be recorded instead of
+            // waiting. The coordinator applies the resolved visit,
+            // then runs the celebration seam (S6 §5.2: once-only
+            // against the server ledger, suppressed under Focus mode
+            // or Do Not Disturb / quiet hours, waiting never consumed,
+            // deferred when the ledger is unreachable) and the
+            // greeting seam (S4 §3: the one true line or silence, a
+            // suppressed arrival consumes nothing). Neither runs while
+            // the first-visit welcome or a pushed route owns the screen.
             if celebrationStore == nil { celebrationStore = MolibooCelebrationStore(client: app.client) }
             if genesisStore?.certificates.isEmpty == true {
                 await genesisStore?.loadCertificates()
             }
-            if !showWelcome, route == nil {
-                await celebrationStore?.evaluateAtWorldArrival(
-                    companion: genesisStore?.genesis,
-                    bonding: bondingStore?.state,
-                    hasOriginCertificate: genesisStore?.originCertificate != nil,
-                    suppressed: modeEffects.suppressesCelebrations
-                        || focusKind == .doNotDisturb
-                        || focusSession.quietActive(now: Date()))
-            }
-            // Presence S3 (§2.4): resolve this visit's starting mode —
-            // a pending stage pre-selection (visible, visit-only) wins,
-            // then this conversation's remembered mode, then the home
-            // default. Nothing here overwrites a stored user choice.
-            let preSelection = modeStore.pendingStagePreSelection()
-            if let preSelection {
-                activePreSelection = preSelection
-                modeStore.consumeStagePreSelection()
-            }
-            currentMode = MolibooModeStore.visitStartingMode(preSelection: preSelection,
-                                                             conversationMode: modeStore.mode(forConversation: worldConversationID),
-                                                             homeDefault: modeStore.homeDefault)
-            // Presence S4 (§3): THE greeting seam — arriving at World,
-            // with the visit's real inputs loaded (server bonding
-            // state, the resolved mode, the Focus read-back). The
-            // store fetches the goals facts itself through the
-            // shipped client; the selector inside decides the one
-            // true line or silence. Suppressed under the Focus mode
-            // (S3) or the user's Do Not Disturb / quiet hours (§3.3)
-            // — a suppressed arrival consumes nothing. Not run while
-            // the first-visit welcome or a pushed route owns the
-            // screen.
             if greetingStore == nil { greetingStore = MolibooGreetingStore() }
-            if !showWelcome, route == nil {
-                await greetingStore?.evaluateAtWorldArrival(
-                    client: app.client,
-                    bonding: bondingStore?.state,
-                    suppressed: modeEffects.suppressesProactiveGreeting
-                        || focusKind == .doNotDisturb
-                        || focusSession.quietActive(now: Date()))
-            }
+            await MolibooWorldArrival.run(
+                modeStore: modeStore,
+                conversationID: worldConversationID,
+                doNotDisturbOrQuiet: { focusKind == .doNotDisturb || focusSession.quietActive(now: Date()) },
+                applyVisit: { visit in
+                    if let preSelection = visit.preSelection { activePreSelection = preSelection }
+                    currentMode = visit.mode
+                },
+                evaluateCelebration: { suppressed in
+                    guard !showWelcome, route == nil else { return }
+                    await celebrationStore?.evaluateAtWorldArrival(
+                        companion: genesisStore?.genesis,
+                        bonding: bondingStore?.state,
+                        hasOriginCertificate: genesisStore?.originCertificate != nil,
+                        suppressed: suppressed)
+                },
+                evaluateGreeting: { suppressed in
+                    guard !showWelcome, route == nil else { return }
+                    await greetingStore?.evaluateAtWorldArrival(
+                        client: app.client,
+                        bonding: bondingStore?.state,
+                        suppressed: suppressed)
+                })
             care.refresh(characterID)
             stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds)   // brief hello, then settle
             stage.startAmbient { motionAllowed && route == nil && sheet == nil && stage.mayInitiateAmbient && modeEffects.allowsAmbientInitiation }
@@ -1101,21 +1094,21 @@ struct MolibooWorldView: View {
             if let serverAction = MolibooServerCareAction.forLocalCareAction(a) {
                 recordServerCare(serverAction)
             }
-            UIImpactFeedbackGenerator(style: a == .dance || a == .play ? .medium : .soft).impactOccurred()
+            HapticEngine.shared.play(a == .dance || a == .play ? .mediumImpact : .drop)
             joyPulseTick += 1
             if a == .play || a == .dance || a == .feed { stage.bounce(allowed: motionAllowed) }
             stage.react(a == .nap ? (careState.asleep ? .sleepy : .happy) : a.reaction, allowed: motionAllowed)
             say(line)
             if a == .photo { openStudio(.photo(characterID)) }
         case .blocked(let why):
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            HapticEngine.shared.play(.warning)
             flash(why)
         }
     }
 
     private func checkIn() {
         if care.checkIn(characterID, name: displayName) {
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            HapticEngine.shared.play(.success)
             joyPulseTick += 1
             stage.react(.happy, allowed: motionAllowed)
             say("You came back! Day \(care.life(for: characterID).streak)")

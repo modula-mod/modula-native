@@ -11,10 +11,15 @@ import StripePayments
 // rotates it whenever the action changes (tier, amount, message, gift,
 // quantity), so a tap-again retry after a lost response reuses the same
 // key instead of charging twice. When the server answers with a Stripe
-// clientSecret, the payment is confirmed with the Stripe SDK
-// (`StripePaymentPresenter`); a null clientSecret means no payment was
-// needed. When the P2 routes are not live yet the sheet says so plainly
-// instead of pretending the payment went through.
+// clientSecret, the payment is collected with the Stripe SDK
+// (`StripePaymentPresenter`). Neither Stripe's `.completed` nor a null
+// clientSecret is success (audit 17): the server row starts
+// pending_payment and its webhook settles it, so every sheet refetches
+// the row and shows success only on an explicitly confirmed status.
+// Unconfirmed stays "submitted, not yet confirmed" with the pay button
+// held, so nobody is invited to pay twice. Each send also re-checks
+// `canAcceptPayments`, so a sheet reached from stale state cannot write
+// while monetisation is off.
 
 /// Presents the Stripe PaymentSheet for a server-issued clientSecret.
 /// The publishable key comes from the server status (`GET
@@ -85,6 +90,10 @@ struct SubscribeSheet: View {
     @State private var isBusy = false
     @State private var error: String?
     @State private var confirmsCancel = false
+    /// Created row awaiting server settlement. While set, the pay button
+    /// stays held: the money may already have moved.
+    @State private var pendingSubscriptionId: String?
+    @State private var notice: String?
     /// Stable idempotency key for this subscribe action. Rotated whenever
     /// the selected tier changes, so a retry after a failed attempt with
     /// a different tier never replays the first tier's charge.
@@ -129,6 +138,15 @@ struct SubscribeSheet: View {
                     .font(.footnote)
                     .foregroundStyle(.red)
             }
+            if let notice {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if pendingSubscriptionId != nil, !isBusy {
+                Button("Check again") { Task { await confirmSubscription() } }
+                    .accessibilityIdentifier("monetisation.subscribe.checkAgain")
+            }
             Button {
                 Task { await subscribe() }
             } label: {
@@ -139,7 +157,7 @@ struct SubscribeSheet: View {
                 }
             }
             .modulaPrimaryCTA()
-            .disabled(selectedTier == nil || selectedIsCurrent || isBusy)
+            .disabled(selectedTier == nil || selectedIsCurrent || isBusy || pendingSubscriptionId != nil)
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("monetisation.subscribe.confirm")
             Text("Payments are handled securely by Modula's payment provider. Prices include any fees the provider charges at checkout.")
@@ -170,14 +188,19 @@ struct SubscribeSheet: View {
 
     private var subscribeLabel: String {
         guard let tier = selectedTier else { return "Subscribe" }
-        if selectedIsCurrent { return "You're subscribed" }
+        if selectedIsCurrent, let viewerSubscription {
+            return viewerSubscription.currentSubscriptionButtonLabel
+        }
         return "Subscribe for \(tier.formattedPrice) a month"
     }
 
     @ViewBuilder
     private func currentSubscriptionRow(_ current: CreatorSubscription, tier: CreatorSubscriptionTier) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("You're subscribed to \(tier.name)", systemImage: "checkmark.seal.fill")
+            Label(
+                current.status == "active" ? "You're subscribed to \(tier.name)" : "\(current.viewerStatusLabel) — \(tier.name)",
+                systemImage: current.status == "active" ? "checkmark.seal.fill" : "clock"
+            )
                 .font(.subheadline.weight(.semibold))
             HStack {
                 Text("\(tier.formattedPrice) a month")
@@ -243,19 +266,32 @@ struct SubscribeSheet: View {
         }
         isBusy = true
         error = nil
+        notice = nil
         do {
+            guard try await service.status().canAcceptPayments else {
+                error = "Subscriptions aren't live yet. Try again once creator monetisation is switched on."
+                isBusy = false
+                return
+            }
             let payment = try await service.subscribe(creatorHandle: handle, tierId: tier.id, idempotencyKey: idempotencyKey)
+            pendingSubscriptionId = payment.subscription.subscriptionId
             if payment.needsConfirmation, let clientSecret = payment.clientSecret {
-                // Hand off to the PaymentSheet; its result finishes the flow.
+                // Hand off to the PaymentSheet; its result only says the
+                // payment was submitted, then the server row is refetched.
                 let presented = try await paymentPresenter.present(clientSecret: clientSecret, service: service)
                 if !presented {
                     error = "Payments can't be completed yet — Modula hasn't sent the payment key to the app. Try again once creator monetisation is fully switched on."
+                    pendingSubscriptionId = nil
                     isBusy = false
                 }
                 return
             }
-            finishSubscribed()
+            // Null secret: not success. Only the refetched row can say so.
+            await confirmSubscription()
         } catch {
+            // Nothing was submitted (create or presenter threw); the same
+            // idempotency key makes a retry safe.
+            pendingSubscriptionId = nil
             if MonetisationAvailability.isNotLive(error) {
                 self.error = "Subscriptions aren't live yet. Try again once creator monetisation is switched on."
             } else {
@@ -268,12 +304,38 @@ struct SubscribeSheet: View {
     private func finishPayment(_ result: PaymentSheetResult) {
         switch result {
         case .completed:
-            finishSubscribed()
+            Task { await confirmSubscription() }
         case .canceled:
             error = "Payment wasn't completed — your subscription wasn't started."
+            pendingSubscriptionId = nil
             isBusy = false
         case .failed(let failure):
             error = SettingsRemoteError.message(failure, fallback: "Payment couldn't be completed. Try again.")
+            pendingSubscriptionId = nil
+            isBusy = false
+        }
+    }
+
+    /// Success only when the refetched server row is active.
+    private func confirmSubscription() async {
+        guard let pendingSubscriptionId else { isBusy = false; return }
+        isBusy = true
+        error = nil
+        let result = await MonetisationSettlementPoller.poll {
+            try await service.subscriptionConfirmation(subscriptionId: pendingSubscriptionId)
+        }
+        switch result {
+        case .confirmed:
+            self.pendingSubscriptionId = nil
+            notice = nil
+            finishSubscribed()
+        case .pending:
+            notice = "Payment submitted — Modula hasn't confirmed your subscription yet. Don't pay again; check again in a moment."
+            isBusy = false
+        case .failed:
+            self.pendingSubscriptionId = nil
+            notice = nil
+            error = "Modula reports this subscription payment didn't go through."
             isBusy = false
         }
     }
@@ -290,7 +352,12 @@ struct SubscribeSheet: View {
         isBusy = true
         error = nil
         do {
-            _ = try await service.cancelSubscription(subscriptionId: viewerSubscription.subscriptionId)
+            let updated = try await service.cancelSubscription(subscriptionId: viewerSubscription.subscriptionId)
+            guard updated.status == "cancelling" || updated.status == "cancelled" else {
+                error = "Modula hasn't confirmed the cancellation. Try again."
+                isBusy = false
+                return
+            }
             app.navigation.flash("Subscription cancelled", symbol: "star.slash")
             onSubscribed()
             dismiss()
@@ -317,6 +384,9 @@ struct TipSheet: View {
     @State private var isBusy = false
     @State private var isSent = false
     @State private var error: String?
+    /// Created row awaiting server settlement; pay button held while set.
+    @State private var pendingTipId: String?
+    @State private var notice: String?
     /// Stable idempotency key for this tip action. Rotated whenever the
     /// amount or message changes, so a retry after a failed attempt with
     /// a different amount never replays the first tip's charge.
@@ -344,7 +414,7 @@ struct TipSheet: View {
 
     private var canSend: Bool {
         guard let amount = amountMinor else { return false }
-        return MonetisationTipRules.isValidAmount(amount) && !isBusy
+        return MonetisationTipRules.isValidAmount(amount) && !isBusy && pendingTipId == nil
     }
 
     var body: some View {
@@ -399,6 +469,13 @@ struct TipSheet: View {
                 if let error {
                     Text(error).font(.footnote).foregroundStyle(.red)
                 }
+                if let notice {
+                    Text(notice).font(.footnote).foregroundStyle(.secondary)
+                }
+                if pendingTipId != nil, !isBusy {
+                    Button("Check again") { Task { await confirmTip() } }
+                        .accessibilityIdentifier("monetisation.tip.checkAgain")
+                }
                 Button {
                     Task { await send() }
                 } label: {
@@ -436,7 +513,13 @@ struct TipSheet: View {
         }
         isBusy = true
         error = nil
+        notice = nil
         do {
+            guard try await service.status().canAcceptPayments else {
+                error = "Tips aren't live yet. Try again once creator monetisation is switched on."
+                isBusy = false
+                return
+            }
             let payment = try await service.sendTip(
                 creatorHandle: handle,
                 amountMinor: amount,
@@ -444,17 +527,24 @@ struct TipSheet: View {
                 message: message.trimmingCharacters(in: .whitespacesAndNewlines),
                 idempotencyKey: idempotencyKey
             )
+            pendingTipId = payment.tip.tipId
             if payment.needsConfirmation, let clientSecret = payment.clientSecret {
-                // Hand off to the PaymentSheet; its result finishes the flow.
+                // Hand off to the PaymentSheet; its result only says the
+                // payment was submitted, then the server row is refetched.
                 let presented = try await paymentPresenter.present(clientSecret: clientSecret, service: service)
                 if !presented {
                     error = "Payments can't be completed yet — Modula hasn't sent the payment key to the app. Try again once creator monetisation is fully switched on."
+                    pendingTipId = nil
                     isBusy = false
                 }
                 return
             }
-            finishSent()
+            // Null secret: not success. Only the refetched row can say so.
+            await confirmTip()
         } catch {
+            // Nothing was submitted (create or presenter threw); the same
+            // idempotency key makes a retry safe.
+            pendingTipId = nil
             if MonetisationAvailability.isNotLive(error) {
                 self.error = "Tips aren't live yet. Try again once creator monetisation is switched on."
             } else {
@@ -467,12 +557,38 @@ struct TipSheet: View {
     private func finishPayment(_ result: PaymentSheetResult) {
         switch result {
         case .completed:
-            finishSent()
+            Task { await confirmTip() }
         case .canceled:
             error = "Payment wasn't completed — your tip wasn't sent."
+            pendingTipId = nil
             isBusy = false
         case .failed(let failure):
             error = SettingsRemoteError.message(failure, fallback: "Payment couldn't be completed. Try again.")
+            pendingTipId = nil
+            isBusy = false
+        }
+    }
+
+    /// Success only when the refetched server row is settled.
+    private func confirmTip() async {
+        guard let pendingTipId else { isBusy = false; return }
+        isBusy = true
+        error = nil
+        let result = await MonetisationSettlementPoller.poll {
+            try await service.tipConfirmation(tipId: pendingTipId)
+        }
+        switch result {
+        case .confirmed:
+            self.pendingTipId = nil
+            notice = nil
+            finishSent()
+        case .pending:
+            notice = "Payment submitted — Modula hasn't confirmed your tip yet. Don't pay again; check again in a moment."
+            isBusy = false
+        case .failed:
+            self.pendingTipId = nil
+            notice = nil
+            error = "Modula reports this tip payment didn't go through."
             isBusy = false
         }
     }
@@ -509,6 +625,9 @@ struct GiftPickerSheet: View {
     @State private var isSent = false
     @State private var error: String?
     @State private var notLive = false
+    /// Created row awaiting server settlement; pay button held while set.
+    @State private var pendingGiftId: String?
+    @State private var notice: String?
     /// Stable idempotency key for this gift action. Rotated whenever the
     /// selected gift or quantity changes, so a retry after a failed
     /// attempt with a different gift never replays the first gift's
@@ -562,6 +681,13 @@ struct GiftPickerSheet: View {
                         if let error {
                             Text(error).font(.footnote).foregroundStyle(.red)
                         }
+                        if let notice {
+                            Text(notice).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if pendingGiftId != nil, !isBusy, case .post = target {
+                            Button("Check again") { Task { await confirmGift() } }
+                                .accessibilityIdentifier("monetisation.gift.checkAgain")
+                        }
                         Button {
                             Task { await send(gift) }
                         } label: {
@@ -572,7 +698,7 @@ struct GiftPickerSheet: View {
                             }
                         }
                         .modulaPrimaryCTA()
-                        .disabled(isBusy)
+                        .disabled(isBusy || pendingGiftId != nil)
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("monetisation.gift.confirm")
                     }
@@ -626,6 +752,10 @@ struct GiftPickerSheet: View {
 
     private func load() async {
         do {
+            guard try await service.status().canAcceptPayments else {
+                notLive = true
+                return
+            }
             let catalogue = try await service.giftCatalogue()
             items = catalogue
             selectedGiftId = catalogue.first?.giftId
@@ -646,7 +776,13 @@ struct GiftPickerSheet: View {
         }
         isBusy = true
         error = nil
+        notice = nil
         do {
+            guard try await service.status().canAcceptPayments else {
+                notLive = true
+                isBusy = false
+                return
+            }
             let payment: GiftPayment
             switch target {
             case .post(let postId, _, _):
@@ -654,17 +790,24 @@ struct GiftPickerSheet: View {
             case .live(let streamId, _, _):
                 payment = try await service.sendLiveGift(streamId: streamId, giftId: gift.giftId, quantity: quantity, idempotencyKey: idempotencyKey)
             }
+            pendingGiftId = payment.gift.giftId
             if payment.needsConfirmation, let clientSecret = payment.clientSecret {
-                // Hand off to the PaymentSheet; its result finishes the flow.
+                // Hand off to the PaymentSheet; its result only says the
+                // payment was submitted, then the server is refetched.
                 let presented = try await paymentPresenter.present(clientSecret: clientSecret, service: service)
                 if !presented {
                     error = "Payments can't be completed yet — Modula hasn't sent the payment key to the app. Try again once creator monetisation is fully switched on."
+                    pendingGiftId = nil
                     isBusy = false
                 }
                 return
             }
-            finishSent()
+            // Null secret: not success. Only a settlement refetch can say so.
+            await confirmGift()
         } catch {
+            // Nothing was submitted (create or presenter threw); the same
+            // idempotency key makes a retry safe.
+            pendingGiftId = nil
             if MonetisationAvailability.isNotLive(error) {
                 notLive = true
             } else {
@@ -677,12 +820,45 @@ struct GiftPickerSheet: View {
     private func finishPayment(_ result: PaymentSheetResult) {
         switch result {
         case .completed:
-            finishSent()
+            Task { await confirmGift() }
         case .canceled:
             error = "Payment wasn't completed — your gift wasn't sent."
+            pendingGiftId = nil
             isBusy = false
         case .failed(let failure):
             error = SettingsRemoteError.message(failure, fallback: "Payment couldn't be completed. Try again.")
+            pendingGiftId = nil
+            isBusy = false
+        }
+    }
+
+    /// A post gift is sent only once the server lists it as settled.
+    /// There is no live-stream gift list route, so a live gift is never
+    /// claimed as sent in-app today.
+    private func confirmGift() async {
+        guard let pendingGiftId else { isBusy = false; return }
+        guard case .post(let postId, _, _) = target else {
+            notice = "Payment submitted — Modula can't confirm live-stream gifts in the app yet, so this isn't shown as sent. Don't pay again."
+            isBusy = false
+            return
+        }
+        isBusy = true
+        error = nil
+        let result = await MonetisationSettlementPoller.poll {
+            try await service.postGiftConfirmation(postId: postId, giftId: pendingGiftId)
+        }
+        switch result {
+        case .confirmed:
+            self.pendingGiftId = nil
+            notice = nil
+            finishSent()
+        case .pending:
+            notice = "Payment submitted — Modula hasn't confirmed your gift yet. Don't pay again; check again in a moment."
+            isBusy = false
+        case .failed:
+            self.pendingGiftId = nil
+            notice = nil
+            error = "Modula reports this gift payment didn't go through."
             isBusy = false
         }
     }

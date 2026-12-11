@@ -127,10 +127,16 @@ final class SettingsRouteTests: XCTestCase {
         XCTAssertTrue(cache.contains { $0.route == .dataStorage(.cache) || $0.route == .dataStorage(.storage) })
         let intelligence = SettingsRegistry.search(query: "intelligence", includeDeveloper: false)
         XCTAssertTrue(intelligence.contains { $0.route == .intelligence(.root) })
+        // S06: a preview family is hidden in Release search itself, not
+        // filtered out by one caller while commands still offer it.
         let monetisation = SettingsRegistry.search(query: "monetisation", includeDeveloper: false)
-        XCTAssertTrue(monetisation.contains { $0.route == .monetisation(.root) && $0.availability == .capabilityUnavailable })
+        XCTAssertFalse(monetisation.contains { $0.route == .monetisation(.root) })
+        let monetisationDebug = SettingsRegistry.search(query: "monetisation", includeDeveloper: true)
+        XCTAssertTrue(monetisationDebug.contains { $0.route == .monetisation(.root) && $0.availability == .capabilityUnavailable })
         let lowPower = SettingsRegistry.search(query: "low power", includeDeveloper: false)
-        XCTAssertTrue(lowPower.contains { $0.route == .battery(.root) && $0.anchor == "battery.lowPower" })
+        // S07: Battery has no static anchor; the typed words choose the control.
+        XCTAssertTrue(lowPower.contains { $0.route == .battery(.root) && $0.anchor == nil })
+        XCTAssertEqual(SettingsAnchorResolver.anchor(for: .battery(.root), registered: nil, query: "low power"), "battery.lowPower")
         let haptic = SettingsRegistry.search(query: "haptic", includeDeveloper: false)
         XCTAssertTrue(haptic.contains { $0.route == .audio(.haptics) && $0.anchor == "audio.haptics" })
     }
@@ -144,6 +150,233 @@ final class SettingsRouteTests: XCTestCase {
             .filter { $0 != DeterministicLocalProvider.providerID }
         XCTAssertFalse(productIDs.contains(DeterministicLocalProvider.providerID))
         XCTAssertTrue(SettingsRegistry.destination(for: .intelligence(.models))?.availability == .implemented)
+    }
+
+    // MARK: S06 eligibility matrix (written on the VPS, unexecuted)
+
+    private func command(for route: SettingsRoute, developerMode: Bool, signedIn: Bool = true) -> ModulaCommand? {
+        guard let destination = SettingsRegistry.destination(for: route) else { return nil }
+        return SettingsRegistry.commands(signedIn: signedIn, developerMode: developerMode)
+            .first { $0.id == destination.commandID }
+    }
+
+    func testFamilyCentreIsAvailableInReleaseOnEverySurface() {
+        // Real, server-driven screens, already on the Release root:
+        // search, roots and commands must agree.
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: .family(.root), developerMode: false), .available)
+        XCTAssertTrue(SettingsRegistry.search(query: "family", includeDeveloper: false).contains { $0.route == .family(.root) })
+        XCTAssertTrue(SettingsRegistry.visibleRoots(includeDeveloper: false).contains { $0.route == .family(.root) })
+        XCTAssertEqual(command(for: .family(.root), developerMode: false)?.availability, .available)
+    }
+
+    func testPreviewDestinationsAreHiddenInReleaseAndNeverWorkingCommands() {
+        // Implemented previews and unavailable previews alike.
+        for route in [SettingsRoute.labs(.root), .connectors(.root), .passkeys(.root), .features(.root),
+                      .updates(.root), .widgets(.root), .location(.root), .integrations(.root),
+                      .monetisation(.root), .monetisation(.payouts), .privacy(.glassPrivacy)] {
+            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: false), .hidden, "\(route)")
+            XCTAssertNil(command(for: route, developerMode: false), "\(route)")
+            XCTAssertFalse(SettingsRegistry.visibleRoots(includeDeveloper: false).contains { $0.route == route }, "\(route)")
+        }
+        XCTAssertFalse(SettingsRegistry.search(query: "labs", includeDeveloper: false).contains { $0.route == .labs(.root) })
+        // Debug still previews them, but an unavailable preview is
+        // still not an actionable command.
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: .labs(.root), developerMode: true), .available)
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: .widgets(.root), developerMode: true), .unavailable)
+        XCTAssertEqual(command(for: .widgets(.root), developerMode: true)?.availability, .unavailable)
+    }
+
+    func testCapabilityUnavailableIsFindableButNotAWorkingCommand() {
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: .account(.email), developerMode: false), .unavailable)
+        XCTAssertTrue(SettingsRegistry.search(query: "email", includeDeveloper: false).contains { $0.route == .account(.email) })
+        XCTAssertEqual(command(for: .account(.email), developerMode: false)?.availability, .unavailable)
+        let visible = CommandRegistry.visible(capabilities: CommandCapabilitySnapshot(signedIn: true, developerMode: false))
+        XCTAssertFalse(visible.contains { $0.title == "Email" && $0.id.rawValue.hasPrefix("settings.") })
+    }
+
+    func testDeveloperOnlyStaysDeveloperOnly() {
+        for route in [SettingsRoute.developer(.root), .premium(.root), .updates(.unstable)] {
+            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: false), .hidden, "\(route)")
+            XCTAssertNil(command(for: route, developerMode: false), "\(route)")
+            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: true), .developerOnly, "\(route)")
+            XCTAssertEqual(command(for: route, developerMode: true)?.availability, .developerOnly, "\(route)")
+        }
+    }
+
+    func testMigrationIsExplanationOnlyEverywhere() {
+        for route in [SettingsRoute.migration(.root), .migration(.node), .migration(.data),
+                      .migration(.identity), .migration(.help)] {
+            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: false), .unavailable, "\(route)")
+            XCTAssertEqual(command(for: route, developerMode: false)?.availability, .unavailable, "\(route)")
+            XCTAssertNotNil(SettingsRegistry.destination(for: route)?.unavailableReason, "\(route)")
+        }
+        // Still findable, matching the root row that says not yet available.
+        XCTAssertTrue(SettingsRegistry.search(query: "migration", includeDeveloper: false).contains { $0.route == .migration(.root) })
+        XCTAssertFalse(SettingsRegistry.destination(for: .migration(.root))?.subtitle.hasPrefix("Move your account") ?? true)
+    }
+
+    // Audit 12: the atlas positions are categorical where they are settled and
+    // open where they are not. These pin both directions, so a later copy tidy
+    // cannot soften a guarantee or invent a repurchase answer.
+    func testMigrationLicencesDoNotTransferAndRepurchaseIsUndecided() {
+        let copy = MigrationCopy.moduleLicences
+        XCTAssertTrue(copy.hasPrefix("Module licences do not transfer."))
+        XCTAssertTrue(copy.contains("installed afresh"))
+        XCTAssertTrue(copy.contains("fresh permission review"))
+        XCTAssertTrue(copy.contains("has not been decided yet"))
+        XCTAssertTrue(copy.contains("neither is promised"))
+        // Neither side of the open question may be stated as the outcome.
+        XCTAssertFalse(copy.contains("you will need to buy"))
+        XCTAssertFalse(copy.contains("will be reissued"))
+        XCTAssertFalse(copy.contains("may have limits"))
+    }
+
+    func testMigrationAddressContinuityIsGuaranteed() {
+        XCTAssertTrue(MigrationCopy.addressContinuity.contains("@modula.digital"))
+        XCTAssertTrue(MigrationCopy.addressContinuity.contains("guaranteed to stay the same"))
+        XCTAssertTrue(MigrationCopy.addressContinuity.contains("independent of your home node"))
+        XCTAssertFalse(MigrationCopy.addressContinuity.contains("may"))
+    }
+
+    func testMigrationMailboxNeedsSeparateApproval() {
+        let copy = MigrationCopy.mailbox
+        XCTAssertTrue(copy.contains("not part of an automatic move"))
+        XCTAssertTrue(copy.contains("contents and attachments"))
+        XCTAssertTrue(copy.contains("explicit, separate approval"))
+        XCTAssertTrue(copy.contains("never transfer automatically"))
+    }
+
+    func testMigrationDataRowsCarryMailAndLicencesInIdentityLanguage() {
+        let rows = Dictionary(uniqueKeysWithValues: MigrationCopy.dataRows)
+        XCTAssertEqual(rows.count, MigrationCopy.dataRows.count, "row titles are ForEach identities")
+        XCTAssertEqual(rows["Your @modula.digital address"], MigrationCopy.addressContinuity)
+        XCTAssertEqual(rows["Mailbox contents & attachments"], MigrationCopy.mailbox)
+        XCTAssertEqual(rows["Module licences"], MigrationCopy.moduleLicences)
+        for (title, detail) in MigrationCopy.dataRows {
+            XCTAssertFalse(title.lowercased().contains("profile"), title)
+            XCTAssertFalse(detail.lowercased().contains("profile"), title)
+            XCTAssertFalse(detail.contains("license"), title)
+        }
+    }
+
+    // MARK: M08 route dispositions (written on the VPS, unexecuted)
+
+    func testEveryFiniteRouteHasExactlyOneDisposition() {
+        // 175 finite typed routes: 170 registry destinations plus
+        // 5 in-flow routes. A new nested case lands in
+        // allFiniteRoutes by CaseIterable and fails here until it is
+        // registered or dispositioned in-flow; a new route family
+        // does not compile until routeFamilyIsEnumerated lists it.
+        let finite = SettingsRegistry.allFiniteRoutes
+        XCTAssertEqual(finite.count, 175)
+        XCTAssertEqual(Set(finite).count, finite.count)
+        let registered = SettingsRegistry.destinations.map(\.route)
+        XCTAssertEqual(registered.count, 170)
+        XCTAssertEqual(Set(registered).count, registered.count)
+        XCTAssertEqual(SettingsEligibility.inFlowRoutes.count, 5)
+        for route in finite {
+            XCTAssertTrue(SettingsRegistry.routeFamilyIsEnumerated(route), "\(route)")
+            let isRegistered = Set(registered).contains(route)
+            let isInFlow = SettingsEligibility.inFlowRoutes.contains(route)
+            XCTAssertTrue(isRegistered != isInFlow, "\(route)")
+        }
+        XCTAssertTrue(Set(registered).isSubset(of: Set(finite)))
+        XCTAssertTrue(SettingsEligibility.inFlowRoutes.isSubset(of: Set(finite)))
+    }
+
+    func testUndispositionedRouteStillFailsClosed() {
+        // The one dynamic route is not finite and has no destination.
+        let dynamic = SettingsRoute.modules(.module("example", .general))
+        XCTAssertFalse(SettingsRegistry.allFiniteRoutes.contains(dynamic))
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: dynamic, developerMode: false), .hidden)
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: dynamic, developerMode: true), .hidden)
+    }
+
+    func testFamilySubflowsAndMissionsAreInFlowOnly() {
+        // Family Centre itself is available in Release; its subflows
+        // and Missions (entered as a presentation) are never offered
+        // as standalone destinations, in either build.
+        let inFlow: [SettingsRoute] = [.family(.teenSettings), .family(.linkTeen),
+                                       .family(.dashboard), .family(.limits),
+                                       .intelligence(.missions)]
+        XCTAssertEqual(Set(inFlow), SettingsEligibility.inFlowRoutes)
+        for route in inFlow {
+            for developerMode in [false, true] {
+                XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: developerMode), .inFlow, "\(route)")
+                XCTAssertFalse(SettingsRegistry.visibleRoots(includeDeveloper: developerMode).contains { $0.route == route }, "\(route)")
+            }
+            XCTAssertNil(SettingsRegistry.destination(for: route), "\(route)")
+        }
+        for query in ["family", "teen", "missions", "limits"] {
+            for developerMode in [false, true] {
+                let found = SettingsRegistry.search(query: query, includeDeveloper: developerMode).map(\.route)
+                XCTAssertTrue(Set(found).isDisjoint(with: SettingsEligibility.inFlowRoutes), query)
+            }
+        }
+        XCTAssertTrue(SettingsRegistry.search(query: "family", includeDeveloper: false).contains { $0.route == .family(.root) })
+    }
+
+    func testNodusDeveloperRoutesAreRegisteredDeveloperOnly() {
+        let nodus: [SettingsRoute] = [.developer(.nodus), .developer(.nodusKnowledge),
+                                      .developer(.nodusMemory), .developer(.nodusLearning),
+                                      .developer(.nodusModel), .developer(.nodusSearch)]
+        for route in nodus {
+            XCTAssertEqual(SettingsRegistry.destination(for: route)?.availability, .developerOnly, "\(route)")
+            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: false), .hidden, "\(route)")
+            XCTAssertNil(command(for: route, developerMode: false), "\(route)")
+            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: true), .developerOnly, "\(route)")
+            XCTAssertEqual(command(for: route, developerMode: true)?.availability, .developerOnly, "\(route)")
+            XCTAssertFalse(SettingsRegistry.search(query: "nodus", includeDeveloper: false).contains { $0.route == route }, "\(route)")
+            XCTAssertTrue(SettingsRegistry.search(query: "nodus", includeDeveloper: true).contains { $0.route == route }, "\(route)")
+        }
+    }
+
+    func testEligibilityLedgerCounts() {
+        // The M08 ledger over the 170 destinations: registering the
+        // Nodus six changed no Release offer (106 available and 9
+        // unavailable, as in S06); they join the hidden developer set.
+        func counts(developerMode: Bool) -> [SettingsEligibility.Decision: Int] {
+            var out: [SettingsEligibility.Decision: Int] = [:]
+            for destination in SettingsRegistry.destinations {
+                out[SettingsEligibility.decision(for: destination, developerMode: developerMode), default: 0] += 1
+            }
+            return out
+        }
+        XCTAssertEqual(counts(developerMode: false),
+                       [.available: 106, .unavailable: 9, .hidden: 55])
+        XCTAssertEqual(counts(developerMode: true),
+                       [.available: 119, .unavailable: 17, .developerOnly: 34])
+    }
+
+    func testSuggestionsVocabularyFollowsEligibility() {
+        let release = SettingsSearchSuggest.vocabulary(developerMode: false)
+        XCTAssertFalse(release.contains("labs"))
+        XCTAssertFalse(release.contains("widgets"))
+        XCTAssertFalse(release.contains("monetisation"))
+        XCTAssertTrue(release.contains("family"))
+        XCTAssertTrue(SettingsSearchSuggest.vocabulary(developerMode: true).contains("labs"))
+    }
+
+    func testEveryDestinationAgreesAcrossSearchRootsAndCommands() {
+        for developerMode in [false, true] {
+            let commands = Dictionary(uniqueKeysWithValues: SettingsRegistry.commands(signedIn: true, developerMode: developerMode).map { ($0.id, $0) })
+            let roots = Set(SettingsRegistry.visibleRoots(includeDeveloper: developerMode).map(\.route))
+            for destination in SettingsRegistry.destinations {
+                let decision = SettingsEligibility.decision(for: destination, developerMode: developerMode)
+                let command = commands[destination.commandID]
+                switch decision {
+                case .hidden, .inFlow:
+                    XCTAssertNil(command, "\(destination.route)")
+                    XCTAssertFalse(roots.contains(destination.route), "\(destination.route)")
+                case .unavailable:
+                    XCTAssertEqual(command?.availability, .unavailable, "\(destination.route)")
+                case .developerOnly:
+                    XCTAssertEqual(command?.availability, .developerOnly, "\(destination.route)")
+                case .available:
+                    XCTAssertEqual(command?.availability, .available, "\(destination.route)")
+                }
+            }
+        }
     }
 
     func testCommandCenterUsesRegistry() {

@@ -211,7 +211,14 @@ struct ModulaLiveMascot: View {
             }
             .frame(width: c.width, height: c.height)
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if !ShellChromeFreeze.isSidebarDragging { frame = $0 } else { frozenFrame = $0 } }
+        .onGeometryChange(for: CGRect.self) {
+            // Snapped to an 8 pt grid: the frame only aims the mascot's gaze
+            // at a touch, and the raw global frame changed (and re-ran this
+            // body) on every scroll frame when a mascot sat in scroll content.
+            let f = $0.frame(in: .global)
+            return CGRect(x: (f.minX / 8).rounded() * 8, y: (f.minY / 8).rounded() * 8,
+                          width: f.width, height: f.height)
+        } action: { if !ShellChromeFreeze.isSidebarDragging { frame = $0 } else { frozenFrame = $0 } }
         .onReceive(NotificationCenter.default.publisher(for: ShellChromeFreeze.didThaw)) { _ in
             if let frozenFrame { frame = frozenFrame }
             frozenFrame = nil
@@ -251,7 +258,8 @@ struct ModulaLiveMascot: View {
             Circle()
                 .fill(RadialGradient(colors: [pal.accent.opacity(0.85), pal.mid.opacity(0.35), .clear], center: .center, startRadius: 2, endRadius: size * 0.9))
                 .frame(width: size * 1.9, height: size * 1.9)
-                .blur(radius: 10)
+                // No blur: the radial gradient already fades to clear, and a
+                // blur inside the 30 fps timeline re-rasterised it every tick.
                 .opacity(strength)
             if busy && !reduceMotion {
                 ForEach(0..<2, id: \.self) { i in
@@ -575,7 +583,6 @@ struct ModulaComposerMascot: View {
                     MascotSound.shared.play(.tick)
                 }
             }
-            .sensoryFeedback(.selection, trigger: hovered)
             .accessibilityElement()
             .accessibilityLabel("\(custom?.name ?? kind.name), composer Moliboo")
             .accessibilityHint("Double-tap to chat. Hold to choose or dress up the Moliboo.")
@@ -718,7 +725,11 @@ struct ModulaComposerMascot: View {
                 }
                 if hypot(value.translation.width, value.translation.height) > 10, !picking { moved = true }
                 if picking {
-                    hovered = tileFrames.first(where: { $0.value.insetBy(dx: -3, dy: -3).contains(value.location) })?.key
+                    let next = tileFrames.first(where: { $0.value.insetBy(dx: -3, dy: -3).contains(value.location) })?.key
+                    if next != hovered {
+                        hovered = next
+                        if next != nil { HapticEngine.shared.play(.selection) }
+                    }
                 }
             }
             .onEnded { _ in
@@ -1487,9 +1498,11 @@ struct HomeMascotCompanion: View {
                               y: geo.size.height - box.height / 2 + 6 - lift)
                 Group {
                     if MolibooPortrait.usesPortrait(kindRaw) {
-                        MolibooPortraitCompanion(characterID: kindRaw, size: size, animated: !napping)   // MOL-03: lightweight 3D look
+                        MolibooPortraitCompanion(characterID: kindRaw, size: size, animated: !napping && !Self.concealed(hidden: hidden, keyboardUp: keyboardUp))   // MOL-03: lightweight 3D look
                     } else {
-                        MascotDressedLive(selection: selection, size: size, brain: brain, showsShadow: true, outfit: wardrobe.outfit)
+                        // Concealed (sheet / keyboard up) means opacity 0 below;
+                        // the timeline must stop too, not draw at 30 fps unseen.
+                        MascotDressedLive(selection: selection, size: size, brain: brain, showsShadow: true, animated: !Self.concealed(hidden: hidden, keyboardUp: keyboardUp), outfit: wardrobe.outfit)
                     }
                 }
                     .scaleEffect(x: facesLeft ? -1 : 1, y: 1)

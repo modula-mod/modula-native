@@ -94,15 +94,26 @@ struct SearchScreen: View {
                         }
                     )
                     .padding(.horizontal, ModulaLayout.contentInset)
-                    .padding(.top, 4)
+                    .padding(.top, ModulaSpacing.sm)
                     scopeChips(idPrefix: "spatial.search")
                         .padding(.horizontal, ModulaLayout.contentInset)
-                        .padding(.top, 10)
-                        .padding(.bottom, 8)
                 }
+                // Measured: the dismiss drag's header zone is this field
+                // and these tabs, exactly, not a hardcoded height.
+                .fullBodyPanelHeader()
                 scrollContent(includeScopeChips: false)
             }
-            .onAppear { fieldFocused = true }
+            .onAppear {
+                // Focus as the panel lands: the field is on screen from the
+                // first frame, and the keyboard rises into a settled panel
+                // instead of chasing one still travelling. The panel spring
+                // is 0.38 s; the bottom inset carries the keyboard, so the
+                // list shortens and the header never moves.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(reduceMotion ? 220 : 380))
+                    if app.navigation.spatial.isSearchOpen { fieldFocused = true }
+                }
+            }
             .onChange(of: app.navigation.spatial.searchFocusToken) { _, _ in
                 // A second entry while open refocuses the field (Search over
                 // Search replaces, never stacks).
@@ -145,7 +156,7 @@ struct SearchScreen: View {
     @ViewBuilder
     private func scrollContent(includeScopeChips: Bool) -> some View {
         let content = ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if includeScopeChips { scopeChips() }
                 if let hint = SearchQuerySyntax.hint(query) {
                     syntaxCaption(hint)
@@ -175,6 +186,7 @@ struct SearchScreen: View {
             .padding(.bottom, 28)
         }
         // Enhancements-50: dragging results tucks the keyboard away; a tick confirms a submitted search.
+        .fullBodyPanelScroll()
         .scrollDismissesKeyboard(.immediately)
         .modulaSoftScrollEdge()
         .onChange(of: query) { _, _ in
@@ -521,19 +533,20 @@ struct SearchScreen: View {
 
     private var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// Scope chips live in the content (not system search scopes), so they never vanish or
-    /// jump when the search field gains focus. Counts come from the last All-scope results.
-    /// In overlay mode the chips pin under the field (they must stay visible while
-    /// results scroll) and carry the spatial identifiers.
+    /// Scopes as text under the field, not a segmented bar: the selected
+    /// word underlined, the rest secondary. They live in the content (not
+    /// system search scopes), so they never vanish or jump when the field
+    /// gains focus. Counts come from the last All-scope results. In overlay
+    /// mode they pin under the field and carry the spatial identifiers.
     private func scopeChips(idPrefix: String = "search") -> some View {
-        ModulaSegmentedControl(
-            segments: ChromeScope.allCases.map { scope in
+        PanelTextTabs(
+            items: ChromeScope.allCases.map { scope in
                 let n = hasQuery ? (allCounts[scope] ?? 0) : 0
-                return .init(id: scope, title: n > 0 ? "\(scope.title) \(n)" : scope.title)
+                return .init(id: scope, title: n > 0 ? "\(scope.title) \(n)" : scope.title,
+                             identifier: "\(idPrefix).scope.\(scope.title.lowercased())")
             },
             selection: $chromeScope,
-            accessibilityLabel: "Search scope",
-            identifier: { "\(idPrefix).scope.\($0.title.lowercased())" }
+            label: "Search scope"
         )
     }
 
@@ -574,10 +587,9 @@ struct SearchScreen: View {
     }
 
     private var savedRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Saved searches").font(.headline)
-                Spacer(minLength: 8)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                PanelSectionTitle(title: "Saved searches")
                 Menu {
                     Button("Clear All Saved Searches", systemImage: "trash", role: .destructive) {
                         withAnimation(reduceMotion ? nil : .snappy) { savedRaw = "" }
@@ -585,119 +597,108 @@ struct SearchScreen: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                        .frame(width: 44, height: 32).contentShape(Rectangle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Saved search options")
                 .accessibilityIdentifier("search.saved.menu")
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(savedSearches, id: \.self) { term in
-                        Button {
-                            query = term
-                            HapticEngine.shared.play(.selection)
-                        } label: {
-                            Label(term, systemImage: "bookmark.fill")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 12).frame(height: 32)
-                                .modulaGlass(in: Capsule(), interactive: true)
-                        }
-                        .buttonStyle(.plain)
-                        .overlayAccessibilityIdentifier(isOverlay ? "spatial.search.saved.\(term)" : nil)
-                        .contextMenu {
-                            Button("Remove", systemImage: "bookmark.slash", role: .destructive) { toggleSaved(term) }
-                        }
-                    }
+            ForEach(savedSearches, id: \.self) { term in
+                PanelNavRow(symbol: "bookmark", title: term,
+                            identifier: isOverlay ? "spatial.search.saved.\(term)" : nil) {
+                    query = term
+                    HapticEngine.shared.play(.selection)
+                }
+                .contextMenu {
+                    Button("Remove", systemImage: "bookmark.slash", role: .destructive) { toggleSaved(term) }
                 }
             }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
         }
-        .modulaAppear()
         .accessibilityIdentifier("search.saved")
     }
 
-    /// New: people you opened from Search, so a profile you just looked up is one tap away.
+    /// People you opened from Search, so a profile you just looked up is one
+    /// tap away — rows, like everything else in the panel, not an avatar rail.
     private var recentPeopleRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Recently viewed").font(.headline)
-                Spacer(minLength: 8)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                PanelSectionTitle(title: "Recently viewed")
                 Button("Clear") {
                     SearchRecentPeople.clear()
                     withAnimation(reduceMotion ? nil : .snappy) { recentPeople = [] }
                     HapticEngine.shared.play(.selection)
                 }
-                .font(.subheadline.weight(.semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .frame(minHeight: 44)
                 .accessibilityIdentifier("search.recent-people.clear")
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(recentPeople) { person in
-                        Button {
-                            recentPeople = SearchRecentPeople.record(person)
-                            pushDestination(.profile(person.routeID, .overview))
-                            HapticEngine.shared.play(.navigation)
-                        } label: {
-                            VStack(spacing: 6) {
-                                ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 56, name: person.displayName)
-                                Text(person.firstName)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.65)
-                                    .frame(width: 64)
-                            }
-                            .frame(minWidth: 64, minHeight: 44)
-                            .contentShape(Rectangle())
+            ForEach(recentPeople) { person in
+                Button {
+                    recentPeople = SearchRecentPeople.record(person)
+                    pushDestination(.profile(person.routeID, .overview))
+                    HapticEngine.shared.play(.navigation)
+                } label: {
+                    HStack(spacing: ModulaSpacing.sm) {
+                        ModulaAvatar(initials: person.initials, url: person.avatarURL,
+                                     size: 32, name: person.displayName)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(person.displayName)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text("@\(person.handle)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
-                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-                        .contextMenu {
-                            Button("Remove", systemImage: "xmark.circle", role: .destructive) {
-                                withAnimation(reduceMotion ? nil : .snappy) {
-                                    recentPeople = SearchRecentPeople.remove(id: person.id)
-                                }
-                            }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Remove", systemImage: "xmark.circle", role: .destructive) {
+                        withAnimation(reduceMotion ? nil : .snappy) {
+                            recentPeople = SearchRecentPeople.remove(id: person.id)
                         }
-                        .accessibilityLabel("\(person.displayName), @\(person.handle)")
-                        .accessibilityHint("Opens their profile")
-                        .accessibilityIdentifier(isOverlay ? "spatial.search.recent.\(person.id)" : "search.recent-person.\(person.id)")
                     }
                 }
+                .accessibilityLabel("\(person.displayName), @\(person.handle)")
+                .accessibilityHint("Opens their profile")
+                .accessibilityIdentifier(isOverlay ? "spatial.search.recent.\(person.id)"
+                                                   : "search.recent-person.\(person.id)")
             }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
         }
-        .modulaAppear()
         .accessibilityIdentifier("search.recent-people")
     }
 
     private func typeaheadRow(_ items: [String]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(items, id: \.self) { item in
-                    Button {
-                        query = item
-                        DiscoverSearchRecents.record(item)
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        Label {
-                            Text(SearchHighlight.attributed(item, query: query))
-                        } icon: {
-                            Image(systemName: "arrow.up.left")
-                        }
-                            .font(.footnote)
-                            .padding(.horizontal, 12).frame(height: 30)
-                            .modulaGlass(in: Capsule(), interactive: true)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(items, id: \.self) { item in
+                Button {
+                    query = item
+                    DiscoverSearchRecents.record(item)
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Image(systemName: "arrow.up.left")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28)
+                            .accessibilityHidden(true)
+                        Text(SearchHighlight.attributed(item, query: query))
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
+                    .frame(minHeight: 46)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
         }
-        .modulaHorizontalRail()
-        .scrollClipDisabled()
         .transition(.opacity)
     }
 }

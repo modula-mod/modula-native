@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 
 // MARK: - Spatial surfaces: the Profile sheet from the right
@@ -38,6 +39,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.shellChromeMetrics) private var chromeMetrics
 
     /// Edge-swipe open (negative = finger moving left from the right edge).
     @GestureState(resetTransaction: Transaction(animation: SpatialSheetMetrics.settleSpring))
@@ -50,6 +52,11 @@ struct SpatialSurfaceContainer<Content: View>: View {
     // from RootView, but the sheet lives outside that injection, so without this
     // every hero source inside the sheet (grid tiles, cards) was a no-op.
     @Namespace private var sheetRouteTransitions
+    /// The two full-body panels' progress: one number per panel drives its
+    /// frosting, content offset, fade and de-blur, so they can never drift
+    /// apart mid-drag. The app behind reads none of it — it never moves.
+    @State private var dockProgress: CGFloat = 0
+    @State private var searchProgress: CGFloat = 0
 
     private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
     private var reduceTransparency: Bool {
@@ -66,6 +73,12 @@ struct SpatialSurfaceContainer<Content: View>: View {
             let visible = presented || progress > 0.001
             let travel = width + SpatialSheetMetrics.travelPadding
 
+            // The app behind a full-body panel is deliberately untouched
+            // here: no scale, no shift, no black frame at its edges. Each
+            // panel cross-fades one full-screen frosted material over it
+            // in place (FullBodyPanelBackdrop), so Home's colours stay
+            // where they were, only out of focus.
+
             ZStack(alignment: .topTrailing) {
                 content
                     // Lightly frosted Home behind the sheet; opaque dim instead under Reduce Transparency.
@@ -80,7 +93,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .accessibilityHidden(presented)
+                    .accessibilityHidden(presented || spatial.isDockOpen || spatial.isSearchOpen)
 
                 if canOpenFromEdge {
                     // Right-edge strip below the top bar and above the bottom bar / accessory, so
@@ -91,7 +104,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .padding(.top, insets.top + 52)
-                        .padding(.bottom, insets.bottom + 120)
+                        // Derived, not the old magic 120: the accessory
+                        // bar made the chrome taller, and the strip must
+                        // end above whatever the shell actually drew.
+                        .padding(.bottom, insets.bottom + chromeMetrics.occupiedBottomHeight + ModulaSpacing.xs)
                         .ignoresSafeArea()
                         .highPriorityGesture(edgeOpenGesture(width: width))
                         .accessibilityHidden(true)
@@ -113,12 +129,14 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 }
 
                 // Modules Dock: a full-body panel up from the bottom bar, same coordinator.
-                SpatialDockLayer(containerHeight: geometry.size.height + insets.top + insets.bottom,
+                SpatialDockLayer(progress: $dockProgress,
+                                 containerHeight: geometry.size.height + insets.top + insets.bottom,
                                  containerWidth: fullWidth, topInset: insets.top,
                                  bottomInset: insets.bottom, reduceTransparency: reduceTransparency)
 
                 // Search overlay: down from the Dynamic Island, same coordinator.
-                SpatialSearchLayer(containerHeight: geometry.size.height + insets.top + insets.bottom,
+                SpatialSearchLayer(progress: $searchProgress,
+                                   containerHeight: geometry.size.height + insets.top + insets.bottom,
                                    containerWidth: fullWidth, topInset: insets.top,
                                    bottomInset: insets.bottom,
                                    reduceTransparency: reduceTransparency)
@@ -126,7 +144,6 @@ struct SpatialSurfaceContainer<Content: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
         .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.sheetEntranceSpring, value: presented)
-        .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring, value: spatial.dockState)
         .onChange(of: spatial.profileTarget) { _, target in
             if let target { shownTarget = target } else { scheduleClear() }
         }
@@ -161,12 +178,9 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: false))
                 }
         }
-        // Motion step 5: the sheet content arrives with the slide — faint and
-        // slightly small at the start, full as the sheet settles. Driven by the
-        // same progress as the slide offset, so edge drags stay consistent.
-        // Static under Reduce Motion (the outer sheet already fades with progress).
-        .opacity(reduceMotion ? 1 : 0.55 + 0.45 * progress)
-        .scaleEffect(reduceMotion ? 1 : 0.98 + 0.02 * progress)
+        // The sheet slides as one opaque surface. Fading and shrinking the
+        // content inside it left the screen behind ghosting through the
+        // identity card for the whole transition (2026-12-11 video).
         .environment(\.routeTransitionNamespace, sheetRouteTransitions)
         .id(target)
         .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: .policy(for: target.route, isTabRoot: true)))
@@ -208,7 +222,11 @@ struct SpatialSurfaceContainer<Content: View>: View {
     private var canOpenFromEdge: Bool {
         let navigation = app.navigation
         guard navigation.spatialEnabled, spatial.isHome, navigation.presented == nil,
-              navigation.isAtTabRoot else { return false }
+              navigation.isAtTabRoot, !navigation.sidebarPresented else { return false }
+        // The sidebar is inside content, before this strip, so unlike
+        // Modules and Search it cannot cover the strip itself: while it is
+        // open the strip would steal a leftward dismiss starting in the
+        // right edge and deaden the trailing edge of its rows.
         // The Edge Picker rail is gone, but its persisted side still defaults to `.right`; gating
         // on it disabled this edge (the Profile swipe) for every default install.
         // Profile tab root already is the profile.
@@ -312,40 +330,590 @@ struct SpatialSheetBackground<S: Shape>: View {
 
     var body: some View {
         let canvas = ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
-        Group {
-            if opaque {
-                shape.fill(canvas)
-            } else {
-                shape.fill(canvas.opacity(0.94)).modulaGlass(in: shape, interactive: false)
-            }
-        }
+        // Always opaque, and now the profile sheet only. The full-body
+        // panels must NOT use this: sharing it is exactly why Search and
+        // Modules read as opaque white pages in Andrei's 2026-12-11 video
+        // (they have FullBodyPanelBackdrop, a real frosted material).
+        shape.fill(canvas)
         .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
         .accessibilityHidden(true)
     }
 }
 
+// MARK: - Full-body panels: Modules from the bottom, Search from the top
+//
+// One panel, mirrored (Andrei, 2026-12-06; corrected 2026-12-11 after his
+// video: "Its blury in ChatGPT, and to be better Not an sheet"). The
+// reference, frame by frame (PANELS-REFERENCE.md): the app blurs and dims
+// IN PLACE over the whole screen — soft unreadable blooms, no push, no
+// scale — while the menu arrives already blurred and faded, then sharpens.
+// No stroke, shadow, rounded corners, grabber, detent or hard leading edge.
+//
+// #592 had the plain rows and the gestures, but still travelled an opaque
+// full-screen slab (SpatialSheetBackground, always opaque) over a scaled,
+// shifted app with a hairline edge — full height, still a sheet. Now:
+//   - the backdrop is one full-screen system material from the first frame,
+//     its opacity driven by progress, so the container edge does not exist;
+//   - direction comes from the content alone: a modest 64 pt rise / descent
+//     with fade and de-blur, synchronised to the same progress;
+//   - a drag controls that progress continuously, so blur, tint, opacity
+//     and offset track the finger and reverse cleanly;
+//   - the app behind never moves. The current place goes out of focus and
+//     another layer of the same place comes into focus.
+// Performance: the full-screen frosting is a GPU-composited system material
+// (one layer, opacity only), never a per-frame SwiftUI blur over the app.
+// The only SwiftUI blur is the small, transition-only content de-blur,
+// radius 0 at rest. A Debug build will still feel heavier than Release.
+
+/// The frosted backdrop: a real system material over the live app, plus a
+/// wash of Modula's own canvas so light mode is milky frost with the hero's
+/// colour blooms still showing, and dark mode is charcoal glass, not solid
+/// black. The material's blur is heavy enough that text behind is never
+/// readable — shapes and colour only. Liquid Glass (glassEffect) is for
+/// controls, not a whole screen of text, so the panel itself is material
+/// and the fields inside it carry the glass. Reduce Transparency gets the
+/// opaque canvas; increased contrast a thicker material and stronger wash;
+/// Appearance glass intensity thins or thickens the frost.
+private struct FullBodyPanelBackdrop: View {
+    let reduceTransparency: Bool
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var material: Material {
+        if contrast == .increased { return .thickMaterial }
+        switch ModulaGlassSettings.shared.intensity {
+        case .clear: return .thinMaterial
+        case .standard: return .regularMaterial
+        case .frosted: return .thickMaterial
+        }
+    }
+
+    var body: some View {
+        let canvas = ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
+        if reduceTransparency {
+            Rectangle().fill(canvas)
+        } else {
+            Rectangle().fill(material)
+                .overlay(canvas.opacity(contrast == .increased ? 0.55
+                                        : scheme == .dark ? 0.20 : 0.12))
+        }
+    }
+}
+
+/// Where a panel's scroll view is, so a dismiss drag and a scroll never fight
+/// over the same finger: the drag only takes a pull that the scroll view
+/// cannot use (Modules pulled down from its top, Search pushed up from its
+/// bottom or when its content does not scroll at all), or one that starts on
+/// the fixed header. Everything else stays scrolling.
+@MainActor @Observable
+final class FullBodyPanelScrollState {
+    var atTop = true
+    var atBottom = true
+    // No dragEngaged here on purpose (2026-12-11 snap): flipping
+    // `.scrollDisabled` when the dismiss drag engaged made SwiftUI
+    // re-propagate the top safe area into the panel on top of the manual
+    // inset — the whole panel, fixed header included, jumped one top inset
+    // in a single frame, in both Modules and Search, and jumped back on
+    // release. Drag state must never reach a layout-affecting modifier;
+    // the scroll view holds still at its edges by static configuration
+    // instead (see FullBodyPanelScrollModifier).
+    /// Measured height of the fixed header below the top inset, reported by
+    /// the content itself. The header grows and shrinks with the data (a
+    /// search field at 9+ modules, filter tabs only for real facets), so a
+    /// hardcoded drag zone either hijacked scrolls that started on list
+    /// rows or left part of the real header dead.
+    var headerHeight: CGFloat = 0
+}
+
+private struct FullBodyPanelScrollStateKey: EnvironmentKey {
+    static let defaultValue: FullBodyPanelScrollState? = nil
+}
+
+extension EnvironmentValues {
+    var fullBodyPanelScrollState: FullBodyPanelScrollState? {
+        get { self[FullBodyPanelScrollStateKey.self] }
+        set { self[FullBodyPanelScrollStateKey.self] = newValue }
+    }
+}
+
+private struct FullBodyPanelScrollModifier: ViewModifier {
+    @Environment(\.fullBodyPanelScrollState) private var state
+
+    private struct Edges: Equatable { var atTop: Bool; var atBottom: Bool }
+
+    func body(content: Content) -> some View {
+        content
+            // Static, never toggled (2026-12-11 snap): the dismiss drag
+            // only ever takes a pull this scroll view cannot use — at its
+            // edge, or on the fixed header outside it. SwiftUI has no
+            // bounce-never case; basedOnSize is the closest static one
+            // (content that fits never bounces; a longer list may still
+            // rubber-band at its edge, a phone check), and no
+            // mid-gesture state flip can re-lay the panel out. The old
+            // `.scrollDisabled(dragEngaged)` was the snap: one extra top
+            // safe-area inset, applied and removed with no animation.
+            .scrollBounceBehavior(state == nil ? .automatic : .basedOnSize)
+            .onScrollGeometryChange(for: Edges.self) { geometry in
+                Edges(
+                    atTop: geometry.contentOffset.y + geometry.contentInsets.top <= 1,
+                    atBottom: geometry.contentOffset.y + geometry.containerSize.height
+                        >= geometry.contentSize.height + geometry.contentInsets.bottom - 2
+                )
+            } action: { _, edges in
+                state?.atTop = edges.atTop
+                state?.atBottom = edges.atBottom
+            }
+    }
+}
+
+private struct FullBodyPanelHeaderModifier: ViewModifier {
+    @Environment(\.fullBodyPanelScrollState) private var state
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            state?.headerHeight = height
+        }
+    }
+}
+
+private struct FullBodyPanelClearContainerModifier: ViewModifier {
+    let clear: Bool
+    func body(content: Content) -> some View {
+        if clear {
+            content.containerBackground(.clear, for: .navigation)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// A full-body panel's scroll view: reports its edges to the panel drag
+    /// and bounces only when its content is longer than the panel
+    /// (SwiftUI offers no bounce-never). Outside a
+    /// panel both are a no-op (the same screen pushed, or in a system
+    /// sheet, bounces as usual; the state is present or not for the whole
+    /// mount, so this never flips under a finger).
+    func fullBodyPanelScroll() -> some View { modifier(FullBodyPanelScrollModifier()) }
+
+    /// A navigation container inside a full-body panel, painting nothing:
+    /// its default opaque background would cover the frosting. A no-op
+    /// when the same screen is hosted by a system sheet.
+    func fullBodyPanelClearContainer(_ clear: Bool) -> some View {
+        modifier(FullBodyPanelClearContainerModifier(clear: clear))
+    }
+
+    /// A full-body panel's fixed header, measured: a dismiss drag starting
+    /// anywhere on it is always the panel's, and one starting a point below
+    /// it is the list's. A no-op outside a panel.
+    func fullBodyPanelHeader() -> some View { modifier(FullBodyPanelHeaderModifier()) }
+}
+
+/// The shared full-body panel. This view drives `progress` — from the open
+/// state, a summon drag, or the dismiss drag — and turns it into the
+/// backdrop's frosting and the content's offset, fade and de-blur.
+struct FullBodyPanel<Content: View>: View {
+    let edge: FullBodyPanelEdge
+    let isOpen: Bool
+    @Binding var progress: CGFloat
+    let containerHeight: CGFloat
+    let containerWidth: CGFloat
+    let topInset: CGFloat
+    let bottomInset: CGFloat
+    let reduceTransparency: Bool
+    let identifier: String
+    /// State only (plus its haptic): the animation is this view's, so every
+    /// caller — button, Escape, route change — gets the same motion.
+    let close: () -> Void
+    /// A summon drag's release velocity (pt/s), consumed once, so a flicked
+    /// panel keeps the finger's speed. Zero for a tap.
+    var consumeReleaseVelocity: () -> CGFloat = { 0 }
+    /// A summon finger is still down, even at progress 0: the panel stays
+    /// mounted under it instead of unmounting and remounting mid-drag.
+    var isSummonTracking: Bool = false
+    /// The dismiss drag took or released the finger. For side effects only
+    /// (the sidebar's chrome freeze) — never for layout: state flips in
+    /// layout-affecting modifiers are what snapped the panels.
+    var onDragEngagedChange: (Bool) -> Void = { _ in }
+    @ViewBuilder var content: Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Kept true while the panel animates out, so the fade plays.
+    @State private var shown = false
+    @State private var scroll = FullBodyPanelScrollState()
+    @State private var dragPhase: DragPhase = .idle
+    /// Translation where the drag engaged, subtracted so the panel starts
+    /// from where it is instead of jumping the gesture's minimum distance.
+    @State private var dragAnchor: CGFloat = 0
+    /// The dismiss drag is already animating the close with the finger's
+    /// velocity; the open-state change must not re-animate it.
+    @State private var settlingFromDrag = false
+    @State private var hideGeneration = 0
+
+    private enum DragPhase { case idle, engaged, rejected }
+
+    /// Finger distance for the whole focus change (see the math).
+    private var interactionDistance: CGFloat {
+        FullBodyPanelMath.interactionDistance(container: edge.isHorizontal ? containerWidth : containerHeight)
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if shown || isOpen {
+                // Whole screen from the first frame, status bar included:
+                // no rectangle arrives, so no edge, corner or shadow can
+                // read as a sheet. Hit testing is stable for as long as the
+                // panel is mounted (2026-12-11 snap): flipping it when a
+                // summon drag opened the panel was the other half of the
+                // safe-area jump, so a closing panel keeps the finger for
+                // its short fade rather than re-laying itself out.
+                FullBodyPanelBackdrop(reduceTransparency: reduceTransparency)
+                    .frame(width: containerWidth, height: containerHeight, alignment: .top)
+                    .ignoresSafeArea()
+                    .opacity(FullBodyPanelMath.backdropOpacity(progress: progress))
+                    .accessibilityHidden(true)
+
+                content
+                    .environment(\.fullBodyPanelScrollState, scroll)
+                    // Safe area, deterministically, from exactly one source
+                    // (2026-12-11 snap): the content root refuses the system
+                    // safe area outright, so the ScrollView and the
+                    // NavigationStack inside can never re-add a top inset
+                    // the manual padding below already carries — whatever
+                    // state flips around them. The captured insets are the
+                    // only insets, applied once, before sizing.
+                    .ignoresSafeArea()
+                    // The content clears the Dynamic Island at the top and
+                    // the home indicator — or the keyboard, which the
+                    // bottom inset already carries — at the bottom.
+                    .padding(.top, topInset)
+                    .padding(.bottom, bottomInset)
+                    // Laid out once, at the settled size, anchored to the
+                    // top (never centre, which let a height change move the
+                    // header half the difference), painting no background of
+                    // its own: rows float on the frosting.
+                    .frame(width: containerWidth, height: containerHeight, alignment: .top)
+                    // The whole panel takes the dismiss drag, including
+                    // the clear space between rows over the frosting.
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    // Direction from the content, not a travelling slab:
+                    // it rises / descends a little while it fades in and
+                    // sharpens, all from the backdrop's one progress.
+                    // Reduce Motion keeps only the fade.
+                    .offset(x: edge.isHorizontal && !reduceMotion
+                                ? FullBodyPanelMath.contentOffset(progress: progress, edge: edge) : 0,
+                            y: !edge.isHorizontal && !reduceMotion
+                                ? FullBodyPanelMath.contentOffset(progress: progress, edge: edge) : 0)
+                    .blur(radius: reduceMotion ? 0
+                          : FullBodyPanelMath.contentBlurRadius(progress: progress))
+                    .opacity(FullBodyPanelMath.contentOpacity(progress: progress))
+                    // No allowsHitTesting(isOpen): stable while mounted,
+                    // see the backdrop. The dismiss drag itself refuses a
+                    // finger while the panel is not open.
+                    .simultaneousGesture(dismissDrag)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isModal)
+                    // Modal only while open: a panel on its way out (or
+                    // tracked in, not yet open) must not hold the tree.
+                    .accessibilityHidden(!isOpen)
+                    .accessibilityIdentifier(identifier)
+                    .accessibilityAction(.escape) { close() }
+                    .onKeyPress(.escape) {
+                        close()
+                        return .handled
+                    }
+
+                if !isOpen {
+                    // Actions gated, layout untouched: a closing or
+                    // part-summoned panel stays mounted for its fade, and
+                    // without this its rows, buttons and the Search field
+                    // still fire under a tap aimed at what is behind it.
+                    // A separate clear shield above the content takes the
+                    // finger instead -- no allowsHitTesting, scroll or
+                    // safe-area flip ever lands on the content or its
+                    // scroll view, which is what snapped the panels.
+                    Color.clear
+                        .frame(width: containerWidth, height: containerHeight, alignment: .top)
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: isOpen) { _, open in
+            if open {
+                shown = true
+                dragPhase = .idle
+                let velocity = consumeReleaseVelocity()
+                withAnimation(entryAnimation(releaseVelocity: velocity)) { progress = 1 }
+            } else {
+                // The keyboard leaves with the panel, not after it.
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                to: nil, from: nil, for: nil)
+                if settlingFromDrag {
+                    settlingFromDrag = false
+                } else {
+                    withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade
+                                               : SpatialSheetMetrics.panelSpring) { progress = 0 }
+                }
+                scheduleHide()
+            }
+        }
+        .onChange(of: progress) { _, value in
+            // A summon drag mounts the panel; one that falls back closed
+            // unmounts it after the fade, like any other close.
+            if value > 0 { shown = true } else if !isOpen, !isSummonTracking { scheduleHide() }
+        }
+        .onChange(of: isSummonTracking) { _, tracking in
+            if !tracking, !isOpen, progress == 0 { scheduleHide() }
+        }
+        .onAppear {
+            if isOpen { shown = true; progress = 1 }
+        }
+    }
+
+    private func entryAnimation(releaseVelocity: CGFloat) -> Animation {
+        if reduceMotion { return SpatialSheetMetrics.reduceMotionFade }
+        guard releaseVelocity != 0 else { return SpatialSheetMetrics.panelSpring }
+        return SpatialSheetMetrics.panelSettle(
+            progressVelocity: FullBodyPanelMath.progressVelocity(velocity: releaseVelocity,
+                                                                  distance: interactionDistance, edge: edge),
+            progress: progress, target: 1)
+    }
+
+    /// Leaves the panel mounted until it has fully lost focus, then
+    /// unmounts it. The generation keeps an earlier close's timer
+    /// from unmounting a panel that was reopened and closed again.
+    private func scheduleHide() {
+        hideGeneration += 1
+        let generation = hideGeneration
+        Task { @MainActor in
+            // 700 ms, not 520: the spring's tail (and a slow
+            // velocity-carrying settle) must finish, not be clipped.
+            try? await Task.sleep(for: .milliseconds(700))
+            if generation == hideGeneration, !isOpen, progress == 0 { shown = false }
+        }
+    }
+
+    // MARK: Dismiss drag
+
+    private var dismissDrag: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                if dragPhase == .idle { decide(value) }
+                guard dragPhase == .engaged else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    progress = FullBodyPanelMath.dismissProgress(
+                        translation: axis(value.translation) - dragAnchor,
+                        distance: interactionDistance, edge: edge)
+                }
+            }
+            .onEnded { value in
+                let engaged = dragPhase == .engaged
+                dragPhase = .idle
+                if engaged { onDragEngagedChange(false) }
+                guard engaged, isOpen else { return }
+                let velocity = axis(value.velocity)
+                let opens = FullBodyPanelMath.settlesOpen(progress: progress, velocity: velocity,
+                                                          edge: edge, startingOpen: true)
+                // Target first: the spring's velocity is relative to the
+                // distance to it, and signed towards it.
+                let settle = SpatialSheetMetrics.panelSettle(
+                    progressVelocity: FullBodyPanelMath.progressVelocity(velocity: velocity,
+                                                                          distance: interactionDistance, edge: edge),
+                    progress: progress, target: opens ? 1 : 0)
+                if opens {
+                    withAnimation(settle) { progress = 1 }
+                } else {
+                    settlingFromDrag = true
+                    withAnimation(settle) {
+                        progress = 0
+                        close()
+                    }
+                }
+            }
+    }
+
+    /// A gesture size along the panel's axis: x for the sidebar, y for
+    /// Modules and Search.
+    private func axis(_ size: CGSize) -> CGFloat {
+        edge.isHorizontal ? size.width : size.height
+    }
+
+    /// One decision per finger, taken once. Vertical panels: vertical,
+    /// towards closed, and either on the fixed header or a pull the scroll
+    /// view cannot use. The sidebar: a leftward horizontal drag, which a
+    /// vertical list can never use, so it is the panel's wherever it starts.
+    /// A rejected drag is never reconsidered halfway through, so a scroll
+    /// that reaches its edge does not turn into a dismiss under the finger.
+    private func decide(_ value: DragGesture.Value) {
+        let dy = value.translation.height
+        let dx = value.translation.width
+        if edge.isHorizontal {
+            guard isOpen, !reduceMotion, dx < 0, abs(dx) > abs(dy) * 1.2 else {
+                dragPhase = .rejected
+                return
+            }
+            dragPhase = .engaged
+            dragAnchor = dx
+            onDragEngagedChange(true)
+            return
+        }
+        let towardClosed = edge == .bottom ? dy > 0 : dy < 0
+        let onHeader = scroll.headerHeight > 0
+            && value.startLocation.y <= topInset + scroll.headerHeight
+        let scrollCannotUse = edge == .bottom ? scroll.atTop : scroll.atBottom
+        guard isOpen, !reduceMotion, towardClosed, abs(dy) > abs(dx) * 1.2,
+              onHeader || scrollCannotUse else {
+            dragPhase = .rejected
+            return
+        }
+        dragPhase = .engaged
+        dragAnchor = dy
+        onDragEngagedChange(true)
+    }
+}
+
+// MARK: - Panel chrome: quiet titles, text tabs, plain rows
+
+/// A section title inside a full-body panel: small, secondary, and the only
+/// hierarchy the list needs. The panels used to shout every section in
+/// headline bold over cards; the reference Andrei pointed at whispers them.
+struct PanelSectionTitle: View {
+    let title: String
+    var identifier: String?
+
+    var body: some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            // One centred 44 pt line, no asymmetric padding: the title
+            // aligns with a Clear or menu button beside it in an HStack,
+            // and both keep a full-size target.
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .overlayAccessibilityIdentifier(identifier)
+    }
+}
+
+/// A panel row under the finger: the row itself highlights, nothing else
+/// moves. Plain rows with no press state felt dead — the reference
+/// highlights the row, and a tap should answer before it navigates.
+struct PanelRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(configuration.isPressed ? 0.08 : 0)))
+    }
+}
+
+extension ButtonStyle where Self == PanelRowButtonStyle {
+    static var panelRow: PanelRowButtonStyle { PanelRowButtonStyle() }
+}
+
+/// One plain navigation row: an icon in a fixed column, a name, nothing else.
+/// No card, no pill, no chevron, no glass — a list of these is one surface.
+struct PanelNavRow: View {
+    let symbol: String
+    let title: String
+    var identifier: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: ModulaSpacing.sm) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(.primary)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.panelRow)
+        .accessibilityLabel(title)
+        .overlayAccessibilityIdentifier(identifier)
+    }
+}
+
+/// Scopes and filters as text, not a second bar: the selected word is
+/// primary and underlined, the rest are secondary. This is the panels'
+/// replacement for the segmented glass control that sat under the field.
+struct PanelTextTabs<T: Hashable>: View {
+    struct Item: Identifiable {
+        let id: T
+        let title: String
+        var identifier: String?
+    }
+
+    let items: [Item]
+    @Binding var selection: T
+    let label: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ScrollViewReader { proxy in
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: ModulaSpacing.md) {
+                ForEach(items) { item in
+                    let selected = item.id == selection
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { selection = item.id }
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        VStack(spacing: 5) {
+                            Text(item.title)
+                                .font(.subheadline.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                                .lineLimit(1)
+                            Capsule()
+                                .fill(selected ? Color.primary : Color.clear)
+                                .frame(height: 2)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.title)
+                    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                    .overlayAccessibilityIdentifier(item.identifier)
+                    .id(item.id)
+                }
+            }
+        }
+        .scrollClipDisabled()
+        .onChange(of: selection) { _, selected in
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                proxy.scrollTo(selected, anchor: .center)
+            }
+        }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+}
+
 // MARK: - Modules Dock
 
-/// The Modules Dock is a FULL-BODY panel that slides up from the bottom and
-/// covers the whole screen (Andrei, 2026-12-06) — not a detented sheet: no
-/// half state, no handle, no drag-to-settle, no scrim, square corners. It is
-/// the mirror of the Search panel (full body, down from the top): the panel
-/// background covers the status bar, its content clears the Dynamic Island
-/// at the top and the home indicator at the bottom, and dismissing it
-/// slides it back down to the bottom bar it came from.
-///
-/// The one place the Search morph language does not carry over is the
-/// summon: Search grows out of the Dynamic Island because that is where it
-/// is summoned from; the Dock is summoned from the bottom bar — a tap, or
-/// an upward drag on the bar (`AccessoryModulesLift`). While that drag is
-/// live the panel tracks the finger (progress from the drag); on release
-/// the drag settles open or closed with the same velocity-aware rule as
-/// the profile sheet — there is no intermediate resting state. Once up,
-/// the panel dismisses with its own Close button or Escape, like any
-/// full-screen panel. Content is the registry-driven installed-modules
-/// panel, unchanged: the full launcher, exactly as the old expanded detent
-/// showed it.
+/// Modules, up from the bottom bar. A tap opens it with the panel spring; an
+/// upward drag on the bar (`AccessoryModulesLift`) tracks the finger and
+/// hands its release velocity to the settle, so a flick and a slow lift
+/// land differently. Once up it drags back down the same way.
 private struct SpatialDockLayer: View {
+    @Binding var progress: CGFloat
     let containerHeight: CGFloat
     let containerWidth: CGFloat
     let topInset: CGFloat
@@ -353,248 +921,107 @@ private struct SpatialDockLayer: View {
     let reduceTransparency: Bool
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Kept true while the panel animates closed, so the slide-down plays
-    /// (same pattern as the Search layer's `shown`). Also covers the summon
-    /// drag's release: the panel stays mounted while it slides back down.
-    @State private var shown = false
 
     private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
 
-    /// Live progress of the bottom-bar summon drag (0 while no drag is live).
-    private var dragProgress: CGFloat {
-        SpatialNavigationCoordinator.dockDragProgress(translation: spatial.liveDockDrag, container: containerHeight)
-    }
-
-    /// 0 = parked below the screen, 1 = settled full body. The open state
-    /// decides; while the summon drag is live and the dock is closed, the
-    /// finger decides.
-    private var progress: CGFloat {
-        spatial.isDockOpen ? 1 : dragProgress
-    }
-
-    /// Full body: square corners everywhere — the panel meets the screen edges.
-    private var shape: Rectangle { Rectangle() }
-
     var body: some View {
-        let rect = SpatialDockGeometry.panelRect(containerWidth: containerWidth,
-                                                 containerHeight: containerHeight,
-                                                 progress: progress)
-        ZStack(alignment: .top) {
-            if spatial.isDockOpen || shown || dragProgress > 0 {
-                InstalledModulesPanel(dockState: .open, onClose: close)
-                    .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
-                    // The background covers the whole screen; the content
-                    // starts below the Dynamic Island and ends above the
-                    // home indicator (the Search panel's inset convention).
-                    .padding(.top, topInset + SpatialSheetMetrics.verticalGap)
-                    .padding(.bottom, bottomInset)
-                    .frame(width: rect.width, height: max(rect.height, 1))
-                    .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency) }
-                    .clipShape(shape)
-                    .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, y: -4)
-                    .offset(y: reduceMotion ? 0 : rect.minY)
-                    .opacity(reduceMotion ? Double(progress) : 1)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityAddTraits(.isModal)
-                    .accessibilityIdentifier("spatial.dock")
-                    .accessibilityAction(.escape) { close() }
-                    .onKeyPress(.escape) {
-                        close()
-                        return .handled
-                    }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onChange(of: spatial.isDockOpen) { _, open in
-            if open { shown = true } else { scheduleHide() }
+        FullBodyPanel(edge: .bottom, isOpen: spatial.isDockOpen, progress: $progress,
+                      containerHeight: containerHeight, containerWidth: containerWidth,
+                      topInset: topInset, bottomInset: bottomInset,
+                      reduceTransparency: reduceTransparency,
+                      identifier: "spatial.dock",
+                      close: close,
+                      consumeReleaseVelocity: {
+                          let velocity = spatial.dockReleaseVelocity
+                          spatial.dockReleaseVelocity = 0
+                          return velocity
+                      },
+                      isSummonTracking: spatial.liveDockDrag != nil) {
+            InstalledModulesPanel(dockState: .open, onClose: close)
+                .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
         }
         .onChange(of: spatial.liveDockDrag) { _, drag in
-            // The summon drag mounts the panel; when it ends without opening,
-            // the panel stays mounted for its slide back down.
-            if drag < 0 { shown = true } else if !spatial.isDockOpen { scheduleHide() }
+            guard !spatial.isDockOpen else { return }
+            if let drag {
+                // A finger is down, wherever it is — including back at 0.
+                // Track it continuously and settle nothing until it lifts.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    progress = SpatialNavigationCoordinator.dockDragProgress(
+                        translation: drag,
+                        container: FullBodyPanelMath.interactionDistance(containerHeight: containerHeight))
+                }
+            } else if progress > 0 {
+                // The finger lifted without opening: settle closed at the
+                // speed it left, not at the tap spring's.
+                let velocity = spatial.dockReleaseVelocity
+                spatial.dockReleaseVelocity = 0
+                withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade
+                    : SpatialSheetMetrics.panelSettle(
+                        progressVelocity: FullBodyPanelMath.progressVelocity(
+                            velocity: velocity,
+                            distance: FullBodyPanelMath.interactionDistance(containerHeight: containerHeight),
+                            edge: .bottom),
+                        progress: progress, target: 0)) {
+                    progress = 0
+                }
+            }
         }
-        .onAppear { shown = spatial.isDockOpen }
         // A light tick as the dock opens or closes.
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: spatial.isDockOpen)
-    }
-
-    /// Leaves the panel mounted until the slide-down has finished (the settle
-    /// spring is 0.3 s; 400 ms covers it), then unmounts it off-screen.
-    private func scheduleHide() {
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
-            if !spatial.isDockOpen, spatial.liveDockDrag == 0 { shown = false }
-        }
+        .modulaSensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: spatial.isDockOpen)
     }
 
     private func close() {
-        withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring) {
-            spatial.setDock(.collapsed)
-        }
+        spatial.setDock(.collapsed)
         HapticEngine.shared.play(.navigation)
     }
 }
 
 // MARK: - Search overlay
 
-/// Search as a fourth spatial layer: a FULL-BODY panel that slides down from
-/// the Dynamic Island and covers the whole screen — not a detented sheet, not
-/// a push. Closing it reveals exactly the screen it was opened from — there
-/// is no stack to pop and no tab to land on, which is the fix for
-/// back-from-Search landing on Discover. The island morph is the entrance
-/// (and the dismiss melts back into the island); the panel itself has no
-/// handle, no detents and no scrim — a full-screen surface dismisses with its
-/// own Back control or Escape, like any full-screen panel.
+/// Search, down from the top: the mirror of Modules. Closing it reveals
+/// exactly the screen it was opened from — there is no stack to pop and no
+/// tab to land on, which is the fix for back-from-Search landing on
+/// Discover. The field is there from the first frame and the content is
+/// never faded, scaled or clipped into place: the content, already
+/// laid out, descends into focus over the app frosted in place.
 private struct SpatialSearchLayer: View {
+    @Binding var progress: CGFloat
     let containerHeight: CGFloat
     let containerWidth: CGFloat
     let topInset: CGFloat
     let bottomInset: CGFloat
     let reduceTransparency: Bool
     @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
-    /// Entrance morph progress: 0 = the island capsule, 1 = the settled panel.
-    @State private var morph: CGFloat = 0
-    /// Kept true while the panel animates closed, so the dismiss morph plays.
-    @State private var shown = false
 
     private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
 
-    /// The island seed for this device (the panel's anchor).
-    private var metrics: IslandBannerMetrics {
-        IslandBannerMetrics.resolve(safeAreaTop: topInset, containerWidth: containerWidth)
-    }
-    /// Full body: the whole width and the whole height, covering the screen.
-    private var panelWidth: CGFloat { containerWidth }
-    private var panelHeight: CGFloat { containerHeight }
-    /// The panel's content starts 8 pt below the island, so the header clears
-    /// the hardware cutout (the panel background itself covers the status bar).
-    private var contentTopInset: CGFloat {
-        SearchIslandMorphGeometry.islandRect(metrics: metrics, containerWidth: containerWidth).maxY + 8
-    }
-    /// The morph actually rendered (the entrance/dismiss progress).
-    private var m: CGFloat { morph }
-    private var bodyRect: CGRect {
-        SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: containerWidth,
-                                           panelWidth: panelWidth, panelHeight: panelHeight, morph: m)
-    }
-    private var canvasColor: Color {
-        ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
-    }
-    /// Full body: square corners everywhere — the panel meets the screen edges.
-    private var shape: Rectangle { Rectangle() }
-    /// Content fades/scales in with the morph, like the toast's content.
-    private var contentOpacity: Double { Double(searchMorphSmoothstep(0.6, 0.92, m)) }
-    private var contentBlur: CGFloat { (1 - searchMorphSmoothstep(0.6, 0.95, m)) * 6 }
-    private var contentScale: CGFloat { 0.88 + 0.12 * searchMorphSmoothstep(0.5, 1, m) }
-    /// The real panel background hands over from the entrance silhouette.
-    private var backgroundOpacity: Double { Double(searchMorphSmoothstep(0.8, 1, m)) }
-
     var body: some View {
-        ZStack(alignment: .top) {
-            if shown {
-                // Entrance silhouette: the panel growing out of the island.
-                // Hands over to the real background as it settles (same rect,
-                // same colour family). Fade only under Reduce Motion.
-                if !reduceMotion {
-                    SearchIslandMorph(metrics: metrics, containerWidth: containerWidth,
-                                      panelWidth: panelWidth, panelHeight: panelHeight,
-                                      fill: canvasColor, morph: m)
-                        .opacity(1 - backgroundOpacity)
-                        .allowsHitTesting(false)
-                }
-
-                // The panel itself: full body, covering the whole screen.
-                VStack(spacing: 0) {
-                    SearchScreen(route: .root(nil), presentation: .overlay,
-                                 overlay: SearchOverlayContext(
-                                    close: { close() },
-                                    openDestination: { route in
-                                        close()
-                                        app.navigation.open(route)
-                                    }
-                                ))
-                    .opacity(contentOpacity)
-                    .blur(radius: contentBlur)
-                    .scaleEffect(contentScale, anchor: .top)
-                }
-                .padding(.top, contentTopInset)
-                .padding(.bottom, bottomInset)
-                .frame(width: bodyRect.width, height: max(bodyRect.height, 1))
-                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency).opacity(backgroundOpacity) }
-                .clipShape(shape)
-                .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, x: 0, y: 6)
-                .offset(y: bodyRect.minY)
-                .transition(reduceMotion ? .opacity : .identity)
-                .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.isModal)
-                .accessibilityIdentifier("spatial.search")
-                .accessibilityAction(.escape) { close() }
-                .onKeyPress(.escape) {
-                    close()
-                    return .handled
-                }
-            }
+        FullBodyPanel(edge: .top, isOpen: spatial.isSearchOpen, progress: $progress,
+                      containerHeight: containerHeight, containerWidth: containerWidth,
+                      topInset: topInset, bottomInset: bottomInset,
+                      reduceTransparency: reduceTransparency,
+                      identifier: "spatial.search",
+                      close: close) {
+            SearchScreen(route: .root(nil), presentation: .overlay,
+                         overlay: SearchOverlayContext(
+                            close: { close() },
+                            openDestination: { route in
+                                close()
+                                app.navigation.open(route)
+                            }
+                         ))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: spatial.isSearchOpen) { _, open in
-            if open {
-                morph = 0
-                if reduceMotion {
-                    withAnimation(SpatialSheetMetrics.reduceMotionFade) {
-                        shown = true
-                        morph = 1
-                    }
-                } else {
-                    shown = true
-                    withAnimation(morphAnimation) { morph = 1 }
-                }
-                HapticEngine.shared.play(.contextOpen)
-            } else {
-                if reduceMotion {
-                    withAnimation(SpatialSheetMetrics.reduceMotionFade) {
-                        shown = false
-                        morph = 0
-                    }
-                } else {
-                    withAnimation(dismissAnimation) { morph = 0 }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(460))
-                        if !spatial.isSearchOpen { shown = false }
-                    }
-                }
-            }
+            if open { HapticEngine.shared.play(.contextOpen) }
         }
-        .onAppear {
-            if spatial.isSearchOpen { shown = true; morph = 1 }
-        }
-    }
-
-    private var settle: Animation {
-        reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring
-    }
-
-    private var morphAnimation: Animation? {
-        ModulaMotion.animation(.morph, personality: app.appearance.motion, reduceMotion: reduceMotion)
-    }
-
-    /// The toast's dismiss curve: the panel melts back into the island.
-    private var dismissAnimation: Animation {
-        .spring(response: 0.42, dampingFraction: 0.92)
     }
 
     private func close() {
-        withAnimation(settle) { spatial.closeSearch() }
+        spatial.closeSearch()
         HapticEngine.shared.play(.navigation)
     }
-}
-
-/// Smoothstep for the search layer's morph-driven opacities (the toast file's
-/// helper is private to that file).
-private func searchMorphSmoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
-    let t = min(max((x - edge0) / (edge1 - edge0), 0), 1)
-    return t * t * (3 - 2 * t)
 }
 
 // MARK: - Gesture priority regions

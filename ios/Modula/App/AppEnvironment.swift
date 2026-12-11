@@ -249,7 +249,7 @@ final class AppEnvironment {
                     // this path exactly once is the only application.
                     self.appLock.resetAfterSignOut()
                     self.navigation.resetAllForSignOut()
-                    Task { await ModulaBrowserWarmup.clearBrowsingData() }
+                    Task { await ModulaBrowserWarmup.clearBrowsingDataForAccountChange() }
                     self.accountScopeWasReset = true
                 }
                 if account != nil, self.accountScopeWasReset {
@@ -460,6 +460,10 @@ final class AppEnvironment {
         Task(priority: .utility) { @MainActor [weak self] in
             await Task.yield()
             self?.refreshQuickActions()
+            // Settings audit S01: delete the legacy plaintext chat-preview cache
+            // on this deferred utility task, so a user who never opens Messages
+            // does not keep it on disk — and the first frame never waits on it.
+            InboxChatPreviewCache.purgeLegacyDiskCache()
             CallManager.shared.attach(client: client, signedIn: signedIn)
             ModulaImageDiskCache.trimInBackground()
         }
@@ -639,6 +643,15 @@ final class AppEnvironment {
     private func purgeAccountScopedDefaults() {
         BoardStore.shared.reset()
         BoardStore.shared.flush()
+        // Settings audit S01: shared reel stores hold account content in memory; drop it
+        // before the defaults purge so a later save cannot resurrect it.
+        ReelRemixDraftStore.shared.resetForAccountChange()
+        ReelSeriesStore.shared.resetForAccountChange()
+        ReelRetentionStore.shared.resetForAccountChange()
+        // The assistant singleton can auto-send as the user: drop the previous
+        // account's enabled/kind/autoSend/rules/context in memory first, then
+        // the purge below removes the keys its didSets wrote.
+        MascotAssistantStore.shared.resetForAccountChange()
         SpatialRecents.clear()
         commandRecents.clear()
         AccountScopedDefaultsPurge.purge()

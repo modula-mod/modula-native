@@ -116,7 +116,7 @@ struct ArticleEditorView: View {
             }
             .font(.headline)
             .foregroundStyle(app.appearance.liveAccent)
-            .disabled(!store.isValid || store.isPublishing)
+            .disabled(!store.isValid || store.isPublishing || store.accountChangedDuringPublish)
             .accessibilityIdentifier("article.editor.publish")
         }
         .padding(.horizontal, ModulaSpacing.lg)
@@ -168,11 +168,19 @@ struct ArticleEditorView: View {
                 Button("Drafts") { showsDrafts = true }
                     .accessibilityIdentifier("article.editor.drafts")
                 Button("Save draft") {
-                    store.saveDraft()
-                    draftSavedAt = Date()
+                    // Only a real write earns the Saved time: on an
+                    // editor locked by an account change the save
+                    // writes nothing, and confirming it would invite
+                    // closing in the belief the previous account's
+                    // draft was kept here.
+                    if store.saveDraft() { draftSavedAt = Date() }
                 }
+                .disabled(store.accountChangedDuringPublish)
                 .accessibilityIdentifier("article.editor.saveDraft")
-                if let savedAt = draftSavedAt {
+                // A time earned before the lock is hidden too: beside
+                // the not-saved-here copy it would read as the same
+                // false confirmation.
+                if let savedAt = draftSavedAt, !store.accountChangedDuringPublish {
                     Text("Saved \(savedAt, style: .time)")
                         .font(.caption)
                         .foregroundStyle(.secondary)

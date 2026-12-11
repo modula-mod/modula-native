@@ -164,7 +164,7 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
         linkTitle: String? = nil,
         linkDescription: String? = nil,
         poll: PollDraft? = nil,
-        audience: String = AudienceSelection.everyone.rawValue,
+        audience: String = "",
         mentions: [MentionDraft] = [],
         topics: [String] = [],
         altTextByMediaID: [String: String] = [:],
@@ -225,7 +225,10 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
         linkTitle = try c.decodeIfPresent(String.self, forKey: .linkTitle)
         linkDescription = try c.decodeIfPresent(String.self, forKey: .linkDescription)
         poll = try c.decodeIfPresent(PollDraft.self, forKey: .poll)
-        audience = try c.decodeIfPresent(String.self, forKey: .audience) ?? AudienceSelection.everyone.rawValue
+        // Missing or wrongly typed stays unknown (empty): no audience
+        // label in the library, Only Me in the composer and on the wire.
+        // It was Everyone, so a damaged draft file published publicly.
+        audience = ((try? c.decodeIfPresent(String.self, forKey: .audience)) ?? nil) ?? ""
         mentions = try c.decodeIfPresent([MentionDraft].self, forKey: .mentions) ?? []
         topics = try c.decodeIfPresent([String].self, forKey: .topics) ?? []
         altTextByMediaID = try c.decodeIfPresent([String: String].self, forKey: .altTextByMediaID) ?? [:]
@@ -553,13 +556,11 @@ struct DraftLibraryItem: Identifiable, Equatable, Sendable {
     var audienceTitle: String?
     var syncState: DraftSyncState = .localOnly
 
-    /// Known audience values only. An empty or unknown string is not shown as "Everyone".
+    /// Known audience values only, through the one parser. An empty,
+    /// unknown or wrongly-cased string shows no label at all rather
+    /// than a guessed one; a story close draft also shows none here,
+    /// because this list has no close-friends title to give it.
     static func audienceTitle(for raw: String?) -> String? {
-        switch (raw ?? "").lowercased() {
-        case "public", "everyone": "Everyone"
-        case "followers": "Followers"
-        case "private", "only-me", "only_me": "Only Me"
-        default: nil
-        }
+        AudienceSelection.known(greenfield: raw)?.title
     }
 }

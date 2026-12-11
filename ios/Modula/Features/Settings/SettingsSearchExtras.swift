@@ -24,10 +24,14 @@ enum ModulaSearchHighlight {
 
 enum SettingsSearchSuggest {
     /// Every distinct lower-cased word a setting can be found by (titles + search terms), built once.
-    static let vocabulary: [String] = {
+    /// Only destinations this build actually offers contribute, so a
+    /// suggestion never leads to a hidden preview or developer page.
+    static let vocabulary: [String] = vocabulary(developerMode: SettingsEligibility.currentDeveloperMode)
+
+    static func vocabulary(developerMode: Bool) -> [String] {
         var seen = Set<String>()
         var words: [String] = []
-        for d in SettingsRegistry.destinations where d.availability != .developerOnly {
+        for d in SettingsRegistry.destinations where SettingsEligibility.decision(for: d, developerMode: developerMode).isOffered {
             for phrase in [d.title] + d.searchTerms {
                 for w in phrase.lowercased().split(whereSeparator: { !$0.isLetter }) where w.count >= 3 {
                     let s = String(w)
@@ -36,7 +40,7 @@ enum SettingsSearchSuggest {
             }
         }
         return words
-    }()
+    }
 
     /// Closest vocabulary word to a mistyped query (distance ≤ 1 for short words, ≤ 2 from 6 letters).
     static func suggestion(for query: String, in words: [String] = vocabulary) -> String? {

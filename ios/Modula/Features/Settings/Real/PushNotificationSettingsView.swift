@@ -5,102 +5,196 @@ import UserNotifications
 
 @MainActor @Observable
 final class PushPreferencesModel {
+    /// One model above navigation (audit S03): the Push page and the
+    /// dedicated Quiet Hours page edit the same store, and a change
+    /// waiting out its debounce must survive leaving either page.
+    /// Account-bound — binding a different account drops every trace
+    /// of the previous one rather than showing or sending it.
+    static let shared = PushPreferencesModel()
+
     private(set) var preferences: PushPreferences?
     private(set) var loading = false
+    private(set) var accountID: String?
     var error: String?
 
-    /// Last server-confirmed preferences. The UI runs optimistically ahead of
-    /// the network, so a failed flush reverts to this, not to the optimistic state.
+    /// Last server-confirmed preferences. What the UI shows is always
+    /// this, overlaid with the in-flight PATCH and then the pending
+    /// one, so a refresh or a late response can never visually revert
+    /// a toggle the member just flipped.
     private var confirmed: PushPreferences?
-    /// Changes waiting for the debounce window, merged into one PATCH.
     private var pendingBody: [String: JSONValue] = [:]
+    private var inFlightBody: [String: JSONValue]?
     private var flushTask: Task<Void, Never>?
-    private var flushing = false
-    /// Bumped by `load()` so a flush that was already in flight can't
-    /// overwrite a fresher server state fetched by a pull-to-refresh.
-    private var generation = 0
+    /// Token of the flush that owns the in-flight slot. Binding a
+    /// different account revokes it, so a late flush from the previous
+    /// account can neither mutate this account's state nor clear the
+    /// ownership of a flush this account started meanwhile.
+    private var flushOwner: UUID?
+    private var flushing: Bool { flushOwner != nil }
+    private var transport: SettingsTransport?
+    /// Injectable so tests never mirror into the real defaults.
+    var defaults: UserDefaults = .standard
 
-    func load(client: GreenfieldClient) async {
-        flushTask?.cancel()
-        flushTask = nil
-        pendingBody = [:]
-        generation += 1
+    var unsynced: Bool { !pendingBody.isEmpty || inFlightBody != nil }
+
+    private func bind(accountID: String?) {
+        guard self.accountID != accountID else { return }
+        flushTask?.cancel(); flushTask = nil
+        confirmed = nil; preferences = nil; error = nil
+        pendingBody = [:]; inFlightBody = nil; flushOwner = nil
+        self.accountID = accountID
+    }
+
+    func load(transport: @escaping SettingsTransport, accountID: String?) async {
+        bind(accountID: accountID)
+        self.transport = transport
+        guard accountID != nil else { return }
         loading = true
         defer { loading = false }
         do {
-            let value = try await client.authenticatedJSON("GET", path: PushAPI.preferences)
-            preferences = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
-            confirmed = preferences
-            if let preferences { QuietHoursWindow.mirror(preferences.quietHours) }
-            error = nil
+            // A refresh never cancels or clears a pending change; it
+            // updates the confirmed state underneath it, then tries
+            // to sync what is still waiting.
+            try await fetchConfirmed()
+            if pendingBody.isEmpty { error = nil } else { await flush() }
         } catch {
-            self.error = Self.message(error, fallback: "Couldn’t load push settings.")
+            self.error = confirmed == nil
+                ? Self.message(error, fallback: "Couldn’t load push settings.")
+                : "Couldn’t refresh push settings. What you see may not be the latest."
         }
     }
 
-    /// Optimistic patch with the server version; reverts on failure.
-    /// Rapid toggles are debounced (~400 ms) and coalesced into a single
-    /// PATCH, so flipping several toggles (or dragging quiet hours) can't
-    /// race itself into a 409 that snaps the toggles back. A 409 still
-    /// triggers a full reload — but only after the debounce window.
-    func patch(_ body: [String: JSONValue], apply: (inout PushPreferences) -> Void, client: GreenfieldClient) async {
-        guard var next = preferences else { return }
-        apply(&next)
-        preferences = next
-        mergePending(body)
-        if !flushing { scheduleFlush(client: client) }
-    }
-
-    /// Merges a change into the pending PATCH. Category changes merge
-    /// per-key; everything else (enabled, quiet hours) replaces wholesale —
-    /// quiet-hours bodies always carry the full window.
-    private func mergePending(_ body: [String: JSONValue]) {
-        for (key, value) in body {
-            if key == "categories",
-               case .object(let existing) = pendingBody[key],
-               case .object(let incoming) = value {
-                var merged = existing
-                for (category, flag) in incoming { merged[category] = flag }
-                pendingBody[key] = .object(merged)
-            } else {
-                pendingBody[key] = value
-            }
+    private func fetchConfirmed() async throws {
+        guard let transport else { return }
+        let account = accountID
+        let value = try await transport("GET", PushAPI.preferences, nil)
+        guard account == accountID else { return }
+        let decoded = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
+        // A GET that started before a PATCH landed can answer with the
+        // older version; confirmed state never moves backwards.
+        if confirmed == nil || decoded.version >= confirmed!.version {
+            confirmed = decoded
+            QuietHoursWindow.mirror(decoded.quietHours, defaults: defaults)
         }
+        recompute()
     }
 
-    private func scheduleFlush(client: GreenfieldClient) {
+    /// Records a change optimistically and coalesces rapid toggles
+    /// (~400 ms) into one PATCH. The intent stays in `pendingBody`
+    /// until the server confirms it — failure keeps it, visibly
+    /// unsynced, instead of snapping the toggles back.
+    func patch(_ body: [String: JSONValue], transport: @escaping SettingsTransport, accountID: String?) {
+        bind(accountID: accountID)
+        self.transport = transport
+        guard confirmed != nil else { return }
+        pendingBody = SettingsPatch.merging(pendingBody, body)
+        recompute()
+        scheduleFlush()
+    }
+
+    /// Page-leave flush: send what the debounce is still holding now.
+    func flushNow() async {
+        flushTask?.cancel(); flushTask = nil
+        await flush()
+    }
+
+    private func scheduleFlush() {
+        guard !flushing else { return }
         flushTask?.cancel()
         flushTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
-            await self?.flush(client: client)
+            await self?.flush()
         }
     }
 
-    private func flush(client: GreenfieldClient) async {
-        guard !pendingBody.isEmpty, !flushing, let current = preferences else { return }
-        flushing = true
-        defer { flushing = false }
-        let generationAtStart = generation
-        var payload = pendingBody
-        pendingBody = [:]
-        payload["expectedVersion"] = .number(Double(current.version))
-        do {
-            let value = try await client.authenticatedJSON("PATCH", path: PushAPI.preferences, body: .object(payload))
-            guard generationAtStart == generation else { return }
-            preferences = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
-            confirmed = preferences
-            if let preferences { QuietHoursWindow.mirror(preferences.quietHours) }
-            error = nil
-        } catch {
-            guard generationAtStart == generation else { return }
-            if let confirmed { preferences = confirmed }
-            self.error = Self.message(error, fallback: "Couldn’t save. Check your connection and try again.")
-            if case APIError.rejected(409, _)? = error as? APIError { await load(client: client) }
+    private func flush() async {
+        guard !flushing, let transport else { return }
+        let owner = UUID()
+        flushOwner = owner
+        defer { if flushOwner == owner { flushOwner = nil } }
+        let account = accountID
+        var conflicts = 0
+        while !pendingBody.isEmpty, let current = confirmed, account == accountID, flushOwner == owner {
+            inFlightBody = pendingBody
+            pendingBody = [:]
+            recompute()
+            var payload = inFlightBody!
+            payload["expectedVersion"] = .number(Double(current.version))
+            do {
+                let value = try await transport("PATCH", PushAPI.preferences, .object(payload))
+                guard account == accountID, flushOwner == owner else { return }
+                let decoded = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
+                inFlightBody = nil
+                if confirmed == nil || decoded.version >= confirmed!.version {
+                    confirmed = decoded
+                    QuietHoursWindow.mirror(decoded.quietHours, defaults: defaults)
+                }
+                error = nil
+                recompute()
+            } catch {
+                guard account == accountID, flushOwner == owner else { return }
+                // The failed intent goes back under anything newer the
+                // member changed while it was in flight.
+                pendingBody = SettingsPatch.merging(inFlightBody ?? [:], pendingBody)
+                inFlightBody = nil
+                recompute()
+                if SettingsPatch.isConflict(error), conflicts < SettingsPatch.conflictRetries {
+                    conflicts += 1
+                    // Someone else saved first. The server PATCH is
+                    // partial, so refetch and re-apply only this
+                    // member's named keys onto the fresher state.
+                    if (try? await fetchConfirmed()) != nil { continue }
+                }
+                self.error = SettingsPatch.isConflict(error)
+                    ? SettingsPatch.unsyncedMessage
+                    : Self.message(error, fallback: SettingsPatch.unsyncedMessage)
+                return
+            }
         }
-        // A toggle that landed while this flush was in flight queued a new
-        // pending body; send it after the debounce window.
-        if !pendingBody.isEmpty { scheduleFlush(client: client) }
+    }
+
+    private func recompute() {
+        guard var result = confirmed else { preferences = nil; return }
+        if let inFlightBody { Self.apply(inFlightBody, to: &result) }
+        Self.apply(pendingBody, to: &result)
+        preferences = result
+    }
+
+    /// One Quiet Hours edit names only the subkey that changed
+    /// (review of #581). Sending an enabled+start+end snapshot would
+    /// let a 409 re-apply erase another device's fresher start or end
+    /// with this iPhone's stale copy; the server PATCH is partial per
+    /// quiet-hours subfield, and omitting the manual fields and the
+    /// saved zone leaves a live Do Not Disturb and the zone alone
+    /// (audit S04). Adopting this iPhone's zone is its own button.
+    nonisolated static func quietHoursPatch(enabled: Bool) -> [String: JSONValue] {
+        ["quietHours": .object(["enabled": .bool(enabled)])]
+    }
+
+    nonisolated static func quietHoursPatch(start: String) -> [String: JSONValue] {
+        ["quietHours": .object(["start": .string(start)])]
+    }
+
+    nonisolated static func quietHoursPatch(end: String) -> [String: JSONValue] {
+        ["quietHours": .object(["end": .string(end)])]
+    }
+
+    /// Overlays a partial PATCH body on confirmed preferences, the
+    /// same way the server would apply it.
+    nonisolated static func apply(_ body: [String: JSONValue], to prefs: inout PushPreferences) {
+        if let enabled = body["enabled"]?.bool { prefs.enabled = enabled }
+        if case .object(let categories)? = body["categories"] {
+            for (key, value) in categories { if let flag = value.bool { prefs.categories[key] = flag } }
+        }
+        if case .object(let quiet)? = body["quietHours"] {
+            if let value = quiet["enabled"]?.bool { prefs.quietHours.enabled = value }
+            if let value = quiet["start"]?.string { prefs.quietHours.start = value }
+            if let value = quiet["end"]?.string { prefs.quietHours.end = value }
+            if let value = quiet["timezone"]?.string { prefs.quietHours.timezone = value }
+            if let value = quiet["manualActive"]?.bool { prefs.quietHours.manualActive = value }
+            if let value = quiet["manualUntil"] { prefs.quietHours.manualUntil = value.string }
+        }
     }
 
     static func message(_ error: Error, fallback: String) -> String {
@@ -114,7 +208,7 @@ final class PushPreferencesModel {
 struct PushNotificationSettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var model = PushPreferencesModel()
+    @State private var model = PushPreferencesModel.shared
     #if DEBUG
     @AppStorage(PushFeatureFlags.debugOverrideKey) private var debugPushEnabled = false
     #endif
@@ -129,7 +223,7 @@ struct PushNotificationSettingsView: View {
             permissionCard
             readinessGroup
             if app.push.flagEnabled {
-                if let prefs = model.preferences {
+                if let prefs = model.accountID == app.auth.account?.accountId ? model.preferences : nil {
                     deliveryGroup(prefs)
                     categoriesGroup(prefs)
                     quietHoursGroup(prefs)
@@ -159,8 +253,9 @@ struct PushNotificationSettingsView: View {
         .navigationTitle("Push")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.notifications.push")
-        .task { await reload() }
+        .task(id: app.auth.account?.accountId) { await reload() }
         .modulaRefreshable { await reload() }
+        .onDisappear { Task { await model.flushNow() } }
         #if DEBUG
         .onChange(of: debugPushEnabled) { _, _ in Task { await reload() } }
         #endif
@@ -169,7 +264,7 @@ struct PushNotificationSettingsView: View {
     private func reload() async {
         await app.push.refreshAuthorization()
         guard app.push.flagEnabled, app.auth.isSignedIn else { return }
-        await model.load(client: app.client)
+        await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
     }
 
     // MARK: Permission
@@ -286,7 +381,7 @@ struct PushNotificationSettingsView: View {
             SettingsToggleCard {
                 Toggle(isOn: Binding(
                     get: { prefs.enabled },
-                    set: { value in save(["enabled": .bool(value)]) { $0.enabled = value } }
+                    set: { value in save(["enabled": .bool(value)]) }
                 )) {
                     rowLabel("Push notifications", "All push from Modula on this account", "bell")
                 }
@@ -303,7 +398,7 @@ struct PushNotificationSettingsView: View {
                     Toggle(isOn: Binding(
                         get: { prefs.categories[key.rawValue] ?? true },
                         set: { value in
-                            save(["categories": .object([key.rawValue: .bool(value)])]) { $0.categories[key.rawValue] = value }
+                            save(["categories": .object([key.rawValue: .bool(value)])])
                         }
                     )) {
                         rowLabel(key.title, key.detail, key.symbol)
@@ -324,16 +419,23 @@ struct PushNotificationSettingsView: View {
             SettingsToggleCard {
                 Toggle(isOn: Binding(
                     get: { prefs.quietHours.enabled },
-                    set: { value in saveQuiet(prefs) { $0.enabled = value } }
+                    set: { value in save(PushPreferencesModel.quietHoursPatch(enabled: value)) }
                 )) {
                     rowLabel("Quiet hours", "Hold push overnight", "moon.zzz")
                 }
                 .accessibilityIdentifier("settings.push.quietHours")
                 if prefs.quietHours.enabled {
                     SettingsDivider()
-                    DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in saveQuiet(prefs) { $0.start = clock } }, displayedComponents: .hourAndMinute)
+                    DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in save(PushPreferencesModel.quietHoursPatch(start: clock)) }, displayedComponents: .hourAndMinute)
                     SettingsDivider()
-                    DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in saveQuiet(prefs) { $0.end = clock } }, displayedComponents: .hourAndMinute)
+                    DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in save(PushPreferencesModel.quietHoursPatch(end: clock)) }, displayedComponents: .hourAndMinute)
+                }
+                if prefs.quietHours.timezone != TimeZone.current.identifier {
+                    SettingsDivider()
+                    Button("Use this iPhone’s time zone (\(TimeZone.current.identifier))") {
+                        save(["quietHours": .object(["timezone": .string(TimeZone.current.identifier)])])
+                    }
+                    .accessibilityIdentifier("settings.push.quietHours.useDeviceTimeZone")
                 }
             }
             .disabled(!prefs.enabled)
@@ -352,22 +454,9 @@ struct PushNotificationSettingsView: View {
         }
     }
 
-    private func save(_ body: [String: JSONValue], apply: @escaping (inout PushPreferences) -> Void) {
+    private func save(_ body: [String: JSONValue]) {
         HapticEngine.shared.play(.selection)
-        Task { await model.patch(body, apply: apply, client: app.client) }
-    }
-
-    private func saveQuiet(_ prefs: PushPreferences, _ change: @escaping (inout PushPreferences.QuietHours) -> Void) {
-        var quiet = prefs.quietHours
-        change(&quiet)
-        quiet.timezone = TimeZone.current.identifier
-        let body: [String: JSONValue] = ["quietHours": .object([
-            "enabled": .bool(quiet.enabled),
-            "start": .string(quiet.start),
-            "end": .string(quiet.end),
-            "timezone": .string(quiet.timezone),
-        ])]
-        save(body) { $0.quietHours = quiet }
+        model.patch(body, transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
     }
 
     private func timeBinding(_ clock: String, set: @escaping (String) -> Void) -> Binding<Date> {

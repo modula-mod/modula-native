@@ -16,11 +16,13 @@ final class SidebarSwipeFreezeUITests: XCTestCase {
             let start = win.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
             let end = win.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
             start.press(forDuration: 0.01, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: 0)
-            let scrim = app.descendants(matching: .any)["shell.sidebar.scrim"].firstMatch
-            XCTAssertTrue(scrim.waitForExistence(timeout: 5), "sidebar did not open / app hung on swipe \(i)")
-            win.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            // Full-body panel since 2026-12-11: no scrim or dim strip to
+            // tap, the close button is the way out by tap.
+            let close = app.descendants(matching: .any)["shell.sidebar.close"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 5), "sidebar did not open / app hung on swipe \(i)")
+            close.tap()
             let gone = NSPredicate(format: "exists == false")
-            expectation(for: gone, evaluatedWith: scrim)
+            expectation(for: gone, evaluatedWith: close)
             waitForExpectations(timeout: 5)
         }
         XCTAssertEqual(app.state, .runningForeground)

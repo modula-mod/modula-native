@@ -117,7 +117,10 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
     /// sidebar, or the VoiceOver "Open Identity" action.
     static let defaultBar: [AppTab] = [.home, .discover, .modules, .accessories, .activity]
     /// Everything the user can put in the bar, in picker order (Home always first).
-    static let barCandidates: [AppTab] = [.home, .discover, .modules, .accessories, .activity, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .phone, .inMail, .moliboo, .connect, .board]
+    /// Moliboo sits right after the default five, not near the end: the
+    /// 2026-12-11 phone check could not find Moliboo World at all, and a
+    /// picker that buries it behind ten other destinations is part of why.
+    static let barCandidates: [AppTab] = [.home, .discover, .modules, .accessories, .activity, .moliboo, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .phone, .inMail, .connect, .board]
     static let minBarCount = 2
     static let maxBarCount = 5
 
@@ -150,6 +153,35 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
             false
         }
     }
+}
+
+/// The one Moliboo World entry contract (2026-12-11 phone check).
+///
+/// Moliboo World was never missing from the build: the Settings Moliboo
+/// route renders MolibooWorldView, and the Modules panel, the sidebar and
+/// Settings all opened it. Nothing said so. The panel row showed only the
+/// companion's name and a mood line, the sidebar said "Moliboos", Settings
+/// said "Moliboo — Your 2D companion: choose, dress up, motion and
+/// sounds", and the screen itself is headed by the moliboos wordmark with
+/// Home / Studio / Stickers. Andrei opened it in the video and still did
+/// not see Moliboo World.
+///
+/// The tab bar is not the fix on its own: the decided default is five
+/// tabs (DESIGN section 7 Q1), the bar caps at five, and a saved bar is
+/// restored as saved, so changing the default would not reach a phone
+/// that already has one. The always-present surfaces carry the entry
+/// instead — the Modules panel header card and the sidebar primary list
+/// are not customisable away — and they name it with this title, so the
+/// surfaces cannot drift back to three different names. The optional
+/// Moliboo tab stays available in Custom navigation for anyone who wants
+/// it in the bar.
+enum MolibooWorldEntry {
+    static let title = "Moliboo World"
+    static let route: AppRoute = .settings(.moliboo)
+    static let symbol = "pawprint.fill"
+    /// What is actually inside, for entry subtitles: the home stage and
+    /// chat, care, the Studio and stickers. Nothing promised beyond it.
+    static let blurb = "Your Moliboo's home: chat, care, Studio and stickers"
 }
 
 enum HomeMode: String, CaseIterable, Codable, Hashable { case following, forYou = "for-you", modules }

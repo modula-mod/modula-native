@@ -60,7 +60,7 @@ struct CommunicationDock: View {
 
     @ViewBuilder
     private func dockItem(_ item: CommunicationDockItem) -> some View {
-        let on = dockState.selectedItem(route: app.navigation.currentRoute) == item
+        let on = dockState.selection.isSelected(item)
         Button {
             HapticEngine.shared.play(.selection)
             dockState.perform(item, app: app)

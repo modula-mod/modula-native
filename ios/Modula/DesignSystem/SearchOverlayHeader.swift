@@ -26,7 +26,7 @@ extension View {
     }
 }
 
-/// The panel header: back chevron + real glass-capsule field + clear + save.
+/// The panel header: back chevron + one plain field + clear + save.
 /// The field is the panel's reason, so it is present from the first frame —
 /// the pushed screen's invisible-until-tapped `.searchable` field is the oddity
 /// this fixes. Kept out of SearchScreen (already 746 lines) deliberately.
@@ -58,6 +58,10 @@ struct SearchOverlayHeader: View {
             .accessibilityIdentifier("spatial.search.back")
 
             HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 TextField("Search people, posts, modules, Moliboos", text: $query)
                     .focused(focused)
                     .submitLabel(.search)
@@ -73,7 +77,7 @@ struct SearchOverlayHeader: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 17))
                             .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 32, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -81,14 +85,13 @@ struct SearchOverlayHeader: View {
                     .accessibilityIdentifier("spatial.search.clear")
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .modulaGlass(in: Capsule(), interactive: true)
-            .overlay {
-                // Modula Teal focus ring (the app accent, Teal by default).
-                Capsule().stroke(Color.accentColor, lineWidth: 1.5)
-                    .opacity(focused.wrappedValue ? 1 : 0)
-            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            // The field is the panel's one control surface: a glass capsule
+            // floating on the frosting, no accent ring shouting over the
+            // list. Liquid Glass on iOS 26, material before it and opaque
+            // under Reduce Transparency (modulaGlass decides).
+            .modulaGlass(in: Capsule(), interactive: false)
 
             if hasQuery {
                 Button(action: onToggleSave) {

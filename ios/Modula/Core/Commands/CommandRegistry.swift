@@ -380,7 +380,7 @@ enum CommandRegistry {
             ),
             .init(
                 id: "share.profile",
-                title: "Share Profile",
+                title: "Share Identity",
                 icon: .init("square.and.arrow.up"),
                 category: .share,
                 availability: capabilities.signedIn ? .available : .requiresSignIn,

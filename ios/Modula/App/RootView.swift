@@ -7,10 +7,13 @@ struct RootView: View {
     /// The expandable tab bar's one state machine (tab-bar DESIGN §1.4),
     /// owned here so policy, navigation and keyboard changes can drive it.
     @State private var expandableBar = ExpandableTabBarStore()
+    /// Drives `ShellChromePolicy.hidesForKeyboard`, which nothing consumed before.
+    @State private var keyboardVisible = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Namespace private var routeTransitions
     // Device preferences that change the shell itself (re-render on change).
@@ -34,7 +37,7 @@ struct RootView: View {
         .environment(\.trailingInteractionInset, clearance.trailing)
         .environment(\.leadingInteractionInset, clearance.leading)
         .environment(\.edgePickerSide, edgeSide)
-        .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: policy))
+        .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize, accessoryVisible: accessoryVisible(policy: policy)))
         // ChatGPT-style push sidebar: the shell becomes a rounded card that slides right.
         .modulaSidebarContainer()
         // Gesture Navigation System: Profile slides in from the right over a dimmed Home.
@@ -135,8 +138,15 @@ struct RootView: View {
             expandableBar.collapse()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            // The bar never floats over the keyboard (DESIGN §3).
+            // The bar never floats over the keyboard (DESIGN §3): collapse any
+            // expansion and, where the policy says so, take the whole chrome
+            // (Tools row included) off screen instead of letting the bottom
+            // safe-area inset ride up on top of the keyboard.
+            keyboardVisible = true
             expandableBar.collapse()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
         }
         .onChange(of: scenePhase) { previous, phase in
             if phase == .active {
@@ -171,6 +181,17 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in app.runtime.lifecycle("memoryPressure") }
     }
 
+    /// The accessory bar's effective visibility (tab bar v2): policy
+    /// first — where `ShellChromePolicy` hides the tab bar, the accessory
+    /// bar is gone with it, one `chromeVisible`, no second decider — then
+    /// the user's choice inside bar-visible routes. The policy's
+    /// `shellAccessoryVisible` is Home, the only route whose tools are
+    /// verified live.
+    private func accessoryVisible(policy: ShellChromePolicy) -> Bool {
+        app.appearance.accessoryBar.showsBar(bottomBarVisible: policy.bottomBarVisible,
+                                             isHome: policy.shellAccessoryVisible)
+    }
+
     @ViewBuilder
     private func shell(navigation: NavigationCoordinator, policy: ShellChromePolicy) -> some View {
         // One bar on every path (tab-bar DESIGN §5.2): the expandable bar is
@@ -178,23 +199,34 @@ struct RootView: View {
         // semantics, on iOS 26 and below alike. The system bar and the old
         // ModulaBottomChrome are retired as bar renderers, so bar behaviour
         // exists exactly once and cannot drift between paths (the F2 lesson).
+        let chromeVisible = policy.bottomBarVisible && !(keyboardVisible && policy.hidesForKeyboard)
+        // The safeAreaInset below is outside the TabView, whose tabs ignore it,
+        // so the chrome's height is reserved again inside each stack as scroll
+        // content margins (see ShellChromeMetrics). Zero while the chrome is
+        // hidden, so focused screens and the keyboard get the full height.
+        let chromeClearance = chromeVisible
+            ? ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize, accessoryVisible: accessoryVisible(policy: policy)).occupiedBottomHeight
+                + (app.actingActor.actingIdentityName == nil ? 0 : ShellChromeMetrics.actingPillHeight)
+            : 0
         ZStack {
-            tabs(navigation: navigation, hidesSystemTabBar: true)
-            if expandableBar.state == .panel || expandableBar.state == .menu {
+            tabs(navigation: navigation, hidesSystemTabBar: true, accessoryClearance: chromeClearance)
+            if expandableBar.state == .panel || expandableBar.state == .menu || expandableBar.state == .accessories || expandableBar.state == .spaces {
                 // Scrim over the content only — the bar lives in the inset
                 // below and stays interactive. An outside tap dismisses one
                 // step: menu to panel, panel to resting (DESIGN §2.3).
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { expandableBar.dismiss() }
-                    .accessibilityLabel("Dismiss identity panel")
+                    .accessibilityLabel(expandableBar.state == .accessories ? "Hide tools"
+                                        : expandableBar.state == .spaces ? "Hide spaces"
+                                        : "Dismiss identity panel")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { expandableBar.dismiss() }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if policy.bottomBarVisible {
-                ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: policy.shellAccessoryVisible, store: expandableBar)
+            if chromeVisible {
+                ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: accessoryVisible(policy: policy), store: expandableBar)
             }
         }
     }
@@ -266,7 +298,11 @@ struct RootView: View {
                 }
                 .contentMargins(.bottom, accessoryClearance, for: .scrollContent)
                 .environment(\.routeTransitionNamespace, routeTransitions)
+                // Top only in the shell: no system soft bottom under the
+                // floating bar, including where a screen re-applies the
+                // helper on its own scroll view (see the helper).
                 .modulaSoftScrollEdge()
+                .environment(\.modulaShellSuppressesBottomScrollEdge, true)
                 .tabItem {
                     if tab == .profile {
                         Image(uiImage: app.profile.tabBarAvatar ?? ProfileTabAvatarRenderer.fallback(
@@ -502,7 +538,10 @@ struct PresentationView: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
+        // A presentation is not the tab shell: its own bottom bars keep
+        // the soft edge the shell suppresses.
         destination.modulaSoftScrollEdge()
+            .environment(\.modulaShellSuppressesBottomScrollEdge, false)
     }
 
     @ViewBuilder

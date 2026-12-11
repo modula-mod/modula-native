@@ -59,9 +59,11 @@ import SwiftUI
 //     startsAtMs?, durationMs?}. No audio is stored or served.
 //
 // Everything is capability-gated: while the server does not advertise a flag,
-// the client keeps the previous behaviour (stickers bake into the image,
-// Close Friends falls back to followers, no edit affordance, music visual
-// only), so this ships safely before or after the server side lands.
+// the client keeps the previous behaviour (stickers bake into the image, no
+// edit affordance, music visual only), so this ships safely before or after
+// the server side lands. Close Friends is the exception (audit 2/14):
+// without the capability a Close Friends story is blocked, never widened
+// to Followers — see StoryPublishAudience.
 
 // MARK: - Audience
 
