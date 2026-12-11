@@ -119,8 +119,10 @@ final class SpatialNavigationCoordinator {
     /// Screens pushed from inside the profile sheet stay inside it (own back stack).
     var sheetPath: [AppRoute] = []
     /// Live upward drag on the bottom bar (negative = finger moving up) so the dock tracks the
-    /// finger before it settles. Reset to 0 when the drag ends.
-    var liveDockDrag: CGFloat = 0
+    /// finger before it settles. Nil means no finger is tracking: 0 is a real
+    /// tracked position (the finger came back to where it started), and the
+    /// layer must never settle the panel while that finger is still down.
+    var liveDockDrag: CGFloat?
     /// The summon drag's release velocity (pt/s, positive = finger moving
     /// down), left here for the dock layer to consume once: a flicked panel
     /// settles at the finger's speed, a tapped one at the panel spring's.
@@ -375,6 +377,19 @@ enum FullBodyPanelMath {
         return min(max(-towardClosed / height, -4), 4)
     }
 
+    /// Progress velocity in the units `interpolatingSpring` actually takes:
+    /// whole remaining distances per second, positive towards the target.
+    /// Passing absolute progress/s was wrong twice over — a dismiss flick
+    /// (negative progress velocity, target below) started the spring moving
+    /// back open, and a settle-open from 0.85 was understated by the 0.15
+    /// still to travel. No distance left means no velocity to express.
+    static func relativeSpringVelocity(progressVelocity: CGFloat,
+                                       progress: CGFloat, target: CGFloat) -> CGFloat {
+        let distance = target - progress
+        guard abs(distance) > 0.001 else { return 0 }
+        return min(max(progressVelocity / distance, -8), 8)
+    }
+
     static func behindScale(progress: CGFloat) -> CGFloat {
         1 - behindScaleDrop * clamped(progress)
     }
@@ -415,11 +430,15 @@ enum SpatialSheetMetrics {
     /// enough never to bounce past the edge and show the screen behind.
     static var panelSpring: Animation { .spring(response: 0.38, dampingFraction: 0.94) }
     /// The same panel released from a drag, leaving at the finger's speed.
-    /// Stiffness / damping match the tap spring's response and damping, so
-    /// a drag let go at rest and a tap are the same motion.
-    static func panelSettle(progressVelocity: CGFloat) -> Animation {
-        .interpolatingSpring(stiffness: 220, damping: 28,
-                             initialVelocity: Double(min(max(progressVelocity, -4), 4)))
+    /// Mass 1, stiffness (2pi/0.38)^2 and damping 2 * 0.94 * 2pi/0.38 are
+    /// the tap spring's response and damping exactly, so a drag let go at
+    /// rest and a tap are the same motion. The velocity is converted to
+    /// relative units here, where progress and target are both known, so
+    /// no caller can hand the spring absolute progress/s again.
+    static func panelSettle(progressVelocity: CGFloat, progress: CGFloat, target: CGFloat) -> Animation {
+        .interpolatingSpring(stiffness: 273.44, damping: 31.09,
+                             initialVelocity: Double(FullBodyPanelMath.relativeSpringVelocity(
+                                progressVelocity: progressVelocity, progress: progress, target: target)))
     }
     /// Softer entrance for the profile sheet (motion step 5): matches `modulaAppear`
     /// (response 0.45, damping 0.85) so the sheet arrives as one surface instead of

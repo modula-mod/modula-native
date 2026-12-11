@@ -387,6 +387,12 @@ final class FullBodyPanelScrollState {
     var atBottom = true
     /// True while the panel drag owns the finger; the scroll view holds still.
     var dragEngaged = false
+    /// Measured height of the fixed header below the top inset, reported by
+    /// the content itself. The header grows and shrinks with the data (a
+    /// search field at 9+ modules, filter tabs only for real facets), so a
+    /// hardcoded drag zone either hijacked scrolls that started on list
+    /// rows or left part of the real header dead.
+    var headerHeight: CGFloat = 0
 }
 
 private struct FullBodyPanelScrollStateKey: EnvironmentKey {
@@ -421,11 +427,28 @@ private struct FullBodyPanelScrollModifier: ViewModifier {
     }
 }
 
+private struct FullBodyPanelHeaderModifier: ViewModifier {
+    @Environment(\.fullBodyPanelScrollState) private var state
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            state?.headerHeight = height
+        }
+    }
+}
+
 extension View {
     /// A full-body panel's scroll view: reports its edges to the panel drag
     /// and holds still while that drag owns the finger. A no-op outside a
     /// panel (the same screen pushed, or in a system sheet).
     func fullBodyPanelScroll() -> some View { modifier(FullBodyPanelScrollModifier()) }
+
+    /// A full-body panel's fixed header, measured: a dismiss drag starting
+    /// anywhere on it is always the panel's, and one starting a point below
+    /// it is the list's. A no-op outside a panel.
+    func fullBodyPanelHeader() -> some View { modifier(FullBodyPanelHeaderModifier()) }
 }
 
 /// The shared full-body panel. `progress` lives in the container because the
@@ -440,9 +463,6 @@ private struct FullBodyPanel<Content: View>: View {
     let topInset: CGFloat
     let bottomInset: CGFloat
     let reduceTransparency: Bool
-    /// Height of the fixed header below the top inset: a drag starting there
-    /// is always the panel's, whatever the list is doing.
-    let headerHeight: CGFloat
     let identifier: String
     /// State only (plus its haptic): the animation is this view's, so every
     /// caller — button, Escape, route change — gets the same motion.
@@ -450,6 +470,9 @@ private struct FullBodyPanel<Content: View>: View {
     /// A summon drag's release velocity (pt/s), consumed once, so a flicked
     /// panel keeps the finger's speed. Zero for a tap.
     var consumeReleaseVelocity: () -> CGFloat = { 0 }
+    /// A summon finger is still down, even at progress 0: the panel stays
+    /// mounted under it instead of unmounting and remounting mid-drag.
+    var isSummonTracking: Bool = false
     @ViewBuilder var content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -498,6 +521,9 @@ private struct FullBodyPanel<Content: View>: View {
                     .simultaneousGesture(dismissDrag)
                     .accessibilityElement(children: .contain)
                     .accessibilityAddTraits(.isModal)
+                    // Modal only while open: a panel sliding out (or tracked
+                    // in, not yet open) must not hold the accessibility tree.
+                    .accessibilityHidden(!isOpen)
                     .accessibilityIdentifier(identifier)
                     .accessibilityAction(.escape) { close() }
                     .onKeyPress(.escape) {
@@ -530,7 +556,10 @@ private struct FullBodyPanel<Content: View>: View {
         .onChange(of: progress) { _, value in
             // A summon drag mounts the panel; one that falls back closed
             // unmounts it after the slide, like any other close.
-            if value > 0 { shown = true } else if !isOpen { scheduleHide() }
+            if value > 0 { shown = true } else if !isOpen, !isSummonTracking { scheduleHide() }
+        }
+        .onChange(of: isSummonTracking) { _, tracking in
+            if !tracking, !isOpen, progress == 0 { scheduleHide() }
         }
         .onAppear {
             if isOpen { shown = true; progress = 1 }
@@ -542,7 +571,8 @@ private struct FullBodyPanel<Content: View>: View {
         guard releaseVelocity != 0 else { return SpatialSheetMetrics.panelSpring }
         return SpatialSheetMetrics.panelSettle(
             progressVelocity: FullBodyPanelMath.progressVelocity(velocity: releaseVelocity,
-                                                                  height: containerHeight, edge: edge))
+                                                                  height: containerHeight, edge: edge),
+            progress: progress, target: 1)
     }
 
     /// Leaves the panel mounted until the slide out has finished, then
@@ -552,7 +582,9 @@ private struct FullBodyPanel<Content: View>: View {
         hideGeneration += 1
         let generation = hideGeneration
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(520))
+            // 700 ms, not 520: the spring's tail (and a slow
+            // velocity-carrying settle) must finish off screen, not clipped.
+            try? await Task.sleep(for: .milliseconds(700))
             if generation == hideGeneration, !isOpen, progress == 0 { shown = false }
         }
     }
@@ -578,11 +610,15 @@ private struct FullBodyPanel<Content: View>: View {
                 scroll.dragEngaged = false
                 guard engaged, isOpen else { return }
                 let velocity = value.velocity.height
+                let opens = FullBodyPanelMath.settlesOpen(progress: progress, velocity: velocity,
+                                                          edge: edge, startingOpen: true)
+                // Target first: the spring's velocity is relative to the
+                // distance to it, and signed towards it.
                 let settle = SpatialSheetMetrics.panelSettle(
                     progressVelocity: FullBodyPanelMath.progressVelocity(velocity: velocity,
-                                                                          height: containerHeight, edge: edge))
-                if FullBodyPanelMath.settlesOpen(progress: progress, velocity: velocity,
-                                                 edge: edge, startingOpen: true) {
+                                                                          height: containerHeight, edge: edge),
+                    progress: progress, target: opens ? 1 : 0)
+                if opens {
                     withAnimation(settle) { progress = 1 }
                 } else {
                     settlingFromDrag = true
@@ -602,7 +638,8 @@ private struct FullBodyPanel<Content: View>: View {
         let dy = value.translation.height
         let dx = value.translation.width
         let towardClosed = edge == .bottom ? dy > 0 : dy < 0
-        let onHeader = value.startLocation.y <= topInset + headerHeight
+        let onHeader = scroll.headerHeight > 0
+            && value.startLocation.y <= topInset + scroll.headerHeight
         let scrollCannotUse = edge == .bottom ? scroll.atTop : scroll.atBottom
         guard isOpen, !reduceMotion, towardClosed, abs(dy) > abs(dx) * 1.2,
               onHeader || scrollCannotUse else {
@@ -628,12 +665,28 @@ struct PanelSectionTitle: View {
         Text(title)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, ModulaSpacing.md)
-            .padding(.bottom, ModulaSpacing.xxs)
+            // One centred 44 pt line, no asymmetric padding: the title
+            // aligns with a Clear or menu button beside it in an HStack,
+            // and both keep a full-size target.
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
             .overlayAccessibilityIdentifier(identifier)
     }
+}
+
+/// A panel row under the finger: the row itself highlights, nothing else
+/// moves. Plain rows with no press state felt dead — the reference
+/// highlights the row, and a tap should answer before it navigates.
+struct PanelRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(configuration.isPressed ? 0.08 : 0)))
+    }
+}
+
+extension ButtonStyle where Self == PanelRowButtonStyle {
+    static var panelRow: PanelRowButtonStyle { PanelRowButtonStyle() }
 }
 
 /// One plain navigation row: an icon in a fixed column, a name, nothing else.
@@ -661,7 +714,7 @@ struct PanelNavRow: View {
             .frame(minHeight: 50)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.panelRow)
         .accessibilityLabel(title)
         .overlayAccessibilityIdentifier(identifier)
     }
@@ -683,6 +736,7 @@ struct PanelTextTabs<T: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: ModulaSpacing.md) {
                 ForEach(items) { item in
@@ -700,17 +754,24 @@ struct PanelTextTabs<T: Hashable>: View {
                                 .fill(selected ? Color.primary : Color.clear)
                                 .frame(height: 2)
                         }
-                        .frame(minHeight: 40)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.title)
                     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
                     .overlayAccessibilityIdentifier(item.identifier)
+                    .id(item.id)
                 }
             }
         }
         .scrollClipDisabled()
+        .onChange(of: selection) { _, selected in
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                proxy.scrollTo(selected, anchor: .center)
+            }
+        }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
@@ -739,19 +800,22 @@ private struct SpatialDockLayer: View {
                       containerHeight: containerHeight, containerWidth: containerWidth,
                       topInset: topInset, bottomInset: bottomInset,
                       reduceTransparency: reduceTransparency,
-                      headerHeight: 140, identifier: "spatial.dock",
+                      identifier: "spatial.dock",
                       close: close,
                       consumeReleaseVelocity: {
                           let velocity = spatial.dockReleaseVelocity
                           spatial.dockReleaseVelocity = 0
                           return velocity
-                      }) {
+                      },
+                      isSummonTracking: spatial.liveDockDrag != nil) {
             InstalledModulesPanel(dockState: .open, onClose: close)
                 .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
         }
         .onChange(of: spatial.liveDockDrag) { _, drag in
             guard !spatial.isDockOpen else { return }
-            if drag < 0 {
+            if let drag {
+                // A finger is down, wherever it is — including back at 0.
+                // Track it 1:1 and settle nothing until it lifts.
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
@@ -759,15 +823,16 @@ private struct SpatialDockLayer: View {
                                                                               container: containerHeight)
                 }
             } else if progress > 0 {
-                // The summon drag fell back: settle closed at the speed the
-                // finger left it, not at the tap spring's.
+                // The finger lifted without opening: settle closed at the
+                // speed it left, not at the tap spring's.
                 let velocity = spatial.dockReleaseVelocity
                 spatial.dockReleaseVelocity = 0
                 withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade
                     : SpatialSheetMetrics.panelSettle(
                         progressVelocity: FullBodyPanelMath.progressVelocity(velocity: velocity,
                                                                               height: containerHeight,
-                                                                              edge: .bottom))) {
+                                                                              edge: .bottom),
+                        progress: progress, target: 0)) {
                     progress = 0
                 }
             }
@@ -806,7 +871,7 @@ private struct SpatialSearchLayer: View {
                       containerHeight: containerHeight, containerWidth: containerWidth,
                       topInset: topInset, bottomInset: bottomInset,
                       reduceTransparency: reduceTransparency,
-                      headerHeight: 116, identifier: "spatial.search",
+                      identifier: "spatial.search",
                       close: close) {
             SearchScreen(route: .root(nil), presentation: .overlay,
                          overlay: SearchOverlayContext(

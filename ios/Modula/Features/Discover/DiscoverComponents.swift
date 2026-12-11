@@ -555,7 +555,7 @@ struct DiscoverSearchIdle: View {
                         HapticEngine.shared.play(.selection)
                     }
                     .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    .frame(minHeight: 32)
+                    .frame(minHeight: 44)
                 }
                 ForEach(recents, id: \.self) { item in
                     HStack(spacing: 0) {

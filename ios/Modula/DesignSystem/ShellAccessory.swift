@@ -1172,21 +1172,32 @@ private struct TabBarChrome: ViewModifier {
 /// scroll keep ownership. Starts on Modula's own bar, never the system home-indicator edge.
 struct AccessoryModulesLift: ViewModifier {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// This finger passed arbitration and owns the summon drag. Held until
+    /// it lifts, so coming back to (or past) the start is still tracking —
+    /// never a stale value, never a settle under a finger still down.
+    @State private var summonEngaged = false
 
     func body(content: Content) -> some View {
         content
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16, coordinateSpace: .global)
                     .onChanged { value in
-                        guard spatial else { return }
+                        // Reduce Motion never tracks a partial panel: the
+                        // swipe opens like a tap on release, below.
+                        guard spatial, !reduceMotion else { return }
                         let dy = value.translation.height
                         let dx = value.translation.width
-                        guard app.navigation.spatial.canBegin(from: .bottomBar, at: value.startLocation,
-                                                               isAtStackRoot: true,
-                                                               systemSheetPresented: app.navigation.presented != nil,
-                                                               enabled: true),
-                              !app.navigation.spatial.isDockOpen,
-                              dy < 0, abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio else { return }
+                        if !summonEngaged {
+                            guard app.navigation.spatial.canBegin(from: .bottomBar, at: value.startLocation,
+                                                                   isAtStackRoot: true,
+                                                                   systemSheetPresented: app.navigation.presented != nil,
+                                                                   enabled: true),
+                                  !app.navigation.spatial.isDockOpen,
+                                  dy < 0, abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio
+                            else { return }
+                            summonEngaged = true
+                        }
                         var transaction = Transaction()
                         transaction.disablesAnimations = true
                         // Anchored at the gesture's minimum distance, so the
@@ -1198,7 +1209,20 @@ struct AccessoryModulesLift: ViewModifier {
                         let dy = value.translation.height
                         let dx = value.translation.width
                         if spatial {
-                            let tracked = app.navigation.spatial.liveDockDrag < 0
+                            if reduceMotion {
+                                // Tap-equivalent: a clear upward swipe opens
+                                // the panel with the fade, tracking nothing.
+                                guard dy < 0, abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio,
+                                      !app.navigation.spatial.isDockOpen,
+                                      app.navigation.spatial.canBegin(from: .bottomBar, at: value.startLocation,
+                                                                       isAtStackRoot: true,
+                                                                       systemSheetPresented: app.navigation.presented != nil,
+                                                                       enabled: true) else { return }
+                                present()
+                                return
+                            }
+                            let tracked = summonEngaged
+                            summonEngaged = false
                             let container = UIScreen.main.bounds.height
                             // Binary settle on the shared panel rule: a flick
                             // wins, otherwise a fifth of the screen is enough
@@ -1207,11 +1231,13 @@ struct AccessoryModulesLift: ViewModifier {
                             // so the panel keeps the finger's speed either way.
                             let opens = tracked && FullBodyPanelMath.settlesOpen(
                                 progress: SpatialNavigationCoordinator.dockDragProgress(
-                                    translation: app.navigation.spatial.liveDockDrag, container: container),
+                                    translation: app.navigation.spatial.liveDockDrag ?? 0, container: container),
                                 velocity: value.velocity.height, edge: .bottom, startingOpen: false)
                             app.navigation.spatial.dockReleaseVelocity = tracked ? value.velocity.height : 0
                             if opens { app.navigation.spatial.setDock(.open) }
-                            app.navigation.spatial.liveDockDrag = 0
+                            // Nil, not 0: the finger lifted. That is the
+                            // only signal the layer settles on.
+                            app.navigation.spatial.liveDockDrag = nil
                             if opens { HapticEngine.shared.play(.contextOpen) }
                             return
                         }
@@ -1405,19 +1431,25 @@ struct InstalledModulesPanel: View {
             // carries a name and two controls, and everything the panel can
             // open is a row in the list, New chat and the Moliboo included.
             VStack(spacing: 0) {
-                header
-                    .padding(.horizontal, ModulaLayout.contentInset)
-                    .padding(.top, ModulaSpacing.sm)
-                if showsSearchField {
-                    searchField
+                // Measured as one header: the dismiss drag's zone is
+                // exactly what is fixed here, field and tabs included
+                // only while they show.
+                VStack(spacing: 0) {
+                    header
                         .padding(.horizontal, ModulaLayout.contentInset)
-                        .padding(.top, ModulaSpacing.xs)
+                        .padding(.top, ModulaSpacing.sm)
+                    if showsSearchField {
+                        searchField
+                            .padding(.horizontal, ModulaLayout.contentInset)
+                            .padding(.top, ModulaSpacing.xs)
+                    }
+                    if showsFilterTabs {
+                        filterTabs
+                            .padding(.horizontal, ModulaLayout.contentInset)
+                            .padding(.top, ModulaSpacing.xxs)
+                    }
                 }
-                if showsFilterTabs {
-                    filterTabs
-                        .padding(.horizontal, ModulaLayout.contentInset)
-                        .padding(.top, ModulaSpacing.xxs)
-                }
+                .fullBodyPanelHeader()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         // Searching or filtering is just the modules: the
@@ -1540,7 +1572,9 @@ struct InstalledModulesPanel: View {
     /// second bar saying nothing. The tabs appear only when the data has a
     /// facet the sections do not: updates, kinds, or folders.
     private var showsFilterTabs: Bool {
-        app.auth.isSignedIn && filters.contains { $0 != .all && $0 != .recent }
+        // Stays while a filter is chosen, so facets changing live can
+        // never strand a filtered list with no tabs to leave it by.
+        app.auth.isSignedIn && (filter != .all || filters.contains { $0 != .all && $0 != .recent })
     }
 
     private var searchField: some View {
@@ -1741,7 +1775,7 @@ struct InstalledModulesPanel: View {
         HStack(spacing: ModulaSpacing.sm) {
             ProductArtwork(product: product, size: 32)
                 .overlay(alignment: .topTrailing) {
-                    if app.catalogue.installations[product.moduleId]?.status == "updateAvailable" {
+                    if hasUpdate(product) {
                         Circle().fill(app.appearance.liveAccent)
                             .frame(width: 9, height: 9)
                             .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1.5))
@@ -1768,12 +1802,16 @@ struct InstalledModulesPanel: View {
         .contentShape(Rectangle())
     }
 
+    private func hasUpdate(_ product: CatalogueProduct) -> Bool {
+        app.catalogue.installations[product.moduleId]?.status == "updateAvailable"
+    }
+
     private func recentRow(_ product: CatalogueProduct) -> some View {
         Button { openModule(product) } label: {
             moduleRowLabel(product, hint: recentOpenedLabel(for: product.moduleId))
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(product.name), \(recentOpenedLabel(for: product.moduleId) ?? "recently opened")")
+        .buttonStyle(.panelRow)
+        .accessibilityLabel("\(product.name), \(recentOpenedLabel(for: product.moduleId) ?? "recently opened")\(hasUpdate(product) ? ", update available" : "")")
         .accessibilityHint("Opens \(product.name)")
         .accessibilityIdentifier("accessory.modules.recent.\(product.moduleId)")
         .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
@@ -1783,8 +1821,8 @@ struct InstalledModulesPanel: View {
         Button { openModulePage(product) } label: {
             moduleRowLabel(product, hint: purposeLine(for: product))
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(product.name)
+        .buttonStyle(.panelRow)
+        .accessibilityLabel(hasUpdate(product) ? "\(product.name), update available" : product.name)
         .accessibilityHint("Opens \(product.name) in Product Hub")
         .accessibilityIdentifier("accessory.modules.explore.\(product.moduleId)")
     }
@@ -1807,8 +1845,8 @@ struct InstalledModulesPanel: View {
         Button { openModule(product) } label: {
             moduleRowLabel(product, hint: nil)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(product.name)
+        .buttonStyle(.panelRow)
+        .accessibilityLabel(hasUpdate(product) ? "\(product.name), update available" : product.name)
         .accessibilityHint("Opens \(product.name)")
         .accessibilityIdentifier("accessory.module.\(product.moduleId)")
         // Long-press: pin / arrange, with a card preview (registry metadata only).

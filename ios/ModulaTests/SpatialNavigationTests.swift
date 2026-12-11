@@ -594,6 +594,46 @@ final class SpatialSearchTests: XCTestCase {
         XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: 800, height: 0, edge: .bottom), 0)
     }
 
+    func testSpringVelocityIsRelativeToTheRemainingDistanceAndSignedTowardsTheTarget() {
+        // The review's case: Modules flicked down at 800 pt/s from 0.95.
+        // Absolute progress velocity is -1, but the spring takes whole
+        // remaining distances per second towards the target — positive,
+        // and a little over 1. The old code passed -1 and the spring
+        // started by moving back open.
+        let dismiss = FullBodyPanelMath.progressVelocity(velocity: 800, height: 800, edge: .bottom)
+        XCTAssertEqual(dismiss, -1)
+        let relative = FullBodyPanelMath.relativeSpringVelocity(progressVelocity: dismiss,
+                                                                 progress: 0.95, target: 0)
+        XCTAssertGreaterThan(relative, 0, "Towards closed is positive for the spring")
+        XCTAssertEqual(relative, 1 / 0.95, accuracy: 0.001)
+        // Search mirrors: flicked up, same positive relative velocity.
+        let search = FullBodyPanelMath.progressVelocity(velocity: -800, height: 800, edge: .top)
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: search,
+                                                                 progress: 0.95, target: 0),
+                       relative, accuracy: 0.001)
+        // Settle-open divides by what is left: +0.5 progress/s from 0.85
+        // is 0.5 / 0.15 remaining distances per second, not 0.5.
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: 0.5,
+                                                                 progress: 0.85, target: 1),
+                       0.5 / 0.15, accuracy: 0.001)
+        // A summon fallback (moving closed, target 0) is positive too, and
+        // a finger moving against the settle stays honestly negative.
+        XCTAssertGreaterThan(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: -0.4,
+                                                                       progress: 0.2, target: 0), 0)
+        XCTAssertLessThan(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: -0.4,
+                                                                    progress: 0.2, target: 1), 0)
+        // No distance left, no velocity; wild values clamp.
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: -1,
+                                                                 progress: 0, target: 0), 0)
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: 4,
+                                                                 progress: 0.99, target: 1), 8)
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: -4,
+                                                                 progress: 0.99, target: 1), -8)
+        // At rest is at rest either way: the tap spring.
+        XCTAssertEqual(FullBodyPanelMath.relativeSpringVelocity(progressVelocity: 0,
+                                                                 progress: 0.5, target: 1), 0)
+    }
+
     func testTheScreenBehindScalesDimsAndDriftsFromTheSameProgress() {
         XCTAssertEqual(FullBodyPanelMath.behindScale(progress: 0), 1)
         XCTAssertEqual(FullBodyPanelMath.behindScale(progress: 1), 0.965, accuracy: 0.0001)

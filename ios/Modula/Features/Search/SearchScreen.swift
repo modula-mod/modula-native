@@ -98,6 +98,9 @@ struct SearchScreen: View {
                     scopeChips(idPrefix: "spatial.search")
                         .padding(.horizontal, ModulaLayout.contentInset)
                 }
+                // Measured: the dismiss drag's header zone is this field
+                // and these tabs, exactly, not a hardcoded height.
+                .fullBodyPanelHeader()
                 scrollContent(includeScopeChips: false)
             }
             .onAppear {
@@ -594,7 +597,7 @@ struct SearchScreen: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                        .frame(width: 44, height: 32).contentShape(Rectangle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Saved search options")
                 .accessibilityIdentifier("search.saved.menu")
@@ -626,7 +629,7 @@ struct SearchScreen: View {
                 }
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .frame(minHeight: 32)
+                .frame(minHeight: 44)
                 .accessibilityIdentifier("search.recent-people.clear")
             }
             ForEach(recentPeople) { person in
