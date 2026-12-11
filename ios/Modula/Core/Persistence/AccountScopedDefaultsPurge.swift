@@ -129,6 +129,11 @@ enum AccountScopedDefaultsPurge {
         "settings.quietHours.enabled",
         "settings.quietHours.start",
         "settings.quietHours.end",
+        "settings.quietHours.timezone",
+        // Legacy device-global digest toggles (audit S03): the page
+        // is account-bound now, and the old copy must not survive.
+        "settings.digests.weekly",
+        "settings.digests.morning",
 
         // Browser content (the settings.links.keepBrowsingData toggle itself
         // is a §2b device preference and survives; the data it enabled does not)

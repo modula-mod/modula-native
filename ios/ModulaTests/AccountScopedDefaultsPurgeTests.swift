@@ -130,7 +130,8 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
             "settings.quietHours.enabled", "settings.quietHours.start", "settings.quietHours.end",
             // Manual Quiet Hours / DND mirror (Settings audit S01): cached account
             // state like the scheduled window, not a device preference.
-            "settings.quietHours.manualActive", "settings.quietHours.manualUntil",
+            "settings.quietHours.manualActive", "settings.quietHours.manualUntil", "settings.quietHours.timezone",
+            "settings.digests.weekly", "settings.digests.morning",
         ]
         for key in AccountScopedDefaultsPurge.accountKeys where key.hasPrefix("settings.") {
             XCTAssertTrue(
