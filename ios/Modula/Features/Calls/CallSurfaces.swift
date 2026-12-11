@@ -392,7 +392,14 @@ struct CallDetailSheet: View {
             if let contact {
                 Group {
                     ModulaSheet(sizing: .full) {
-                        CallsContactCard(contact: contact)
+                        // Nested here, the card's own dismiss would close only the card
+                        // and Message / In-Mail / Groups / View Profile would push under
+                        // this still-present sheet. Close the card, then this sheet;
+                        // the card pushes its destination only after both.
+                        CallsContactCard(contact: contact, dismissAll: {
+                            showsContact = false
+                            dismiss()
+                        })
                     }
                 }
                 .modulaSheetStyle()

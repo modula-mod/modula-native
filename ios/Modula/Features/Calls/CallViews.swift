@@ -2209,9 +2209,34 @@ struct CallsMyCardQRSheet: View {
     }
 }
 
+/// How a contact-card action that pushes a destination leaves its sheet(s) first.
+/// Presented directly (Contacts), the card's own dismiss is the only sheet there is.
+/// Presented from inside Call Details, dismiss() would close only the card and the
+/// destination would push underneath the still-present detail sheet, because
+/// NavigationCoordinator.push does not dismiss SwiftUI sheets — so the presenter
+/// hands in a dismiss-all that closes the card and the detail sheet, and only then
+/// does the destination push.
+enum CallsContactNavigation {
+    static func perform(dismissAll: (() -> Void)?, dismiss: () -> Void, navigate: () -> Void) {
+        if let dismissAll { dismissAll() } else { dismiss() }
+        navigate()
+    }
+
+    /// CallsActions.call(contact:) pushes a destination in exactly one case: no 1:1
+    /// chat yet and the kind is allowed, where it opens the starter chat instead of
+    /// dialling. With a chat it dials in place; not allowed, it only flashes a toast.
+    static func callOpensStarterChat(conversationID: String?, canStartCall: Bool) -> Bool {
+        conversationID == nil && canStartCall
+    }
+}
+
 /// Contact detail: big avatar, handle, actions, recent calls with them, shared groups, block/remove.
 struct CallsContactCard: View {
     let contact: CallsContact
+    /// Supplied only when the card is nested inside another sheet (Call Details):
+    /// closes this card and the sheet presenting it. Nil when presented directly,
+    /// where the card's own dismiss is the whole story.
+    var dismissAll: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2223,6 +2248,22 @@ struct CallsContactCard: View {
     }
     private var groups: [Conversation] {
         app.messaging.conversations.filter { $0.kind == .group && $0.participants.contains { $0.id == contact.personID } }
+    }
+
+    /// Every action that pushes a destination goes through here, so none of them can
+    /// strand that destination under a sheet that is still up. Done, Block and Remove
+    /// push nothing and keep the plain dismiss, returning to whatever presented the card.
+    private func navigate(_ destination: () -> Void) {
+        CallsContactNavigation.perform(dismissAll: dismissAll, dismiss: { dismiss() }, navigate: destination)
+    }
+
+    private func call(_ kind: CallMediaKind) {
+        if CallsContactNavigation.callOpensStarterChat(conversationID: contact.conversationID,
+                                                       canStartCall: app.calls.canStartCall(kind)) {
+            navigate { CallsActions.call(contact, kind: kind, app: app) }
+        } else {
+            CallsActions.call(contact, kind: kind, app: app)
+        }
     }
 
     var body: some View {
@@ -2267,10 +2308,10 @@ struct CallsContactCard: View {
 
     private var actions: some View {
         HStack(spacing: 10) {
-            action("Message", "message.fill") { dismiss(); CallsActions.message(contact, app: app) }
-            action("Call", "phone.fill") { CallsActions.call(contact, kind: .audio, app: app) }
-            action("Video", "video.fill") { CallsActions.call(contact, kind: .video, app: app) }
-            action("In-Mail", "envelope.fill") { dismiss(); app.navigation.push(.messages(.inMail(.compose))) }
+            action("Message", "message.fill") { navigate { CallsActions.message(contact, app: app) } }
+            action("Call", "phone.fill") { call(.audio) }
+            action("Video", "video.fill") { call(.video) }
+            action("In-Mail", "envelope.fill") { navigate { app.navigation.push(.messages(.inMail(.compose))) } }
         }
     }
 
@@ -2314,7 +2355,7 @@ struct CallsContactCard: View {
     private var sharedGroups: some View {
         section("Groups in common") {
             ForEach(groups) { chat in
-                Button { dismiss(); app.navigation.push(.messages(.conversation(chat.id))) } label: {
+                Button { navigate { app.navigation.push(.messages(.conversation(chat.id))) } } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "person.3.fill").frame(width: 22).foregroundStyle(.secondary)
                         Text(app.messaging.title(for: chat)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
@@ -2336,7 +2377,7 @@ struct CallsContactCard: View {
                     app.calls.toggleFavourite(id)
                 }
             }
-            row("View Profile", "person.crop.circle") { dismiss(); CallsActions.profile(contact, app: app) }
+            row("View Profile", "person.crop.circle") { navigate { CallsActions.profile(contact, app: app) } }
             if !contact.handle.isEmpty { row("Copy Handle", "doc.on.doc") { CallsActions.copyHandle(contact, app: app) } }
             if let link = contact.profileLink {
                 ShareLink(item: link, subject: Text(contact.name), message: Text("\(contact.name) on Modula")) {
