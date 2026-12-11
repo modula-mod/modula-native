@@ -50,12 +50,55 @@ struct CommunicationDock: View {
         .background(Color(uiColor: .systemBackground), in: Capsule())
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, 6)
+        // Round 62: the capsule follows the finger at a fifth of the drag,
+        // clamped, so a mode swipe is visible without the dock leaving its
+        // place. Zero at rest and under Reduce Motion (no translation is
+        // recorded there); the swipe still commits on release.
+        .offset(x: min(max(dockState.modeDragTranslation * 0.2, -18), 18))
+        // The swipe lives ONLY on the dock capsule. A full-width swipe over
+        // the content would fight the lists' swipe actions and the shell's
+        // tab bar and accessory gestures; dragging the dock fights nothing.
+        .gesture(swipeGesture())
         // The pill must be a group element: without this, the identifier set
         // here replaces the identifiers of the buttons inside it (switcher and
         // dock items all reported as "communication.dock"), and no
         // otherElements entry exists for the dock at all.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("communication.dock")
+    }
+
+    // MARK: - Slidable dock (Round 62)
+    //
+    // Dragging horizontally on the dock capsule slides to the next or previous
+    // mode (Chat, In-Mail, Voice, clamped at the ends, no wrap).
+    // minimumDistance 12 keeps plain taps on the switcher and dock items
+    // working: a tap never moves 12 pt, so the drag never steals it.
+
+    private func swipeGesture() -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .local)
+            .onChanged { value in
+                // A swipe dismisses the switcher menu, like a tap outside does.
+                dockState.switcherOpen = false
+                guard !ModulaEffectGate.reduceMotion(reduceMotion) else { return }
+                let raw = value.translation.width
+                // Past an end the dock resists instead of following the finger:
+                // a quarter of the drag, and it can never commit.
+                if CommunicationDockState.neighbour(of: dockState.mode, step: raw < 0 ? 1 : -1) == nil {
+                    dockState.modeDragTranslation = raw * 0.25
+                } else {
+                    dockState.modeDragTranslation = raw
+                }
+            }
+            .onEnded { value in
+                let target = dockState.mode(afterSwipe: value.translation)
+                withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.22)) {
+                    dockState.modeDragTranslation = 0
+                    if let target {
+                        HapticEngine.shared.play(.navigation)
+                        dockState.select(target, app: app)
+                    }
+                }
+            }
     }
 
     @ViewBuilder

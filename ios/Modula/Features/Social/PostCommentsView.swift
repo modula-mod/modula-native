@@ -1037,7 +1037,19 @@ struct PostCommentsView: View {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                         proxy.scrollTo("post.comments.anchor", anchor: .top)
                     }
-                    composerFocused = true
+                    // Motion step 6: focus AFTER the scroll settles. Focusing in the
+                    // same runloop raises the keyboard while the scroll is still
+                    // animating, and the moving inset fights the scroll — the jump
+                    // in the video. 300 ms covers the 0.22 s scroll; instant under
+                    // Reduce Motion (no animation to wait out). The quick-emoji
+                    // gate appears with composerFocused, so it rides in with the
+                    // keyboard instead of popping mid-scroll.
+                    Task { @MainActor in
+                        if !reduceMotion {
+                            try? await Task.sleep(for: .milliseconds(300))
+                        }
+                        composerFocused = true
+                    }
                 }
             }
             // Drag images in from other apps (iPad split view / iPhone drag between apps).

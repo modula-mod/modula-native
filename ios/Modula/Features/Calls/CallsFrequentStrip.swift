@@ -52,6 +52,12 @@ struct CallsFrequentStrip: View {
                         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                             tile(entry)
                                 .modulaAppear(delay: reduceMotion ? 0 : Double(index) * 0.05)
+                                // C2 F2: tiles scale + fade at the rail edges.
+                                .scrollTransition { content, phase in
+                                    content
+                                        .scaleEffect(reduceMotion ? 1 : (phase.isIdentity ? 1 : 0.94))
+                                        .opacity(reduceMotion ? 1 : (phase.isIdentity ? 1 : 0.6))
+                                }
                         }
                     }
                 }
@@ -59,6 +65,8 @@ struct CallsFrequentStrip: View {
                 // drift or bounce over the call list below it.
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollClipDisabled()
+                // C2 F1: edge fade on the horizontal rail (matches CallsRecentlyCalledRow).
+                .modulaHorizontalRail()
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("calls.frequent")
@@ -77,7 +85,7 @@ struct CallsFrequentStrip: View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(Color.modulaOnPrimary)
                             .frame(width: 24, height: 24)
-                            .background(Circle().fill(Color.modulaPrimaryFill))
+                            .background(Circle().fill(Color.modulaPrimaryFill).shadow(color: .black.opacity(0.3), radius: 3, y: 1))
                             .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 2))
                             .frame(width: 44, height: 44, alignment: .bottomTrailing)
                             .contentShape(Rectangle())

@@ -163,6 +163,8 @@ struct CallMinimisedPill: View {
                     Circle()
                         .fill(reconnecting ? Color.orange : Color.green)
                         .frame(width: 8, height: 8)
+                        // C2 S2: the dot colour animates on reconnect.
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: reconnecting)
                         .scaleEffect(pulse && !reduceMotion ? 1.35 : 1)
                         .opacity(pulse && !reduceMotion ? 0.6 : 1)
                         .accessibilityHidden(true)
@@ -239,6 +241,7 @@ struct CallMinimisedPill: View {
 struct CallIncomingQuickActions: View {
     let session: CallManager.Session
     @Environment(AppEnvironment.self) private var app: AppEnvironment?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var calls: CallManager { CallManager.shared }
 
     var body: some View {
@@ -250,6 +253,8 @@ struct CallIncomingQuickActions: View {
                 .frame(minHeight: 40)
                 .modulaGlass(in: Capsule(), interactive: false)
                 .accessibilityLabel(session.record.mediaKind == .video ? "Modula video call" : "Modula voice call")
+                // C2 S3: the chips stagger in.
+                .modulaAppear(delay: reduceMotion ? 0 : 0)
             Button {
                 HapticEngine.shared.play(.selection)
                 let conversationID = session.record.conversationID
@@ -264,6 +269,7 @@ struct CallIncomingQuickActions: View {
             }
             .buttonStyle(CallPressStyle())
             .modulaGlass(in: Capsule(), interactive: true)
+            .modulaAppear(delay: reduceMotion ? 0 : 0.06)
             .accessibilityLabel("Decline and message \(session.record.other.name)")
             .accessibilityIdentifier("calls.incoming.message")
         }
@@ -338,7 +344,10 @@ struct CallDetailSheet: View {
                                 Text("@\(latest.other.handle)").font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
+                        // C2 S1: header / actions / history stagger in.
+                        .modulaAppear(delay: reduceMotion ? 0 : 0)
                         actions(latest)
+                            .modulaAppear(delay: reduceMotion ? 0 : 0.05)
                         VStack(alignment: .leading, spacing: 0) {
                             Text("Calls shown")
                                 .font(.footnote.weight(.semibold))
@@ -359,6 +368,7 @@ struct CallDetailSheet: View {
                         }
                         .padding(16)
                         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+                        .modulaAppear(delay: reduceMotion ? 0 : 0.1)
                         if contact != nil {
                             Button { showsContact = true } label: {
                                 HStack(spacing: 12) {
@@ -492,7 +502,8 @@ struct CallDetailSheet: View {
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: record.mediaKind == .video ? "video" : (record.direction == .outgoing ? "phone.arrow.up.right" : "phone.arrow.down.left"))
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
+                // C2 S1: missed rows get the red icon tint, like Recents.
+                .foregroundStyle(CallCopy.isMissed(record) ? .red : .secondary)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(CallDetailCopy.title(record))
