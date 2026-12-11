@@ -64,12 +64,14 @@ final class CommentSendOwnershipTests: XCTestCase {
     private func makeStore(postID: String = "post-\(UUID().uuidString)", actingActorId: String? = nil, gate: Gate? = nil, capture: Capture? = nil) -> PostCommentsStore {
         keys.append(PostCommentsStore.draftKey(actingActorId: actingActorId, postID: postID))
         keys.append(PostCommentsStore.draftContextKey(actingActorId: actingActorId, postID: postID))
-        let store = PostCommentsStore(
-            client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")),
-            postState: PostStateStore(),
-            postID: postID,
-            actingActorId: actingActorId,
-            createCommentOverride: gate == nil && capture == nil ? nil : { postID, text, parentID, media, quotedID in
+        // Typed optional, assigned in branches: a nil-vs-closure ternary in
+        // the initializer argument left the compiler unable to infer the
+        // @MainActor closure type.
+        let createCommentOverride: (@MainActor (SocialPostID, String, SocialCommentID?, [JSONValue], SocialCommentID?) async throws -> SocialComment)?
+        if gate == nil && capture == nil {
+            createCommentOverride = nil
+        } else {
+            createCommentOverride = { postID, text, parentID, media, quotedID in
                 capture?.text = text
                 capture?.parentID = parentID
                 capture?.quotedID = quotedID
@@ -79,6 +81,13 @@ final class CommentSendOwnershipTests: XCTestCase {
                 return SocialComment(id: "sent", postID: postID, author: nil, createdAt: Date(), editedAt: nil,
                                      text: text, parentID: parentID, replyCount: 0, liked: false, likeCount: 0, isPending: false)
             }
+        }
+        let store = PostCommentsStore(
+            client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")),
+            postState: PostStateStore(),
+            postID: postID,
+            actingActorId: actingActorId,
+            createCommentOverride: createCommentOverride
         )
         stores.append(store)
         return store
