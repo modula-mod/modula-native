@@ -463,7 +463,7 @@ struct StoryRootPlaceholder: View {
             Text("No stories from people you follow yet").font(.subheadline.weight(.semibold))
             Text("Stories disappear after 24 hours. Share one to get things going.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button(action: create) {
+            Button(action: { create(.camera) }) {
                 Label("Create story", systemImage: "plus")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)

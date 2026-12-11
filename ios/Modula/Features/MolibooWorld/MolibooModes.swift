@@ -33,6 +33,14 @@ enum MolibooMode: String, CaseIterable, Codable, Equatable, Sendable {
     case coach
     case focus
 
+    /// Focus: no proactive greeting line (§3.3). A property of the
+    /// posture alone — never of DNA or wardrobe — so the World-arrival
+    /// coordinator can resolve suppression the moment the visit mode
+    /// is known, before either arrival check runs.
+    var suppressesProactiveGreeting: Bool { self == .focus }
+    /// Focus: no celebration interruptions (§5.2). See above.
+    var suppressesCelebrations: Bool { self == .focus }
+
     var title: String {
         switch self {
         case .companion: "Companion"
@@ -222,8 +230,8 @@ struct MolibooModeEffects: Equatable, Sendable {
             stageDimAmount: mode == .focus ? 0.12 : 0,
             accessoryItemID: accessory,
             favouredEmotions: favoured,
-            suppressesProactiveGreeting: mode == .focus,
-            suppressesCelebrations: mode == .focus,
+            suppressesProactiveGreeting: mode.suppressesProactiveGreeting,
+            suppressesCelebrations: mode.suppressesCelebrations,
             allowsAmbientInitiation: mode != .focus,
             tone: MolibooToneProfile.resolve(mode: mode, dna: dna))
     }
@@ -421,6 +429,58 @@ struct MolibooModeStore: Sendable {
         if let data = try? JSONEncoder().encode(raw) {
             defaults.set(data, forKey: Self.conversationsKey)
         }
+    }
+}
+
+// MARK: - World arrival order (visit mode BEFORE either arrival check)
+
+/// THE World entry point for the visit's posture and its two arrival
+/// checks, in the one order that keeps their suppression honest:
+///
+///   1. Resolve and apply this visit's starting mode — a pending stage
+///      pre-selection (visible, visit-only, consumed here), then this
+///      conversation's remembered mode, then the home default (§2.4).
+///   2. Only then run the celebration check (§5.2), then the greeting
+///      check (§3.3), each handed the suppression state composed from
+///      the RESOLVED mode plus the user's Do Not Disturb / quiet hours
+///      at that check.
+///
+/// Why this exists as a coordinator rather than inline view code: the
+/// view's mode state starts at Companion, so any arrival check that
+/// runs before the restore reads Companion suppression (none) even
+/// when Focus was saved. That was a real bug — on a cold open with
+/// Focus saved and Do Not Disturb / quiet hours off, a pending
+/// celebration presented and was recorded on show, instead of waiting
+/// unconsumed for the next eligible arrival. Routing both checks
+/// through here makes the order structural, and testable at this entry
+/// point without a phone. The checks themselves stay the caller's:
+/// this type owns sequencing and suppression, never their sources.
+@MainActor
+enum MolibooWorldArrival {
+    /// The visit as resolved, handed to the caller to apply to its own
+    /// presentation state before either check runs.
+    struct Visit: Equatable {
+        var mode: MolibooMode
+        var preSelection: MolibooStagePreSelection?
+    }
+
+    static func run(modeStore: MolibooModeStore,
+                    conversationID: String,
+                    doNotDisturbOrQuiet: @MainActor () -> Bool,
+                    applyVisit: @MainActor (Visit) -> Void,
+                    evaluateCelebration: @MainActor (_ suppressed: Bool) async -> Void,
+                    evaluateGreeting: @MainActor (_ suppressed: Bool) async -> Void) async {
+        let preSelection = modeStore.pendingStagePreSelection()
+        if preSelection != nil {
+            modeStore.consumeStagePreSelection()
+        }
+        let mode = MolibooModeStore.visitStartingMode(
+            preSelection: preSelection,
+            conversationMode: modeStore.mode(forConversation: conversationID),
+            homeDefault: modeStore.homeDefault)
+        applyVisit(Visit(mode: mode, preSelection: preSelection))
+        await evaluateCelebration(mode.suppressesCelebrations || doNotDisturbOrQuiet())
+        await evaluateGreeting(mode.suppressesProactiveGreeting || doNotDisturbOrQuiet())
     }
 }
 

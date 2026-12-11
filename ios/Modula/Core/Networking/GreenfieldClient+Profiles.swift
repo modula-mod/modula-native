@@ -269,7 +269,7 @@ struct PublicAssemblySummary: Equatable, Sendable, Identifiable {
 
 // MARK: - Profile tab DTOs (DESIGN §10, api-contracts ProfileTabDto)
 
-struct ProfileTabTarget: Equatable, Sendable {
+struct ProfileTabTarget: Equatable, Hashable, Sendable {
     var collectionId: String?
     var collectionName: String?
     var feedId: String?
@@ -310,7 +310,7 @@ struct ProfileTabTarget: Equatable, Sendable {
     }
 }
 
-struct ProfileTabDto: Equatable, Sendable, Identifiable {
+struct ProfileTabDto: Equatable, Hashable, Sendable, Identifiable {
     var id: String
     /// builtin | collection | module | feed | link
     var kind: String

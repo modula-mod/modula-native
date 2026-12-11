@@ -236,6 +236,12 @@ final class ReelRemixDraftStore {
         }
     }
 
+    /// Settings audit S01: remix drafts are account content, memory and defaults alike.
+    func resetForAccountChange() {
+        drafts = []
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
     func upsert(_ draft: ReelRemixDraft) {
         if let index = drafts.firstIndex(where: { $0.id == draft.id }) {
             drafts[index] = draft
@@ -312,6 +318,11 @@ final class ReelSeriesStore {
         if let data = try? JSONEncoder().encode(series) {
             UserDefaults.standard.set(data, forKey: key)
         }
+    }
+
+    func resetForAccountChange() {
+        series = []
+        UserDefaults.standard.removeObject(forKey: key)
     }
 
     @discardableResult
@@ -419,6 +430,11 @@ final class ReelRetentionStore {
         if let data = try? JSONEncoder().encode(snapshots) {
             UserDefaults.standard.set(data, forKey: key)
         }
+    }
+
+    func resetForAccountChange() {
+        snapshots = [:]
+        UserDefaults.standard.removeObject(forKey: key)
     }
 
     func snapshot(for reelID: String) -> ReelRetentionSnapshot {

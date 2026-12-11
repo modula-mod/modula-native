@@ -1772,7 +1772,10 @@ final class MessagingStore {
             visible = sorted
         }
         // Keep the long-press preview snapshot current whenever a thread is in memory.
-        if !visible.isEmpty { InboxChatPreviewCache.remember(conversationID: id, messages: visible) }
+        // Hand over the UNFILTERED thread: the cache drops deleted/expired lines
+        // itself and records their ids, so an all-expired thread clears the preview
+        // (and suppresses the stale inbox snippet) instead of leaving it standing.
+        if !sorted.isEmpty { InboxChatPreviewCache.remember(conversationID: id, messages: sorted) }
         return visible
     }
 
@@ -1831,6 +1834,19 @@ final class MessagingStore {
         MessagingDateStore.save([:], "messages.muteUntil.v1")
         wallpapers = [:]
         MessagingLocalStore.save([:], "messages.wallpapers.v1")
+        // Settings audit S01: hidden/archived chats, read anchors and per-chat colours were
+        // the previous account's too, in memory as well as in defaults — without this the
+        // next mutation would re-save them over the central purge.
+        archivedIDs = []
+        archivedSnapshots = [:]
+        hiddenIDs = []
+        lastReadIDs = [:]
+        outgoingColorRaw = [:]
+        MessagingIDSetStore.save([], "messages.archived.v1")
+        MessagingArchiveSnapshotStore.save([:])
+        MessagingIDSetStore.save([], "messages.hidden.v1")
+        MessagingLocalStore.save([:], "messages.lastRead.v1")
+        MessagingLocalStore.save([:], "messages.outgoingColor.v1")
     }
 
     func clearActionError() { actionError = nil }

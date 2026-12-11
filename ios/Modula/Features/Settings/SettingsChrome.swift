@@ -10,36 +10,62 @@ struct SettingsHeroBanner: View {
     var symbol: String
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var appeared = false
 
     var body: some View {
+        // M07: an opaque, contrast-checked palette for whatever accent is live,
+        // including any colour from the unrestricted custom wheel. The glass
+        // behind the tile and the colour scheme can no longer change the pair
+        // the glyph is read against.
+        let palette = SettingsHeroContrast.palette(
+            for: app.appearance.liveAccent,
+            increasedContrast: contrast == .increased || app.appearance.contrastTransparency == .higherContrast
+        )
         HStack(alignment: .center, spacing: 16) {
             ZStack {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [
-                                app.appearance.liveAccent.opacity(0.95),
-                                app.appearance.liveAccent.opacity(0.45)
-                            ],
+                            colors: [palette.top.color, palette.bottom.color],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
                     .frame(width: 72, height: 72)
-                    .modulaHeroSheen(intensity: 0.9)
+                    .overlay {
+                        // The sheen keeps sweeping the rim, but it no longer
+                        // passes under the glyph: at its peak the shader adds
+                        // about 0.71 to every channel, which would put even a
+                        // white glyph on a black tile near 2.1:1 for that frame.
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [palette.top.color, palette.bottom.color],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 3
+                            )
+                            .modulaHeroSheen(intensity: 0.9)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(palette.glyph.color.opacity(0.16), lineWidth: 1)
+                    }
                     .overlay {
                         Image(systemName: symbol)
                             .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .symbolEffect(.bounce.up.byLayer, value: appeared)
+                            .foregroundStyle(palette.glyph.color)
+                            .symbolEffect(.bounce.up.byLayer, value: motionPolicy.trigger(appeared, still: false))
                     }
                     .shadow(color: app.appearance.liveAccent.opacity(0.28), radius: 16, y: 8)
-                    .scaleEffect(appeared || reduceMotion ? 1 : 0.86)
-                SettingsHeroSparkles(spinning: appeared && !reduceMotion)
+                    .scaleEffect(appeared || motionPolicy.isReduced ? 1 : 0.86)
+                SettingsHeroSparkles(spinning: motionPolicy.isActive(appeared))
                     .frame(width: 96, height: 96)
                     .allowsHitTesting(false)
-                    .opacity(appeared || reduceMotion ? 1 : 0)
+                    .opacity(appeared || motionPolicy.isReduced ? 1 : 0)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
@@ -49,8 +75,8 @@ struct SettingsHeroBanner: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .offset(x: appeared || reduceMotion ? 0 : 10)
-            .opacity(appeared || reduceMotion ? 1 : 0)
+            .offset(x: appeared || motionPolicy.isReduced ? 0 : 10)
+            .opacity(appeared || motionPolicy.isReduced ? 1 : 0)
             Spacer(minLength: 0)
         }
         .padding(ModulaSpacing.md)
@@ -69,14 +95,16 @@ private struct SettingsHeroSparkles: View {
     var spinning = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
 
     var body: some View {
-        // Slow orbit; paused (and static) under Reduce Motion.
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !spinning || reduceMotion)) { context in
-            let angle = spinning && !reduceMotion
-                ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 40) / 40 * 360
-                : 0
-            sparkles.rotationEffect(.degrees(angle))
+        // Slow orbit on the shared effect clock (M02): still under iOS Reduce
+        // Motion or Extra motion reduction, and no decorative work at all
+        // while scrolled offscreen or the scene is inactive. The clock hands
+        // over wrapped seconds, so the 40-second orbit is unchanged.
+        let running = motionPolicy.isActive(spinning)
+        ModulaEffectClock(isActive: running, fps: 30, staticTime: running ? nil : 0) { time in
+            sparkles.rotationEffect(.degrees(Double(time).truncatingRemainder(dividingBy: 40) / 40 * 360))
         }
     }
 
@@ -245,33 +273,19 @@ struct SettingsDesignedUnavailableCanvas: View {
 
 struct SettingsScrollCanvas<Content: View>: View {
     @ViewBuilder var content: Content
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    content
-                }
-                .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.top, 10)
-                .padding(.bottom, SettingsInsets.bottom)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                content
             }
-            .onAppear { scroll(to: app.navigation.settingsFocusAnchor, proxy: proxy) }
-            .onChange(of: app.navigation.settingsFocusAnchor) { _, anchor in
-                scroll(to: anchor, proxy: proxy)
-            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 10)
+            .padding(.bottom, SettingsInsets.bottom)
         }
+        .settingsAnchorScrolling()
         .modulaSoftScrollEdge()
         .modulaCanvas()
-    }
-
-    private func scroll(to anchor: String?, proxy: ScrollViewProxy) {
-        guard let anchor else { return }
-        withAnimation(ModulaMotion.animation(.navigation, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-            proxy.scrollTo(anchor, anchor: .center)
-        }
     }
 }
 
@@ -826,7 +840,7 @@ struct GeneralBehaviourSettingsPage: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "Gestures") {
+            SettingsGroup(title: "Gestures", anchor: "behaviour.gestures") {
                 SettingsTileToggle(title: "Gesture Navigation", symbol: "hand.draw.fill", isOn: $gestureNavigation)
                     .accessibilityIdentifier("settings.gestures.spatial")
                     .onChange(of: gestureNavigation) { _, on in
@@ -837,13 +851,13 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsDivider()
                 SettingsTileToggle(title: "Edge swipe to go back", symbol: "hand.draw.fill", isOn: $edgeBack).settingsAnchor("gestures.edgeBack")
                 SettingsDivider()
-                SettingsTileToggle(title: "Shake to undo", symbol: "iphone.radiowaves.left.and.right", isOn: $shakeUndo)
+                SettingsTileToggle(title: "Shake to undo", symbol: "iphone.radiowaves.left.and.right", isOn: $shakeUndo).settingsAnchor("settings.gestures.shakeUndo")
                 SettingsDivider()
                 SettingsTileToggle(title: "Swipe posts to save or share", symbol: "arrow.left.arrow.right", isOn: $postSwipeActions).settingsAnchor("gestures.postSwipeActions")
                 SettingsDivider()
-                SettingsTileToggle(title: "Double-tap to like", symbol: "heart.fill", isOn: $doubleTapLike)
+                SettingsTileToggle(title: "Double-tap to like", symbol: "heart.fill", isOn: $doubleTapLike).settingsAnchor("settings.gestures.doubleTapLike")
                 SettingsDivider()
-                SettingsTileToggle(title: "Swipe to reply in chats", symbol: "arrowshape.turn.up.left.fill", isOn: $swipeReply)
+                SettingsTileToggle(title: "Swipe to reply in chats", symbol: "arrowshape.turn.up.left.fill", isOn: $swipeReply).settingsAnchor("settings.gestures.swipeReply")
                 SettingsDivider()
                 SettingsTileToggle(title: "Chat screen effects", symbol: "sparkles", isOn: $chatScreenEffects)
                 SettingsDivider()
@@ -895,34 +909,34 @@ struct GeneralBehaviourSettingsPage: View {
                 .frame(minHeight: 52)
                 .accessibilityIdentifier("settings.gestures.inboxSwipeLeft")
             }
-            SettingsGroup(title: "Typing") {
-                SettingsTileToggle(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect)
+            SettingsGroup(title: "Typing", anchor: "behaviour.typing") {
+                SettingsTileToggle(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect).settingsAnchor("settings.keyboard.periodShortcut")
                 SettingsDivider()
-                SettingsTileToggle(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps)
+                SettingsTileToggle(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps).settingsAnchor("settings.keyboard.capsLock")
             }
-            SettingsGroup(title: "Search") {
-                SettingsTileToggle(title: "Include modules in results", symbol: "magnifyingglass", isOn: $includeModules)
+            SettingsGroup(title: "Search", anchor: "behaviour.search") {
+                SettingsTileToggle(title: "Include modules in results", symbol: "magnifyingglass", isOn: $includeModules).settingsAnchor("settings.finder.includeModules")
                 SettingsDivider()
-                SettingsTileToggle(title: "Show people first", symbol: "person.2.fill", isOn: $peopleFirst)
+                SettingsTileToggle(title: "Show people first", symbol: "person.2.fill", isOn: $peopleFirst).settingsAnchor("settings.finder.peopleFirst")
             }
-            SettingsGroup(title: "Sharing") {
+            SettingsGroup(title: "Sharing", anchor: "behaviour.sharing") {
                 SettingsTileToggle(title: "Use the system share sheet", symbol: "square.and.arrow.up", isOn: $preferNative).settingsAnchor("sharing.sheet")
                 SettingsDivider()
-                SettingsTileToggle(title: "Include @handle in share text", symbol: "at", isOn: $includeHandle)
+                SettingsTileToggle(title: "Include @handle in share text", symbol: "at", isOn: $includeHandle).settingsAnchor("settings.sharing.includeHandle")
                 SettingsDivider()
-                SettingsTileToggle(title: "Copy link instead of opening sheet", symbol: "link", isOn: $copyAsLink)
+                SettingsTileToggle(title: "Copy link instead of opening sheet", symbol: "link", isOn: $copyAsLink).settingsAnchor("settings.sharing.copyAsLink")
             }
-            SettingsGroup(title: "Photos") {
-                SettingsTileToggle(title: "Save Stories you post to Photos", symbol: "photo.fill", isOn: $autoSaveStories)
+            SettingsGroup(title: "Photos", anchor: "behaviour.photos") {
+                SettingsTileToggle(title: "Save Stories you post to Photos", symbol: "photo.fill", isOn: $autoSaveStories).settingsAnchor("settings.photos.autoSaveStories")
                 SettingsDivider()
-                SettingsTileToggle(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint)
+                SettingsTileToggle(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint).settingsAnchor("settings.photos.limitedLibraryHint")
             }
-            SettingsGroup(title: "During iOS Focus") {
-                SettingsTileToggle(title: "Hide tab badges", symbol: "moon.fill", isOn: $hideBadges)
+            SettingsGroup(title: "During iOS Focus", anchor: "behaviour.focus") {
+                SettingsTileToggle(title: "Hide tab badges", symbol: "moon.fill", isOn: $hideBadges).settingsAnchor("settings.focus.hideBadges")
                 SettingsDivider()
                 SettingsTileToggle(title: "Dim Activity", symbol: "moon.stars.fill", isOn: $dimActivity).settingsAnchor("focus.dimActivity")
                 SettingsDivider()
-                SettingsTileToggle(title: "Still allow @mentions", symbol: "at.badge.plus", isOn: $allowMentions)
+                SettingsTileToggle(title: "Still allow @mentions", symbol: "at.badge.plus", isOn: $allowMentions).settingsAnchor("settings.focus.allowMentions")
             }
         }
         .navigationTitle("Gestures, Typing & Sharing")
@@ -947,12 +961,12 @@ struct BatteryNetworkSettingsPage: View {
                 SettingsDivider()
                 SettingsTileToggle(title: "Pause autoplay in Low Power Mode", symbol: "bolt.slash.fill", isOn: $pauseAutoplay).settingsAnchor("battery.lowPower")
                 SettingsDivider()
-                SettingsTileToggle(title: "Extra motion reduction", symbol: "waveform.path", isOn: $reduceMotionExtra)
+                SettingsTileToggle(title: "Extra motion reduction", symbol: "waveform.path", isOn: $reduceMotionExtra).settingsAnchor("settings.battery.reduceMotionExtra")
             }
-            SettingsGroup(title: "Network", subtitle: "Uploads over 25 MB wait for Wi‑Fi on cellular or Low Data Mode.") {
-                SettingsTileToggle(title: "Prefer Wi‑Fi for large uploads", symbol: "network", isOn: $preferWiFi)
+            SettingsGroup(title: "Network", subtitle: "Uploads over 25 MB wait for Wi‑Fi on cellular or Low Data Mode.", anchor: "battery.network") {
+                SettingsTileToggle(title: "Prefer Wi‑Fi for large uploads", symbol: "network", isOn: $preferWiFi).settingsAnchor("settings.network.preferWiFiUploads")
                 SettingsDivider()
-                SettingsTileToggle(title: "Preload feed media on Wi‑Fi", symbol: "arrow.down.circle.fill", isOn: $preload)
+                SettingsTileToggle(title: "Preload feed media on Wi‑Fi", symbol: "arrow.down.circle.fill", isOn: $preload).settingsAnchor("settings.network.preloadMedia")
                 SettingsDivider()
                 SettingsTileToggle(title: "Autoplay videos on cellular", symbol: "play.rectangle.on.rectangle", isOn: $autoplayCellular)
                     .settingsAnchor("network.autoplayCellular")
@@ -977,7 +991,7 @@ struct PrivacySafetySettingsPage: View {
     var body: some View {
         let lock = app.appLock
         SettingsScrollCanvas {
-            SettingsGroup(title: "Privacy", subtitle: "Your email and phone number are never shown on your profile.") {
+            SettingsGroup(title: "Privacy", subtitle: "Your email and phone number are never shown on your identity.", anchor: "privacy.privacy") {
                 SettingsTileRow(title: "Blocked Accounts", symbol: "nosign") { app.navigation.open(.settings(.privacy(.blocked))) }
                 SettingsDivider()
                 SettingsTileRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: "shield.checkered") { app.navigation.open(.settings(.safety(.root))) }
@@ -999,6 +1013,7 @@ struct PrivacySafetySettingsPage: View {
                     }
                 ))
                 .accessibilityIdentifier("settings.applock.enable")
+                .settingsAnchor("privacy.appLock")
                 if lock.enabled, lock.isSlideOnly {
                     SettingsDivider()
                     Label("Slide to unlock is a privacy screen, not security: anyone holding your phone can open Modula. Add a passcode for real protection.", systemImage: "hand.draw")
@@ -1054,6 +1069,7 @@ struct PrivacySafetySettingsPage: View {
                     set: { lock.setBiometricsEnabled($0) }
                 ))
                 .disabled(!lock.biometricAvailability.isUsable)
+                .settingsAnchor("privacy.biometrics")
                 SettingsDivider()
                 SettingsTileToggle(title: "Hide in App Switcher", symbol: "eye.slash.fill", isOn: Binding(
                     get: { lock.settings.hideInAppSwitcher },
@@ -1410,5 +1426,115 @@ enum SettingsTileContrast {
         guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else { return .white }
         let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
         return luminance > 0.72 ? .black : .white
+    }
+}
+
+
+/// Contrast-checked colours for the Settings hero tile (M07).
+///
+/// The accent is not a fixed swatch: the custom wheel accepts any opaque colour
+/// and `liveAccent` returns it raw, so no single glyph colour can be right, and
+/// the old tile made it worse by fading the accent to 0.45 opacity over glass
+/// whose colour depends on scheme, content and transparency settings. This
+/// palette is opaque and is computed from the accent itself, which is what makes
+/// the result provable from source rather than only measurable on a phone:
+///
+/// - An accent that can carry a white glyph at the 3:1 WCAG non-text level keeps
+///   the designed white glyph. Its tile colour is deepened by the smallest mix
+///   toward black that reaches the target (4.5:1, or 7:1 under increased
+///   contrast); accents already there are left exactly as chosen.
+/// - A lighter accent is never muddied into a dark tile. It stays the colour the
+///   person picked and takes a black glyph, which is always above 7:1 on this
+///   side of the 3:1 boundary, so both targets hold without a second rule.
+/// - The gradient only moves away from the glyph (darker under white, lighter
+///   under black), component by component, so every point between the two ends
+///   sits between their luminances and the weaker end is the tile's worst case.
+///
+/// Deliberately separate from `SettingsTileContrast`, whose weighted-sRGB
+/// threshold serves the small row tiles and is not a WCAG ratio.
+enum SettingsHeroContrast {
+    /// An opaque sRGB colour, components in 0...1.
+    struct RGB: Equatable {
+        var red: Double
+        var green: Double
+        var blue: Double
+
+        static let black = RGB(red: 0, green: 0, blue: 0)
+        static let white = RGB(red: 1, green: 1, blue: 1)
+
+        var color: Color { Color(red: red, green: green, blue: blue) }
+
+        /// WCAG relative luminance: linearised sRGB, not weighted sRGB.
+        var luminance: Double {
+            0.2126 * Self.linear(red) + 0.7152 * Self.linear(green) + 0.0722 * Self.linear(blue)
+        }
+
+        func contrast(with other: RGB) -> Double {
+            let mine = luminance, theirs = other.luminance
+            return (max(mine, theirs) + 0.05) / (min(mine, theirs) + 0.05)
+        }
+
+        func mixed(toward other: RGB, by amount: Double) -> RGB {
+            RGB(
+                red: red + (other.red - red) * amount,
+                green: green + (other.green - green) * amount,
+                blue: blue + (other.blue - blue) * amount
+            )
+        }
+
+        private static func linear(_ component: Double) -> Double {
+            let value = min(max(component, 0), 1)
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+    }
+
+    struct Palette: Equatable {
+        var top: RGB
+        var bottom: RGB
+        var glyph: RGB
+        /// The weakest glyph contrast anywhere on the tile.
+        var minimumContrast: Double { min(top.contrast(with: glyph), bottom.contrast(with: glyph)) }
+    }
+
+    static func palette(for accent: RGB, increasedContrast: Bool = false) -> Palette {
+        let target = increasedContrast ? 7.0 : 4.5
+        guard accent.contrast(with: .white) >= 3.0 else {
+            return Palette(top: accent.mixed(toward: .white, by: 0.28), bottom: accent, glyph: .black)
+        }
+        let base = deepened(accent, toReach: target)
+        return Palette(top: base, bottom: base.mixed(toward: .black, by: 0.28), glyph: .white)
+    }
+
+    static func palette(for accent: Color, increasedContrast: Bool = false) -> Palette {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        // `liveAccent` is always built from a six-digit hex value, so it resolves
+        // to concrete sRGB in either scheme. If that ever stops being true, fall
+        // back to Modula Teal and run it through the same checked palette rather
+        // than guessing a glyph colour.
+        guard UIColor(accent).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else {
+            return palette(for: RGB(red: Double(0x36) / 255, green: Double(0x9C) / 255, blue: Double(0xAA) / 255), increasedContrast: increasedContrast)
+        }
+        let clamp = { (value: CGFloat) in min(max(Double(value), 0), 1) }
+        return palette(
+            for: RGB(red: clamp(red), green: clamp(green), blue: clamp(blue)),
+            increasedContrast: increasedContrast
+        )
+    }
+
+    /// The smallest mix toward black that reaches `target` against white, or the
+    /// accent untouched when it is already there. Bisection keeps the meeting
+    /// side, so the returned colour never lands a rounding step below target.
+    private static func deepened(_ accent: RGB, toReach target: Double) -> RGB {
+        guard accent.contrast(with: .white) < target else { return accent }
+        var failing = 0.0, meeting = 1.0
+        for _ in 0..<40 {
+            let middle = (failing + meeting) / 2
+            if accent.mixed(toward: .black, by: middle).contrast(with: .white) >= target {
+                meeting = middle
+            } else {
+                failing = middle
+            }
+        }
+        return accent.mixed(toward: .black, by: meeting)
     }
 }
