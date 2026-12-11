@@ -166,7 +166,6 @@ struct MolibooMarketplaceView: View {
             }
             .scrollDismissesKeyboard(.immediately)
             .animation(.smooth(duration: 0.25), value: tab)
-            .sensoryFeedback(.selection, trigger: tab)
         }
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
     }
@@ -186,7 +185,7 @@ struct MolibooMarketplaceView: View {
             MolibooHeroBanner(eyebrow: "SERIES 2 · \(drafts.count) NEW MOLIBOOS", title: "Discover\nMoliboos",
                               subtitle: "Ten new families, drawn live with the same rig as the originals.",
                               colors: [Color(red: 0.42, green: 0.72, blue: 0.98), Color(red: 0.78, green: 0.66, blue: 0.98)],
-                              kind: hero?.kind, action: ("Explore", { tab = .marketplace }))
+                              kind: hero?.kind, action: ("Explore", { HapticEngine.shared.play(.selection); tab = .marketplace }))
                 .padding(.horizontal, ModulaSpacing.md)
             familyChips(families, onPick: { tab = .marketplace })
             sectionHeader("Meet the families", trailing: "\(families.count) families")
@@ -309,11 +308,10 @@ struct MolibooMarketplaceView: View {
         let familyByID = Dictionary(families.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
             ForEach(characters) { character in
-                Button { detail = character } label: {
+                Button { HapticEngine.shared.play(.selection); detail = character } label: {
                     MolibooMarketCard(character: character, family: familyByID[character.familyId])
                 }
                 .buttonStyle(MolibooSpringPressStyle())
-                .sensoryFeedback(.selection, trigger: detail?.id == character.id)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(character.name), number \(character.number), signed content pack")
                 .accessibilityIdentifier("moliboo.marketplace.\(character.key)")

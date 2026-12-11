@@ -1268,7 +1268,7 @@ private struct CharacterRing: View {
         .animation(.easeOut(duration: 0.15), value: progress)
         .animation(.snappy(duration: 0.2), value: remaining <= 20)
         // A tap of feedback when crossing the limit either way.
-        .sensoryFeedback(.warning, trigger: remaining < 0)
+        .modulaSensoryFeedback(.warning, trigger: remaining < 0)
         .accessibilityLabel(remaining < 0 ? "\(-remaining) characters over the limit" : "\(remaining) characters left")
         .opacity(count == 0 ? 0 : 1)
     }

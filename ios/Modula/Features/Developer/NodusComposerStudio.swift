@@ -629,7 +629,11 @@ struct NodusThinkBudgetPopover: View {
             Slider(
                 value: Binding(
                     get: { Double(step.rawValue) },
-                    set: { onChange(Int($0.rounded())) }
+                    set: { value in
+                        let next = Int(value.rounded())
+                        if next != step.rawValue { HapticEngine.shared.play(.selection) }
+                        onChange(next)
+                    }
                 ),
                 in: 1...5,
                 step: 1
@@ -1136,6 +1140,7 @@ struct NodusSkillsSheet: View {
                     ForEach(NodusSkill.allCases) { skill in
                         let on = model.activeSkills.contains(skill)
                         Button {
+                            HapticEngine.shared.play(.selection)
                             Task { await model.toggleSkill(skill) }
                         } label: {
                             HStack(spacing: ModulaSpacing.sm) {
@@ -1152,7 +1157,6 @@ struct NodusSkillsSheet: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .sensoryFeedback(.selection, trigger: on)
                     }
                 }
             }
