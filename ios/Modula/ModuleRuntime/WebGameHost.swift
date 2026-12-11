@@ -236,6 +236,10 @@ struct WebGameHost: View {
     /// Nil until the catalogue detail loads; then the granted capabilities
     /// (lifecycle-only when the server cannot be reached).
     @State private var capabilities: Set<String>?
+    /// True only once the server confirmed a catalogue row for this game;
+    /// no session is ever started against an unconfirmed game, Play again
+    /// included.
+    @State private var catalogueConfirmed = false
     @State private var achievements: [GubicAchievement] = []
     @State private var gameOverScore: Int?
 
@@ -411,6 +415,7 @@ struct WebGameHost: View {
                 sessionNote = "Playing offline · progress isn’t saved"
                 return
             }
+            catalogueConfirmed = true
             capabilities = game.bridgeCapabilities
             achievements = (try? await store.achievements(for: gameID)) ?? []
             await beginSession()
@@ -457,6 +462,10 @@ struct WebGameHost: View {
     }
 
     private func beginSession() async {
+        guard catalogueConfirmed else {
+            sessionNote = "Playing offline · progress isn’t saved"
+            return
+        }
         guard sessionId == nil else { return }
         do {
             sessionId = try await store.startSession(gameId: gameID)

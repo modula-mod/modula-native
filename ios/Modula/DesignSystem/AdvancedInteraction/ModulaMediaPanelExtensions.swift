@@ -2,11 +2,10 @@ import SwiftUI
 import UIKit
 
 /// A tab a module can contribute to the composer media panel (the + in the tab row).
-/// The panel reads the registry when it renders; no manifest or contribution plumbing
-/// exists yet — that is the later piece, and this type is its seam: when modules can
-/// declare panel tabs, the registry is fed from the manifest instead of by hand.
-/// Registration is in-memory only and happens on the main actor (typically at module
-/// load); an extension registered while the panel is open appears the next time it opens.
+/// The panel reads the registry when it renders; `PanelExtensionFeedStore` feeds it
+/// from the server's composerPanel contributions, and hand-registered (first-party /
+/// test) extensions can sit beside those. Registration is in-memory only and happens
+/// on the main actor; the observed feed re-renders an open panel when a refresh lands.
 struct ModulaMediaPanelExtension: Hashable {
     let id: String
     let title: String
@@ -66,8 +65,8 @@ struct ModulaMediaPanelExtension: Hashable {
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 }
 
-/// The in-memory registry of panel tabs contributed by modules. Nothing is registered
-/// in the app today — the + opens an honest empty state until a module registers one.
+/// The in-memory registry of panel tabs contributed by modules, fed by
+/// `PanelExtensionFeedStore`. While it is empty the + opens an honest empty state.
 @MainActor
 enum ModulaMediaPanelExtensionRegistry {
     private static var registered: [ModulaMediaPanelExtension] = []
@@ -78,6 +77,15 @@ enum ModulaMediaPanelExtensionRegistry {
     /// appears in comments, creation or stories until it declares them.
     static func extensions(for surface: PanelExtensionSurface) -> [ModulaMediaPanelExtension] {
         registered.filter { $0.surfaces.contains(surface) }
+    }
+
+    /// Tabs a surface may actually offer. A declarative item tab needs a wired
+    /// pick handler or it is a dead, fully disabled grid (stories today), so it
+    /// is excluded when the surface has none. Hand-registered tabs render their
+    /// own content and stay. The tab row and the + sheet both read this, so the
+    /// sheet can never offer a tab the row refused.
+    static func extensions(for surface: PanelExtensionSurface, canPickDeclarative: Bool) -> [ModulaMediaPanelExtension] {
+        extensions(for: surface).filter { $0.items.isEmpty || canPickDeclarative }
     }
 
     /// Registers an extension, replacing any previous registration with the same id.
@@ -101,12 +109,19 @@ enum ModulaMediaPanelExtensionRegistry {
 struct ModulaMediaPanelExtensionsSheet: View {
     /// Composer surface this sheet lists tabs for. The panel passes its own.
     var surface: PanelExtensionSurface = .chat
+    /// Whether the surface wired a pick handler. Fails closed: without one,
+    /// declarative tabs are not listed here either, exactly as in the tab row.
+    var canPickDeclarative: Bool = false
     var onSelect: (ModulaComposerMediaPanel.PanelTab) -> Void
     @Environment(\.dismiss) private var dismiss
 
+    private var listed: [ModulaMediaPanelExtension] {
+        ModulaMediaPanelExtensionRegistry.extensions(for: surface, canPickDeclarative: canPickDeclarative)
+    }
+
     var body: some View {
         VStack(spacing: ModulaSpacing.md) {
-            if ModulaMediaPanelExtensionRegistry.extensions(for: surface).isEmpty {
+            if listed.isEmpty {
                 Spacer(minLength: 0)
                 VStack(spacing: 10) {
                     Image(systemName: "puzzlepiece.extension")
@@ -116,7 +131,7 @@ struct ModulaMediaPanelExtensionsSheet: View {
                         .modulaGlass(in: Circle(), interactive: false, specular: true)
                     Text("Panel extensions")
                         .font(.headline)
-                    Text("No extensions yet — modules can add tabs to this panel.")
+                    Text("No extensions can be used here yet — modules can add tabs to this panel.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -129,7 +144,7 @@ struct ModulaMediaPanelExtensionsSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
-                        ForEach(ModulaMediaPanelExtensionRegistry.extensions(for: surface), id: \.id) { ext in
+                        ForEach(listed, id: \.id) { ext in
                             Button {
                                 onSelect(.extensionTab(ext))
                             } label: {
@@ -225,6 +240,12 @@ struct ModulaPanelExtensionItemGrid: View {
                     Button { pick(item) } label: {
                         VStack(spacing: 6) {
                             if item.kind == .media, let url = item.imageURL {
+                                // Conscious privacy call: the preview loads the
+                                // module-declared https URL directly, so its host
+                                // sees the request — but only after the person
+                                // opens this enabled module's tab. Picking the
+                                // item downloads through the bounded, validated
+                                // path in creation, never this preview.
                                 AsyncImage(url: url) { phase in
                                     switch phase {
                                     case .success(let image): image.resizable().scaledToFit()
@@ -281,7 +302,9 @@ struct ModuleContribution: Hashable, Sendable {
     /// Unknown fields are ignored; a row missing
     /// the fields below decodes as nil and is skipped, never faked.
     let manifest: JSONValue
-    /// False when the module is not enabled and the contribution requires it.
+    /// The server's availability verdict. Not sufficient on its own for a
+    /// panel tab: composerPanel rows are stored with execution_required =
+    /// false, so this stays true while the module installation is disabled.
     let available: Bool
     let disabledReason: String?
     let installationStatus: String?
@@ -337,6 +360,12 @@ final class PanelExtensionFeedStore {
     /// hand-registered extensions.
     private var fedIDs: Set<String> = []
     @ObservationIgnored private var lastRefresh: Date?
+    /// Bumped when a refresh starts and on account reset. A refresh applies
+    /// its rows only while its generation is still current, so a fetch that
+    /// was in flight across a reset can never re-register the previous
+    /// account's tabs, and concurrent refreshes resolve newest-wins instead
+    /// of an older response resurrecting a just-disabled tab.
+    @ObservationIgnored private var refreshGeneration = 0
 
     /// Panel rows only, for the Extensions section.
     var panelContributions: [ModuleContribution] {
@@ -348,10 +377,16 @@ final class PanelExtensionFeedStore {
     /// module not enabled, unsupported capability, unparsable manifest).
     /// Fails closed: a row we cannot understand is skipped, never guessed.
     static func panelExtension(from row: ModuleContribution) -> ModulaMediaPanelExtension? {
-        // available is the server's verdict (module state folded with the
-        // account toggle); enabled is checked too so a stale row cannot
-        // resurrect a tab the account turned off.
-        guard row.type == "composerPanel", row.available, row.enabled else { return nil }
+        // installationStatus must be exactly "enabled", checked natively and
+        // fail-closed on nil or any other server status (disabled,
+        // installedDisabled, quarantined, failed, ...). available alone
+        // cannot carry this: composerPanel declarations have no
+        // executionRequired field, the server stores execution_required =
+        // false, and contribution-service then reports available = true even
+        // for a disabled installation. enabled is checked too so a stale row
+        // cannot resurrect a tab the account turned off.
+        guard row.type == "composerPanel", row.installationStatus == "enabled",
+              row.available, row.enabled else { return nil }
         let manifest = row.manifest
         guard let title = manifest["title"]?.string, !title.isEmpty, title.count <= 80 else { return nil }
         // Insert-only, and only those two: a panel declaration naming any other
@@ -412,19 +447,43 @@ final class PanelExtensionFeedStore {
     /// Fetches and applies. Failures leave the previous registrations in
     /// place and rethrow, so a failed refresh never blanks the panel.
     func refresh(client: GreenfieldClient) async throws {
-        let rows = try await client.moduleContributions()
+        try await refresh { try await client.moduleContributions() }
+    }
+
+    /// The refresh itself, with the fetch injected so the account-isolation
+    /// and ordering guards are testable without the network. A result (or
+    /// failure) whose generation was superseded while it was in flight is
+    /// dropped whole: it applies nothing and never stamps `lastRefresh`, so
+    /// the throttled panel path cannot keep a previous account's tabs alive.
+    func refresh(fetch: @MainActor () async throws -> [ModuleContribution]) async throws {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        let rows: [ModuleContribution]
+        do {
+            rows = try await fetch()
+        } catch {
+            guard generation == refreshGeneration else { return }
+            throw error
+        }
+        guard generation == refreshGeneration else { return }
         apply(rows)
     }
 
     /// Throttled refresh for panel opens (at most once a minute): the
     /// panel opens often, and a contribution list changes rarely.
     func refreshIfNeeded(client: GreenfieldClient) async {
-        if let lastRefresh, Date().timeIntervalSince(lastRefresh) < 60 { return }
-        try? await refresh(client: client)
+        await refreshIfNeeded { try await client.moduleContributions() }
     }
 
-    /// Sign-out / account change: drop the feed and its registrations.
+    func refreshIfNeeded(fetch: @MainActor () async throws -> [ModuleContribution]) async {
+        if let lastRefresh, Date().timeIntervalSince(lastRefresh) < 60 { return }
+        try? await refresh(fetch: fetch)
+    }
+
+    /// Sign-out / account change: drop the feed and its registrations, and
+    /// invalidate any refresh still in flight for the previous account.
     func resetForAccountChange() {
+        refreshGeneration += 1
         for id in fedIDs { ModulaMediaPanelExtensionRegistry.unregister(id: id) }
         fedIDs = []
         contributions = []

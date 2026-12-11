@@ -66,9 +66,9 @@ struct ModulaComposerMediaPanel: View {
     /// Which composer surface this panel is in. Extension tabs only appear
     /// when the tab declares this surface (chat first; others opt in later).
     var surface: PanelExtensionSurface = .chat
-    /// Pick handler for extension tabs. Nil on surfaces that have not wired
-    /// one yet (comments, creation, stories): their tabs cannot pick, and
-    /// no extension tab declares those surfaces in v1.
+    /// Pick handler for extension tabs, wired in chat, comments and creation.
+    /// Nil in stories, which has no handler: declarative tabs are not offered
+    /// there at all, in the tab row or the + sheet.
     var onPanelPick: ((PanelExtensionPick) -> Void)? = nil
 
     @State private var tab: PanelTab = .builtIn(.emoji)
@@ -90,10 +90,7 @@ struct ModulaComposerMediaPanel: View {
     private var tabs: [PanelTab] {
         _ = extensionFeed.contributions
         return Tab.allCases.filter { ($0 != .gifs || allowsGifs) && ($0 != .stickers || onSticker != nil) }.map(PanelTab.builtIn)
-            + ModulaMediaPanelExtensionRegistry.extensions(for: surface)
-                // A declarative item tab with no wired pick handler would be a dead
-                // grid (stories today), so it is not offered at all.
-                .filter { $0.items.isEmpty || onPanelPick != nil }
+            + ModulaMediaPanelExtensionRegistry.extensions(for: surface, canPickDeclarative: onPanelPick != nil)
                 .map(PanelTab.extensionTab)
     }
 
@@ -210,7 +207,7 @@ struct ModulaComposerMediaPanel: View {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .form) {
-                    ModulaMediaPanelExtensionsSheet(surface: surface) { selected in
+                    ModulaMediaPanelExtensionsSheet(surface: surface, canPickDeclarative: onPanelPick != nil) { selected in
                         tab = selected
                         showingExtensions = false
                     }

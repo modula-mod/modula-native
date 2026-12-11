@@ -2252,11 +2252,27 @@ struct ModuleExtensionsView: View {
             Text(capabilitiesLine(contribution))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if contribution.installationStatus != "enabled" {
-                Text("Its module is off, so this tab stays hidden until the module is on.")
+            if let hidden = hiddenLine(contribution) {
+                Text(hidden)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// Why a tab is hidden, in the server's own terms. Only an installation
+    /// that is exactly enabled can show a tab; a missing status is never
+    /// guessed into "off", and other states (quarantined, failed, updating)
+    /// are not dressed up as a simple switch either.
+    private func hiddenLine(_ contribution: ModuleContribution) -> String? {
+        switch contribution.installationStatus {
+        case "enabled": return nil
+        case "disabled", "installedDisabled":
+            return "Its module is off, so this tab stays hidden until the module is on."
+        case nil:
+            return "Modula couldn’t confirm its module is on, so this tab stays hidden."
+        default:
+            return "Its module isn’t on, so this tab stays hidden."
         }
     }
 
