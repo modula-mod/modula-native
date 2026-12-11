@@ -2233,6 +2233,7 @@ private struct SettingsGlassSearchBar: View {
     var onSubmit: () -> Void = {}
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
 
     private var active: Bool { focused || !text.isEmpty }
 
@@ -2277,12 +2278,12 @@ private struct SettingsGlassSearchBar: View {
                     .buttonStyle(.plain)
                     .modulaGlass(in: Capsule(), interactive: true)
                     .accessibilityIdentifier("settings.search.cancel")
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
+                    .transition(motionPolicy.transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading))))
                 }
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: active)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: text.isEmpty)
+        .animation(motionPolicy.animation(.snappy(duration: 0.25)), value: active)
+        .animation(motionPolicy.animation(.easeOut(duration: 0.15)), value: text.isEmpty)
         // The collapsed-header magnifying glass still "presents" search: focus the field.
         .onChange(of: presented) { _, isPresented in
             if isPresented != focused { focused = isPresented }
@@ -2333,6 +2334,7 @@ enum SettingsV5Category {
 struct CustomNavigationSettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var notice: String?
     @State private var noticeToken = 0
     @State private var editingTab: AppTab?
@@ -2424,7 +2426,7 @@ struct CustomNavigationSettingsView: View {
                 .padding(.vertical, 10)
                 .modulaGlass(in: Capsule(), interactive: false)
                 .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(motionPolicy.transition(.move(edge: .bottom).combined(with: .opacity)))
         }
     }
 
@@ -2597,7 +2599,7 @@ struct CustomNavigationSettingsView: View {
     }
 
     private func animated<Value>(_ binding: Binding<Value>) -> Binding<Value> {
-        reduceMotion ? binding : binding.animation(.snappy)
+        binding.animation(motionPolicy.animation(.snappy))
     }
 
     private func add(_ tab: AppTab) {
@@ -2645,18 +2647,20 @@ struct CustomNavigationSettingsView: View {
 
     private func commit(_ bar: [AppTab]) {
         let clean = AppTab.sanitizedBar(bar)
-        if reduceMotion { app.appearance.tabBar = clean } else { withAnimation(.snappy) { app.appearance.tabBar = clean } }
+        withAnimation(motionPolicy.animation(.snappy)) { app.appearance.tabBar = clean }
     }
 
     private func flash(_ message: String) {
         if custom.haptics { HapticEngine.shared.play(.warning) }
         noticeToken += 1
         let token = noticeToken
-        withAnimation(reduceMotion ? nil : .snappy) { notice = message }
+        withAnimation(motionPolicy.animation(.snappy)) { notice = message }
         UIAccessibility.post(notification: .announcement, argument: message)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             guard token == noticeToken else { return }
-            withAnimation(.snappy) { notice = nil }
+            // The automatic dismissal follows the same policy as the
+            // entrance (M03): it used to slide out unconditionally.
+            withAnimation(motionPolicy.animation(.snappy)) { notice = nil }
         }
     }
 }
@@ -2664,6 +2668,7 @@ struct CustomNavigationSettingsView: View {
 /// Per-tab icon + colour picker (Custom navigation → tap a tab).
 private struct TabAppearanceSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     let tab: AppTab
     @Environment(\.dismiss) private var dismiss
     private var custom: TabBarCustomization { TabBarCustomization.shared }
@@ -2680,7 +2685,7 @@ private struct TabAppearanceSheet: View {
                             .foregroundStyle(tint ?? Color.primary)
                             .frame(width: 76, height: 76)
                             .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(motionPolicy.symbolContentTransition)
                         Text(tab.title).font(.headline)
                     }
                     .frame(maxWidth: .infinity)
@@ -2692,7 +2697,7 @@ private struct TabAppearanceSheet: View {
                             let on = custom.iconIndex(for: tab) == index
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(reduceMotion ? nil : .snappy) { custom.setIconIndex(index, for: tab) }
+                                withAnimation(motionPolicy.animation(.snappy)) { custom.setIconIndex(index, for: tab) }
                             } label: {
                                 Image(systemName: on ? choice.filled : choice.outline)
                                     .font(.system(size: 22, weight: .semibold))
@@ -2716,7 +2721,7 @@ private struct TabAppearanceSheet: View {
                             let on = custom.tint(for: tab) == option
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(reduceMotion ? nil : .snappy) { custom.setTint(option, for: tab) }
+                                withAnimation(motionPolicy.animation(.snappy)) { custom.setTint(option, for: tab) }
                             } label: {
                                 VStack(spacing: 6) {
                                     swatch(option)
@@ -2768,6 +2773,7 @@ private struct CustomNavigationRowGlass: View {
 /// Live, non-interactive copy of the bottom bar for the Custom navigation page.
 private struct CustomNavigationPreviewBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     let tabs: [AppTab]
 
     var body: some View {
@@ -2779,7 +2785,7 @@ private struct CustomNavigationPreviewBar: View {
                     Image(systemName: custom.symbol(for: tab, selected: selected))
                         .font(.system(size: custom.showLabels ? 18 : 21, weight: selected ? .semibold : .medium))
                         .foregroundStyle(custom.tint(for: tab).color ?? (selected ? Color.primary : Color.secondary))
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(motionPolicy.symbolContentTransition)
                     if custom.showLabels {
                         Text(tab.title)
                             .font(.caption2.weight(selected ? .semibold : .medium))
@@ -2789,7 +2795,7 @@ private struct CustomNavigationPreviewBar: View {
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: custom.size == .compact ? 44 : 54)
-                .transition(.scale.combined(with: .opacity))
+                .transition(motionPolicy.transition(.scale.combined(with: .opacity)))
             }
         }
         .padding(.horizontal, 8)

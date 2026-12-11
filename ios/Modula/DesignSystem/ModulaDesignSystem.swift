@@ -47,8 +47,15 @@ enum ModulaMotion {
         case presentation, overlay, morph, interactiveGesture, dismissal
         case reveal, dismiss, railExpand, railCollapse, sheetPresent
     }
+    /// Timing only (M02/M03). Reduced -- iOS Reduce Motion or Modula's Extra
+    /// motion reduction, via ModulaMotionPolicy -- keeps a short ease-out for
+    /// opacity and colour, but it cannot rewrite a slide into a fade: a caller
+    /// whose change moves, scales or bounces must also choose its effect
+    /// through ModulaMotionPolicy, or the shortened motion still runs.
+    /// Motion personality (Calm, Standard, Expressive) applies only when
+    /// motion is permitted at all.
     static func animation(_ role: Role, personality: AppearanceStore.MotionPersonality, reduceMotion: Bool) -> Animation? {
-        guard !reduceMotion, !ModulaPreferences.extraMotionReduction else { return .easeOut(duration: 0.12) }
+        guard !ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isReduced else { return .easeOut(duration: 0.12) }
         switch personality {
         case .calm:
             return .easeOut(duration: role == .navigation || role == .presentation ? 0.2 : 0.14)

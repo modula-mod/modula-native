@@ -1977,6 +1977,7 @@ enum DeviceSettingsBackup {
 
 struct DeviceSettingsBackupGroup: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var importing = false
     @State private var pendingPlan: DeviceSettingsBackup.Plan?
     @State private var status: String?
@@ -1992,13 +1993,13 @@ struct DeviceSettingsBackupGroup: View {
                         PostSharing.presentSystemSheet(items: [file.url]) {
                             DeviceSettingsBackup.discardExport(at: file.url)
                         }
-                        withAnimation(reduceMotion ? nil : .snappy) { status = "Exported \(file.count) preferences." }
+                        withAnimation(motionPolicy.animation(.snappy)) { status = "Exported \(file.count) preferences." }
                     } catch let error as DeviceSettingsBackup.BackupError {
                         HapticEngine.shared.play(.failure)
-                        withAnimation(reduceMotion ? nil : .snappy) { status = error.userMessage }
+                        withAnimation(motionPolicy.animation(.snappy)) { status = error.userMessage }
                     } catch {
                         HapticEngine.shared.play(.failure)
-                        withAnimation(reduceMotion ? nil : .snappy) { status = "Couldn’t create the export." }
+                        withAnimation(motionPolicy.animation(.snappy)) { status = "Couldn’t create the export." }
                     }
                 }
                 .accessibilityIdentifier("settings.deviceBackup.export")
@@ -2011,7 +2012,7 @@ struct DeviceSettingsBackupGroup: View {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16).padding(.vertical, 10)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(motionPolicy.transition(.opacity.combined(with: .move(edge: .top))))
                 }
             }
         }
@@ -2021,10 +2022,10 @@ struct DeviceSettingsBackupGroup: View {
                 pendingPlan = try DeviceSettingsBackup.plan(from: url)
             } catch let error as DeviceSettingsBackup.BackupError {
                 HapticEngine.shared.play(.failure)
-                withAnimation(reduceMotion ? nil : .snappy) { status = error.userMessage }
+                withAnimation(motionPolicy.animation(.snappy)) { status = error.userMessage }
             } catch {
                 HapticEngine.shared.play(.failure)
-                withAnimation(reduceMotion ? nil : .snappy) { status = "That file isn’t a valid Modula Settings export. Nothing was changed." }
+                withAnimation(motionPolicy.animation(.snappy)) { status = "That file isn’t a valid Modula Settings export. Nothing was changed." }
             }
         }
         .sheet(item: $pendingPlan) { plan in
@@ -2032,14 +2033,14 @@ struct DeviceSettingsBackupGroup: View {
                 do {
                     let count = try DeviceSettingsBackup.apply(plan)
                     HapticEngine.shared.play(.success)
-                    withAnimation(reduceMotion ? nil : .snappy) { status = "Restored \(count) preferences." }
+                    withAnimation(motionPolicy.animation(.snappy)) { status = "Restored \(count) preferences." }
                     keyCount = DeviceSettingsBackup.snapshot().count
                 } catch let error as DeviceSettingsBackup.BackupError {
                     HapticEngine.shared.play(.failure)
-                    withAnimation(reduceMotion ? nil : .snappy) { status = error.userMessage }
+                    withAnimation(motionPolicy.animation(.snappy)) { status = error.userMessage }
                 } catch {
                     HapticEngine.shared.play(.failure)
-                    withAnimation(reduceMotion ? nil : .snappy) { status = "The restore didn’t take, so your settings were put back as they were." }
+                    withAnimation(motionPolicy.animation(.snappy)) { status = "The restore didn’t take, so your settings were put back as they were." }
                 }
                 pendingPlan = nil
             }
