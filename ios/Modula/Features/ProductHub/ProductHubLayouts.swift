@@ -1,3 +1,4 @@
+import AVFoundation
 import Observation
 import SwiftUI
 import UIKit
@@ -1145,5 +1146,433 @@ extension AppEnvironment {
         }
         ProductHubRecents.note(id)
         navigation.open(.module(id, localPath: nil))
+    }
+}
+
+// MARK: - The District Spine (edge reel, 2026-12-11)
+//
+// Modula's own control, designed from the Hub's geography: a hairline
+// track with one node per real district — Discover, each kind that
+// actually has something browsable (plus Gubic, whose empty state is a
+// designed place), Yours, and Updates, because Updates is a real place
+// in the live Hub and a control that loses it would be a regression.
+// No Studio node (work mode is a deliberate threshold), no node for an
+// empty kind, no "0", no looping: the ends are ends.
+//
+// Conflict map, verified against the live shell on this head, and why
+// this is the safe bounded version rather than true edge arbitration:
+//   * Right edge: `SpatialSurfaceContainer` lays a 28pt strip
+//     (`SpatialSheetMetrics.edgeActivationWidth`) ABOVE the content with
+//     a high-priority drag, below the top bar and above the bottom
+//     chrome, live at tab roots. `spatial.canBegin` exclusion regions
+//     are only consulted when that drag ENDS — the strip still absorbs
+//     every touch under it, so registering an exclusion rectangle
+//     cannot hand touches to a content-level spine, and axis
+//     arbitration would mean rewriting the shell strip's hit testing.
+//   * Left edge: `ShellSidebarContainer` lays the same shape at 22pt
+//     (stack roots only); pushed screens belong to system Back.
+//   * So the spine claims a bounded window just INSIDE those strips
+//     (30pt from the right, 24pt from the left) and never touches the
+//     shell's gestures at all: sidebar, identity sheet, Back, Modules
+//     and Search panels behave precisely as before, from the real edge.
+//     The cost, stated plainly: a horizontal drag that starts on the
+//     spine itself is rejected rather than opening a shell surface —
+//     start it on the edge, as today. True in-window axis arbitration
+//     belongs in the spatial coordinator as its own reviewed change.
+//   * A touch starting in the spine's window is the spine's; anywhere
+//     else the shelf scrolls. Axis is decided once, early, and locked.
+//   * The spine exists only while browsing districts: detail is pushed
+//     over it, panels cover it, Hub search hides it, and the Coming
+//     soon collection (not a district) falls back to segment + rail.
+//
+// Known bound: the live Hub is one ScrollView with no per-district
+// scroll anchors, so scrubbing keeps the one offset (clamped by the
+// shelf) rather than restoring each district's place. Query, sort and
+// filters persist because they are the one session's, and a scrub never
+// fetches — every district renders from the warm item list.
+
+enum ProductHubSpineSide: String, CaseIterable, Identifiable {
+    case right, left, off
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .right: "Right"
+        case .left: "Left"
+        case .off: "Off"
+        }
+    }
+    /// Clearance from the physical edge: the shell's strip plus a breath.
+    var edgeClearance: CGFloat { self == .left ? 24 : 30 }
+}
+
+enum ProductHubSpinePreferences {
+    static let sideKey = "productHub.spine.side"
+    static let hapticsKey = "productHub.spine.haptics"
+    static let soundsKey = "productHub.spine.sounds"
+}
+
+struct ProductHubDistrict: Equatable, Identifiable {
+    let place: ProductHubPlace
+    let kind: String?
+    let title: String
+    let symbol: String
+    /// Under the active query, from the same counted collection the
+    /// shelves render. Zero is never printed as a number.
+    let count: Int
+    var id: String { "\(place.rawValue).\(kind ?? "all")" }
+}
+
+enum ProductHubDistricts {
+    static let pitch: CGFloat = 44
+    static let maximumVisible = 7
+    static let minimum = 4
+    static let cancelDistance: CGFloat = 72
+
+    static func make(items: [ProductHubItem], query: String) -> [ProductHubDistrict] {
+        let browsable = items.filter { $0.state.isBrowsable }
+        let present = Set(browsable.map(\.kind))
+        let ordered = ProductHubKinds.consumer
+            + present.subtracting(ProductHubKinds.consumer).sorted()
+        let discover = ProductHubSections.counted(items, place: .discover, query: query, waitingOnly: false)
+        let kindCounts = Dictionary(grouping: discover, by: \.kind).mapValues(\.count)
+        var districts = [ProductHubDistrict(
+            place: .discover, kind: nil, title: "Discover", symbol: "house", count: discover.count)]
+        for kind in ordered where present.contains(kind) || kind == "game" {
+            districts.append(ProductHubDistrict(
+                place: .discover, kind: kind,
+                title: kind == "game" ? "Gubic" : ProductHubKinds.plural(kind),
+                symbol: ProductHubKinds.symbol(kind), count: kindCounts[kind] ?? 0))
+        }
+        districts.append(ProductHubDistrict(
+            place: .yours, kind: nil, title: "Yours", symbol: "books.vertical",
+            count: ProductHubSections.counted(items, place: .yours, query: query, waitingOnly: false).count))
+        districts.append(ProductHubDistrict(
+            place: .updates, kind: nil, title: "Updates", symbol: "arrow.triangle.2.circlepath",
+            count: ProductHubSections.counted(items, place: .updates, query: query, waitingOnly: false).count))
+        return districts
+    }
+
+    static func index(of districts: [ProductHubDistrict], place: ProductHubPlace, kind: String?) -> Int? {
+        districts.firstIndex { $0.place == place && $0.kind == kind }
+    }
+
+    /// Dragging up travels down the map; clamped, never wrapping.
+    static func detent(start: Int, translationY: CGFloat, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return min(max(start - Int((translationY / pitch).rounded()), 0), count - 1)
+    }
+
+    static func window(count: Int, current: Int) -> Range<Int> {
+        guard count > maximumVisible else { return 0..<max(count, 0) }
+        let lower = min(max(current - maximumVisible / 2, 0), count - maximumVisible)
+        return lower..<(lower + maximumVisible)
+    }
+
+    /// Sliding well away from the edge, inward, abandons the scrub.
+    static func isCancel(translationX: CGFloat, side: ProductHubSpineSide) -> Bool {
+        side == .left ? translationX > cancelDistance : translationX < -cancelDistance
+    }
+
+    /// Nil while undecided; then vertical (the spine's) or not, once.
+    static func isVertical(translation: CGSize) -> Bool? {
+        guard max(abs(translation.width), abs(translation.height)) > 10 else { return nil }
+        return abs(translation.height) >= abs(translation.width) / 1.2
+    }
+}
+
+/// One synthesised tick, Modula's own: a short low-passed noise burst
+/// over a dry body decay, identical at every detent — no pitch ladder,
+/// no sampled or system sound. Ambient and mixed, so the silent switch
+/// silences it and nothing is ducked; it refuses to reconfigure a
+/// session something else owns (a call, playback), stays silent under
+/// VoiceOver, and is rate-limited so a flick cannot machine-gun.
+@MainActor
+final class ProductHubSpineTick {
+    static let shared = ProductHubSpineTick()
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private var buffer: AVAudioPCMBuffer?
+    private var prepared = false
+    private var lastTick = Date.distantPast
+
+    func play() {
+        guard !UIAccessibility.isVoiceOverRunning,
+              Date().timeIntervalSince(lastTick) >= 0.04 else { return }
+        let session = AVAudioSession.sharedInstance()
+        guard session.category == .ambient || session.category == .soloAmbient else { return }
+        lastTick = Date()
+        if !prepared {
+            guard let made = Self.synthesise() else { return }
+            buffer = made
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: made.format)
+            prepared = true
+        }
+        guard let buffer else { return }
+        if session.category != .ambient {
+            try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+        }
+        try? session.setActive(true)
+        if !engine.isRunning { try? engine.start() }
+        guard engine.isRunning else { return }
+        if !player.isPlaying { player.play() }
+        player.scheduleBuffer(buffer, at: nil)
+    }
+
+    private static func synthesise() -> AVAudioPCMBuffer? {
+        let sampleRate = 44_100.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                            frameCapacity: AVAudioFrameCount(sampleRate * 0.035)),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = buffer.frameCapacity
+        var seed: UInt64 = 0x4D6F64756C61
+        var lowPassed = 0.0
+        for frame in 0..<Int(buffer.frameLength) {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let noise = Double(Int64(bitPattern: seed) >> 33) / Double(Int32.max)
+            lowPassed += (noise - lowPassed) * 0.35
+            let time = Double(frame) / sampleRate
+            let body = sin(2 * .pi * 1_650 * time) * 0.35
+            samples[frame] = Float((lowPassed * 0.8 + body) * exp(-time * 180) * 0.22)
+        }
+        return buffer
+    }
+}
+
+struct ProductHubDistrictSpine: View {
+    let districts: [ProductHubDistrict]
+    let currentIndex: Int
+    let side: ProductHubSpineSide
+    let query: String
+    let haptics: Bool
+    let sounds: Bool
+    var onSelect: (ProductHubDistrict) -> Void
+
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var startIndex: Int?
+    @State private var candidate: Int?
+    @State private var applied: Int?
+    @State private var startWindowLower = 0
+    @State private var residual: CGFloat = 0
+    @State private var rejected = false
+    @State private var axisLocked = false
+    @State private var cancelling = false
+    @State private var awake = false
+    @State private var panelOpen = false
+    @State private var awakeToken = 0
+
+    private var effective: Int { cancelling ? (startIndex ?? currentIndex) : (candidate ?? currentIndex) }
+    private var district: ProductHubDistrict { districts[min(max(effective, 0), districts.count - 1)] }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if side == .left {
+                spine
+                inward
+            } else {
+                inward
+                spine
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy, value: panelOpen)
+        .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: awake)
+    }
+
+    @ViewBuilder private var inward: some View {
+        if panelOpen {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(districts.enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        panelOpen = false
+                        if index != currentIndex { commit(index) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.symbol).frame(width: 24)
+                            Text(flagText(item)).font(.subheadline.weight(index == currentIndex ? .bold : .regular))
+                            Spacer(minLength: 12)
+                            if index == currentIndex { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("product-hub.spine.district.\(item.id)")
+                }
+            }
+            .frame(width: 220)
+            .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
+            .transition(.opacity)
+        } else if awake {
+            Text(cancelling ? "Release to stay" : flagText(district))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 40)
+                .background { surface(Capsule()) }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity)
+        }
+    }
+
+    /// Shared glass, which is already opaque under Reduce Transparency.
+    private func surface(_ shape: some Shape) -> some View {
+        Color.clear.modulaGlass(in: shape, interactive: false)
+    }
+
+    private func flagText(_ item: ProductHubDistrict) -> String {
+        if item.count > 0 { return "\(item.title) · \(item.count)" }
+        return query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? item.title : "\(item.title) · nothing matches"
+    }
+
+    private var spine: some View {
+        let range = ProductHubDistricts.window(count: districts.count, current: effective)
+        return VStack(spacing: 0) {
+            ForEach(range, id: \.self) { index in
+                node(index)
+            }
+        }
+        .offset(y: reduceMotion ? 0 : residual)
+        .frame(width: 48)
+        .background {
+            ZStack {
+                surface(Capsule())
+                Capsule().fill(Color.primary.opacity(reduceTransparency ? 0.35 : 0.16))
+                    .frame(width: 2)
+                    .padding(.vertical, 16)
+            }
+        }
+        .clipShape(Capsule())
+        .contentShape(Rectangle())
+        .gesture(scrub)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Hub district")
+        .accessibilityValue("\(flagText(district)), \(effective + 1) of \(districts.count)")
+        .accessibilityHint("Swipe up or down to change district")
+        .accessibilityIdentifier("product-hub.spine")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: if currentIndex + 1 < districts.count { commit(currentIndex + 1) }
+            case .decrement: if currentIndex > 0 { commit(currentIndex - 1) }
+            @unknown default: break
+            }
+        }
+        .accessibilityActions {
+            ForEach(Array(districts.enumerated()), id: \.element.id) { index, item in
+                Button(item.title) { commit(index) }
+            }
+        }
+    }
+
+    private func node(_ index: Int) -> some View {
+        let isCurrent = index == effective
+        return Image(systemName: districts[index].symbol)
+            .font(.system(size: isCurrent ? 18 : 14, weight: .semibold))
+            .foregroundStyle(isCurrent ? app.appearance.liveAccent : .secondary)
+            .frame(width: isCurrent ? 36 : 28, height: isCurrent ? 36 : 28)
+            .background {
+                if isCurrent {
+                    Circle().fill(app.appearance.liveAccent.opacity(0.16))
+                        .overlay { Circle().stroke(app.appearance.liveAccent, lineWidth: 1.5) }
+                }
+            }
+            .frame(width: 48, height: ProductHubDistricts.pitch)
+    }
+
+    private var scrub: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if startIndex == nil {
+                    startIndex = currentIndex
+                    applied = currentIndex
+                    startWindowLower = ProductHubDistricts.window(
+                        count: districts.count, current: currentIndex).lowerBound
+                    rejected = false
+                    axisLocked = false
+                    cancelling = false
+                    awake = true
+                    awakeToken += 1
+                }
+                guard !rejected, let start = startIndex else { return }
+                if !axisLocked {
+                    guard let vertical = ProductHubDistricts.isVertical(translation: value.translation) else { return }
+                    guard vertical else {
+                        // Horizontal belongs to the shell's edge, decided once.
+                        rejected = true
+                        awake = false
+                        return
+                    }
+                    axisLocked = true
+                }
+                panelOpen = false
+                let index = ProductHubDistricts.detent(
+                    start: start, translationY: value.translation.height, count: districts.count)
+                candidate = index
+                cancelling = ProductHubDistricts.isCancel(translationX: value.translation.width, side: side)
+                let raw = value.translation.height + CGFloat(index - start) * ProductHubDistricts.pitch
+                // Soft resistance past either end, no tick: silence is the
+                // feedback that this is the edge of the map.
+                let atEnd = (index == 0 && raw > 0) || (index == districts.count - 1 && raw < 0)
+                residual = min(max(atEnd ? raw / 3 : raw, -22), 22)
+                let target = cancelling ? start : index
+                if target != applied {
+                    applied = target
+                    onSelect(districts[target])
+                    if !cancelling {
+                        if haptics { HapticEngine.shared.play(.selection) }
+                        if sounds { ProductHubSpineTick.shared.play() }
+                    }
+                }
+            }
+            .onEnded { value in
+                defer {
+                    startIndex = nil
+                    candidate = nil
+                    applied = nil
+                    residual = 0
+                    rejected = false
+                    axisLocked = false
+                    cancelling = false
+                    restSoon()
+                }
+                guard !rejected, let start = startIndex else { return }
+                if !axisLocked {
+                    // A tap: a node goes there; the current node opens the
+                    // named list, so dragging is never required.
+                    let visible = ProductHubDistricts.window(count: districts.count, current: start).count
+                    let tapped = startWindowLower
+                        + min(max(Int(value.startLocation.y / ProductHubDistricts.pitch), 0), visible - 1)
+                    if tapped == start {
+                        panelOpen.toggle()
+                    } else {
+                        panelOpen = false
+                        commit(tapped)
+                    }
+                } else if !cancelling, applied != start, haptics {
+                    HapticEngine.shared.play(.drop)
+                }
+            }
+    }
+
+    private func commit(_ index: Int) {
+        guard districts.indices.contains(index) else { return }
+        onSelect(districts[index])
+        if haptics { HapticEngine.shared.play(.navigation) }
+        awake = true
+        restSoon()
+    }
+
+    private func restSoon() {
+        awakeToken += 1
+        let token = awakeToken
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1_200))
+            if awakeToken == token, startIndex == nil { awake = false }
+        }
     }
 }

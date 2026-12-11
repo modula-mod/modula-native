@@ -1999,6 +1999,13 @@ struct ProductHubView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage(ProductHubSpinePreferences.sideKey) private var spineSide = ProductHubSpineSide.right.rawValue
+    @AppStorage(ProductHubSpinePreferences.hapticsKey) private var spineHaptics = true
+    // Andrei asked for the sound effects, so the tick is on until turned
+    // off in Settings > Gestures; ambient audio means the silent switch
+    // still wins (see ProductHubSpineTick).
+    @AppStorage(ProductHubSpinePreferences.soundsKey) private var spineSounds = true
     @State private var session: ProductHubSession
     @State private var gubic: GubicStore?
     @State private var gubicAccount: String??
@@ -2025,22 +2032,49 @@ struct ProductHubView: View {
 
     var body: some View {
         let all = items
+        let spine = spineState(all)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 Text("Modules, games and everything else Modula can gain — in one place.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 sessionState
-                chrome(all)
+                chrome(all, spine: spine)
                 content(all)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
+            // The shelf reserves the spine's width, so no cell, price or
+            // button is ever underneath its nodes.
+            .padding(.leading, spine?.side == .left ? 64 : 0)
+            .padding(.trailing, spine?.side == .right ? 64 : 0)
             .padding(.top, 10)
             // Clear the floating tab capsule with the shared shell metrics,
             // so the last section is never trapped under it. No blur band.
             .padding(.bottom, shellChromeMetrics.contentBottomInset + 72)
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.modules)
+        }
+        .overlay {
+            if let spine, !isSearchPresented {
+                HStack(spacing: 0) {
+                    if spine.side == .right { Spacer() }
+                    ProductHubDistrictSpine(
+                        districts: spine.districts, currentIndex: spine.index,
+                        side: spine.side, query: session.query,
+                        haptics: spineHaptics, sounds: spineSounds) { district in
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy) {
+                            session.select(district.place)
+                            session.kind = district.kind
+                        }
+                    }
+                    if spine.side == .left { Spacer() }
+                }
+                .padding(.leading, spine.side == .left ? spine.side.edgeClearance : 0)
+                .padding(.trailing, spine.side == .right ? spine.side.edgeClearance : 0)
+                // Physical sides, not leading/trailing: a left-handed
+                // person in an RTL language is still left-handed.
+                .environment(\.layoutDirection, .leftToRight)
+            }
         }
         .modulaSoftScrollEdge()
         .modulaShellPullActions { await reload() }
@@ -2092,30 +2126,38 @@ struct ProductHubView: View {
 
     // MARK: Chrome — stays put while content changes
 
-    @ViewBuilder private func chrome(_ all: [ProductHubItem]) -> some View {
+    @ViewBuilder private func chrome(_ all: [ProductHubItem], spine: (districts: [ProductHubDistrict], index: Int, side: ProductHubSpineSide)?) -> some View {
         let yours = ProductHubSections.counted(all, place: .yours, query: "", waitingOnly: false).count
         let updates = ProductHubSections.counted(all, place: .updates, query: "", waitingOnly: false).count
-        ModulaSegmentedControl(
-            "Product Hub",
-            selection: Binding(get: { session.place }, set: { place in
-                withAnimation(reduceMotion ? nil : .snappy) { session.select(place) }
-            }),
-            segments: [
-                (ProductHubPlace.discover, "Discover"),
-                (ProductHubPlace.yours, yours > 0 ? "Yours \(yours)" : "Yours"),
-                (ProductHubPlace.updates, updates > 0 ? "Updates \(updates)" : "Updates"),
-            ])
-        .accessibilityIdentifier("product-hub.places")
-
         let relevant = placeItems(all)
-        let counts = Dictionary(grouping: relevant, by: \.kind).mapValues(\.count)
-        ProductHubKindRail(
-            kinds: ProductHubKinds.rail(present: Set(all.map(\.kind))),
-            counts: counts,
-            total: relevant.count,
-            selected: session.kind
-        ) { kind in
-            withAnimation(reduceMotion ? nil : .snappy) { session.kind = kind }
+        if let spine {
+            // One control, not two: the spine is the rail stood on end,
+            // so the chrome only names where you are.
+            Text(spine.districts[spine.index].title)
+                .font(.title3.weight(.bold))
+                .accessibilityIdentifier("product-hub.district-title")
+        } else {
+            ModulaSegmentedControl(
+                "Product Hub",
+                selection: Binding(get: { session.place }, set: { place in
+                    withAnimation(reduceMotion ? nil : .snappy) { session.select(place) }
+                }),
+                segments: [
+                    (ProductHubPlace.discover, "Discover"),
+                    (ProductHubPlace.yours, yours > 0 ? "Yours \(yours)" : "Yours"),
+                    (ProductHubPlace.updates, updates > 0 ? "Updates \(updates)" : "Updates"),
+                ])
+            .accessibilityIdentifier("product-hub.places")
+
+            let counts = Dictionary(grouping: relevant, by: \.kind).mapValues(\.count)
+            ProductHubKindRail(
+                kinds: ProductHubKinds.rail(present: Set(all.map(\.kind))),
+                counts: counts,
+                total: relevant.count,
+                selected: session.kind
+            ) { kind in
+                withAnimation(reduceMotion ? nil : .snappy) { session.kind = kind }
+            }
         }
 
         if relevant.count > 1 || session.hasFilters {
@@ -2148,6 +2190,23 @@ struct ProductHubView: View {
             }
             .foregroundStyle(.secondary)
         }
+    }
+
+    /// The spine renders only when it can be honest: turned on, at
+    /// least four real districts, the current place is one of them
+    /// (Coming soon and an empty routed kind are not), and type is not
+    /// at an accessibility size where the flag would cover the shelf it
+    /// names. Otherwise segment + rail return, same state, same order.
+    private func spineState(_ all: [ProductHubItem])
+        -> (districts: [ProductHubDistrict], index: Int, side: ProductHubSpineSide)? {
+        let side = ProductHubSpineSide(rawValue: spineSide) ?? .right
+        guard side != .off, !session.isWaiting, !all.isEmpty,
+              dynamicTypeSize < .accessibility1 else { return nil }
+        let districts = ProductHubDistricts.make(items: all, query: session.query)
+        guard districts.count >= ProductHubDistricts.minimum,
+              let index = ProductHubDistricts.index(of: districts, place: session.place, kind: session.kind)
+        else { return nil }
+        return (districts, index, side)
     }
 
     /// The collection counts describe: this place, under the active query

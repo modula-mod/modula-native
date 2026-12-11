@@ -532,3 +532,47 @@ final class ModulaViewerPositionsAccountIsolationTests: XCTestCase {
         XCTAssertNil(ModulaViewerPositions.position(for: url))
     }
 }
+
+@MainActor
+final class ProductHubDistrictSpineTests: XCTestCase {
+    private func item(_ id: String, kind: String, state: ProductHubItem.State = .available) -> ProductHubItem {
+        ProductHubItem(id: id, kind: kind, name: id, summary: "", publisher: "Modula",
+                       publisherVerified: false, state: state, yourVersion: nil,
+                       latestVersion: nil, product: nil, game: nil)
+    }
+
+    /// Today's honest Hub: no node for an empty kind, Gubic designed,
+    /// no Studio, Updates kept because it is a real live place.
+    func testDistrictsAreRealOnly() {
+        let districts = ProductHubDistricts.make(
+            items: [item("a", kind: "module"), item("b", kind: "module", state: .yours),
+                    item("c", kind: "tool", state: .notAvailable("Coming soon"))],
+            query: "")
+        XCTAssertEqual(districts.map(\.title), ["Discover", "Modules", "Gubic", "Yours", "Updates"])
+        XCTAssertEqual(districts[1].count, 2)
+        XCTAssertEqual(districts[2].count, 0)
+        XCTAssertEqual(ProductHubDistricts.index(of: districts, place: .discover, kind: "game"), 2)
+        XCTAssertNil(ProductHubDistricts.index(of: districts, place: .yours, kind: "module"))
+    }
+
+    func testDetentsClampAndNeverWrap() {
+        XCTAssertEqual(ProductHubDistricts.detent(start: 0, translationY: -44, count: 5), 1)
+        XCTAssertEqual(ProductHubDistricts.detent(start: 0, translationY: 400, count: 5), 0)
+        XCTAssertEqual(ProductHubDistricts.detent(start: 4, translationY: -400, count: 5), 4)
+        XCTAssertEqual(ProductHubDistricts.detent(start: 2, translationY: -20, count: 5), 2)
+    }
+
+    func testWindowAndArbitration() {
+        XCTAssertEqual(ProductHubDistricts.window(count: 5, current: 4), 0..<5)
+        XCTAssertEqual(ProductHubDistricts.window(count: 12, current: 11), 5..<12)
+        XCTAssertNil(ProductHubDistricts.isVertical(translation: CGSize(width: 4, height: 4)))
+        XCTAssertEqual(ProductHubDistricts.isVertical(translation: CGSize(width: 30, height: 4)), false)
+        XCTAssertEqual(ProductHubDistricts.isVertical(translation: CGSize(width: 4, height: 30)), true)
+        XCTAssertTrue(ProductHubDistricts.isCancel(translationX: -80, side: .right))
+        XCTAssertFalse(ProductHubDistricts.isCancel(translationX: 80, side: .right))
+        XCTAssertTrue(ProductHubDistricts.isCancel(translationX: 80, side: .left))
+        // The spine never sits under the shell's 28pt / 22pt edge strips.
+        XCTAssertGreaterThan(ProductHubSpineSide.right.edgeClearance, 28)
+        XCTAssertGreaterThan(ProductHubSpineSide.left.edgeClearance, 22)
+    }
+}
