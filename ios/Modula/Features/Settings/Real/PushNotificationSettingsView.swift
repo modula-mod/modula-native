@@ -45,7 +45,7 @@ final class PushPreferencesModel {
         self.accountID = accountID
     }
 
-    func load(transport: SettingsTransport, accountID: String?) async {
+    func load(transport: @escaping SettingsTransport, accountID: String?) async {
         bind(accountID: accountID)
         self.transport = transport
         guard accountID != nil else { return }
@@ -83,7 +83,7 @@ final class PushPreferencesModel {
     /// (~400 ms) into one PATCH. The intent stays in `pendingBody`
     /// until the server confirms it — failure keeps it, visibly
     /// unsynced, instead of snapping the toggles back.
-    func patch(_ body: [String: JSONValue], transport: SettingsTransport, accountID: String?) {
+    func patch(_ body: [String: JSONValue], transport: @escaping SettingsTransport, accountID: String?) {
         bind(accountID: accountID)
         self.transport = transport
         guard confirmed != nil else { return }

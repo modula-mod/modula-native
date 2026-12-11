@@ -46,7 +46,7 @@ final class NotificationPreferencesModel {
         self.accountID = accountID
     }
 
-    func load(transport: SettingsTransport, accountID: String?) async {
+    func load(transport: @escaping SettingsTransport, accountID: String?) async {
         bind(accountID: accountID)
         self.transport = transport
         guard accountID != nil else { return }
@@ -75,7 +75,7 @@ final class NotificationPreferencesModel {
 
     /// Optimistic toggle; rapid toggles coalesce (~400 ms) into one
     /// PATCH, and the intent is kept until the server confirms it.
-    func set(_ patch: [String: JSONValue], transport: SettingsTransport, accountID: String?) {
+    func set(_ patch: [String: JSONValue], transport: @escaping SettingsTransport, accountID: String?) {
         bind(accountID: accountID)
         self.transport = transport
         guard loaded else { return }
