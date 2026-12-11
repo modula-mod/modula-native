@@ -732,6 +732,7 @@ struct AudioSettingsHost: View {
     @AppStorage("settings.audio.autoplayPreviews") private var autoplayPreviews = false
     @AppStorage("settings.audio.voicePlaybackSpeed") private var voiceSpeed = 1.0
     @AppStorage("settings.audio.raiseToListen") private var raiseToListen = false
+    @AppStorage(ModulaFeedback.interfaceSoundsKey) private var interfaceSounds = true
 
     var body: some View {
         switch route {
@@ -756,6 +757,13 @@ struct AudioSettingsHost: View {
                         SettingsNavigationRow(title: "Haptics", subtitle: "Feel on play", symbol: "hand.tap") {
                             app.navigation.open(.settings(.audio(.haptics)))
                         }
+                    }
+                }
+                SettingsGroup(title: "Interface", subtitle: "Small sounds for opening, sending and completing things. The silent switch always silences them, and a sound is never the only sign something happened.") {
+                    SettingsToggleCard {
+                        Toggle("Interface sounds", isOn: $interfaceSounds)
+                            .settingsAnchor("settings.audio.interfaceSounds")
+                            .accessibilityIdentifier("settings.audio.interfaceSounds")
                     }
                 }
                 SettingsAPIFootnote(text: "Applies to audio posts and video in Modula. Volume is managed by iOS.")

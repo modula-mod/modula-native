@@ -231,6 +231,7 @@
 		A03200000000000000000008 /* ModulaAttachmentPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000008 /* ModulaAttachmentPicker.swift */; };
 		A03200000000000000000007 /* POST03Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000007 /* POST03Tests.swift */; };
 		F70200000000000000000004 /* EffectKitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70100000000000000000004 /* EffectKitTests.swift */; };
+		A12116020000000000000006 /* ModulaInteractionFoundationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12116010000000000000006 /* ModulaInteractionFoundationTests.swift */; };
 		5950694F1084A846229A0592 /* ProfilePostsFetchRetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 878DB46F26B16EDEA1A7C3FF /* ProfilePostsFetchRetryTests.swift */; };
 		R50100000000000000000050 /* SettingsRealFeaturesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000050 /* SettingsRealFeaturesTests.swift */; };
 		R50100000000000000000055 /* MonetisationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000055 /* MonetisationTests.swift */; };
@@ -534,6 +535,11 @@
 		D50100000000000000000019 /* ShellSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000019 /* ShellSidebar.swift */; };
 		D5010000000000000000001A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001A /* Assets.xcassets */; };
 		D5010000000000000000001B /* ModulaPullActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001B /* ModulaPullActions.swift */; };
+		A12115020000000000000005 /* ModulaScrollLinkedTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12115010000000000000005 /* ModulaScrollLinkedTabs.swift */; };
+		A12114020000000000000004 /* ModulaPullToReveal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12114010000000000000004 /* ModulaPullToReveal.swift */; };
+		A12113020000000000000003 /* ModulaSlideToConfirm.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12113010000000000000003 /* ModulaSlideToConfirm.swift */; };
+		A12112020000000000000002 /* ModulaGlassMorphPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12112010000000000000002 /* ModulaGlassMorphPanel.swift */; };
+		A12111020000000000000001 /* ModulaFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12111010000000000000001 /* ModulaFeedback.swift */; };
 		D5010000000000000000001C /* ModulaPullEffects.metal in Sources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001C /* ModulaPullEffects.metal */; };
 		D5010000000000000000001D /* IntelligenceChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001D /* IntelligenceChatView.swift */; };
 		9E418E2EBC356D3D3156C70F /* IntelligenceMissionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA8EC4936B6CC51C50BAD143 /* IntelligenceMissionDetailView.swift */; };
@@ -1129,6 +1135,7 @@
 		A03100000000000000000008 /* ModulaAttachmentPicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaAttachmentPicker.swift; path = Features/Media/ModulaAttachmentPicker.swift; sourceTree = "<group>"; };
 		A03100000000000000000007 /* POST03Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = POST03Tests.swift; sourceTree = "<group>"; };
 		F70100000000000000000004 /* EffectKitTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EffectKitTests.swift; sourceTree = "<group>"; };
+		A12116010000000000000006 /* ModulaInteractionFoundationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulaInteractionFoundationTests.swift; sourceTree = "<group>"; };
 		878DB46F26B16EDEA1A7C3FF /* ProfilePostsFetchRetryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfilePostsFetchRetryTests.swift; sourceTree = "<group>"; };
 		R40100000000000000000050 /* SettingsRealFeaturesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsRealFeaturesTests.swift; sourceTree = "<group>"; };
 		R40100000000000000000055 /* MonetisationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MonetisationTests.swift; sourceTree = "<group>"; };
@@ -1398,6 +1405,11 @@
 		D40100000000000000000019 /* ShellSidebar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellSidebar.swift; path = Features/Sidebar/ShellSidebar.swift; sourceTree = "<group>"; };
 		D4010000000000000000001A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D4010000000000000000001B /* ModulaPullActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPullActions.swift; path = DesignSystem/ModulaPullActions.swift; sourceTree = "<group>"; };
+		A12115010000000000000005 /* ModulaScrollLinkedTabs.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaScrollLinkedTabs.swift; path = DesignSystem/Interaction/ModulaScrollLinkedTabs.swift; sourceTree = "<group>"; };
+		A12114010000000000000004 /* ModulaPullToReveal.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPullToReveal.swift; path = DesignSystem/Interaction/ModulaPullToReveal.swift; sourceTree = "<group>"; };
+		A12113010000000000000003 /* ModulaSlideToConfirm.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaSlideToConfirm.swift; path = DesignSystem/Interaction/ModulaSlideToConfirm.swift; sourceTree = "<group>"; };
+		A12112010000000000000002 /* ModulaGlassMorphPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaGlassMorphPanel.swift; path = DesignSystem/Interaction/ModulaGlassMorphPanel.swift; sourceTree = "<group>"; };
+		A12111010000000000000001 /* ModulaFeedback.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaFeedback.swift; path = DesignSystem/Interaction/ModulaFeedback.swift; sourceTree = "<group>"; };
 		D4010000000000000000001C /* ModulaPullEffects.metal */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.metal; name = ModulaPullEffects.metal; path = DesignSystem/ModulaPullEffects.metal; sourceTree = "<group>"; };
 		D4010000000000000000001D /* IntelligenceChatView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceChatView.swift; path = Features/Intelligence/IntelligenceChatView.swift; sourceTree = "<group>"; };
 		BA8EC4936B6CC51C50BAD143 /* IntelligenceMissionDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceMissionDetailView.swift; path = Features/Intelligence/IntelligenceMissionDetailView.swift; sourceTree = "<group>"; };
@@ -1860,6 +1872,7 @@
 				E3BEFE2C31D7E058C3A0880F /* Round15Tests.swift */,
 				D91AB23E4F5C6D7E8091A013 /* SproutStickerPackTests.swift */,
 				F70100000000000000000004 /* EffectKitTests.swift */,
+				A12116010000000000000006 /* ModulaInteractionFoundationTests.swift */,
 				878DB46F26B16EDEA1A7C3FF /* ProfilePostsFetchRetryTests.swift */,
 				C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */,
 				C0MM00010000000000000042 /* CommunityShellTests.swift */,
@@ -2608,6 +2621,11 @@
 				G40100000000000000000006 /* TypographyPreview.swift */,
 				E30100000000000000000008 /* ModulaProgressiveHeader.swift */,
 				D4010000000000000000001B /* ModulaPullActions.swift */,
+				A12115010000000000000005 /* ModulaScrollLinkedTabs.swift */,
+				A12114010000000000000004 /* ModulaPullToReveal.swift */,
+				A12113010000000000000003 /* ModulaSlideToConfirm.swift */,
+				A12112010000000000000002 /* ModulaGlassMorphPanel.swift */,
+				A12111010000000000000001 /* ModulaFeedback.swift */,
 				D4010000000000000000001C /* ModulaPullEffects.metal */,
 				E3010000000000000000000A /* ModulaContextMenu.swift */,
 				E3010000000000000000000B /* ModulaMediaViewer.swift */,
@@ -3105,6 +3123,7 @@
 				31D7E058C3A0880F54737510 /* Round15Tests.swift in Sources */,
 				D91AB23E4F5C6D7E8091A014 /* SproutStickerPackTests.swift in Sources */,
 				F70200000000000000000004 /* EffectKitTests.swift in Sources */,
+				A12116020000000000000006 /* ModulaInteractionFoundationTests.swift in Sources */,
 				5950694F1084A846229A0592 /* ProfilePostsFetchRetryTests.swift in Sources */,
 				C0F11D1A0000000000000B01 /* PhotoFilterDialTests.swift in Sources */,
 				C0MM00010000000000000041 /* CommunityShellTests.swift in Sources */,
@@ -3744,6 +3763,11 @@
 				86490CE17BE2CC4CB60E1B35 /* ModulaLinkRow.swift in Sources */,
 				92F4F988A6D9B6CB8D44F9D6 /* ModulaHubScaffold.swift in Sources */,
 				D5010000000000000000001B /* ModulaPullActions.swift in Sources */,
+				A12115020000000000000005 /* ModulaScrollLinkedTabs.swift in Sources */,
+				A12114020000000000000004 /* ModulaPullToReveal.swift in Sources */,
+				A12113020000000000000003 /* ModulaSlideToConfirm.swift in Sources */,
+				A12112020000000000000002 /* ModulaGlassMorphPanel.swift in Sources */,
+				A12111020000000000000001 /* ModulaFeedback.swift in Sources */,
 				D5010000000000000000001C /* ModulaPullEffects.metal in Sources */,
 				9B142191BFBCE380907C8378 /* GeneratedDesignContract.swift in Sources */,
 				C89812CA3410607F237A67DC /* AccountSettingsView.swift in Sources */,

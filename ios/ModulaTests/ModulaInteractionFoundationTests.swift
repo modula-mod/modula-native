@@ -1,0 +1,175 @@
+import XCTest
+@testable import Modula
+
+/// X-UI interaction foundation (11 Dec 2026): pure maths and gates only, in
+/// the `HapticGate` style. No audio hardware, no snapshots — how the primitives
+/// feel is Andrei's phone check, what they decide is tested here.
+final class ModulaInteractionFoundationTests: XCTestCase {
+
+    // MARK: - Feedback gate
+
+    func testInterfaceSoundsOffSilencesEveryCue() {
+        for cue in ModulaCue.allCases {
+            XCTAssertFalse(ModulaFeedbackGate.shouldSound(cue: cue, enabled: false,
+                                                           voiceOver: false,
+                                                           secondsSinceLastTick: nil), "\(cue)")
+        }
+    }
+
+    func testVoiceOverSilencesEveryCue() {
+        for cue in ModulaCue.allCases {
+            XCTAssertFalse(ModulaFeedbackGate.shouldSound(cue: cue, enabled: true,
+                                                           voiceOver: true,
+                                                           secondsSinceLastTick: nil), "\(cue)")
+        }
+    }
+
+    func testTickIsRateLimitedAndOtherCuesAreNot() {
+        XCTAssertTrue(ModulaFeedbackGate.shouldSound(cue: .tick, enabled: true, voiceOver: false,
+                                                      secondsSinceLastTick: nil))
+        XCTAssertFalse(ModulaFeedbackGate.shouldSound(cue: .tick, enabled: true, voiceOver: false,
+                                                       secondsSinceLastTick: 0.039))
+        XCTAssertTrue(ModulaFeedbackGate.shouldSound(cue: .tick, enabled: true, voiceOver: false,
+                                                      secondsSinceLastTick: 0.04))
+        // A tick a moment ago never swallows a completion or an error.
+        for cue in ModulaCue.allCases where cue != .tick {
+            XCTAssertTrue(ModulaFeedbackGate.shouldSound(cue: cue, enabled: true, voiceOver: false,
+                                                          secondsSinceLastTick: 0), "\(cue)")
+        }
+    }
+
+    func testEveryCueHasAHaptic() {
+        XCTAssertEqual(ModulaCue.tick.haptic, .selection)
+        XCTAssertEqual(ModulaCue.open.haptic, .contextOpen)
+        XCTAssertEqual(ModulaCue.complete.haptic, .success)
+        XCTAssertEqual(ModulaCue.error.haptic, .failure)
+        // Total: every case resolves, so a new cue cannot ship sound-only.
+        XCTAssertEqual(ModulaCue.allCases.count, 7)
+        for cue in ModulaCue.allCases { XCTAssertFalse(cue.haptic.rawValue.isEmpty) }
+    }
+
+    func testCueToneTableStaysWithinGainAndDurationCaps() {
+        for cue in ModulaCue.allCases {
+            XCTAssertFalse(cue.tones.isEmpty, "\(cue)")
+            for tone in cue.tones {
+                XCTAssertLessThanOrEqual(tone.gain, 0.3, "\(cue)")
+                XCTAssertGreaterThan(tone.dur, 0, "\(cue)")
+            }
+            let total = cue.tones.reduce(0) { $0 + $1.dur } + ModulaSoundSynthesiser.tail
+            XCTAssertLessThanOrEqual(total, 0.35, "\(cue) runs \(total) s")
+        }
+    }
+
+    // MARK: - Slide to confirm
+
+    func testSlideCommitsOnlyAtOrPastTheThreshold() {
+        XCTAssertFalse(ModulaSlideConfirmMath.commits(progress: 0))
+        XCTAssertFalse(ModulaSlideConfirmMath.commits(progress: 0.79))
+        XCTAssertTrue(ModulaSlideConfirmMath.commits(progress: 0.8))
+        XCTAssertTrue(ModulaSlideConfirmMath.commits(progress: 1))
+    }
+
+    func testDraggingBackCancels() {
+        // Past the threshold mid-drag, back below it before release: the
+        // release progress is the only thing judged.
+        var progress = ModulaSlideConfirmMath.clamped(0.95)
+        XCTAssertTrue(ModulaSlideConfirmMath.commits(progress: progress))
+        progress = ModulaSlideConfirmMath.clamped(0.4)
+        XCTAssertFalse(ModulaSlideConfirmMath.commits(progress: progress))
+    }
+
+    func testSlideDetentsCrossedBothWays() {
+        XCTAssertEqual(ModulaSlideConfirmMath.detentsCrossed(from: 0, to: 0.2), 0)
+        XCTAssertEqual(ModulaSlideConfirmMath.detentsCrossed(from: 0.2, to: 0.25), 1)
+        XCTAssertEqual(ModulaSlideConfirmMath.detentsCrossed(from: 0.2, to: 0.6), 2)
+        XCTAssertEqual(ModulaSlideConfirmMath.detentsCrossed(from: 0, to: 1), 3)
+        XCTAssertEqual(ModulaSlideConfirmMath.detentsCrossed(from: 0.6, to: 0.2), 2)
+        XCTAssertEqual(ModulaSlideConfirmMath.detentsCrossed(from: 0.5, to: 0.5), 0)
+    }
+
+    func testSlideProgressClamps() {
+        XCTAssertEqual(ModulaSlideConfirmMath.clamped(-0.3), 0)
+        XCTAssertEqual(ModulaSlideConfirmMath.clamped(1.4), 1)
+    }
+
+    // MARK: - Pull to reveal
+
+    func testPullRevealDragThresholds() {
+        XCTAssertEqual(ModulaPullRevealMath.revealed(afterDrag: 24, currently: false), true)
+        XCTAssertEqual(ModulaPullRevealMath.revealed(afterDrag: -24, currently: true), false)
+        XCTAssertNil(ModulaPullRevealMath.revealed(afterDrag: 23, currently: false))
+        XCTAssertNil(ModulaPullRevealMath.revealed(afterDrag: -23, currently: true))
+        // Pulling down an open card, or up a closed one, changes nothing.
+        XCTAssertNil(ModulaPullRevealMath.revealed(afterDrag: 80, currently: true))
+        XCTAssertNil(ModulaPullRevealMath.revealed(afterDrag: -80, currently: false))
+    }
+
+    // MARK: - Scroll-linked tabs
+
+    func testIndicatorProgressExactAtPageBoundaries() {
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 0, pageWidth: 390, count: 4), 0)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 390, pageWidth: 390, count: 4), 1)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 780, pageWidth: 390, count: 4), 2)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 1170, pageWidth: 390, count: 4), 3)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 195, pageWidth: 390, count: 4), 0.5)
+    }
+
+    func testIndicatorProgressClampedAtBothEnds() {
+        // Rubber-banding never drags the indicator off the track.
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: -120, pageWidth: 390, count: 4), 0)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 1500, pageWidth: 390, count: 4), 3)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 100, pageWidth: 0, count: 4), 0)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 100, pageWidth: 390, count: 1), 0)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 100, pageWidth: 390, count: 0), 0)
+    }
+
+    func testIndicatorXTracksProgress() {
+        XCTAssertEqual(ModulaTabIndicatorMath.indicatorX(progress: 0, tabWidth: 90), 0)
+        XCTAssertEqual(ModulaTabIndicatorMath.indicatorX(progress: 0.5, tabWidth: 90), 45)
+        XCTAssertEqual(ModulaTabIndicatorMath.indicatorX(progress: 3, tabWidth: 90), 270)
+    }
+
+    func testTabPositionCrossesDisabledTabsWithoutSettlingOnThem() {
+        // Tabs 0, 2 and 3 are pages; tab 1 is disabled.
+        let enabled = [0, 2, 3]
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 0, enabledTabIndices: enabled), 0)
+        // Half way through the first swipe the indicator is over the disabled
+        // tab in transit, and settles exactly on the next enabled one.
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 0.5, enabledTabIndices: enabled), 1)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 1, enabledTabIndices: enabled), 2)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 1.5, enabledTabIndices: enabled), 2.5)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 2, enabledTabIndices: enabled), 3)
+        // Clamped, a lone enabled tab, and none at all.
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: -1, enabledTabIndices: enabled), 0)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 9, enabledTabIndices: enabled), 3)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 0, enabledTabIndices: [2]), 2)
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 0, enabledTabIndices: []), 0)
+        // All enabled is the identity the bar had before disabled pages left.
+        XCTAssertEqual(ModulaTabIndicatorMath.tabPosition(progress: 1.5, enabledTabIndices: [0, 1, 2, 3]), 1.5)
+    }
+
+    func testResolvedSelectionHonoursDisabledTabs() {
+        func item(_ id: String, enabled: Bool = true) -> ModulaTabItem<String> {
+            ModulaTabItem(id: id, title: id, isEnabled: enabled)
+        }
+        let items = [item("a"), item("b", enabled: false), item("c"), item("d", enabled: false)]
+        // An enabled selection stays, wherever it came from.
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("c", in: items), "c")
+        // A disabled selection resolves to the nearest enabled tab, the
+        // earlier of two equally near; a disabled last tab falls back inward.
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("b", in: items), "a")
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("d", in: items), "c")
+        // A vanished selection takes the first enabled tab.
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("gone", in: items), "a")
+        XCTAssertEqual(ModulaTabIndicatorMath.resolvedSelection("gone", in: [item("a", enabled: false), item("b")]), "b")
+        // Nothing enabled resolves to nil, so the caller's binding is left alone.
+        XCTAssertNil(ModulaTabIndicatorMath.resolvedSelection("a", in: [item("a", enabled: false)]))
+        XCTAssertNil(ModulaTabIndicatorMath.resolvedSelection("a", in: [ModulaTabItem<String>]()))
+    }
+
+    func testBadgeAccessibilityValueMatchesSegmentedControl() {
+        XCTAssertEqual(ModulaTabIndicatorMath.badgeAccessibilityValue(count: 3), "3 new")
+        XCTAssertEqual(ModulaTabIndicatorMath.badgeAccessibilityValue(count: 0), "0 new")
+        XCTAssertEqual(ModulaTabIndicatorMath.badgeAccessibilityValue(count: nil), "")
+    }
+}
