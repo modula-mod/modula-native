@@ -26,7 +26,7 @@ extension View {
     }
 }
 
-/// The panel header: back chevron + real glass-capsule field + clear + save.
+/// The panel header: back chevron + one plain field + clear + save.
 /// The field is the panel's reason, so it is present from the first frame —
 /// the pushed screen's invisible-until-tapped `.searchable` field is the oddity
 /// this fixes. Kept out of SearchScreen (already 746 lines) deliberately.
@@ -58,6 +58,10 @@ struct SearchOverlayHeader: View {
             .accessibilityIdentifier("spatial.search.back")
 
             HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 TextField("Search people, posts, modules, Moliboos", text: $query)
                     .focused(focused)
                     .submitLabel(.search)
@@ -82,13 +86,11 @@ struct SearchOverlayHeader: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(height: 44)
-            .modulaGlass(in: Capsule(), interactive: true)
-            .overlay {
-                // Modula Teal focus ring (the app accent, Teal by default).
-                Capsule().stroke(Color.accentColor, lineWidth: 1.5)
-                    .opacity(focused.wrappedValue ? 1 : 0)
-            }
+            .frame(height: 42)
+            // A plain well on the panel's one surface: no glass capsule, no
+            // accent ring shouting over the list (2026-12-11).
+            .background(Color.primary.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             if hasQuery {
                 Button(action: onToggleSave) {

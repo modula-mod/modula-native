@@ -119,8 +119,14 @@ final class SpatialNavigationCoordinator {
     /// Screens pushed from inside the profile sheet stay inside it (own back stack).
     var sheetPath: [AppRoute] = []
     /// Live upward drag on the bottom bar (negative = finger moving up) so the dock tracks the
-    /// finger before it settles. Reset to 0 when the drag ends.
-    var liveDockDrag: CGFloat = 0
+    /// finger before it settles. Nil means no finger is tracking: 0 is a real
+    /// tracked position (the finger came back to where it started), and the
+    /// layer must never settle the panel while that finger is still down.
+    var liveDockDrag: CGFloat?
+    /// The summon drag's release velocity (pt/s, positive = finger moving
+    /// down), left here for the dock layer to consume once: a flicked panel
+    /// settles at the finger's speed, a tapped one at the panel spring's.
+    var dockReleaseVelocity: CGFloat = 0
     /// Called on every change (NavigationCoordinator mirrors the sidebar freeze flags).
     @ObservationIgnored var onTransition: (@MainActor (SpatialSheet?, SpatialSheet?) -> Void)?
     /// Global frames of inner horizontal galleries / module surfaces that own horizontal drags.
@@ -288,6 +294,118 @@ enum SpatialDockGeometry {
 
 }
 
+// MARK: - Full-body panel math (Modules up, Search down)
+
+/// Which screen edge a full-body panel lives on: Modules slides up from the
+/// bottom, Search slides down from the top (Andrei, 2026-12-06). One math
+/// for both, mirrored — the feel must be identical in either direction.
+enum FullBodyPanelEdge: Sendable {
+    case bottom, top
+}
+
+/// Pure drag / settle / behind-content math for the two full-body panels.
+/// Progress is the single number everything reads: 0 = parked off screen,
+/// 1 = settled full body, a little over 1 while a dismiss drag rubber-bands
+/// past the settled edge. Views turn it into transforms only (offset, scale,
+/// opacity) — the panel is laid out once at its settled size and never
+/// reflows, blurs or re-rasterises while it moves.
+enum FullBodyPanelMath {
+    /// A release faster than this (pt/s, either way) is a flick and wins over
+    /// distance: a short fast swipe dismisses, a long slow drag let go
+    /// gently can still come back.
+    static let flickVelocity: CGFloat = 450
+    /// Slow-drag distance rules, with hysteresis. A full-screen panel must
+    /// not demand half the screen: dragging a settled panel more than 28 %
+    /// of the way out dismisses it, and a summon drag that brings more than
+    /// 22 % of it in opens it.
+    static let dismissProgress: CGFloat = 0.72
+    static let openProgress: CGFloat = 0.22
+    /// The screen behind, at progress 1: scaled down a touch, dimmed, and
+    /// shifted away from the panel's edge, so the panel reads as a surface
+    /// arriving over a place that is still there (the ChatGPT sidebar feel,
+    /// turned vertical). Subtle on purpose — no blur, no card corners.
+    static let behindScaleDrop: CGFloat = 0.035
+    static let behindDim: Double = 0.22
+    static let behindShift: CGFloat = 18
+    /// Rubber band past the settled edge never gives more than this.
+    static let rubberBandLimit: CGFloat = 48
+
+    static func clamped(_ progress: CGFloat) -> CGFloat { min(max(progress, 0), 1) }
+
+    /// Panel offset from its settled place. Progress over 1 (rubber band)
+    /// carries it a few points past settled; 0 parks it exactly off screen.
+    static func offset(progress: CGFloat, height: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
+        let away = (1 - max(progress, 0)) * height
+        return edge == .bottom ? away : -away
+    }
+
+    /// Resistance past the settled edge: the first points give almost
+    /// freely, then it stiffens, and it never reaches `rubberBandLimit`.
+    /// 30 pt of finger gives ~10 pt of panel, 120 pt gives 24.
+    static func rubberBandedOvershoot(_ overshoot: CGFloat) -> CGFloat {
+        guard overshoot > 0 else { return 0 }
+        return rubberBandLimit * overshoot / (overshoot + 120)
+    }
+
+    /// Progress while a settled panel is dragged. `translation` is the
+    /// gesture's height value (positive = finger moving down), already
+    /// anchored where the drag engaged, so the panel follows the finger
+    /// 1:1 towards closed and rubber-bands the other way.
+    static func dismissProgress(translation: CGFloat, height: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
+        guard height > 0 else { return 1 }
+        let towardClosed = edge == .bottom ? translation : -translation
+        if towardClosed >= 0 { return max(0, 1 - towardClosed / height) }
+        return 1 + rubberBandedOvershoot(-towardClosed) / height
+    }
+
+    /// Whether a released drag settles open. `velocity` is the gesture's
+    /// height velocity in pt/s (positive = moving down). A flick decides
+    /// first; otherwise the distance rules above, by where the drag started.
+    static func settlesOpen(progress: CGFloat, velocity: CGFloat,
+                            edge: FullBodyPanelEdge, startingOpen: Bool) -> Bool {
+        let towardClosed = edge == .bottom ? velocity : -velocity
+        if towardClosed > flickVelocity { return false }
+        if towardClosed < -flickVelocity { return true }
+        return startingOpen ? progress > dismissProgress : progress > openProgress
+    }
+
+    /// Gesture velocity (pt/s) as progress per second, for a settle spring
+    /// that leaves at the speed the finger left it.
+    static func progressVelocity(velocity: CGFloat, height: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
+        guard height > 0 else { return 0 }
+        let towardClosed = edge == .bottom ? velocity : -velocity
+        return min(max(-towardClosed / height, -4), 4)
+    }
+
+    /// Progress velocity in the units `interpolatingSpring` actually takes:
+    /// whole remaining distances per second, positive towards the target.
+    /// Passing absolute progress/s was wrong twice over — a dismiss flick
+    /// (negative progress velocity, target below) started the spring moving
+    /// back open, and a settle-open from 0.85 was understated by the 0.15
+    /// still to travel. No distance left means no velocity to express.
+    static func relativeSpringVelocity(progressVelocity: CGFloat,
+                                       progress: CGFloat, target: CGFloat) -> CGFloat {
+        let distance = target - progress
+        guard abs(distance) > 0.001 else { return 0 }
+        return min(max(progressVelocity / distance, -8), 8)
+    }
+
+    static func behindScale(progress: CGFloat) -> CGFloat {
+        1 - behindScaleDrop * clamped(progress)
+    }
+
+    static func behindDimOpacity(progress: CGFloat) -> Double {
+        behindDim * Double(clamped(progress))
+    }
+
+    /// The screen behind drifts away from the arriving panel: up a little
+    /// under Modules, down a little under Search.
+    static func behindShift(progress: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
+        let shift = behindShift * clamped(progress)
+        return edge == .bottom ? -shift : shift
+    }
+}
+
 // MARK: - Layout tokens
 
 /// Sheet geometry from the spec: ~97–98 % width, an 8–12 pt Home strip, 28–36 pt corners.
@@ -307,6 +425,21 @@ enum SpatialSheetMetrics {
 
     /// Quick and crisp, no bounce at rest; same curve as the sidebar so both sheets feel alike.
     static var settleSpring: Animation { .spring(duration: 0.3, bounce: 0) }
+    /// A full-body panel opened or closed by a tap: one surface travelling
+    /// the whole screen, so a little slower than the sheets and damped
+    /// enough never to bounce past the edge and show the screen behind.
+    static var panelSpring: Animation { .spring(response: 0.38, dampingFraction: 0.94) }
+    /// The same panel released from a drag, leaving at the finger's speed.
+    /// Mass 1, stiffness (2pi/0.38)^2 and damping 2 * 0.94 * 2pi/0.38 are
+    /// the tap spring's response and damping exactly, so a drag let go at
+    /// rest and a tap are the same motion. The velocity is converted to
+    /// relative units here, where progress and target are both known, so
+    /// no caller can hand the spring absolute progress/s again.
+    static func panelSettle(progressVelocity: CGFloat, progress: CGFloat, target: CGFloat) -> Animation {
+        .interpolatingSpring(stiffness: 273.44, damping: 31.09,
+                             initialVelocity: Double(FullBodyPanelMath.relativeSpringVelocity(
+                                progressVelocity: progressVelocity, progress: progress, target: target)))
+    }
     /// Softer entrance for the profile sheet (motion step 5): matches `modulaAppear`
     /// (response 0.45, damping 0.85) so the sheet arrives as one surface instead of
     /// a card shoved in. The settle spring stays crisp for gestures, the dock and

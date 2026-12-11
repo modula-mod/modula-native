@@ -3263,26 +3263,25 @@ struct ConnectPhoneNumbersRow: View {
     }
 }
 
-/// Modules Dock: a built-in tile for the Connect preview (it isn't a catalogue product).
+/// Modules Dock: a built-in row for the Connect preview (it isn't a catalogue
+/// product). A row like every other in the panel, not a glass card.
 struct ConnectDockTile: View {
     var open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 12) {
-                ModulaConnectMark(size: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Modula Connect").font(.subheadline.weight(.semibold))
+            HStack(spacing: ModulaSpacing.sm) {
+                ModulaConnectMark(size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Modula Connect").font(.body).foregroundStyle(.primary)
                     Text("Get your Modula Number · Preview").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            .padding(12)
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .buttonStyle(.plain)
         .accessibilityIdentifier("accessory.module.connect")
     }
 }
