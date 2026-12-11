@@ -248,69 +248,74 @@ struct AudioRoomCreateSheet: View {
     private var store: AudioRoomStore { app.audioRooms }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Room") {
-                    TextField("Title", text: $title)
-                        .accessibilityIdentifier("audioRooms.create.title")
-                    TextField("Description (optional)", text: $description, axis: .vertical)
-                        .lineLimit(3...)
-                }
-                Section("When") {
-                    Toggle("Schedule for later", isOn: $schedule)
-                        .disabled(!store.capabilities.schedulingEnabled)
-                    if schedule {
-                        DatePicker(
-                            "Starts",
-                            selection: $startsAt,
-                            in: Date()...,
-                            displayedComponents: [.date, .hourAndMinute]
-                        )
-                    } else {
-                        Text("Goes live as soon as you create it.")
+        // Audit 13: a scrollable form, so the shared sheet owns the
+        // sizing. .form is [.medium, .large] — the detents this sheet
+        // already had — and the title, Cancel and confirm actions stay
+        // in its own navigation bar.
+        ModulaSheet(sizing: .form, contentScrolls: true) {
+            NavigationStack {
+                Form {
+                    Section("Room") {
+                        TextField("Title", text: $title)
+                            .accessibilityIdentifier("audioRooms.create.title")
+                        TextField("Description (optional)", text: $description, axis: .vertical)
+                            .lineLimit(3...)
+                    }
+                    Section("When") {
+                        Toggle("Schedule for later", isOn: $schedule)
+                            .disabled(!store.capabilities.schedulingEnabled)
+                        if schedule {
+                            DatePicker(
+                                "Starts",
+                                selection: $startsAt,
+                                in: Date()...,
+                                displayedComponents: [.date, .hourAndMinute]
+                            )
+                        } else {
+                            Text("Goes live as soon as you create it.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        if !store.capabilities.schedulingEnabled {
+                            Text("Scheduling isn’t enabled on the server yet — rooms start straight away.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Section("Recording") {
+                        Toggle("Record this room", isOn: $record)
+                            .disabled(!store.capabilities.recordingEnabled)
+                        Text("Listeners are told when a room is being recorded. Clips are listed after the room ends.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    if !store.capabilities.schedulingEnabled {
-                        Text("Scheduling isn’t enabled on the server yet — rooms start straight away.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                    if let error {
+                        Section {
+                            Text(error).foregroundStyle(.red).font(.subheadline)
+                        }
                     }
-                }
-                Section("Recording") {
-                    Toggle("Record this room", isOn: $record)
-                        .disabled(!store.capabilities.recordingEnabled)
-                    Text("Listeners are told when a room is being recorded. Clips are listed after the room ends.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if let error {
                     Section {
-                        Text(error).foregroundStyle(.red).font(.subheadline)
+                        Text("You’re the host. Up to 13 people can speak at once; listeners are unlimited. Listeners raise a hand when they’d like to speak.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                Section {
-                    Text("You’re the host. Up to 13 people can speak at once; listeners are unlimited. Listeners raise a hand when they’d like to speak.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .navigationTitle("Start an audio room")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(schedule ? "Schedule room" : "Start room") {
-                        Task { await create() }
+                .navigationTitle("Start an audio room")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
                     }
-                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || isCreating)
-                    .accessibilityIdentifier("audioRooms.create.confirm")
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(schedule ? "Schedule room" : "Start room") {
+                            Task { await create() }
+                        }
+                        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || isCreating)
+                        .accessibilityIdentifier("audioRooms.create.confirm")
+                    }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
         .modulaSheetStyle()
     }
 

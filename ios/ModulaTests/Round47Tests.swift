@@ -102,4 +102,265 @@ final class Round47Tests: XCTestCase {
         let anchors = SettingsChangedDefaults.entries.map(\.anchor)
         XCTAssertEqual(anchors.count, Set(anchors).count)
     }
+
+    // MARK: S08 changed-settings scope + reset never widens privacy (written on the VPS, unexecuted)
+
+    private func entry(_ key: String) -> SettingsChangedDefaults.Entry {
+        SettingsChangedDefaults.entries.first { $0.key == key }!
+    }
+
+    /// Every stored audience that is not an explicit Everyone survives an
+    /// individual reset and Reset All, and the composer reader never makes
+    /// it Everyone either.
+    func testResetNeverWidensTheDefaultAudience() {
+        let key = ModulaPreferences.Key.creatorDefaultAudience
+        let matrix: [(String, AudienceSelection)] = [
+            ("followers", .followers), ("private", .onlyMe),
+            ("close", .onlyMe), ("onlyMe", .onlyMe), ("only-me", .onlyMe),
+            ("", .onlyMe), ("unrecognised", .onlyMe), ("PUBLIC", .onlyMe),
+        ]
+        for (raw, expected) in matrix {
+            let d = scratch()
+            let previous = ModulaPreferences.store
+            ModulaPreferences.store = d
+            defer { ModulaPreferences.store = previous }
+            d.set(raw, forKey: key)
+            d.set(true, forKey: ModulaPreferences.Key.batteryDataSaver)
+            XCTAssertTrue(SettingsChangedDefaults.isKeptFromReset(entry(key), in: d), raw)
+            XCTAssertFalse(SettingsChangedDefaults.reset(entry(key), in: d), raw)
+            XCTAssertEqual(SettingsChangedDefaults.resetAll(in: d).map(\.key), [key], raw)
+            XCTAssertEqual(d.string(forKey: key), raw, "reset rewrote the audience: \(raw)")
+            XCTAssertNil(d.object(forKey: ModulaPreferences.Key.batteryDataSaver), raw)
+            XCTAssertEqual(ModulaPreferences.creatorDefaultAudience, expected, raw)
+            XCTAssertNotEqual(ModulaPreferences.creatorDefaultAudience, .everyone, raw)
+        }
+    }
+
+    func testWronglyTypedAudienceIsListedKeptAndOnlyMe() {
+        let key = ModulaPreferences.Key.creatorDefaultAudience
+        let d = scratch()
+        let previous = ModulaPreferences.store
+        ModulaPreferences.store = d
+        defer { ModulaPreferences.store = previous }
+        d.set(42, forKey: key)
+        XCTAssertEqual(SettingsChangedDefaults.changed(in: d).map(\.key), [key])
+        XCTAssertEqual(SettingsChangedDefaults.resetAll(in: d).map(\.key), [key])
+        XCTAssertNotNil(d.object(forKey: key))
+        XCTAssertEqual(ModulaPreferences.creatorDefaultAudience, .onlyMe)
+    }
+
+    func testAbsentAndExplicitEveryoneAreTheShippedDefault() {
+        let key = ModulaPreferences.Key.creatorDefaultAudience
+        let d = scratch()
+        let previous = ModulaPreferences.store
+        ModulaPreferences.store = d
+        defer { ModulaPreferences.store = previous }
+        XCTAssertEqual(ModulaPreferences.creatorDefaultAudience, .everyone)
+        XCTAssertTrue(SettingsChangedDefaults.changed(in: d).isEmpty)
+        d.set("public", forKey: key)
+        XCTAssertEqual(ModulaPreferences.creatorDefaultAudience, .everyone)
+        XCTAssertTrue(SettingsChangedDefaults.changed(in: d).isEmpty, "the default is not a change")
+        XCTAssertFalse(SettingsChangedDefaults.isKeptFromReset(entry(key), in: d))
+        XCTAssertEqual(SettingsChangedDefaults.describe(.string("public")), "Everyone")
+        XCTAssertEqual(SettingsChangedDefaults.describe(.string("private")), "Only Me")
+    }
+
+    /// Direction-aware: narrower than the default is kept, wider is reset
+    /// back to the safer default, ordinary preferences reset as before.
+    func testResetAllKeepsNarrowerChoicesAndResetsTheRest() {
+        let d = scratch()
+        let keptKeys = [ModulaPreferences.Key.creatorDefaultAudience, ModulaPreferences.Key.chatsLinkPreviews,
+                        ModulaPreferences.Key.chatsReadReceiptsDisplay, ModulaPreferences.Key.sharingIncludeHandle]
+        d.set("private", forKey: ModulaPreferences.Key.creatorDefaultAudience)
+        d.set(false, forKey: ModulaPreferences.Key.chatsLinkPreviews)
+        d.set(false, forKey: ModulaPreferences.Key.chatsReadReceiptsDisplay)
+        d.set(false, forKey: ModulaPreferences.Key.sharingIncludeHandle)
+        // Wider than shipped: resetting stops photo metadata leaving the device.
+        d.set(true, forKey: ModulaPreferences.Key.mediaSaveOriginals)
+        d.set(true, forKey: ModulaPreferences.Key.batteryDataSaver)
+        d.set("for-you", forKey: ModulaPreferences.Key.feedDefaultMode)
+        XCTAssertEqual(Set(SettingsChangedDefaults.kept(in: d).map(\.key)), Set(keptKeys))
+        XCTAssertEqual(SettingsChangedDefaults.resettable(in: d).count, 3)
+        XCTAssertEqual(Set(SettingsChangedDefaults.resetAll(in: d).map(\.key)), Set(keptKeys))
+        XCTAssertEqual(Set(SettingsChangedDefaults.changed(in: d).map(\.key)), Set(keptKeys))
+        XCTAssertEqual(d.string(forKey: ModulaPreferences.Key.creatorDefaultAudience), "private")
+        for key in keptKeys.dropFirst() { XCTAssertEqual(d.object(forKey: key) as? Bool, false, key) }
+        XCTAssertNil(d.object(forKey: ModulaPreferences.Key.mediaSaveOriginals))
+        // A second Reset All has nothing to do and still keeps them.
+        XCTAssertTrue(SettingsChangedDefaults.resettable(in: d).isEmpty)
+        XCTAssertEqual(Set(SettingsChangedDefaults.resetAll(in: d).map(\.key)), Set(keptKeys))
+    }
+
+    func testCoverageCopyNamesWhatIsMissingAndCountsTheList() {
+        let note = SettingsChangedDefaults.coverageNote
+        XCTAssertTrue(note.contains("\(SettingsChangedDefaults.entries.count) device preferences"), note)
+        XCTAssertTrue(note.contains("does not cover everything in Settings"), note)
+        for missing in ["appearance", "browser data", "digests", "Nodus backup", "chat effects", "server settings"] {
+            XCTAssertTrue(note.contains(missing), missing)
+        }
+        XCTAssertFalse(note.contains("Everything is on its default"))
+        XCTAssertTrue(SettingsChangedDefaults.keptNote.contains("never widens your default audience"))
+    }
+
+    /// The boundary the device export already drew (#545) is the one reset
+    /// respects: none of these may travel in an export file either.
+    func testKeptKeysStayOutOfTheExportAllowlist() {
+        let exported = Set(DeviceSettingsBackup.fields.map(\.key))
+        for key in [ModulaPreferences.Key.creatorDefaultAudience, ModulaPreferences.Key.chatsLinkPreviews,
+                    ModulaPreferences.Key.sharingIncludeHandle, ModulaPreferences.Key.mediaSaveOriginals] {
+            XCTAssertFalse(exported.contains(key), key)
+        }
+    }
+
+    func testWronglyTypedOrdinaryPreferenceIsListedAndResettable() {
+        let d = scratch()
+        d.set("yes", forKey: ModulaPreferences.Key.batteryDataSaver)
+        XCTAssertEqual(SettingsChangedDefaults.changed(in: d).map(\.key),
+                       [ModulaPreferences.Key.batteryDataSaver])
+        XCTAssertTrue(SettingsChangedDefaults.resetAll(in: d).isEmpty)
+        XCTAssertTrue(SettingsChangedDefaults.changed(in: d).isEmpty)
+    }
+
+    // MARK: Audience fail closed (PR 568 review follow-up, written on the VPS, unexecuted)
+
+    /// One parser, two answers: display keeps unknown unknown, a choice
+    /// or a publish narrows it to Only Me. The server post enum is
+    /// exactly public, followers, private, so close is unknown here and
+    /// is never widened to Followers.
+    func testAudienceMatrixDisplayUnknownPublishOnlyMe() {
+        let known: [(String, AudienceSelection, String)] = [
+            ("public", .everyone, "Everyone"),
+            ("followers", .followers, "Followers"),
+            ("private", .onlyMe, "Only Me"),
+            ("only-me", .onlyMe, "Only Me"),
+            ("only_me", .onlyMe, "Only Me"),
+        ]
+        for (raw, expected, title) in known {
+            XCTAssertEqual(AudienceSelection.known(greenfield: raw), expected, raw)
+            XCTAssertEqual(AudienceSelection(greenfield: raw), expected, raw)
+            XCTAssertEqual(DraftLibraryItem.audienceTitle(for: raw), title, raw)
+        }
+        XCTAssertEqual(PostVisibility(parsing: "public"), .public)
+        XCTAssertEqual(PostVisibility(parsing: "followers"), .followers)
+        XCTAssertEqual(PostVisibility(parsing: "private"), .private)
+
+        let unknown: [String?] = [nil, "", "close", "close_friends", "unavailable",
+                                  "PUBLIC", "Public", " public", "everyone", "onlyMe", "mystery"]
+        for raw in unknown {
+            let label = raw ?? "nil"
+            XCTAssertNil(AudienceSelection.known(greenfield: raw), label)
+            XCTAssertEqual(AudienceSelection(greenfield: raw), .onlyMe, label)
+            XCTAssertNil(DraftLibraryItem.audienceTitle(for: raw), label)
+            XCTAssertEqual(PostVisibility(parsing: raw), .unknown, label)
+        }
+    }
+
+    func testRememberedAudienceNeverChosenVersusCorrupt() {
+        let creatorKey = ModulaPreferences.Key.creatorDefaultAudience
+        let previousCreator = UserDefaults.standard.object(forKey: creatorKey)
+        let previousStore = ModulaPreferences.store
+        ModulaPreferences.store = .standard
+        UserDefaults.standard.removeObject(forKey: creatorKey)
+        defer {
+            ModulaPreferences.store = previousStore
+            if let previousCreator { UserDefaults.standard.set(previousCreator, forKey: creatorKey) }
+            else { UserDefaults.standard.removeObject(forKey: creatorKey) }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let d = scratch()
+        let store = DraftStore(capabilities: DraftBackendCapabilities(),
+                               fileStore: PrivateFileStore(domain: .drafts, rootURL: root), defaults: d)
+        store.setAccountID("acct")
+        let key = "modula.creation.lastAudience.acct"
+        XCTAssertEqual(store.lastAudience(), .everyone, "never chosen is the shipped default")
+        for (raw, expected) in [("public", AudienceSelection.everyone), ("followers", .followers),
+                                ("private", .onlyMe), ("close", .onlyMe), ("PUBLIC", .onlyMe), ("", .onlyMe)] {
+            d.set(raw, forKey: key)
+            XCTAssertEqual(store.lastAudience(), expected, raw)
+        }
+        d.set(42, forKey: key)
+        XCTAssertEqual(store.lastAudience(), .onlyMe, "wrong type is corrupt, not never chosen")
+        d.set("public", forKey: key)
+        UserDefaults.standard.set("private", forKey: creatorKey)
+        XCTAssertEqual(store.lastAudience(), .onlyMe, "the creator default still wins")
+    }
+
+    func testDamagedDraftAudienceIsUnlabelledAndPublishesPrivate() throws {
+        func decode(_ audienceField: String) throws -> PostDraft {
+            let json = "{\"id\":\"d\",\"text\":\"hi\",\"lastEdited\":0\(audienceField)}"
+            return try JSONDecoder().decode(PostDraft.self, from: Data(json.utf8))
+        }
+        for field in ["", ",\"audience\":42", ",\"audience\":null",
+                      ",\"audience\":\"close\"", ",\"audience\":\"PUBLIC\""] {
+            let draft = try decode(field)
+            XCTAssertNil(DraftLibraryItem.audienceTitle(for: draft.audience), field)
+            XCTAssertEqual(draft.asCreationDraft(fallbackAccount: "acct").audience, .onlyMe, field)
+            XCTAssertEqual(GreenfieldDraftRepository.bodyObject(draft)["audience"], .string("private"), field)
+        }
+        let followers = try decode(",\"audience\":\"followers\"")
+        XCTAssertEqual(followers.asCreationDraft(fallbackAccount: "acct").audience, .followers)
+        XCTAssertEqual(GreenfieldDraftRepository.bodyObject(followers)["audience"], .string("followers"))
+        let unchosen = PostDraft(id: "d", text: "hi", mediaReferences: [], lastEdited: Date())
+        XCTAssertEqual(unchosen.asCreationDraft(fallbackAccount: "acct").audience, .onlyMe,
+                       "a draft built without an audience is not public")
+    }
+
+    func testArticleUnknownAudiencePickerPreviewAndDefaults() {
+        let client = GreenfieldClient(baseURL: URL(string: "https://api.modula.digital"))
+        func store(_ raw: String) -> ArticleEditorStore {
+            var draft = SocialArticleDraft.fresh(mode: .article, audience: raw)
+            draft.title = "T"
+            return ArticleEditorStore(draft: draft, client: client, capabilities: PostBackendCapabilities())
+        }
+        XCTAssertEqual(store("close").audience, .onlyMe, "the publish body sends this picker value")
+        XCTAssertEqual(store("close").previewPost.visibility, .unknown)
+        XCTAssertEqual(store("private").previewPost.visibility, .private, "not hardcoded public")
+        XCTAssertEqual(store("followers").previewPost.visibility, .followers)
+        XCTAssertEqual(store("public").previewPost.visibility, .public)
+
+        // Missing or wrongly typed, the saved article is refused whole
+        // rather than revived public.
+        let base = "{\"id\":\"a\",\"mode\":\"article\",\"longPostText\":\"\",\"title\":\"T\",\"subtitle\":\"\",\"blocks\":[],\"updatedAt\":0"
+        XCTAssertThrowsError(try JSONDecoder().decode(SocialArticleDraft.self, from: Data((base + "}").utf8)))
+        XCTAssertThrowsError(try JSONDecoder().decode(SocialArticleDraft.self, from: Data((base + ",\"audience\":42}").utf8)))
+
+        let d = scratch()
+        let previous = ModulaPreferences.store
+        ModulaPreferences.store = d
+        defer { ModulaPreferences.store = previous }
+        d.set("private", forKey: ModulaPreferences.Key.creatorDefaultAudience)
+        XCTAssertEqual(SocialArticleDraft.fresh(mode: .article).audience, "private")
+        XCTAssertEqual(CreationDraft.fromShare(text: "hi", url: nil, imageIDs: [], accountID: "acct").audience, .onlyMe)
+    }
+
+    func testPostRenderingAndHomeNeverGuessPublic() {
+        func post(_ id: String, _ audience: String?) -> SocialPost {
+            SocialPost(id: id, author: nil, createdAt: Date(), editedAt: nil, feed: nil, text: id,
+                       kind: .text, visibility: PostVisibility(parsing: audience), audience: audience,
+                       media: [], link: nil, module: nil, glowColour: nil,
+                       engagement: .init(liked: false, saved: false, reposted: false, viewerReaction: nil,
+                                         likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0,
+                                         reactionCount: 0))
+        }
+        let posts = PostStateStore()
+        posts.upsert(post("p", "public"))
+        posts.upsert(post("p", nil))
+        XCTAssertEqual(posts.post(id: "p")?.visibility, .public, "omitted keeps what was proved")
+        posts.upsert(post("p", "close"))
+        XCTAssertEqual(posts.post(id: "p")?.visibility, .unknown, "present unknown beats stale public")
+        XCTAssertEqual(posts.post(id: "p")?.audience, "close")
+
+        let client = GreenfieldClient(baseURL: URL(string: "https://api.modula.digital"))
+        let homePosts = PostStateStore()
+        let home = HomeStore(client: client, posts: homePosts,
+                             postActions: PostActionController(client: client, state: homePosts))
+        for (id, raw) in [("missing", nil), ("close", "close"), ("caps", "PUBLIC"),
+                          ("followers", "followers"), ("private", "private")] as [(String, String?)] {
+            home.ingestPublished(post(id, raw))
+            XCTAssertTrue(home.state(for: .following).items.isEmpty, id)
+        }
+        home.ingestPublished(post("public", "public"))
+        XCTAssertEqual(home.state(for: .following).items.map(\.id), ["public"])
+    }
 }

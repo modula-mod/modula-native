@@ -77,8 +77,10 @@ enum SocialReaction: String, Hashable, Sendable, CaseIterable {
 enum PostVisibility: String, Hashable, Sendable {
     case `public`, followers, `private`, unknown
 
+    /// Display, so unknown stays unknown. Exact server spellings only:
+    /// lowercasing first rendered a corrupt PUBLIC as a public post.
     init(parsing raw: String?) {
-        switch (raw ?? "").lowercased() {
+        switch raw {
         case "public": self = .public
         case "followers": self = .followers
         case "private": self = .private

@@ -252,7 +252,7 @@ struct ModulaPDFInlineCarousel: View {
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $slide)
             .scrollIndicators(.hidden)
-            .sensoryFeedback(.selection, trigger: currentSlide)
+            .modulaSensoryFeedback(.selection, trigger: currentSlide)
             .accessibilityIdentifier("pdf.inline.carousel")
         }
     }

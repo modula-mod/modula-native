@@ -10,7 +10,9 @@ import Foundation
 // not supply one. Payment completion is server-driven: the server answers
 // with a Stripe `clientSecret`, which the app confirms with the Stripe SDK
 // (see `StripePaymentPresenter`); there is no checkout URL and no browser
-// step. A null clientSecret means no payment was needed.
+// step. A null clientSecret is not success: the row starts
+// pending_payment, so the caller refetches it (the confirmation calls
+// below) and shows success only on an explicitly settled server status.
 
 struct MonetisationService {
     let client: GreenfieldClient
@@ -154,6 +156,33 @@ struct MonetisationService {
             ]),
             idempotencyKey: idempotencyKey ?? UUID().uuidString
         )
+    }
+
+    // MARK: Settlement refetches (audit 17)
+    //
+    // The create calls and Stripe's PaymentSheet never prove the server
+    // settled anything; its webhook does. These refetch the created row
+    // by id. There is no live-stream gift list route, so a live gift can
+    // never be confirmed in-app today and the sheet says so instead of
+    // claiming it was sent.
+
+    func subscriptionConfirmation(subscriptionId: String) async throws -> MonetisationPaymentConfirmation {
+        let row = try await mySubscriptions().first { $0.subscriptionId == subscriptionId }
+        return .subscription(status: row?.status)
+    }
+
+    func tipConfirmation(tipId: String) async throws -> MonetisationPaymentConfirmation {
+        let response = try await decoded(TipsResponse.self, method: "GET", path: "/v1/creator/tips?role=sent")
+        return .singlePayment(status: response.items.first { $0.tipId == tipId }?.status)
+    }
+
+    func postGiftConfirmation(postId: String, giftId: String) async throws -> MonetisationPaymentConfirmation {
+        let response = try await decoded(
+            PostGiftsResponse.self,
+            method: "GET",
+            path: "/v1/posts/\(Self.escaped(postId))/gifts"
+        )
+        return .postGift(isListedAsSettled: response.items.contains { $0.giftId == giftId })
     }
 
     // MARK: Creator-facing reads
