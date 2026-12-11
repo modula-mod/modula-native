@@ -42,13 +42,17 @@ struct SettingsDestination: Identifiable, Hashable, Sendable {
 /// suggestions all ask here, so a destination cannot be hidden from
 /// search yet presented as a working command (audit S06).
 ///
-/// Fail-closed: a route with no registry entry is hidden everywhere.
-/// That is the seam for the later route-disposition pass (M08): when
-/// an unindexed typed route is registered, its disposition (for
-/// example in-flow only) belongs in this decision, not in per-surface
-/// filters.
+/// Every finite typed route has a disposition here (audit M08): a
+/// registry destination, or an in-flow route below. A route with
+/// neither (the dynamic per-module route, or a new route nobody has
+/// dispositioned yet) fails closed as hidden, and the completeness
+/// test fails until the new route is given a disposition. This is an
+/// eligibility statement about the surfaces that offer destinations,
+/// not a navigation block: in-flow screens still open from their
+/// parent flow. Settings recents and deep links do not ask here yet;
+/// that boundary is a parked follow-up, not covered by this decision.
 enum SettingsEligibility {
-    enum Decision: Equatable, Sendable {
+    enum Decision: Equatable, Hashable, Sendable {
         /// A real, working destination.
         case available
         /// Listable so people can find an honest explanation, but never
@@ -56,9 +60,31 @@ enum SettingsEligibility {
         case unavailable
         /// Debug builds only.
         case developerOnly
+        /// Reached only from its parent flow, never offered as a
+        /// destination in its own right (see inFlowRoutes).
+        case inFlow
         /// Not offered on any surface.
         case hidden
+
+        /// Whether a destination surface (root, search, commands,
+        /// suggestions) may offer this at all.
+        var isOffered: Bool { self != .hidden && self != .inFlow }
     }
+
+    /// Typed routes with no registry destination, on purpose (M08).
+    /// Registering them as implemented would surface them in search
+    /// and the Command Centre as standalone destinations:
+    /// - The Family subflows are steps inside Family Centre, which is
+    ///   itself available in Release; they are opened in-flow from
+    ///   there.
+    /// - Intelligence Missions is entered from the Intelligence root
+    ///   as a presentation; the typed route only hosts that screen,
+    ///   so advertising it would offer a second, different entry.
+    static let inFlowRoutes: Set<SettingsRoute> = [
+        .family(.teenSettings), .family(.linkTeen),
+        .family(.dashboard), .family(.limits),
+        .intelligence(.missions)
+    ]
 
     /// Debug is the only developer mode the app has; Release is not.
     static var currentDeveloperMode: Bool {
@@ -86,6 +112,11 @@ enum SettingsEligibility {
     }
 
     static func decision(for destination: SettingsDestination, developerMode: Bool) -> Decision {
+        // Defensive: an in-flow route registered by mistake still
+        // must not surface as a standalone destination.
+        if inFlowRoutes.contains(destination.route) {
+            return .inFlow
+        }
         if destination.availability == .developerOnly {
             return developerMode ? .developerOnly : .hidden
         }
@@ -99,6 +130,7 @@ enum SettingsEligibility {
     }
 
     static func decision(forRoute route: SettingsRoute, developerMode: Bool) -> Decision {
+        if inFlowRoutes.contains(route) { return .inFlow }
         guard let destination = SettingsRegistry.destination(for: route) else { return .hidden }
         return decision(for: destination, developerMode: developerMode)
     }
@@ -106,6 +138,84 @@ enum SettingsEligibility {
 
 enum SettingsRegistry {
     static let destinations: [SettingsDestination] = makeDestinations()
+
+    /// Every finite typed Settings route: each nested enum in full,
+    /// plus the routes with no nested enum. The one dynamic route,
+    /// a named module and its section, is not finite and has no
+    /// destination; it fails closed in SettingsEligibility. The
+    /// completeness test checks each route here is either a registry
+    /// destination or an in-flow route, never both, never neither,
+    /// so a new nested case cannot ship undispositioned.
+    static let allFiniteRoutes: [SettingsRoute] = {
+        var routes: [SettingsRoute] = [.root, .moliboo, .verification]
+        routes += AccountSettingsRoute.allCases.map(SettingsRoute.account)
+        routes += AppearanceSettingsRoute.allCases.map(SettingsRoute.appearance)
+        routes += PersonalisationSettingsRoute.allCases.map(SettingsRoute.personalisation)
+        routes += IntelligenceSettingsRoute.allCases.map(SettingsRoute.intelligence)
+        routes += ChatsSettingsRoute.allCases.map(SettingsRoute.chats)
+        routes += PremiumSettingsRoute.allCases.map(SettingsRoute.premium)
+        routes += AudioSettingsRoute.allCases.map(SettingsRoute.audio)
+        routes += LanguageSettingsRoute.allCases.map(SettingsRoute.language)
+        routes += MediaSettingsRoute.allCases.map(SettingsRoute.media)
+        routes += FeedSettingsRoute.allCases.map(SettingsRoute.feed)
+        routes += BatterySettingsRoute.allCases.map(SettingsRoute.battery)
+        routes += SafetySettingsRoute.allCases.map(SettingsRoute.safety)
+        routes += CameraSettingsRoute.allCases.map(SettingsRoute.camera)
+        routes += GesturesSettingsRoute.allCases.map(SettingsRoute.gestures)
+        routes += FinderSettingsRoute.allCases.map(SettingsRoute.finder)
+        routes += SharingSettingsRoute.allCases.map(SettingsRoute.sharing)
+        routes += LocationSettingsRoute.allCases.map(SettingsRoute.location)
+        routes += WidgetsSettingsRoute.allCases.map(SettingsRoute.widgets)
+        routes += LabsSettingsRoute.allCases.map(SettingsRoute.labs)
+        routes += PhotosSettingsRoute.allCases.map(SettingsRoute.photos)
+        routes += NetworkSettingsRoute.allCases.map(SettingsRoute.network)
+        routes += DigestsSettingsRoute.allCases.map(SettingsRoute.digests)
+        routes += HelpSettingsRoute.allCases.map(SettingsRoute.help)
+        routes += WhatsNewSettingsRoute.allCases.map(SettingsRoute.whatsNew)
+        routes += MigrationSettingsRoute.allCases.map(SettingsRoute.migration)
+        routes += CreatorSettingsRoute.allCases.map(SettingsRoute.creator)
+        routes += FocusSettingsRoute.allCases.map(SettingsRoute.focus)
+        routes += PasskeysSettingsRoute.allCases.map(SettingsRoute.passkeys)
+        routes += TranslateSettingsRoute.allCases.map(SettingsRoute.translate)
+        routes += QRCodeSettingsRoute.allCases.map(SettingsRoute.qrCode)
+        routes += FamilySettingsRoute.allCases.map(SettingsRoute.family)
+        routes += TimeUnitsSettingsRoute.allCases.map(SettingsRoute.timeUnits)
+        routes += KeyboardSettingsRoute.allCases.map(SettingsRoute.keyboard)
+        routes += ConnectorsSettingsRoute.allCases.map(SettingsRoute.connectors)
+        routes += IntegrationsSettingsRoute.allCases.map(SettingsRoute.integrations)
+        routes += MonetisationSettingsRoute.allCases.map(SettingsRoute.monetisation)
+        routes += NotificationSettingsRoute.allCases.map(SettingsRoute.notifications)
+        routes += PrivacySettingsRoute.allCases.map(SettingsRoute.privacy)
+        routes += [ModuleSettingsRoute.root, .installed, .updates, .autoUpdates, .permissions]
+            .map(SettingsRoute.modules)
+        routes += DataSettingsRoute.allCases.map(SettingsRoute.dataStorage)
+        routes += AccessibilitySettingsRoute.allCases.map(SettingsRoute.accessibility)
+        routes += FeatureSettingsRoute.allCases.map(SettingsRoute.features)
+        routes += UpdateSettingsRoute.allCases.map(SettingsRoute.updates)
+        routes += DeveloperSettingsRoute.allCases.map(SettingsRoute.developer)
+        routes += AboutSettingsRoute.allCases.map(SettingsRoute.about)
+        return routes
+    }()
+
+    /// Compile-time guard for allFiniteRoutes: this switch is
+    /// exhaustive, so a new SettingsRoute family does not compile
+    /// until it is added here and to allFiniteRoutes above.
+    static func routeFamilyIsEnumerated(_ route: SettingsRoute) -> Bool {
+        switch route {
+        case .root, .account(_), .appearance(_), .personalisation(_),
+             .intelligence(_), .chats(_), .moliboo, .verification,
+             .premium(_), .audio(_), .language(_), .media(_), .feed(_),
+             .battery(_), .safety(_), .camera(_), .gestures(_), .finder(_),
+             .sharing(_), .location(_), .widgets(_), .labs(_), .photos(_),
+             .network(_), .digests(_), .help(_), .whatsNew(_), .migration(_),
+             .creator(_), .focus(_), .passkeys(_), .translate(_), .qrCode(_),
+             .family(_), .timeUnits(_), .keyboard(_), .connectors(_),
+             .integrations(_), .monetisation(_), .notifications(_),
+             .privacy(_), .modules(_), .dataStorage(_), .accessibility(_),
+             .features(_), .updates(_), .developer(_), .about(_):
+            true
+        }
+    }
 
     static func destination(for route: SettingsRoute) -> SettingsDestination? {
         destinations.first { $0.route == route }
@@ -117,7 +227,7 @@ enum SettingsRegistry {
         // Round 25 speed: the lower-cased haystacks are built once, not per destination per keystroke.
         let needle = trimmed.lowercased()
         return zip(destinations, haystacks).compactMap { destination, haystack in
-            if SettingsEligibility.decision(for: destination, developerMode: includeDeveloper) == .hidden { return nil }
+            if !SettingsEligibility.decision(for: destination, developerMode: includeDeveloper).isOffered { return nil }
             return haystack.contains(needle) ? destination : nil
         }
     }
@@ -131,7 +241,7 @@ enum SettingsRegistry {
 
     static func visibleRoots(includeDeveloper: Bool) -> [SettingsDestination] {
         destinations.filter { destination in
-            if SettingsEligibility.decision(for: destination, developerMode: includeDeveloper) == .hidden { return false }
+            if !SettingsEligibility.decision(for: destination, developerMode: includeDeveloper).isOffered { return false }
             return isRoot(destination.route)
         }
     }
@@ -140,7 +250,7 @@ enum SettingsRegistry {
         destinations.compactMap { destination in
             let availability: CommandAvailability
             switch SettingsEligibility.decision(for: destination, developerMode: developerMode) {
-            case .hidden:
+            case .hidden, .inFlow:
                 return nil
             case .developerOnly:
                 availability = .developerOnly
@@ -387,6 +497,14 @@ enum SettingsRegistry {
             item(.developer(.diagnostics), "Diagnostics", "Runtime evidence", "stethoscope", .developerOnly, terms: ["diagnostics"]),
             item(.developer(.intelligence), "Local Intelligence", "Native intelligence diagnostics", "brain", .developerOnly, terms: ["intelligence", "ai", "local"]),
             item(.developer(.nodusChat), "Nodus Chat", "Local Nodus conversation testing", "bubble.left.and.bubble.right", .developerOnly, terms: ["nodus", "chat", "intelligence"]),
+            // M08: the rest of the Nodus developer workspace, which
+            // lives inside the DEBUG developer host like Nodus Chat.
+            item(.developer(.nodus), "Nodus", "Local Nodus developer workspace", "brain", .developerOnly, terms: ["nodus", "workspace", "intelligence"]),
+            item(.developer(.nodusKnowledge), "Nodus Knowledge", "Local Nodus knowledge testing", "books.vertical", .developerOnly, terms: ["nodus", "knowledge"]),
+            item(.developer(.nodusMemory), "Nodus Memory", "Local Nodus memory testing", "brain.head.profile", .developerOnly, terms: ["nodus", "memory"]),
+            item(.developer(.nodusLearning), "Nodus Learning", "Local Nodus learning testing", "graduationcap", .developerOnly, terms: ["nodus", "learning"]),
+            item(.developer(.nodusModel), "Nodus Diagnostics", "Local Nodus model diagnostics", "cpu", .developerOnly, terms: ["nodus", "model", "diagnostics"]),
+            item(.developer(.nodusSearch), "Nodus Online Search", "Local Nodus online search testing", "magnifyingglass", .developerOnly, terms: ["nodus", "online search"]),
             item(.about(.root), "About", "Version, licenses and legal", "info.circle", .implemented, terms: ["about", "version", "build", "legal", "licenses", "terms", "privacy policy"]),
             item(.about(.version), "Version", "Bundle version and build", "number", .implemented, terms: ["version", "build"]),
             item(.about(.licenses), "Licenses", "Third-party notices", "doc.plaintext", .implemented, terms: ["licenses", "oss"]),
