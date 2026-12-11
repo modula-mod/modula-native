@@ -138,10 +138,22 @@ enum CommunicationUnread {
 // glass, haptic feedback). Picking the already-active mode goes to that mode's
 // home (Chat inbox, In-Mail inbox, Voice Recents).
 
+/// The switcher surface and the menu panel are one shape in two states:
+/// while the menu is closed the shape rests, invisible, behind the switcher
+/// cell; opening the menu moves it to the panel, so the panel grows out of
+/// the switcher and shrinks back into it. This is a panel morph, not a
+/// selection indicator — selection is the shared capsule's job.
+private let communicationSwitcherMenuMorphID = "communication.switcher.menu"
+
 struct CommunicationModeSwitcher: View {
     @Bindable var dockState: CommunicationDockState
+    /// The shell's namespace (see `CommunicationDock.morphNamespace`).
+    let morphNamespace: Namespace.ID
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// System Reduce Motion or Modula's extra motion reduction.
+    private var reducedMotion: Bool { ModulaEffectGate.reduceMotion(reduceMotion) }
 
     /// The dropdown is rendered by the shell (above the dock); the switcher only
     /// owns the open state so the shell and the button stay in sync.
@@ -155,7 +167,7 @@ struct CommunicationModeSwitcher: View {
         let isSelected = dockState.selection.switcherIsSelected
         Button {
             HapticEngine.shared.play(.selection)
-            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22)) {
+            withAnimation(reducedMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22)) {
                 dockState.switcherOpen.toggle()
             }
         } label: {
@@ -183,7 +195,27 @@ struct CommunicationModeSwitcher: View {
             }
             .foregroundStyle(Color.primary)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background { if isSelected { Capsule().fill(Color.primary.opacity(0.1)) } }
+            .background {
+                ZStack {
+                    // The menu panel's resting place. Invisible, because the
+                    // switcher must not look selected when it is not (audit
+                    // 9): only its geometry is here, so the panel can grow
+                    // from this cell and return to it. Withheld while the
+                    // menu is open (the panel holds the shape then — one
+                    // shape, never two) and under reduced motion, where the
+                    // menu simply fades. The switcher itself never leaves:
+                    // it stays visible, tappable and in the VoiceOver order
+                    // while the menu is open, and the dock never resizes.
+                    if !dockState.switcherOpen, !reducedMotion {
+                        Capsule()
+                            .fill(Color.clear)
+                            .matchedGeometryEffect(id: communicationSwitcherMenuMorphID, in: morphNamespace)
+                            .accessibilityHidden(true)
+                    }
+                    // The shared selection capsule, as on the dock items.
+                    ModulaShellTabSelectionBackground(isSelected: isSelected, namespace: morphNamespace)
+                }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -203,8 +235,32 @@ struct CommunicationModeSwitcher: View {
 
 struct CommunicationModeMenu: View {
     @Bindable var dockState: CommunicationDockState
+    /// The shell's namespace (see `CommunicationDock.morphNamespace`).
+    let morphNamespace: Namespace.ID
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// System Reduce Motion or Modula's extra motion reduction.
+    private var reducedMotion: Bool { ModulaEffectGate.reduceMotion(reduceMotion) }
+
+    /// The panel's one glass surface, exactly the glass the menu always
+    /// had — now a background shape so it can travel on its own while the
+    /// rows fade, instead of the rows being squeezed through the morph.
+    @ViewBuilder
+    private var panelSurface: some View {
+        if reducedMotion {
+            Color.clear.modulaGlass(
+                in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous),
+                interactive: false
+            )
+        } else {
+            Color.clear.modulaGlass(
+                in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous),
+                interactive: false
+            )
+            .matchedGeometryEffect(id: communicationSwitcherMenuMorphID, in: morphNamespace)
+        }
+    }
 
     var body: some View {
         VStack(spacing: ModulaSpacing.hairline) {
@@ -250,10 +306,13 @@ struct CommunicationModeMenu: View {
             }
         }
         .padding(6)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
+        // The rows only ever fade; the travel belongs to the surface
+        // behind them, which grows out of the switcher cell (or, under
+        // reduced motion, appears with them — no movement at all).
+        .transition(.opacity)
+        .background { panelSurface }
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, ModulaSpacing.xs)
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
         // Group element (see CommunicationDock): without this, this identifier
         // replaces the identifiers of the mode buttons inside the menu.
         .accessibilityElement(children: .contain)

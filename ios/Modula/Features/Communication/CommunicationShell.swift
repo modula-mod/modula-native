@@ -244,8 +244,17 @@ struct CommunicationShell<Content: View>: View {
     let content: Content
 
     @State private var dockState = CommunicationDockState()
+    /// One namespace for the dock's travel, owned here because the shell
+    /// hosts both halves: the selected capsule moving between dock cells,
+    /// and the switcher surface becoming the mode menu above the dock.
+    @Namespace private var morphNamespace
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// System Reduce Motion or Modula's extra motion reduction. The shell
+    /// used to read the system flag raw, so extra motion reduction was
+    /// silently bypassed here.
+    private var reducedMotion: Bool { ModulaEffectGate.reduceMotion(reduceMotion) }
 
     init(route: AppRoute? = nil, @ViewBuilder content: () -> Content) {
         self.route = route
@@ -287,7 +296,7 @@ struct CommunicationShell<Content: View>: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22)) {
+                        withAnimation(reducedMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22)) {
                             dockState.switcherOpen = false
                         }
                     }
@@ -297,16 +306,16 @@ struct CommunicationShell<Content: View>: View {
             if dockVisible {
                 VStack(spacing: 0) {
                     if dockState.switcherOpen {
-                        CommunicationModeMenu(dockState: dockState)
+                        CommunicationModeMenu(dockState: dockState, morphNamespace: morphNamespace)
                     }
-                    CommunicationDock(dockState: dockState)
+                    CommunicationDock(dockState: dockState, morphNamespace: morphNamespace)
                 }
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                .transition(reducedMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
         }
         .environment(dockState)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockVisible)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockState.switcherOpen)
+        .animation(reducedMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockVisible)
+        .animation(reducedMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockState.switcherOpen)
         .toolbar {
             if createButtonVisible {
                 ToolbarItem(placement: .primaryAction) {

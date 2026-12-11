@@ -24,8 +24,21 @@ import SwiftUI
 
 struct CommunicationDock: View {
     @Bindable var dockState: CommunicationDockState
+    /// Owned by `CommunicationShell`, which hosts the dock and the switcher
+    /// menu: one namespace lets the selected capsule travel between the
+    /// switcher and the dock items, and the switcher surface travel into
+    /// the menu (see `CommunicationModeSwitcher`).
+    let morphNamespace: Namespace.ID
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// One `.dragThreshold` tick per swipe: latched when the drag first
+    /// reaches the commit line, cleared when the gesture ends, so holding
+    /// or wobbling across the line never buzzes repeatedly.
+    @State private var dragCrossedCommitLine = false
+
+    /// System Reduce Motion or Modula's extra motion reduction.
+    private var reducedMotion: Bool { ModulaEffectGate.reduceMotion(reduceMotion) }
 
     /// Room the floating dock takes above the home indicator (pill + bottom
     /// padding). Same value as `CallsHomeView.barClearance`, by design.
@@ -38,11 +51,25 @@ struct CommunicationDock: View {
 
     var body: some View {
         HStack(spacing: ModulaSpacing.hairline) {
-            CommunicationModeSwitcher(dockState: dockState)
+            CommunicationModeSwitcher(dockState: dockState, morphNamespace: morphNamespace)
             ForEach(CommunicationDockItem.items(for: dockState.mode)) { item in
                 dockItem(item)
             }
         }
+        // The selected capsule slides to the newly selected cell instead of
+        // fading out here and in there (the shared selection background
+        // carries the matched geometry; the dock cannot BE a
+        // `ModulaSegmentedControl` — its first cell opens a menu, the whole
+        // capsule swipes between modes, and the items change per mode — so
+        // it borrows the thumb, exactly as the shell tab bar does). Mode is
+        // animated as well as selection: Contacts is selected in both Chat
+        // and Voice but sits in a different cell, and the capsule should
+        // travel rather than jump. Indicator only: no page is mounted,
+        // previewed or kept live for this (the shell's one-page decision
+        // stands). Instant under reduced motion. Neither value changes
+        // during a drag, so the finger-following offset is never animated.
+        .animation(reducedMotion ? nil : .snappy(duration: 0.22), value: dockState.selection)
+        .animation(reducedMotion ? nil : .snappy(duration: 0.22), value: dockState.mode)
         .padding(5)
         .modulaGlass(in: Capsule(), interactive: false)
         // Opaque backing: the glass alone is translucent by design, so list
@@ -79,7 +106,21 @@ struct CommunicationDock: View {
             .onChanged { value in
                 // A swipe dismisses the switcher menu, like a tap outside does.
                 dockState.switcherOpen = false
-                guard !ModulaEffectGate.reduceMotion(reduceMotion) else { return }
+                // One tick the moment the drag first reaches the line that
+                // would commit on release. The test is `mode(afterSwipe:)`
+                // itself, so the tick can never disagree with the commit:
+                // no tick past an end (nothing to commit to), none for a
+                // mostly-vertical drag, and none before the existing 80 pt
+                // threshold. The target mode is never shown as selected
+                // before release — this is feel, not a preview. Haptics are
+                // not motion, so the tick fires under reduced motion too,
+                // where the dock gives no visual travel; `HapticEngine`'s
+                // gate still silences it when haptics are off.
+                if !dragCrossedCommitLine, dockState.mode(afterSwipe: value.translation) != nil {
+                    dragCrossedCommitLine = true
+                    HapticEngine.shared.play(.dragThreshold)
+                }
+                guard !reducedMotion else { return }
                 let raw = value.translation.width
                 // Past an end the dock resists instead of following the finger:
                 // a quarter of the drag, and it can never commit.
@@ -90,8 +131,9 @@ struct CommunicationDock: View {
                 }
             }
             .onEnded { value in
+                dragCrossedCommitLine = false
                 let target = dockState.mode(afterSwipe: value.translation)
-                withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.22)) {
+                withAnimation(reducedMotion ? nil : .snappy(duration: 0.22)) {
                     dockState.modeDragTranslation = 0
                     if let target {
                         HapticEngine.shared.play(.navigation)
@@ -126,15 +168,16 @@ struct CommunicationDock: View {
             }
             .foregroundStyle(on ? Color.primary : Color.secondary)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background { if on { Capsule().fill(Color.primary.opacity(0.1)) } }
+            // The one shared selection capsule (segmented-control home):
+            // neutral and contrast-aware, and it travels to this cell
+            // rather than fading in place. Exactly one cell is selected
+            // (`CommunicationDockSelection`), so there is only ever one.
+            .background {
+                ModulaShellTabSelectionBackground(isSelected: on, namespace: morphNamespace)
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        // A10: the selected pill fades in with the dock's snappy timing
-        // instead of snapping — and stays instant under Reduce Motion.
-        // (This is the use for the `reduceMotion` this view already
-        // declared but never read.)
-        .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.22), value: on)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityLabel(item.accessibilityLabel(app: app))
         .accessibilityIdentifier("communication.dock.\(item.rawValue)")
