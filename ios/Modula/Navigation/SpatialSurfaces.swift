@@ -222,7 +222,11 @@ struct SpatialSurfaceContainer<Content: View>: View {
     private var canOpenFromEdge: Bool {
         let navigation = app.navigation
         guard navigation.spatialEnabled, spatial.isHome, navigation.presented == nil,
-              navigation.isAtTabRoot else { return false }
+              navigation.isAtTabRoot, !navigation.sidebarPresented else { return false }
+        // The sidebar is inside content, before this strip, so unlike
+        // Modules and Search it cannot cover the strip itself: while it is
+        // open the strip would steal a leftward dismiss starting in the
+        // right edge and deaden the trailing edge of its rows.
         // The Edge Picker rail is gone, but its persisted side still defaults to `.right`; gating
         // on it disabled this edge (the Profile swipe) for every default install.
         // Profile tab root already is the profile.
@@ -619,6 +623,22 @@ struct FullBodyPanel<Content: View>: View {
                         close()
                         return .handled
                     }
+
+                if !isOpen {
+                    // Actions gated, layout untouched: a closing or
+                    // part-summoned panel stays mounted for its fade, and
+                    // without this its rows, buttons and the Search field
+                    // still fire under a tap aimed at what is behind it.
+                    // A separate clear shield above the content takes the
+                    // finger instead -- no allowsHitTesting, scroll or
+                    // safe-area flip ever lands on the content or its
+                    // scroll view, which is what snapped the panels.
+                    Color.clear
+                        .frame(width: containerWidth, height: containerHeight, alignment: .top)
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

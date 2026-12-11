@@ -137,6 +137,11 @@ struct ShellSidebarContainer<Content: View>: View {
     @State private var progress: CGFloat = 0
     /// A summon finger is still down, even at progress 0.
     @State private var summonTracking = false
+    /// This finger already failed the summon test: latched until it lifts,
+    /// like the dismiss drag's rejected phase, so a mostly vertical edge
+    /// drag that later turns right never engages late and pops the panel
+    /// in part-frosted in one frame.
+    @State private var summonRejected = false
     /// The summon drag's release velocity (pt/s), consumed once by the panel.
     @State private var releaseVelocity: CGFloat = 0
 
@@ -225,14 +230,18 @@ struct ShellSidebarContainer<Content: View>: View {
             .onChanged { value in
                 // Reduce Motion never tracks a partial panel: the swipe
                 // opens like a tap on release, below (the Modules rule).
-                guard !reduceMotion, value.startLocation.x < 30,
+                guard !reduceMotion, !summonRejected, value.startLocation.x < 30,
                       !app.navigation.sidebarPresented else { return }
                 if !summonTracking {
-                    // One decision per finger: rightward and horizontal, or
-                    // this edge drag is not the sidebar's at all.
+                    // One decision per finger, taken once: rightward and
+                    // horizontal, or this edge drag is not the sidebar's
+                    // at all -- rejected is latched, never re-tested.
                     guard value.translation.width > 0,
                           abs(value.translation.width) > abs(value.translation.height) * 1.2
-                    else { return }
+                    else {
+                        summonRejected = true
+                        return
+                    }
                     summonTracking = true
                     ShellChromeFreeze.isSidebarDragging = true
                 }
@@ -249,6 +258,7 @@ struct ShellSidebarContainer<Content: View>: View {
                 ShellChromeFreeze.holdForSettle()
                 let tracked = summonTracking
                 summonTracking = false
+                summonRejected = false
                 guard !app.navigation.sidebarPresented else { return }
                 if reduceMotion {
                     guard value.startLocation.x < 30, value.translation.width > 24,
