@@ -77,7 +77,7 @@ struct SearchOverlayHeader: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 17))
                             .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 32, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -85,12 +85,13 @@ struct SearchOverlayHeader: View {
                     .accessibilityIdentifier("spatial.search.clear")
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 42)
-            // A plain well on the panel's one surface: no glass capsule, no
-            // accent ring shouting over the list (2026-12-11).
-            .background(Color.primary.opacity(0.06),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            // The field is the panel's one control surface: a glass capsule
+            // floating on the frosting, no accent ring shouting over the
+            // list. Liquid Glass on iOS 26, material before it and opaque
+            // under Reduce Transparency (modulaGlass decides).
+            .modulaGlass(in: Capsule(), interactive: false)
 
             if hasQuery {
                 Button(action: onToggleSave) {
