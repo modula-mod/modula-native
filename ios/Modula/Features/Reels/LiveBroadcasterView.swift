@@ -678,33 +678,40 @@ private struct LiveModerationSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text(message.body)
-                    Text(message.authorHandle.isEmpty ? "viewer" : message.authorHandle)
-                        .font(.caption).foregroundStyle(.secondary)
+        // Audit 13: a scrollable list whose comment text has no length
+        // cap, so .form rather than a measured sizing (a List is greedy
+        // and cannot be measured). It still opens at .medium; .large is
+        // now reachable for a long comment or larger text, and the
+        // shared chrome replaces the bare system sheet.
+        ModulaSheet(sizing: .form, contentScrolls: true) {
+            NavigationStack {
+                List {
+                    Section {
+                        Text(message.body)
+                        Text(message.authorHandle.isEmpty ? "viewer" : message.authorHandle)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Section {
+                        Button("Delete comment", role: .destructive) {
+                            Task { await onDelete(); dismiss() }
+                        }
+                        Button("Mute for 10 minutes") {
+                            Task { await onMute(); dismiss() }
+                        }
+                        Button("Ban from this live", role: .destructive) {
+                            Task { await onBan(); dismiss() }
+                        }
+                    }
                 }
-                Section {
-                    Button("Delete comment", role: .destructive) {
-                        Task { await onDelete(); dismiss() }
+                .navigationTitle("Moderate")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
                     }
-                    Button("Mute for 10 minutes") {
-                        Task { await onMute(); dismiss() }
-                    }
-                    Button("Ban from this live", role: .destructive) {
-                        Task { await onBan(); dismiss() }
-                    }
-                }
-            }
-            .navigationTitle("Moderate")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
                 }
             }
         }
-        .presentationDetents([.medium])
+        .modulaSheetStyle()
     }
 }
