@@ -97,6 +97,12 @@ enum AccountScopedDefaultsPurge {
         "productHub.recentModules",
         "productHub.recentModules.openedAt",
         "productHub.savedModules",
+        // Modules Dock layout: pin structure, custom order and folder
+        // names are the previous account's (sort is a device preference
+        // and stays). Missing here until the icon-launcher audit.
+        "modules.dock.pinned.v1",
+        "modules.dock.order.v1",
+        "modules.dock.folders.v1",
 
         // Saved / home / safety / mail / onboarding
         "saved.folders.v1",

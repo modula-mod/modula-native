@@ -73,12 +73,17 @@ enum ProductHubCatalogue {
         products.filter { $0.installable && !installed.contains($0.id) }
     }
 
-    /// An update exists only when both versions are published and the registry version is newer.
+    /// The one update definition, shared by the Hub, the detail page and
+    /// the Modules Dock: both versions published and the registry version
+    /// newer. The dock used to read the server's `updateAvailable` status
+    /// instead, so panel and Hub could disagree about the same module.
+    static func hasUpdate(_ product: CatalogueProduct, installations: [String: ModuleInstallation]) -> Bool {
+        guard let current = installations[product.id]?.version, let latest = product.latestVersion else { return false }
+        return ModuleVersion.isOlder(current, than: latest)
+    }
+
     static func updates(products: [CatalogueProduct], installations: [String: ModuleInstallation]) -> [CatalogueProduct] {
-        products.filter { product in
-            guard let current = installations[product.id]?.version, let latest = product.latestVersion else { return false }
-            return ModuleVersion.isOlder(current, than: latest)
-        }
+        products.filter { hasUpdate($0, installations: installations) }
     }
 
     static func purposes(in products: [CatalogueProduct]) -> [ProductHubPurpose] {
@@ -894,11 +899,19 @@ enum ProductHubSaved {
 }
 
 extension AppEnvironment {
-    /// Opens an installed module directly when its verified frontend is already cached
-    /// for the installed version; otherwise opens the module page, where the
-    /// redownload prompt lives. Mirrors ModuleDetailV2View.openInstalledRelease's
-    /// guard, without its confirmation sheet.
+    /// The one launch choke point for an installed module. Opens it
+    /// directly only when the installation is runnable and its verified
+    /// frontend is already cached for the installed version; disabled,
+    /// transitioning, unknown or uncached goes to the module page, where
+    /// enable, progress and the redownload prompt live. Mirrors
+    /// ModuleDetailV2View.openInstalledRelease's guard, without its
+    /// confirmation sheet. Only a real launch notes a recent — looking at
+    /// a store page never does.
     func openInstalledModule(_ id: String) {
+        guard ModulesDockLaunch.decision(installation: catalogue.installations[id]) == .launch else {
+            navigation.open(.productHub(.module(id, .overview)))
+            return
+        }
         let installed = catalogue.installations[id]?.version
         let account = runtime.accountID ?? auth.account?.accountId
         let cached = moduleActivation.active(accountID: account, moduleId: id)?.version
@@ -906,6 +919,7 @@ extension AppEnvironment {
             navigation.open(.productHub(.module(id, .overview)))
             return
         }
+        ProductHubRecents.note(id)
         navigation.open(.module(id, localPath: nil))
     }
 }

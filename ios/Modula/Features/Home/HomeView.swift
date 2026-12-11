@@ -2375,8 +2375,10 @@ private struct HomeModulesBanner: View {
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(products) { product in
                             Button {
-                                ProductHubRecents.note(product.moduleId)
-                                app.navigation.open(.module(product.moduleId, localPath: nil))
+                                // The guarded choke point: runnable +
+                                // cached launches and notes the recent;
+                                // anything else lands on the module page.
+                                app.openInstalledModule(product.moduleId)
                                 HapticEngine.shared.play(.navigation)
                             } label: {
                                 VStack(spacing: 6) {

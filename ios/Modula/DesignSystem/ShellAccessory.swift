@@ -1769,15 +1769,17 @@ struct InstalledModulesPanel: View {
     @AppStorage(ModulesDockPrefs.pinnedKey) private var pinnedRaw = ""
     @AppStorage(ModulesDockPrefs.orderKey) private var orderRaw = ""
     @AppStorage(ModulesDockPrefs.foldersKey) private var foldersRaw = ""
+    @State private var showsAllPins = false
+    @ScaledMetric(relativeTo: .subheadline) private var compactMinimumWidth: CGFloat = 150
     @State private var newFolderFor: String?
     @State private var newFolderName = ""
     private var folders: [ModulesDockFolder] { ModulesDockPrefs.decodeFolders(foldersRaw) }
     /// Drag-to-arrange only where the order on screen is the custom order.
     private var canArrange: Bool {
-        sort == .standard && query.isEmpty && {
+        sort == .standard && query.isEmpty && (installed.count < ModulesDockSectionData.largeThreshold || {
             if case .folder = filter { return true }
             return filter == .all
-        }()
+        }())
     }
     @FocusState private var searchFocused: Bool
 
@@ -1798,7 +1800,7 @@ struct InstalledModulesPanel: View {
         var chips: [InstalledModulesFilter] = [.all]
         let ids = Set(all.map(\.moduleId))
         if ProductHubRecents.load().contains(where: ids.contains) { chips.append(.recent) }
-        if all.contains(where: { app.catalogue.installations[$0.moduleId]?.status == "updateAvailable" }) {
+        if all.contains(where: { ProductHubCatalogue.hasUpdate($0, installations: app.catalogue.installations) }) {
             chips.append(.updates)
         }
         let kinds = Array(Set(all.map(\.productKind))).sorted()
@@ -1815,7 +1817,10 @@ struct InstalledModulesPanel: View {
         // Speed audit #18: recents were re-read from UserDefaults three times
         // per pass (filter, sort, quick list) — load once here.
         let recentsOrder = ProductHubRecents.load()
-        switch filter {
+        // Categories only exist for a large library; a small one is one
+        // grid whatever filter a bigger library left behind.
+        let effectiveFilter: InstalledModulesFilter = list.count >= ModulesDockSectionData.largeThreshold ? filter : .all
+        switch effectiveFilter {
         case .all:
             break
         case .recent:
@@ -1823,14 +1828,14 @@ struct InstalledModulesPanel: View {
             let byID = Dictionary(list.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
             list = recentsOrder.compactMap { byID[$0] }
         case .updates:
-            list = list.filter { app.catalogue.installations[$0.moduleId]?.status == "updateAvailable" }
+            list = list.filter { ProductHubCatalogue.hasUpdate($0, installations: app.catalogue.installations) }
         case .kind(let kind):
             list = list.filter { $0.productKind == kind }
         case .folder(let id, _):
             let members = folders.first { $0.id == id }?.moduleIDs ?? []
             list = list.filter { members.contains($0.moduleId) }
         }
-        if filter != .recent {
+        if effectiveFilter != .recent {
             switch sort {
             case .standard:
                 let order = ModulesDockPrefs.decode(orderRaw)
@@ -1843,16 +1848,10 @@ struct InstalledModulesPanel: View {
                 list.sort { (rank[$0.moduleId] ?? .max) < (rank[$1.moduleId] ?? .max) }
             }
         }
-        // Pinned first, in the order they were pinned (Move earlier/later rearranges).
-        let pins = pinned
-        if !pins.isEmpty {
-            list = ModulesDockPrefs.pinnedFirst(list, pins: pins, id: \.moduleId)
-        }
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return list }
-        return list.filter {
-            $0.name.localizedCaseInsensitiveContains(needle) || $0.publisherName.localizedCaseInsensitiveContains(needle)
-        }
+        // Sort orders the All / Your modules grid only: Pinned keeps pin
+        // order and Recently used keeps time order, so pins no longer
+        // silently reorder this list. Search is its own ranked path.
+        return list
     }
 
     private func togglePin(_ id: String) {
@@ -1915,11 +1914,12 @@ struct InstalledModulesPanel: View {
 
     var body: some View {
         NavigationStack {
-            // One plain surface (2026-12-11): a fixed quiet header the
-            // dismiss drag can always take hold of, then one list of rows.
-            // No hero, no card, no pill grid, no second bar — the header
-            // carries a name and two controls, and everything the panel can
-            // open is a row in the list, New chat and the Moliboo included.
+            // One plain surface, now an icon launcher (2026-12-11 icon
+            // ask): a fixed quiet header the dismiss drag can always take
+            // hold of, search on top, icon grids on the same frost, and
+            // the identity fixed at the bottom. No hero, no card, no
+            // second bar — the panel, its blur and its drag are unchanged;
+            // only what is drawn inside it changed.
             VStack(spacing: 0) {
                 // Measured as one header: the dismiss drag's zone is
                 // exactly what is fixed here, field and tabs included
@@ -1928,40 +1928,39 @@ struct InstalledModulesPanel: View {
                     header
                         .padding(.horizontal, ModulaLayout.contentInset)
                         .padding(.top, ModulaSpacing.sm)
-                    if showsSearchField {
+                    if app.auth.isSignedIn {
                         searchField
                             .padding(.horizontal, ModulaLayout.contentInset)
                             .padding(.top, ModulaSpacing.xs)
-                    }
-                    if showsFilterTabs {
-                        filterTabs
-                            .padding(.horizontal, ModulaLayout.contentInset)
-                            .padding(.top, ModulaSpacing.xxs)
                     }
                 }
                 .fullBodyPanelHeader()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        // Searching or filtering is just the modules: the
-                        // rest of the panel is not an answer to a query.
-                        if isZoned {
+                        if isSearching {
+                            // A query replaces every section: the rest of
+                            // the panel is not an answer to a query.
+                            searchContent
+                        } else if !app.auth.isSignedIn {
                             QuickAccessMolibooRow(closePanel: closePanel)
                             QuickAccessNewChatButton(closePanel: closePanel)
-                        }
-                        content
-                        if isZoned {
-                            QuickAccessRecentChats(closePanel: closePanel)
-                            QuickAccessMoreGrid(closePanel: closePanel)
-                            if app.auth.isSignedIn {
+                            content
+                        } else {
+                            content
+                            if showsLauncherExtras {
+                                QuickAccessModulaGrid(closePanel: closePanel,
+                                                      showsSettings: dockState == nil)
+                                QuickAccessRecentChats(closePanel: closePanel)
+                                exploreSection
                                 ConnectDockTile {
                                     closePanel()
                                     app.navigation.open(.module(ConnectPreview.moduleID, localPath: nil))
                                 }
-                            }
-                            // The labelled add path, when the Explore zone is
-                            // empty (no discoverable art to show).
-                            if exploreProducts.isEmpty {
-                                exploreRowLink
+                                // The labelled add path, when Explore is
+                                // empty (no discoverable art to show).
+                                if exploreProducts.isEmpty {
+                                    exploreRowLink
+                                }
                             }
                         }
                     }
@@ -1970,6 +1969,13 @@ struct InstalledModulesPanel: View {
                 }
                 .fullBodyPanelScroll()
                 .scrollDismissesKeyboard(.immediately)
+                // Fixed below the scroll, dock-hosted only: who you are and
+                // Settings, hairline only, the frost continuing through.
+                // The central sheet keeps its toolbar and no footer; signed
+                // out, the empty state owns the panel.
+                if dockState != nil && app.auth.isSignedIn {
+                    ModulesDockIdentityFooter(closePanel: closePanel)
+                }
             }
             // Dock-hosted, the navigation container must paint nothing:
             // its default opaque background would cover the frosted
@@ -2056,26 +2062,22 @@ struct InstalledModulesPanel: View {
         .accessibilityIdentifier("accessory.modules.sort")
     }
 
-    /// Chrome scaled to the list: a field for two modules is a bar looking
-    /// for work. It appears when the list is long enough to search, and
-    /// stays while a query is in it.
-    private var showsSearchField: Bool {
-        app.auth.isSignedIn && (installed.count >= 9 || !query.isEmpty)
+    private var isSearching: Bool {
+        app.auth.isSignedIn && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// All / Recent over a list that already opens with Recently used is a
-    /// second bar saying nothing. The tabs appear only when the data has a
-    /// facet the sections do not: updates, kinds, or folders.
-    private var showsFilterTabs: Bool {
-        // Stays while a filter is chosen, so facets changing live can
-        // never strand a filtered list with no tabs to leave it by.
-        app.auth.isSignedIn && (filter != .all || filters.contains { $0 != .all && $0 != .recent })
+    /// Modula, chats and Explore join a panel that has something true to
+    /// say about modules — loaded (even empty) or showing a cached
+    /// library — never under a loading skeleton; an error keeps the destinations.
+    private var showsLauncherExtras: Bool {
+        app.auth.isSignedIn
+            && (app.catalogue.loaded || !installed.isEmpty || app.catalogue.error != nil)
     }
 
     private var searchField: some View {
         HStack(spacing: ModulaSpacing.xs) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search your modules", text: $query)
+            TextField("Search modules", text: $query)
                 .focused($searchFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -2090,19 +2092,8 @@ struct InstalledModulesPanel: View {
         .accessibilityIdentifier("accessory.modules.search")
     }
 
-    private var filterTabs: some View {
-        PanelTextTabs(items: filters.map {
-                          .init(id: $0, title: $0.title,
-                                identifier: "accessory.installed.filter.\($0.title)")
-                      },
-                      selection: $filter, label: "Installed filter")
-    }
-
     @ViewBuilder
     private var content: some View {
-        // Computed once per render (it reads recents from disk and sorts); it was evaluated
-        // three times per body before.
-        let shown = self.shown
         let installed = self.installed
         if let error = app.catalogue.error, installed.isEmpty {
             ModulaErrorState(message: error) {
@@ -2121,28 +2112,185 @@ struct InstalledModulesPanel: View {
                 symbol: "shippingbox"
             )
         } else if installed.isEmpty {
-            // Skeleton rows in the list's shape instead of a bare spinner.
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(0..<6, id: \.self) { _ in
-                    HStack(spacing: ModulaSpacing.sm) {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            // Skeleton in the grid's shape instead of a bare spinner.
+            ModulesDockGrid {
+                ForEach(0..<8, id: \.self) { _ in
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 56 * 0.24, style: .continuous)
                             .fill(Color.primary.opacity(0.07))
-                            .frame(width: 32, height: 32)
-                        Capsule().fill(Color.primary.opacity(0.06)).frame(width: 120, height: 10)
-                        Spacer(minLength: 0)
+                            .frame(width: 56, height: 56)
+                        Capsule().fill(Color.primary.opacity(0.06)).frame(width: 48, height: 9)
                     }
-                    .frame(minHeight: 52)
+                    .frame(maxWidth: .infinity)
                 }
             }
             .modulaShimmer()
-            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Loading modules")
-        } else if shown.isEmpty {
-            // Quick Access (U1): module search stays module search, but a
-            // no-match offers the everything-search as a link, not a second
-            // search engine.
-            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            sectionsView
+        }
+    }
+
+    /// The launcher sections a library of this size has earned. Section
+    /// data is computed once per render (speed audit #18 discipline).
+    private var sectionsView: some View {
+        let data = ModulesDockSections.make(installed: installed, pins: pinned,
+                                            recents: ProductHubRecents.load())
+        return VStack(alignment: .leading, spacing: 0) {
+            if data.showsPinned {
+                pinnedSection(data)
+            }
+            if data.showsRecentBand {
+                recentSection(data)
+            }
+            if data.showsAll {
+                allSection(data)
+            } else if data.showsPinned {
+                // Small library, some pins: the rest under its own honest
+                // title — unpinned modules are never labelled Pinned, and
+                // nothing installed is hidden behind a section threshold.
+                let pinnedIDs = Set(data.pinned.map(\.moduleId))
+                let rest = shown.filter { !pinnedIDs.contains($0.moduleId) }
+                if !rest.isEmpty {
+                    PanelSectionTitle(title: "Your modules", identifier: "accessory.modules.yours.title")
+                    moduleGrid(rest)
+                }
+            } else {
+                PanelSectionTitle(title: "Your modules", identifier: "accessory.modules.yours.title")
+                moduleGrid(shown)
+            }
+        }
+    }
+
+    private func pinnedSection(_ data: ModulesDockSectionData) -> some View {
+        let visible = showsAllPins ? data.pinned
+            : Array(data.pinned.prefix(ModulesDockSectionData.pinnedPreviewCount))
+        return VStack(alignment: .leading, spacing: 0) {
+            ModulesDockSectionHeader(title: "Pinned", identifier: "accessory.modules.pinned.title") {
+                if data.pinned.count > ModulesDockSectionData.pinnedPreviewCount {
+                    Button(showsAllPins ? "Show less" : "Show all") {
+                        withAnimation(.snappy(duration: 0.22)) { showsAllPins.toggle() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("accessory.modules.pinned.showAll")
+                }
+            }
+            ModulesDockGrid {
+                ForEach(visible) { product in
+                    moduleTile(product, identifier: "accessory.modules.pinned.\(product.moduleId)")
+                }
+            }
+        }
+    }
+
+    /// Real recents, time order, pinned modules included — a time band,
+    /// not a set difference. This iPhone only; the copy never implies sync.
+    private func recentSection(_ data: ModulesDockSectionData) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PanelSectionTitle(title: "Recently used", identifier: "accessory.modules.recent.title")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: compactMinimumWidth), spacing: 12)],
+                      alignment: .leading, spacing: 4) {
+                ForEach(data.recents) { product in
+                    ModulesDockRecentRow(product: product,
+                                         openedLabel: recentOpenedLabel(for: product.moduleId),
+                                         hasUpdate: hasUpdate(product),
+                                         installation: app.catalogue.installations[product.moduleId]) {
+                        openModule(product)
+                    }
+                    .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
+                }
+            }
+            .padding(.bottom, ModulaSpacing.sm)
+        }
+    }
+
+    /// The full installed grid with the Category menu. Choosing a category
+    /// filters this grid in place — Pinned and Recently used above stay.
+    private func allSection(_ data: ModulesDockSectionData) -> some View {
+        let title = filter == .all ? (data.showsPinned ? "All" : "Your modules") : filter.title
+        let groups = filter == .all
+            ? ModulesDockSections.categoryGroups(installed: installed, folders: folders) : []
+        let products = shown
+        return VStack(alignment: .leading, spacing: 0) {
+            ModulesDockSectionHeader(title: title, identifier: "accessory.modules.all.title") {
+                categoryMenu
+            }
+            if !groups.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: compactMinimumWidth), spacing: 12)],
+                          alignment: .leading, spacing: 12) {
+                    ForEach(groups) { group in
+                        ModulesDockCategoryTile(group: group) {
+                            filter = group.filter
+                            HapticEngine.shared.play(.selection)
+                        }
+                    }
+                }
+                .padding(.bottom, ModulaSpacing.sm)
+            }
+            if products.isEmpty {
+                Text("Nothing in \(filter.title).")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            } else {
+                moduleGrid(products)
+            }
+        }
+    }
+
+    /// All, each kind present, each folder, Updates, Recent — the old
+    /// filter tabs' facets, re-homed from a second bar to one menu.
+    private var categoryMenu: some View {
+        Menu {
+            ForEach(filters, id: \.self) { facet in
+                Button {
+                    filter = facet
+                } label: {
+                    if facet == filter {
+                        Label(facet.title, systemImage: "checkmark")
+                    } else {
+                        Text(facet.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text("Category")
+                    .font(.footnote.weight(.semibold))
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Category, \(filter.title)")
+        .accessibilityIdentifier("accessory.modules.category.menu")
+    }
+
+    private func moduleGrid(_ products: [CatalogueProduct]) -> some View {
+        ModulesDockGrid {
+            ForEach(products) { product in
+                moduleTile(product, identifier: "accessory.module.\(product.moduleId)")
+            }
+        }
+    }
+
+    /// Search: installed matches as icons, available matches as rows, both
+    /// ranked by the Hub's search. No matches keeps the honest empty and
+    /// the everything-search hand-off.
+    @ViewBuilder
+    private var searchContent: some View {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = ModulesDockSections.search(installed: installed,
+                                                 products: app.catalogue.products,
+                                                 installedIDs: app.catalogue.installedIDs,
+                                                 query: needle)
+        if results.yours.isEmpty && results.available.isEmpty {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Text("No modules match “\(query)”.")
                     .font(.subheadline)
@@ -2173,28 +2321,34 @@ struct InstalledModulesPanel: View {
                 .accessibilityLabel("Search everything for \(needle)")
                 .accessibilityIdentifier("accessory.modules.searchEverything")
             }
-        } else if isZoned {
-            zonesView
         } else {
-            installedList(products: shown)
+            VStack(alignment: .leading, spacing: 0) {
+                if !results.yours.isEmpty {
+                    PanelSectionTitle(title: "Your modules", identifier: "accessory.modules.search.yours.title")
+                    moduleGrid(results.yours)
+                }
+                if !results.available.isEmpty {
+                    PanelSectionTitle(title: "Available", identifier: "accessory.modules.search.available.title")
+                    ForEach(results.available) { product in exploreRow(product) }
+                }
+            }
         }
     }
 
-    /// Three zones, in order, for the full launcher: Recently used, Installed,
-    /// Explore. Search text or a non-All filter chip keeps the flat filtered list.
-    private var isZoned: Bool {
-        filter == .all && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    @ViewBuilder
+    private var exploreSection: some View {
+        let products = exploreProducts
+        if !products.isEmpty {
+            PanelSectionTitle(title: "Explore", identifier: "accessory.modules.explore.title")
+            ForEach(products) { product in exploreRow(product) }
+            browseAllRow
+        }
     }
 
-    /// Last 2-3 opened installed modules, newest first (on-device recents).
-    private var recentProducts: [CatalogueProduct] {
-        let byID = Dictionary(installed.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
-        return Array(ProductHubRecents.load().compactMap { byID[$0] }.prefix(3))
-    }
-
-    /// Discoverable modules with real registry art, for the Explore zone. Modules
-    /// without art are never shown here - the zone carries the screen, so it must
-    /// not lead with a placeholder tile.
+    /// Discoverable modules with real registry art, for Explore. Modules
+    /// without art are never shown here - the section must not lead with a
+    /// placeholder tile. Registry order, honestly labelled: there is no
+    /// recommendation signal, so nothing here says Recommended.
     private var exploreProducts: [CatalogueProduct] {
         let discoverable = ProductHubCatalogue.discoverable(app.catalogue.products, installed: app.catalogue.installedIDs)
         let withArt = discoverable.filter { app.moduleArtwork($0.moduleId, product: $0).icon != nil }
@@ -2209,8 +2363,8 @@ struct InstalledModulesPanel: View {
     }
 
     /// "Opened today" / "Opened yesterday" / "Opened 2 days ago", from the
-    /// timestamp recorded when the module was opened. Nil for modules opened
-    /// before timestamps landed - the row then shows no hint rather than a guess.
+    /// timestamp recorded when the module was launched. Nil for modules
+    /// opened before timestamps landed - no hint rather than a guess.
     private func recentOpenedLabel(for id: String) -> String? {
         guard let date = ProductHubRecents.lastOpened(id) else { return nil }
         let formatter = RelativeDateTimeFormatter()
@@ -2220,47 +2374,21 @@ struct InstalledModulesPanel: View {
         return "Opened " + relative.prefix(1).uppercased() + relative.dropFirst()
     }
 
-    /// Opens an installed module from the sheet and records the open, so the
-    /// Recently used zone reflects launches from here as well as from the Hub.
+    /// Opens an installed module through the one guarded choke point:
+    /// runnable and cached launches (and only that notes a recent);
+    /// disabled, transitioning or uncached goes to the Product Hub page.
     private func openModule(_ product: CatalogueProduct) {
-        ProductHubRecents.note(product.moduleId)
         closePanel()
-        app.navigation.open(.module(product.moduleId, localPath: nil))
+        app.openInstalledModule(product.moduleId)
         HapticEngine.shared.play(.navigation)
     }
 
-    /// Opens a not-installed module's page in Product Hub.
+    /// Opens a not-installed module's page in Product Hub. Looking at a
+    /// store page is not a launch, so no recent is noted.
     private func openModulePage(_ product: CatalogueProduct) {
-        ProductHubRecents.note(product.moduleId)
         closePanel()
         app.navigation.open(.productHub(.module(product.moduleId, .overview)))
         HapticEngine.shared.play(.navigation)
-    }
-
-    private var zonesView: some View {
-        let shown = self.shown
-        let recentIDs = Set(recentProducts.map(\.moduleId))
-        // The list shows the rest of the installed set: modules already in
-        // the Recently used zone above are not repeated on the same screen.
-        let rest = shown.filter { !recentIDs.contains($0.moduleId) }
-        return VStack(alignment: .leading, spacing: 0) {
-            if !recentProducts.isEmpty {
-                PanelSectionTitle(title: "Recently used", identifier: "accessory.modules.recent.title")
-                ForEach(recentProducts) { product in recentRow(product) }
-            }
-            // No heading over nothing: when every installed module is already
-            // in Recently used (the common two-module case), `rest` is empty
-            // and the panel showed a bare "Installed" section.
-            if !rest.isEmpty {
-                PanelSectionTitle(title: "Installed", identifier: "accessory.modules.installed.title")
-                installedList(products: rest)
-            }
-            if !exploreProducts.isEmpty {
-                PanelSectionTitle(title: "Explore", identifier: "accessory.modules.explore.title")
-                ForEach(exploreProducts) { product in exploreRow(product) }
-                browseAllRow
-            }
-        }
     }
 
     /// One module row, everywhere in the panel: its real icon in a fixed
@@ -2298,18 +2426,7 @@ struct InstalledModulesPanel: View {
     }
 
     private func hasUpdate(_ product: CatalogueProduct) -> Bool {
-        app.catalogue.installations[product.moduleId]?.status == "updateAvailable"
-    }
-
-    private func recentRow(_ product: CatalogueProduct) -> some View {
-        Button { openModule(product) } label: {
-            moduleRowLabel(product, hint: recentOpenedLabel(for: product.moduleId))
-        }
-        .buttonStyle(.panelRow)
-        .accessibilityLabel("\(product.name), \(recentOpenedLabel(for: product.moduleId) ?? "recently opened")\(hasUpdate(product) ? ", update available" : "")")
-        .accessibilityHint("Opens \(product.name)")
-        .accessibilityIdentifier("accessory.modules.recent.\(product.moduleId)")
-        .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
+        ProductHubCatalogue.hasUpdate(product, installations: app.catalogue.installations)
     }
 
     private func exploreRow(_ product: CatalogueProduct) -> some View {
@@ -2327,28 +2444,19 @@ struct InstalledModulesPanel: View {
                     identifier: "accessory.modules.explore.all", action: openHub)
     }
 
-    /// The installed list: rows, not a three-column grid of tiles with a
-    /// purpose line under each. A launcher you read down, in the order you
-    /// arranged it.
-    private func installedList(products: [CatalogueProduct]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(products) { product in moduleRow(product) }
+    /// One installed tile, everywhere in the grids: long-press manage
+    /// menu with preview, and drag-to-arrange where the order on screen is
+    /// the custom order (the existing canArrange rule).
+    private func moduleTile(_ product: CatalogueProduct, identifier: String) -> some View {
+        ModulesDockTile(product: product,
+                        hasUpdate: hasUpdate(product),
+                        installation: app.catalogue.installations[product.moduleId],
+                        identifier: identifier) {
+            openModule(product)
         }
-    }
-
-    private func moduleRow(_ product: CatalogueProduct) -> some View {
-        Button { openModule(product) } label: {
-            moduleRowLabel(product, hint: nil)
-        }
-        .buttonStyle(.panelRow)
-        .accessibilityLabel(hasUpdate(product) ? "\(product.name), update available" : product.name)
-        .accessibilityHint("Opens \(product.name)")
-        .accessibilityIdentifier("accessory.module.\(product.moduleId)")
-        // Long-press: pin / arrange, with a card preview (registry metadata only).
         .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
-        // Drag a module onto another to arrange (persisted order).
         .draggable(product.moduleId) {
-            ProductArtwork(product: product, size: 44)
+            ProductArtwork(product: product, size: 56)
                 .environment(app)
         }
         .dropDestination(for: String.self) { items, _ in
