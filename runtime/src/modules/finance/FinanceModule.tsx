@@ -469,7 +469,7 @@ function DestructiveConfirmSheet({theme, host, pending, onCancel, onConfirm}: {t
           padding: theme.spacing.md, paddingBottom: theme.spacing.xl, gap: theme.spacing.md}}>
         <ThemedText theme={theme} role="title" accessibilityRole="header">{copy.title}</ThemedText>
         <ThemedText theme={theme} secondary>{copy.body}</ThemedText>
-        <View accessible={false} importantForAccessibility="no-hide-descendants"
+        <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
           onLayout={event => setTrackWidth(event.nativeEvent.layout.width)}
           style={{height: thumb + 8, borderRadius: (thumb + 8) / 2, justifyContent: 'center',
             backgroundColor: theme.colors.surfaceRaised, borderWidth: StyleSheet.hairlineWidth,
