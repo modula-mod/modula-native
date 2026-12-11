@@ -115,9 +115,10 @@ struct CreationStudioView: View {
         }
         .confirmationDialog("Continue your draft?", isPresented: restoreBinding(store), titleVisibility: .visible) {
             Button("Continue Draft") { store.continueDraft() }
-            Button("Start New", role: .destructive) { store.startNew() }
+            // Not destructive: starting new keeps the draft (I05).
+            Button("Start New") { store.startNew() }
         } message: {
-            Text(store.restoreCandidate?.preview ?? "You have an unfinished post.")
+            Text((store.restoreCandidate?.preview ?? "You have an unfinished post.") + "\n\nStarting new keeps this draft in Drafts.")
         }
         .confirmationDialog("Save this draft?", isPresented: exitBinding(store), titleVisibility: .visible) {
             Button("Save Draft") {
@@ -197,8 +198,9 @@ struct CreationStudioView: View {
                         altText: store.draft.media.first?.altText,
                         onPick: { text in store.textChanged(text) },
                         onHashtag: { tag in
-                            let separator = store.draft.text.isEmpty || store.draft.text.hasSuffix(" ") ? "" : " "
-                            store.textChanged(store.draft.text + separator + "#" + tag)
+                            // At the caret the sheet resigned the field
+                            // with, separated so the tag stays a tag.
+                            _ = insertAtCaret("#" + tag, store, separated: true)
                         }
                     )
                 }
@@ -544,6 +546,14 @@ struct CreationStudioView: View {
                 .padding(.horizontal, 10)
                 .transition(.opacity)
             }
+            // I09: the same recorder as the composer, so the same strip: a
+            // recording that stopped by itself is added or discarded by hand,
+            // and a refused microphone says so instead of doing nothing.
+            ModulaVoiceRecorderStrip(recorder: recorder, useTitle: "Add voice note") { note in
+                HapticEngine.shared.play(.success)
+                Task { await store.attachFiles([note.fileURL]) }
+            }
+            .padding(.horizontal, 10)
             // P13: while a schedule is set, the chip shows when it goes out. Tapping
             // it reopens the picker; the cross clears the schedule (post now).
             if let scheduledAt = store.draft.scheduledAt {
@@ -566,6 +576,28 @@ struct CreationStudioView: View {
                 .padding(.horizontal, ModulaSpacing.md)
                 .padding(.vertical, ModulaSpacing.xs)
                 .accessibilityIdentifier("compose.scheduled.chip")
+            }
+            // I11: a disabled Schedule button alone would hide the reason.
+            // While a poll and a schedule are both set, the conflict and the
+            // two ways out stay visible under the chip; removing either one
+            // clears it. The sentence is the validator's, so the visible
+            // copy, the button hint and any refusal can never disagree.
+            if store.validation == .pollCannotBeScheduled {
+                HStack(alignment: .top, spacing: ModulaSpacing.xs) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(CreationValidation.pollCannotBeScheduled.accessibilityHint)
+                        .font(.footnote.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, ModulaSpacing.md)
+                .padding(.vertical, ModulaSpacing.xs)
+                .accessibilityIdentifier("compose.scheduled.poll-unsupported")
+                .onAppear {
+                    AccessibilityNotification.Announcement(CreationValidation.pollCannotBeScheduled.accessibilityHint).post()
+                }
             }
             accessoryBar(store)
                 .accessibilitySortPriority(40)
@@ -681,9 +713,25 @@ struct CreationStudioView: View {
         )
     }
 
+    /// Every studio insert goes through the caret command (I12): panel
+    /// emoji verbatim, the Mention tool, caption-help hashtags and
+    /// word-emoji picks separated. The editor commit runs handlePaste
+    /// through the binding; the no-editor fallback is the same pure
+    /// insertion at the end, separation included, and nothing inserts
+    /// over an IME composition.
+    @discardableResult
+    private func insertAtCaret(_ value: String, _ store: CreationStudioStore, separated: Bool) -> Bool {
+        if rich.insert(value, separated: separated) { return true }
+        guard !rich.hasMarkedText, !value.isEmpty else { return false }
+        let edit = ModulaCaretText.insertion(of: value, in: store.draft.text, selection: nil, separated: separated)
+        store.handlePaste((store.draft.text as NSString).replacingCharacters(in: edit.range, with: edit.replacement))
+        return true
+    }
+
     private func insertText(_ value: String, _ store: CreationStudioStore) {
-        store.handlePaste(store.draft.text + value)
-        HapticEngine.shared.play(.selection)
+        if insertAtCaret(value, store, separated: false) {
+            HapticEngine.shared.play(.selection)
+        }
     }
 
     /// GIFs come from the same GIPHY-backed panel as comments; posts attach them as image media.
@@ -826,8 +874,14 @@ struct CreationStudioView: View {
                             toggleVoice(store)
                         }
                         barIcon("at", "Mention", id: "compose.tool.mention", accent: accent) {
-                            store.handlePaste(store.draft.text + ((store.draft.text.last.map { $0.isWhitespace } ?? true) ? "@" : " @"))
-                            editorFocused = true
+                            // The at-sign lands at the caret and the
+                            // caret stays after it, so the token-at-caret
+                            // query sees the mention being started.
+                            // Appending it left a mid-draft caret where
+                            // it was and the button did nothing useful.
+                            if insertAtCaret("@", store, separated: true) {
+                                editorFocused = true
+                            }
                         }
                         // P13: scheduling. The icon stays lit while a date is set.
                         if caps.scheduledPublish {
@@ -887,9 +941,8 @@ struct CreationStudioView: View {
             .modulaGlass(in: Capsule(), interactive: false, specular: true)
             // Emoji suggestions for the word you just typed float above the bar (layout-neutral overlay).
             .overlay(alignment: .topLeading) {
-                ComposerEmojiSuggestions(text: store.draft.text) { emoji in
-                    let t = store.draft.text
-                    store.handlePaste(t + ((t.last?.isWhitespace ?? true) ? "" : " ") + emoji + " ")
+                ComposerEmojiSuggestions(word: store.emojiSuggestionWord) { emoji in
+                    _ = insertAtCaret(emoji, store, separated: true)
                 }
                 .alignmentGuide(.top) { $0[.bottom] + 8 }
                 .padding(.leading, ModulaSpacing.xs)
@@ -961,7 +1014,8 @@ struct CreationStudioView: View {
             controller: rich,
             spellCheck: ModulaPreferences.composerAutocorrect,
             autocapitalize: ModulaPreferences.composerAutoCapitalise,
-            maxLines: 40
+            maxLines: 40,
+            onSelectionChange: { store.refreshSuggestions(for: store.draft.text) }
         )
         .frame(minHeight: 66, alignment: .topLeading)
         .overlay(alignment: .topLeading) {
@@ -1048,6 +1102,7 @@ struct CreationStudioView: View {
         if accountID.isEmpty {
             created.publishError = "Sign in to compose. Drafts stay with your account."
         }
+        created.editorController = rich
         created.start()
         // Reels → Create: Reels only lists public posts, so start the draft public.
         if postsToReels, created.draft.audience != .everyone, created.draft.media.isEmpty, created.draft.trimmedText.isEmpty {
@@ -1213,7 +1268,7 @@ private struct CharacterRing: View {
         .animation(.easeOut(duration: 0.15), value: progress)
         .animation(.snappy(duration: 0.2), value: remaining <= 20)
         // A tap of feedback when crossing the limit either way.
-        .sensoryFeedback(.warning, trigger: remaining < 0)
+        .modulaSensoryFeedback(.warning, trigger: remaining < 0)
         .accessibilityLabel(remaining < 0 ? "\(-remaining) characters over the limit" : "\(remaining) characters left")
         .opacity(count == 0 ? 0 : 1)
     }
@@ -1324,9 +1379,11 @@ struct ComposerReadingChip: View {
 }
 
 
-/// Suggests emoji for the last word typed ("love" → ❤️ 😍 🥰). Tap inserts after the word. Local word list only.
+/// Suggests emoji for the word the caret has just finished ("love" → ❤️ 😍 🥰),
+/// wherever in the draft that is. Tap inserts at the caret, after that word.
+/// Local word list only.
 struct ComposerEmojiSuggestions: View {
-    let text: String
+    let word: String?
     let insert: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1345,11 +1402,8 @@ struct ComposerEmojiSuggestions: View {
     ]
 
     private var suggestions: [String] {
-        guard let last = text.last, !last.isWhitespace else { return [] }
-        let word = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).last.map {
-            String($0).lowercased().trimmingCharacters(in: .punctuationCharacters)
-        } ?? ""
-        return Self.table[word] ?? []
+        guard let word else { return [] }
+        return Self.table[word.lowercased().trimmingCharacters(in: .punctuationCharacters)] ?? []
     }
 
     var body: some View {

@@ -177,7 +177,10 @@ struct DraftsView: View {
                             if item.kind == .story, app.drafts.capabilities.serverStoryDrafts, item.syncState == .synced {
                                 HStack {
                                     Button("Publish") {
-                                        Task { _ = await app.drafts.publishStoryDraft(id: item.id) }
+                                        Task {
+                                            await app.stories.probeCapabilities()
+                                            _ = await app.drafts.publishStoryDraft(id: item.id, closeFriendsEnabled: app.stories.capabilities.closeFriends)
+                                        }
                                     }
                                 }
                                 .buttonStyle(.bordered)

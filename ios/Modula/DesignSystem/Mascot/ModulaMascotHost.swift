@@ -575,7 +575,6 @@ struct ModulaComposerMascot: View {
                     MascotSound.shared.play(.tick)
                 }
             }
-            .sensoryFeedback(.selection, trigger: hovered)
             .accessibilityElement()
             .accessibilityLabel("\(custom?.name ?? kind.name), composer Moliboo")
             .accessibilityHint("Double-tap to chat. Hold to choose or dress up the Moliboo.")
@@ -718,7 +717,11 @@ struct ModulaComposerMascot: View {
                 }
                 if hypot(value.translation.width, value.translation.height) > 10, !picking { moved = true }
                 if picking {
-                    hovered = tileFrames.first(where: { $0.value.insetBy(dx: -3, dy: -3).contains(value.location) })?.key
+                    let next = tileFrames.first(where: { $0.value.insetBy(dx: -3, dy: -3).contains(value.location) })?.key
+                    if next != hovered {
+                        hovered = next
+                        if next != nil { HapticEngine.shared.play(.selection) }
+                    }
                 }
             }
             .onEnded { _ in

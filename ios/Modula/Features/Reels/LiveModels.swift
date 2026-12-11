@@ -94,6 +94,105 @@ struct LiveChatMessage: Identifiable, Equatable, Sendable {
     var isDeleted: Bool { deletedAt != nil }
 }
 
+/// I07: one live-chat send owns its words from the tap to the outcome, and a
+/// failure keeps them instead of dropping them into an error string.
+///
+/// The draft is handed over synchronously in `begin`, so anything typed while
+/// the request is away is the next comment from the first keystroke; no
+/// completion ever writes the live draft. Sends are serialised (the server
+/// rate-limits chat anyway), but failures accumulate: resolving one is never
+/// the price of sending the next, and a second failure cannot overwrite the
+/// first.
+///
+/// There is deliberately no blind retry. Server check 2026-12-10 (modula-latest
+/// main 8832137c, register-live-routes + domains/live/service): `POST
+/// /v1/live/streams/:id/chat` takes a body only, mints a fresh uuidv7 per call
+/// and has no client id, idempotency key or dedupe lookup, so re-sending after
+/// a lost response would post the comment twice. "Send again" and "Edit" are
+/// therefore offered only for failures the server is known to have refused;
+/// an unconfirmed outcome keeps the text visible and copyable and says it may
+/// already be in the chat.
+struct LiveChatSendState: Equatable {
+    struct Attempt: Identifiable, Equatable, Sendable {
+        var id: UUID
+        var streamId: String
+        var text: String
+    }
+
+    struct Failed: Identifiable, Equatable, Sendable {
+        var id: UUID
+        var streamId: String
+        var text: String
+        /// Plain copy for what happened (never the only thing kept).
+        var message: String
+        /// True when the comment may have landed and only the answer was lost.
+        var outcomeUnknown: Bool
+    }
+
+    var draft = ""
+    private(set) var inFlight: Attempt?
+    private(set) var failed: [Failed] = []
+
+    init(draft: String = "") { self.draft = draft }
+
+    var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var canSend: Bool { inFlight == nil && !trimmedDraft.isEmpty }
+
+    /// Takes the draft into an attempt, or nil leaving everything exactly as
+    /// it was (nothing to send, or a send already away).
+    mutating func begin(streamId: String, id: UUID = UUID()) -> Attempt? {
+        guard canSend else { return nil }
+        let attempt = Attempt(id: id, streamId: streamId, text: trimmedDraft)
+        draft = ""
+        inFlight = attempt
+        return attempt
+    }
+
+    /// Re-sends a failure the server is known to have refused, exactly as
+    /// written. The live draft is neither read nor touched, and an unconfirmed
+    /// outcome can never come through here.
+    mutating func beginAgain(failedId: UUID, id: UUID = UUID()) -> Attempt? {
+        guard inFlight == nil,
+              let index = failed.firstIndex(where: { $0.id == failedId }),
+              !failed[index].outcomeUnknown else { return nil }
+        let held = failed.remove(at: index)
+        let attempt = Attempt(id: id, streamId: held.streamId, text: held.text)
+        inFlight = attempt
+        return attempt
+    }
+
+    /// True only for the attempt still in flight, so a stale completion can
+    /// neither clear a newer send nor count as an acknowledgement.
+    mutating func succeed(_ attempt: Attempt) -> Bool {
+        guard inFlight == attempt else { return false }
+        inFlight = nil
+        return true
+    }
+
+    mutating func fail(_ attempt: Attempt, message: String, outcomeUnknown: Bool) -> Bool {
+        guard inFlight == attempt else { return false }
+        inFlight = nil
+        failed.append(Failed(id: attempt.id, streamId: attempt.streamId, text: attempt.text,
+                             message: message, outcomeUnknown: outcomeUnknown))
+        return true
+    }
+
+    /// Puts a refused comment back for editing, only into an empty field: words
+    /// typed since are never replaced, and an unconfirmed comment is not
+    /// quietly turned back into a sendable draft.
+    mutating func restoreForEditing(failedId: UUID) -> Bool {
+        guard trimmedDraft.isEmpty,
+              let index = failed.firstIndex(where: { $0.id == failedId }),
+              !failed[index].outcomeUnknown else { return false }
+        draft = failed.remove(at: index).text
+        return true
+    }
+
+    mutating func discard(failedId: UUID) {
+        failed.removeAll { $0.id == failedId }
+    }
+}
+
 struct LiveViewerEntry: Identifiable, Equatable, Sendable {
     var id: String { actorId }
     var actorId: String
@@ -142,7 +241,10 @@ struct LiveToken: Equatable, Sendable {
 /// Errors surfaced to the host/viewer UI. Server codes are mapped to plain
 /// en-GB copy; unknown codes fall back to the generic message.
 enum LiveError: Error, LocalizedError, Equatable {
-    case capabilityUnavailable
+    /// The status is carried, not discarded: this is reached from a 503 (or
+    /// any 5xx CAPABILITY_UNAVAILABLE), and a chat send must still be able to
+    /// tell that the outcome is unconfirmed (see chatOutcomeUnknown).
+    case capabilityUnavailable(status: Int)
     case notEligible(String)
     case alreadyActive
     case streamEnded
@@ -159,7 +261,7 @@ enum LiveError: Error, LocalizedError, Equatable {
 
     var userFacingMessage: String {
         switch self {
-        case .capabilityUnavailable:
+        case .capabilityUnavailable(_):
             "Live isn't available yet. The streaming service is still being set up."
         case .notEligible(let code):
             switch code {
@@ -199,13 +301,65 @@ enum LiveError: Error, LocalizedError, Equatable {
         }
     }
 
+    /// I07: whether a chat send may have landed with only the answer lost.
+    /// The server has no client id or dedupe for chat, so anything that
+    /// cannot rule out a posted comment must never be offered as Send again.
+    ///
+    /// Unknown: `invalidResponse` (`LiveError.from` folds transport errors
+    /// into it, and an undecodable success lands there too);
+    /// `accountChanged`, which GreenfieldClient can throw after the send
+    /// itself succeeded when the account epoch changed mid-request, so the
+    /// comment may already be posted under the previous account; and any
+    /// status of 500 or above, because a 502/503 from a proxy or a 500 after
+    /// the insert can mean the row exists. `LiveError.from` classifies those
+    /// statuses before code mapping can discard them.
+    ///
+    /// Known not to have posted, so retryable: the mapped refusals (only
+    /// mapped below 500, apart from `capabilityUnavailable`, which carries
+    /// its status), other 4xx rejections, and the local pre-flight refusals.
+    var chatOutcomeUnknown: Bool {
+        switch self {
+        case .capabilityUnavailable(let status):
+            return status >= 500
+        case .underlying(.invalidResponse), .underlying(.accountChanged):
+            return true
+        case .underlying(.rejected(let status, _)),
+             .underlying(.dependencyRejected(let status, _, _)):
+            return status >= 500
+        default:
+            return false
+        }
+    }
+
+    /// Chat copy for a failed send. The shared `rateLimited` line is about
+    /// going live, but chat hits the same code at one message per two seconds.
+    var chatUserFacingMessage: String {
+        if chatOutcomeUnknown {
+            return "Couldn't confirm this comment. It may already be in the chat, so it won't be sent again."
+        }
+        if case .rateLimited = self {
+            return "You're sending messages too quickly — wait a moment."
+        }
+        return userFacingMessage
+    }
+
     /// Map a rejected API call onto a LiveError. Unknown codes stay as the
     /// underlying APIError so diagnostics keep the status + code.
     static func from(_ error: Error) -> LiveError {
         guard let api = error as? APIError else { return .underlying(.invalidResponse) }
         if case let .rejected(status, code) = api {
+            // A 5xx is never a known refusal, so settle it before the code
+            // mapping below can discard the status: 503 and 5xx
+            // CAPABILITY_UNAVAILABLE keep the capability copy with the status
+            // carried, every other 5xx stays underlying, code or not.
+            if status >= 500 {
+                if code == "CAPABILITY_UNAVAILABLE" || status == 503 {
+                    return .capabilityUnavailable(status: status)
+                }
+                return .underlying(api)
+            }
             switch code {
-            case "CAPABILITY_UNAVAILABLE": return .capabilityUnavailable
+            case "CAPABILITY_UNAVAILABLE": return .capabilityUnavailable(status: status)
             case "LIVE_ALREADY_ACTIVE": return .alreadyActive
             case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS", "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE",
                  "LIVE_AGE_DECLARATION_REQUIRED", "LIVE_AGE_DECLARATION_EXISTS",
@@ -219,7 +373,6 @@ enum LiveError: Error, LocalizedError, Equatable {
             case "NOT_FOUND": return .notFound
             default:
                 if status == 404 { return .notFound }
-                if status == 503 { return .capabilityUnavailable }
                 return .underlying(api)
             }
         }

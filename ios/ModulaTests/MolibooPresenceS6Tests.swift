@@ -365,4 +365,98 @@ final class MolibooPresenceS6Tests: XCTestCase {
                       "The consequence states the server-stamped completion date.")
         XCTAssertTrue(milestone.consequence.contains("Lisbon"))
     }
+
+    // MARK: - World arrival order (Focus restored before either check)
+    //
+    // Regression for the cold-open bug verified in code on main
+    // f14460b7 (2026-12-10): MolibooWorldView ran the celebration
+    // check before restoring the visit mode, and its mode state starts
+    // at Companion — so with Focus saved and Do Not Disturb / quiet
+    // hours off, a pending goal milestone presented and was recorded
+    // on show instead of waiting. The greeting already ran after the
+    // restore. This drives the real entry point the view now uses
+    // (MolibooWorldArrival.run) with the real mode store and the real
+    // celebration store over an in-memory ledger, so presentation and
+    // record-on-show are the production code, not a reimplementation.
+
+    /// The server ledger in miniature: recorded keys, idempotent record.
+    private actor ArrivalLedger {
+        private(set) var keys: Set<String> = []
+        func recordedKeys() -> Set<String> { keys }
+        func record(_ milestone: MolibooMilestone) { keys.insert(milestone.idempotencyKey) }
+    }
+
+    @MainActor
+    func testWorldArrivalSavedFocusColdOpenWaitsThenCompanionCelebratesOnce() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MolibooPresenceS6Tests.arrival.\(UUID().uuidString)"))
+        let modeStore = MolibooModeStore(defaults: defaults)
+        let conversationID = "world.pip"
+        let goal = completedGoal(id: "goal_focus")
+        let ledger = ArrivalLedger()
+
+        // A fresh celebration store per cold open, exactly as the view
+        // creates one per World appearance flow; the ledger persists.
+        @MainActor func coldOpen(doNotDisturbOrQuiet: Bool = false) async -> (mode: MolibooMode?, presented: MolibooMilestone?, greetingSuppressed: Bool?) {
+            let store = MolibooCelebrationStore(
+                fetchRecordedKeys: { await ledger.recordedKeys() },
+                recordMilestone: { await ledger.record($0) },
+                fetchCompletedGoals: { [goal] },
+                fetchFirstCompletedTask: { _ in nil })
+            var appliedMode: MolibooMode?
+            var greetingSuppressed: Bool?
+            await MolibooWorldArrival.run(
+                modeStore: modeStore,
+                conversationID: conversationID,
+                doNotDisturbOrQuiet: { doNotDisturbOrQuiet },
+                applyVisit: { appliedMode = $0.mode },
+                evaluateCelebration: { suppressed in
+                    XCTAssertNotNil(appliedMode, "The visit mode must be applied before the celebration check.")
+                    await store.evaluateAtWorldArrival(companion: nil, bonding: nil,
+                                                       hasOriginCertificate: false,
+                                                       suppressed: suppressed)
+                },
+                evaluateGreeting: { suppressed in
+                    XCTAssertNotNil(appliedMode, "The visit mode must be applied before the greeting check.")
+                    greetingSuppressed = suppressed
+                })
+            return (appliedMode, store.presented, greetingSuppressed)
+        }
+
+        // Focus saved, pending goal milestone, Do Not Disturb and
+        // quiet hours OFF (the bug case: saved Focus is the only thing
+        // that may suppress), cold open: nothing shows, nothing marked.
+        modeStore.userChose(.focus, forConversation: conversationID)
+        let focusVisit = await coldOpen()
+        XCTAssertEqual(focusVisit.mode, .focus, "The saved Focus is the visit mode.")
+        XCTAssertNil(focusVisit.presented, "No celebration may show under saved Focus.")
+        XCTAssertEqual(focusVisit.greetingSuppressed, true, "The greeting is suppressed by the same resolved Focus.")
+        var keys = await ledger.recordedKeys()
+        XCTAssertEqual(keys, [], "A suppressed milestone is never marked celebrated.")
+
+        // Companion, but Do Not Disturb / quiet hours on: still
+        // suppressed through the same entry point, still unconsumed.
+        modeStore.userChose(.companion, forConversation: conversationID)
+        let dndVisit = await coldOpen(doNotDisturbOrQuiet: true)
+        XCTAssertNil(dndVisit.presented, "No celebration may show under Do Not Disturb / quiet hours.")
+        XCTAssertEqual(dndVisit.greetingSuppressed, true)
+        keys = await ledger.recordedKeys()
+        XCTAssertEqual(keys, [], "Do Not Disturb suppression marks nothing either.")
+
+        // Re-enter in Companion with Do Not Disturb off: the
+        // celebration presents, once, and its marker is recorded.
+        let companionVisit = await coldOpen()
+        XCTAssertEqual(companionVisit.mode, .companion)
+        XCTAssertEqual(companionVisit.presented?.idempotencyKey, "celebration:goal-completed:goal_focus",
+                       "The waiting goal milestone presents at the next eligible arrival.")
+        XCTAssertEqual(companionVisit.greetingSuppressed, false)
+        keys = await ledger.recordedKeys()
+        XCTAssertEqual(keys, ["celebration:goal-completed:goal_focus"])
+
+        // And never again: a further Companion cold open shows nothing
+        // and the ledger is unchanged.
+        let repeatVisit = await coldOpen()
+        XCTAssertNil(repeatVisit.presented, "Once only: a recorded celebration never repeats.")
+        keys = await ledger.recordedKeys()
+        XCTAssertEqual(keys, ["celebration:goal-completed:goal_focus"])
+    }
 }

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://modula.digital/schemas/module-contracts/host-request.schema.json",
   "title": "HostRequest",
-  "description": "One module → host request (bridge 0.1.0). The host resolves the session from `surfaceToken` alone; the token is native-issued per surface, bound to one module, one account and one surface, and is never broadcast. `moduleID` must equal the bound module. Extra keys are rejected. Max wire size 300000 bytes.",
+  "description": "One module → host request (bridge 0.1.0). The host resolves the session from `surfaceToken` alone; the token is native-issued per surface, bound to one module, one account and one surface, and is never broadcast. `moduleID` must equal the bound module. Extra keys are rejected. Max wire size 300000 bytes. finance.* and haptics.confirmation are grantable only to digital.modula.finance.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "moduleID", "surfaceToken", "action", "params"],
@@ -12,8 +12,15 @@
     "surfaceToken": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "action": {
       "enum": ["navigation.open", "haptics.selection", "diagnostics.ready", "diagnostics.dataReady", "diagnostics.fail",
-               "backend.records.list", "backend.records.get", "backend.records.create", "backend.records.update", "backend.records.delete"]
-    },
+               "backend.records.list", "backend.records.get", "backend.records.create", "backend.records.update", "backend.records.delete",
+               "finance.overview", "finance.activity.list", "finance.creator.get", "finance.creator.entries",
+               "finance.settings.get", "finance.settings.update", "finance.entries.create",
+               "finance.entries.get", "finance.entries.update", "finance.entries.delete",
+               "finance.invoices.list", "finance.invoices.get", "finance.invoices.create",
+               "finance.invoices.update", "finance.invoices.delete", "finance.invoices.markSent",
+               "finance.invoices.void", "finance.invoices.recordPayment", "finance.invoices.voidPayment",
+               "finance.invoices.share", "finance.invoices.shareRevoke", "finance.biometric.confirm",
+               "finance.preferences.get", "finance.preferences.update", "haptics.confirmation"]    },
     "params": {"type": "object"}
   }
 }

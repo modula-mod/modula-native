@@ -102,7 +102,7 @@ struct MolibooStickerBrowser: View {
                 HStack(spacing: ModulaSpacing.xs) {
                     ForEach(MolibooFamily.allCases) { f in
                         let c = f.kinds.first?.palette.mid ?? .pink
-                        Button { family = f; if let first = f.kinds.first { kind = first } } label: {
+                        Button { if family != f { HapticEngine.shared.play(.selection) }; family = f; if let first = f.kinds.first { kind = first } } label: {
                             HStack(spacing: 6) {
                                 Circle().fill(c).frame(width: 10, height: 10)
                                 Text(f.label).font(.subheadline.weight(.semibold))
@@ -114,7 +114,6 @@ struct MolibooStickerBrowser: View {
                             .overlay(Capsule().stroke(family == f ? Color.clear : c.opacity(0.35), lineWidth: 1))
                         }
                         .buttonStyle(MolibooSpringPressStyle())
-                        .sensoryFeedback(.selection, trigger: family == f)
                         .accessibilityAddTraits(family == f ? .isSelected : [])
                         .accessibilityIdentifier("moliboo.stickers.family.\(f.rawValue)")
                     }
