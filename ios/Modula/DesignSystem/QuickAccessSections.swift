@@ -43,7 +43,7 @@ struct QuickAccessMolibooRow: View {
         let dayMood = MolibooDayMood.resolve(now: Date(), kind: kind, streak: MascotProgressStore.shared.streak)
         Button {
             closePanel()
-            app.navigation.open(.settings(.moliboo))
+            app.navigation.open(MolibooWorldEntry.route)
             HapticEngine.shared.play(.navigation)
         } label: {
             HStack(spacing: ModulaSpacing.sm) {
@@ -60,11 +60,18 @@ struct QuickAccessMolibooRow: View {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                    Text(kind.map(\.name) ?? "Meet your Moliboo")
+                    // Named for the place, not only the companion: a row
+                    // headed "Mochi" over a mood line read as a status
+                    // strip, and the World behind it went unfound
+                    // (2026-12-11 phone check). This card is in the panel
+                    // header unconditionally, so it is the entry no tab
+                    // or Home customisation can remove.
+                    Text(MolibooWorldEntry.title)
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(kind == nil ? "Your Moliboo is waiting to meet you." : dayMood.line)
+                    Text(kind.map { "\($0.name) · \(dayMood.line)" }
+                         ?? "Your Moliboo is waiting to meet you.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -82,8 +89,8 @@ struct QuickAccessMolibooRow: View {
             .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(kind.map { "Your Moliboo, \($0.name)" } ?? "Meet your Moliboo")
-        .accessibilityHint("Opens your Moliboo world")
+        .accessibilityLabel(kind.map { "\(MolibooWorldEntry.title), \($0.name)" } ?? MolibooWorldEntry.title)
+        .accessibilityHint(MolibooWorldEntry.blurb)
         .accessibilityIdentifier("quickaccess.moliboo")
     }
 }
