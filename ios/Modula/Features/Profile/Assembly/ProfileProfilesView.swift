@@ -176,12 +176,7 @@ struct ProfileProfilesView: View {
         let isActive = profile.id == store.activeProfileId
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                SettingsIconTile(symbol: isActive ? "person.crop.circle.fill.badge.checkmark" : "person.crop.rectangle")
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(profile.name).font(.body.weight(.medium)).lineLimit(2)
-                    Text(rowSubtitle(profile, isActive: isActive))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
+                ProfileAssemblyRowLabel(profile: profile, isActive: isActive)
                 Spacer()
                 Menu {
                     if !isActive {
@@ -229,19 +224,6 @@ struct ProfileProfilesView: View {
         }
         .padding(.vertical, 4)
         .accessibilityIdentifier("profiles.row.\(profile.id)")
-    }
-
-    private func rowSubtitle(_ profile: ProfileAssemblySummary, isActive: Bool) -> String {
-        var parts: [String] = [profile.visibility == "public" ? "Public" : "Private"]
-        switch profile.origin {
-        case "fork":
-            if let handle = profile.sourceHandle { parts.append("Forked from @\(handle)") }
-            else { parts.append("Fork") }
-        case "imported": parts.append("Imported")
-        default: parts.append("Created here")
-        }
-        if isActive { parts.append("Active") }
-        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -317,6 +299,40 @@ struct ProfileProfilesView: View {
         }
         let name = url.deletingPathExtension().lastPathComponent
         _ = await store.importPackage(name: name.isEmpty ? "Imported Profile" : name, fileData: data)
+    }
+}
+
+/// One space, as both homes render it: the management surface's row and
+/// the tab bar's Spaces panel share this label, so the panel is the same
+/// switcher at anchored scale, never a second spaces UI with its own idea
+/// of what a space is. Only metadata the store actually carries —
+/// visibility, origin, active — no invented counts or activity.
+struct ProfileAssemblyRowLabel: View {
+    let profile: ProfileAssemblySummary
+    let isActive: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsIconTile(symbol: isActive ? "person.crop.circle.fill.badge.checkmark" : "person.crop.rectangle")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(profile.name).font(.body.weight(.medium)).lineLimit(2)
+                Text(Self.subtitle(profile, isActive: isActive))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+    }
+
+    static func subtitle(_ profile: ProfileAssemblySummary, isActive: Bool) -> String {
+        var parts: [String] = [profile.visibility == "public" ? "Public" : "Private"]
+        switch profile.origin {
+        case "fork":
+            if let handle = profile.sourceHandle { parts.append("Forked from @\(handle)") }
+            else { parts.append("Fork") }
+        case "imported": parts.append("Imported")
+        default: parts.append("Created here")
+        }
+        if isActive { parts.append("Active") }
+        return parts.joined(separator: " · ")
     }
 }
 

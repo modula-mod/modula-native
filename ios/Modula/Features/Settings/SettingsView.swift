@@ -2760,9 +2760,10 @@ struct CustomNavigationSettingsView: View {
 
     /// Tab bar v2: the visible accessory bar and its panel, edited over
     /// the same versioned value the bar reads — every control here changes
-    /// the real bar immediately. No scrub or identity-long-press choices:
-    /// those gestures are a later slice, and a toggle for a gesture that
-    /// does not exist would be a fake row.
+    /// the real bar immediately. Hold identity joined when the gesture
+    /// did; no tab-scrub toggle, because scrub was not built (the Modules
+    /// summon outranks it) and a toggle for a gesture that does not exist
+    /// would be a fake row.
     @ViewBuilder private var accessorySection: some View {
         let bar = app.appearance.accessoryBar
         // Enabled contexts in the user's order, then the rest, so one
@@ -2781,10 +2782,20 @@ struct CustomNavigationSettingsView: View {
                     .listRowBackground(CustomNavigationRowGlass())
             }
             .onMove { from, to in moveAccessoryContexts(display: display, from: from, to: to) }
+            Picker("Hold identity", selection: Binding(
+                get: { app.appearance.accessoryBar.identityLongPress },
+                set: { app.appearance.accessoryBar.identityLongPress = $0 })) {
+                ForEach(IdentityLongPressAction.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .tint(.primary)
+            .listRowBackground(CustomNavigationRowGlass())
+            .accessibilityIdentifier("custom-navigation.identity-long-press")
+            .moveDisabled(true)
         } header: {
             Text("Accessory bar & panels")
         } footer: {
-            Text("The first context is the one the bar rests on. Drag to reorder. On the bar you can swipe sideways to change context and up to show everything — or always tap the context name and the chevron. Tools lives on Home; other tabs show Modules and Quick.")
+            Text("The first context is the one the bar rests on. Drag to reorder. On the bar you can swipe sideways to change context and up to show everything — or always tap the context name and the chevron. Tools lives on Home; other tabs show Modules and Quick. Swipe up on your identity for its panel, hold it for the choice above, and swipe a panel's header down to close it — you can always tap outside instead.")
         }
     }
 

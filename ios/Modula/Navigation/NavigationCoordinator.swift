@@ -668,6 +668,9 @@ enum ShellTabBarMetrics {
     /// Between the resting row and a temporary expansion card.
     static let expansionGap: CGFloat = 10
     static let panelMaximumWidth: CGFloat = 340
+    /// The Spaces panel (v2): short switch list, narrower than the
+    /// identity panel, anchored to the glyph's leading edge.
+    static let spacesPanelMaximumWidth: CGFloat = 320
     // Tab bar v2 accessory bar. The 6 pt gap stays above the 4 pt glass
     // fusion spacing, so the slim capsule and the tab capsule read as two
     // objects with air between them, never one fused slab.

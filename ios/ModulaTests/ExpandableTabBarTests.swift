@@ -442,4 +442,106 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertTrue(AccessoryBarContext.tools.blurb.contains("Summary"),
                       "Summary has no other live entry; the bar is its home")
     }
+
+    // MARK: Tab bar v2 PR2 — Spaces panel, Focus direct, gesture choice
+
+    func testFocusOpensDirectlyInMenu() {
+        let store = ExpandableTabBarStore()
+        store.openFocus()
+        XCTAssertEqual(store.state, .menu, "One long-press to the Focus rows, not two gestures")
+        store.dismiss()
+        XCTAssertEqual(store.state, .panel, "One outside tap still steps menu to panel")
+        store.openFocus()
+        XCTAssertEqual(store.state, .menu, "The circle works with its own panel standing")
+        store.collapse()
+        store.openAccessories()
+        store.openFocus()
+        XCTAssertEqual(store.state, .menu, "Accessories yields; one state, never both")
+        store.toggleSpaces()
+        store.openFocus()
+        XCTAssertEqual(store.state, .menu, "Spaces yields the same way")
+        store.applyPolicy(bottomBarVisible: false)
+        store.openFocus()
+        XCTAssertEqual(store.state, .suppressed, "Nothing expands while suppressed")
+    }
+
+    func testSpacesPanelExcludesEveryOtherExpansion() {
+        let store = ExpandableTabBarStore()
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .spaces)
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .resting, "The glyph toggles its panel")
+        store.openPanel()
+        store.openMenu()
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .spaces, "The glyph stays interactive under the identity panel")
+        store.openPanel()
+        XCTAssertEqual(store.state, .panel, "And the identity circle under Spaces")
+        store.openAccessories()
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .spaces)
+        store.dismiss()
+        XCTAssertEqual(store.state, .resting, "One outside tap closes Spaces")
+        store.toggleSpaces()
+        store.collapse()
+        XCTAssertEqual(store.state, .resting, "Navigation/keyboard/spatial collapse Spaces too")
+        store.toggleSpaces()
+        store.applyPolicy(bottomBarVisible: false)
+        XCTAssertEqual(store.state, .suppressed)
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .suppressed, "Nothing expands while suppressed")
+        store.applyPolicy(bottomBarVisible: true)
+        XCTAssertEqual(store.state, .resting, "Policy restore never resurrects the panel")
+    }
+
+    func testPanelHeaderSwipeDownRule() {
+        // The one pure rule every anchored panel header closes by.
+        XCTAssertTrue(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 0, height: 60), velocity: .zero))
+        XCTAssertTrue(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 2, height: 18), velocity: CGSize(width: 0, height: 800)),
+            "A clear flick down commits")
+        XCTAssertFalse(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 0, height: -60), velocity: .zero),
+            "Up is never a close")
+        XCTAssertFalse(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 0, height: 20), velocity: .zero),
+            "Under commit, the panel stays")
+        XCTAssertFalse(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 60, height: 60), velocity: .zero),
+            "A true diagonal has no dominant axis")
+    }
+
+    func testIdentityLongPressChoicePersistsAndDefaults() throws {
+        XCTAssertEqual(AccessoryBarCustomization.default.identityLongPress, .focus,
+                       "Focus direct is the default")
+        // A v1 snapshot has no key; a future one may name a gesture this
+        // build does not know. Both default, neither fails the snapshot.
+        let v1 = try JSONDecoder().decode(
+            AccessoryBarCustomization.self,
+            from: Data(#"{"version":1,"visibility":"allTabs","contexts":["quick"]}"#.utf8))
+        XCTAssertEqual(v1.identityLongPress, .focus)
+        XCTAssertEqual(v1.visibility, .allTabs, "The rest of the v1 choice survives")
+        let future = try JSONDecoder().decode(
+            AccessoryBarCustomization.self,
+            from: Data(#"{"version":99,"visibility":"off","contexts":["tools"],"identityLongPress":"teleport"}"#.utf8))
+        XCTAssertEqual(future.identityLongPress, .focus)
+        for choice in IdentityLongPressAction.allCases {
+            let roundTrip = try JSONDecoder().decode(
+                AccessoryBarCustomization.self,
+                from: JSONEncoder().encode(AccessoryBarCustomization(
+                    visibility: .homeOnly, contexts: [.tools], identityLongPress: choice)))
+            XCTAssertEqual(roundTrip.identityLongPress, choice, "The choice survives relaunch")
+            XCTAssertEqual(roundTrip.sanitized.identityLongPress, choice,
+                           "Sanitising contexts never rewrites the gesture")
+        }
+        XCTAssertEqual(IdentityLongPressAction.allCases.map(\.title),
+                       ["Focus", "Identity panel", "Off"])
+    }
+
+    func testSpacesPanelMetric() {
+        XCTAssertEqual(ShellTabBarMetrics.spacesPanelMaximumWidth, 320)
+        XCTAssertLessThan(ShellTabBarMetrics.spacesPanelMaximumWidth, 375 - 24,
+                          "The cap fits the narrowest phone inside the margins")
+    }
 }
