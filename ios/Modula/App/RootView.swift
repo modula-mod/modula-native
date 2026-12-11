@@ -37,7 +37,7 @@ struct RootView: View {
         .environment(\.trailingInteractionInset, clearance.trailing)
         .environment(\.leadingInteractionInset, clearance.leading)
         .environment(\.edgePickerSide, edgeSide)
-        .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize))
+        .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize, accessoryVisible: accessoryVisible(policy: policy)))
         // ChatGPT-style push sidebar: the shell becomes a rounded card that slides right.
         .modulaSidebarContainer()
         // Gesture Navigation System: Profile slides in from the right over a dimmed Home.
@@ -181,6 +181,17 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in app.runtime.lifecycle("memoryPressure") }
     }
 
+    /// The accessory bar's effective visibility (tab bar v2): policy
+    /// first — where `ShellChromePolicy` hides the tab bar, the accessory
+    /// bar is gone with it, one `chromeVisible`, no second decider — then
+    /// the user's choice inside bar-visible routes. The policy's
+    /// `shellAccessoryVisible` is Home, the only route whose tools are
+    /// verified live.
+    private func accessoryVisible(policy: ShellChromePolicy) -> Bool {
+        app.appearance.accessoryBar.showsBar(bottomBarVisible: policy.bottomBarVisible,
+                                             isHome: policy.shellAccessoryVisible)
+    }
+
     @ViewBuilder
     private func shell(navigation: NavigationCoordinator, policy: ShellChromePolicy) -> some View {
         // One bar on every path (tab-bar DESIGN §5.2): the expandable bar is
@@ -194,26 +205,26 @@ struct RootView: View {
         // content margins (see ShellChromeMetrics). Zero while the chrome is
         // hidden, so focused screens and the keyboard get the full height.
         let chromeClearance = chromeVisible
-            ? ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize).occupiedBottomHeight
+            ? ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize, accessoryVisible: accessoryVisible(policy: policy)).occupiedBottomHeight
                 + (app.actingActor.actingIdentityName == nil ? 0 : ShellChromeMetrics.actingPillHeight)
             : 0
         ZStack {
             tabs(navigation: navigation, hidesSystemTabBar: true, accessoryClearance: chromeClearance)
-            if expandableBar.state == .panel || expandableBar.state == .menu || expandableBar.state == .tools {
+            if expandableBar.state == .panel || expandableBar.state == .menu || expandableBar.state == .accessories {
                 // Scrim over the content only — the bar lives in the inset
                 // below and stays interactive. An outside tap dismisses one
                 // step: menu to panel, panel to resting (DESIGN §2.3).
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { expandableBar.dismiss() }
-                    .accessibilityLabel(expandableBar.state == .tools ? "Hide tools" : "Dismiss identity panel")
+                    .accessibilityLabel(expandableBar.state == .accessories ? "Hide tools" : "Dismiss identity panel")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { expandableBar.dismiss() }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if chromeVisible {
-                ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: policy.shellAccessoryVisible, store: expandableBar)
+                ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: accessoryVisible(policy: policy), store: expandableBar)
             }
         }
     }

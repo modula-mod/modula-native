@@ -580,6 +580,573 @@ private final class TabAccessoryPlatterHook: UIView {
     }
 }
 
+// MARK: - Tab bar v2: the visible accessory bar and its panel
+//
+// The old accessory surface failed twice — an overlapping pill, then a
+// tray hidden behind a Home long-press — and Andrei noticed it missing
+// within the hour. This layer is part of Modula's home and must be seen:
+// a slim glass capsule above the tab capsule showing one real context at
+// a time, expandable into an anchored panel where every enabled context
+// is visible at once. Glass only inside the shapes themselves; nothing
+// behind or below them, and the full-body Search/Modules frost is a
+// different tier this file does not touch.
+
+/// The one catalogue behind the tray host, the accessory bar and its
+/// panel: the existing wired actions, performed the existing way. No
+/// surface re-implements a destination, and no action is listed that
+/// cannot land somewhere real — Updates was verified at build time
+/// (Product Hub's updates collection, `ProductHubView` segment), Summary
+/// is Home's summary presentation, its only live entry.
+@MainActor
+enum ShellAccessoryActions {
+    struct Item: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        let accessibilityIdentifier: String
+        let run: @MainActor () -> Void
+    }
+
+    static func items(context: AccessoryBarContext, route: AppRoute,
+                      app: AppEnvironment) -> [Item] {
+        switch context {
+        case .tools:
+            // Home only, by construction: the other routes' tray
+            // configurations are unreachable live and duplicate controls
+            // those screens already own, so v2 does not switch them on.
+            guard case .home = route else { return [] }
+            let config = ShellAccessoryConfiguration.configuration(
+                for: route, activity: app.activity, signedIn: app.auth.isSignedIn)
+            return config.actions.filter(\.enabled).map { action in
+                Item(id: action.id, title: action.title, symbol: action.symbol,
+                     accessibilityIdentifier: action.accessibilityIdentifier) {
+                    perform(action, route: route, app: app)
+                }
+            }
+        case .modules:
+            return [
+                Item(id: "hub", title: "Product Hub", symbol: "shippingbox",
+                     accessibilityIdentifier: "accessory.hub") {
+                    app.navigation.open(.productHub(.featured))
+                },
+                Item(id: "installed",
+                     title: app.navigation.spatialEnabled ? "Modules Dock" : "Installed",
+                     symbol: app.navigation.spatialEnabled ? "square.grid.3x3.square" : "checkmark.circle",
+                     accessibilityIdentifier: "accessory.installed") {
+                    if app.navigation.spatialEnabled {
+                        app.navigation.spatial.openDock()
+                    } else {
+                        app.navigation.open(.productHub(.collection(.installed)))
+                    }
+                },
+                Item(id: "updates", title: "Updates", symbol: "arrow.triangle.2.circlepath",
+                     accessibilityIdentifier: "accessory.updates") {
+                    app.navigation.open(.productHub(.collection(.updates)))
+                }
+            ]
+        case .quick:
+            return [
+                Item(id: "search", title: "Search", symbol: "magnifyingglass",
+                     accessibilityIdentifier: "accessory.search") {
+                    app.navigation.open(.search(.root(nil)))
+                },
+                Item(id: "command", title: "Command Center", symbol: "command",
+                     accessibilityIdentifier: "accessory.command") {
+                    PresentationCoordinator.present(.commandCenter, in: app.navigation)
+                },
+                Item(id: "saved", title: "Saved", symbol: "bookmark",
+                     accessibilityIdentifier: "accessory.saved") {
+                    app.navigation.open(.saved(.root))
+                },
+                Item(id: "drafts", title: "Drafts", symbol: "doc.text",
+                     accessibilityIdentifier: "accessory.drafts") {
+                    app.navigation.open(.drafts(.root))
+                }
+            ]
+        }
+    }
+
+    static func perform(_ action: ShellAccessoryAction, route: AppRoute, app: AppEnvironment) {
+        HapticEngine.shared.play(.selection)
+        switch action.id {
+        case "feeds":
+            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+        case "customise":
+            PresentationCoordinator.present(.discoverFilter, in: app.navigation)
+        case "summary":
+            if case .home = route {
+                PresentationCoordinator.present(.homeSummary, in: app.navigation)
+            } else {
+                PresentationCoordinator.present(.activitySummary, in: app.navigation)
+            }
+        case "tools":
+            PresentationCoordinator.present(.homeFeedTools, in: app.navigation)
+        case "filter":
+            if case .activity = route {
+                PresentationCoordinator.present(.activityFilter, in: app.navigation)
+            } else {
+                PresentationCoordinator.present(.discoverFilter, in: app.navigation)
+            }
+        case "mark-read":
+            if case .activity(let mode) = route {
+                Task { await app.activity.markAllRead(mode: mode) }
+            }
+        case "search":
+            app.navigation.open(.search(.root(nil)))
+            HapticEngine.shared.play(.navigation)
+        case "refresh":
+            if case .discover(let scope) = route {
+                Task {
+                    await app.discover.refresh(scope)
+                    HapticEngine.shared.play(.confirmation)
+                }
+            } else if case .home(let feedID) = route {
+                Task {
+                    if let mode = HomeMode(rawValue: feedID) {
+                        await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                    } else {
+                        await app.feeds.refreshFeed(feedID)
+                    }
+                    HapticEngine.shared.play(.confirmation)
+                }
+            }
+        case "edit":
+            switch route {
+            case .me:
+                app.navigation.replaceContextOrTop(with: .me(.edit))
+            case .profile(let id, _):
+                app.navigation.replaceContextOrTop(with: .profile(id, .edit))
+            default:
+                app.navigation.open(.me(.edit))
+            }
+            HapticEngine.shared.play(.navigation)
+        case "share":
+            PresentationCoordinator.present(.share(route), in: app.navigation)
+            HapticEngine.shared.play(.lightImpact)
+        default:
+            break
+        }
+    }
+}
+
+/// One recogniser's arbitration for the accessory bar, pure so it is
+/// tested rather than hoped at: a drag's owner is decided by dominant
+/// axis (the shared vertical-dominance ratio), upward opens the panel,
+/// sideways steps one context, downward at rest is nobody's. Commit is
+/// 40 pt of travel or a clear flick in the same direction; anything
+/// less returns to resting with no action.
+enum AccessoryBarGesture {
+    enum Outcome: Equatable, Sendable {
+        case switchContext(step: Int)
+        case expand
+    }
+
+    static let recognitionDistance: CGFloat = 14
+    static let commitDistance: CGFloat = 40
+    static let flickVelocity: CGFloat = 600
+
+    private static func commits(travel: CGFloat, velocity: CGFloat) -> Bool {
+        abs(travel) >= commitDistance
+            || (abs(travel) >= recognitionDistance
+                && abs(velocity) >= flickVelocity
+                && (travel < 0) == (velocity < 0))
+    }
+
+    static func outcome(translation: CGSize, velocity: CGSize) -> Outcome? {
+        let dx = translation.width, dy = translation.height
+        if abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio {
+            guard dy < 0, commits(travel: dy, velocity: velocity.height) else { return nil }
+            return .expand
+        }
+        guard abs(dx) > abs(dy), commits(travel: dx, velocity: velocity.width) else { return nil }
+        // Swipe left for the next context, right for the previous.
+        return .switchContext(step: dx < 0 ? 1 : -1)
+    }
+
+    /// Swipe down on an open panel's header closes it. The header only:
+    /// scrollable panel content scrolls, it never dismisses.
+    static func closesPanel(translation: CGSize, velocity: CGSize) -> Bool {
+        translation.height > 0
+            && abs(translation.height) > abs(translation.width) * PostGestureThresholds.verticalDominanceRatio
+            && commits(travel: translation.height, velocity: velocity.height)
+    }
+}
+
+/// Shared colours for the accessory shapes: near-primary symbols on glass
+/// over real content, full primary under Increase Contrast — the tab
+/// capsule's rule, so the two capsules never disagree about legibility.
+private struct AccessoryChrome {
+    let scheme: ColorScheme
+    let contrast: ColorSchemeContrast
+    var unselected: Color {
+        contrast == .increased ? .primary : Color.primary.opacity(scheme == .dark ? 0.78 : 0.82)
+    }
+    var hairline: Color {
+        contrast == .increased
+            ? Color.primary.opacity(0.35)
+            : (scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
+    }
+    var softCircle: Color {
+        scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
+    }
+}
+
+/// The resting accessory bar: labelled context button, that context's
+/// real actions, and the expand chevron. Every gesture on it has a
+/// visible door — the context button cycles, the chevron expands, Quick
+/// holds Command Center — and a VoiceOver action by name.
+struct AccessoryBarView: View {
+    let route: AppRoute
+    let contexts: [AccessoryBarContext]
+    let current: AccessoryBarContext
+    let onSelect: (AccessoryBarContext) -> Void
+    let onExpand: () -> Void
+
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    private var chrome: AccessoryChrome { AccessoryChrome(scheme: scheme, contrast: contrast) }
+    private var height: CGFloat { ShellTabBarMetrics.accessoryBarHeight(for: dynamicTypeSize) }
+    private var labelSize: CGFloat { ShellTabBarMetrics.labelSize(for: dynamicTypeSize) }
+    /// Labels off (the user's choice, honoured live) or accessibility
+    /// sizes: icons centred in the same cells, heights unchanged — a
+    /// target never shrinks because a label left. The context button
+    /// keeps its name either way; a context you cannot name is a
+    /// mystery glyph.
+    private var showsActionLabels: Bool {
+        TabBarCustomization.shared.showLabels && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            contextButton
+            Rectangle()
+                .fill(chrome.hairline)
+                .frame(width: 0.5, height: 28)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                ForEach(ShellAccessoryActions.items(context: current, route: route, app: app)) { item in
+                    Button {
+                        item.run()
+                    } label: {
+                        actionCell(item)
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+                    .accessibilityLabel(item.title)
+                    .accessibilityShowsLargeContentViewer {
+                        Label(item.title, systemImage: item.symbol)
+                    }
+                    .accessibilityIdentifier(item.accessibilityIdentifier)
+                }
+            }
+            .id(current)
+            .transition(.opacity)
+            expandButton
+        }
+        .frame(maxWidth: ShellTabBarMetrics.accessoryMaximumWidth)
+        .frame(height: height)
+        .contentShape(Capsule())
+        // Origin decides owner: this drag begins on the accessory bar, so
+        // it is the bar's — the Modules summon stays on the tab capsule
+        // only, the 6 pt gap between them carries no hit area, and no
+        // drag is ever re-decided mid-flight. Once recognised, the
+        // gesture also owns the whole touch: high priority, never
+        // simultaneous, because a flick commits at the 14 pt recognition
+        // distance, well inside a 63-86 pt action cell, and a
+        // simultaneous drag or hold would still fire the button under
+        // the finger on release — the Home door needs its release latch
+        // for exactly that behaviour. The long-press is exclusive before
+        // the drag: it fails past its 10 pt tolerance, before the drag
+        // recognises at 14 pt, so a hold, a drag and a tap each have one
+        // owner. A recognised drag cancels the button even when it ends
+        // inside the cell or under commit (returning to resting is no
+        // action, not a tap), a recognised hold opens Command Center
+        // only — or, while Quick is disabled, nothing rather than a
+        // delayed tap — and a touch that recognises neither is the
+        // button's plain tap. Ownership is the recognisers', scoped to the touch
+        // itself, so no latch can swallow the next genuine tap.
+        .highPriorityGesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .onEnded { _ in
+                    // The tray's long-press, kept — but only while Quick is
+                    // enabled, so the gesture always has its visible door.
+                    guard contexts.contains(.quick) else { return }
+                    PresentationCoordinator.present(.commandCenter, in: app.navigation)
+                }
+                .exclusively(before:
+                    DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
+                        .onEnded { value in
+                            switch AccessoryBarGesture.outcome(translation: value.translation,
+                                                               velocity: value.velocity) {
+                            case .expand:
+                                onExpand()
+                            case .switchContext(let step):
+                                if let next = AccessoryBarCustomization.neighbour(
+                                    of: current, step: step, in: contexts) {
+                                    onSelect(next)
+                                }
+                            case nil:
+                                break
+                            }
+                        }
+                )
+        )
+        .modulaGlass(in: Capsule(), interactive: false)
+        .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion,
+                                          reduceMotion: reduceMotion),
+                   value: current)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(current.title)
+        .accessibilityIdentifier("tab.accessory")
+    }
+
+    private var contextButton: some View {
+        Button {
+            if let next = AccessoryBarCustomization.cycled(after: current, in: contexts) {
+                onSelect(next)
+            }
+        } label: {
+            VStack(spacing: 1) {
+                Image(systemName: current.symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color.primary)
+                    .frame(height: 20)
+                Text(current.title)
+                    .font(.system(size: labelSize,
+                                  weight: legibilityWeight == .bold ? .bold : .semibold))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(height: labelSize + 2)
+            }
+            .frame(width: ShellTabBarMetrics.accessoryContextWidth, height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+        .accessibilityLabel("\(current.title) context")
+        .accessibilityHint(contexts.count > 1 ? "Double tap to change" : "")
+        .accessibilityIdentifier("tab.accessory.context")
+        .accessibilityActions {
+            ForEach(contexts.filter { $0 != current }) { context in
+                Button(context.title) { onSelect(context) }
+            }
+            if contexts.contains(.quick) {
+                Button("Command Center") {
+                    PresentationCoordinator.present(.commandCenter, in: app.navigation)
+                }
+            }
+        }
+    }
+
+    private func actionCell(_ item: ShellAccessoryActions.Item) -> some View {
+        VStack(spacing: 1) {
+            Image(systemName: item.symbol)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(chrome.unselected)
+                .frame(height: 20)
+            if showsActionLabels {
+                Text(item.title)
+                    .font(.system(size: labelSize,
+                                  weight: legibilityWeight == .bold ? .semibold : .medium))
+                    .foregroundStyle(chrome.unselected)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(height: labelSize + 2)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .contentShape(Rectangle())
+    }
+
+    private var expandButton: some View {
+        Button {
+            onExpand()
+        } label: {
+            Image(systemName: "chevron.up")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(chrome.unselected)
+                .frame(width: 30, height: 30)
+                .background(chrome.softCircle, in: Circle())
+                .frame(width: ShellTabBarMetrics.accessoryExpandWidth, height: height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+        .accessibilityLabel("Show all tools")
+        .accessibilityIdentifier("tab.accessory.expand")
+    }
+}
+
+/// The tray, grown up: every enabled context visible at once, in the
+/// user's order, as plain rows under small muted labels — the frosted
+/// panels' content language at anchored scale. No page dots, no scrim,
+/// no footer promises (there is no verified deep link to Custom
+/// navigation in code, so customisation lives in Settings alone).
+struct AccessoryBarPanel: View {
+    let route: AppRoute
+    let contexts: [AccessoryBarContext]
+    let current: AccessoryBarContext
+    /// Sets the bar's context and closes: the panel is also the visible,
+    /// tappable way to change context, no swipe required.
+    let onSelectContext: (AccessoryBarContext) -> Void
+    let onClose: () -> Void
+    /// Collapses to resting before the row's action runs, so an anchored
+    /// panel never sits under Search's or the Dock's frost, and Refresh
+    /// never leaves a panel open over refreshing content.
+    let onAction: (@MainActor () -> Void) -> Void
+
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @AccessibilityFocusState private var headerFocused: Bool
+
+    private var chrome: AccessoryChrome { AccessoryChrome(scheme: scheme, contrast: contrast) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Rectangle()
+                .fill(chrome.hairline)
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
+            // Content-driven, capped at 60% of the screen with internal
+            // scrolling beyond: the plain stack when it fits, the same
+            // stack scrolling when it does not.
+            ViewThatFits(in: .vertical) {
+                sections
+                ScrollView { sections }
+            }
+            .frame(maxHeight: UIScreen.main.bounds.height * 0.6)
+        }
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.vertical, ModulaSpacing.sm)
+        .frame(maxWidth: ShellTabBarMetrics.accessoryMaximumWidth)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
+                     interactive: false)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(contexts.map(\.title).joined(separator: ", "))
+        .accessibilityIdentifier("tab.accessory.panel")
+        .accessibilityAction(.escape) { onClose() }
+        .onAppear { headerFocused = true }
+    }
+
+    private var header: some View {
+        HStack(spacing: ModulaSpacing.md) {
+            ForEach(contexts) { context in
+                Button {
+                    onSelectContext(context)
+                } label: {
+                    HStack(spacing: 5) {
+                        if context == current {
+                            Image(systemName: context.symbol)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(app.appearance.liveAccent)
+                        }
+                        Text(context.title)
+                            .font(.subheadline.weight(context == current ? .semibold : .medium))
+                            .foregroundStyle(context == current ? Color.primary : chrome.unselected)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+                .accessibilityLabel("\(context.title) context")
+                .accessibilityAddTraits(context == current ? [.isSelected] : [])
+                .accessibilityIdentifier("tab.accessory.panel.context.\(context.rawValue)")
+            }
+            Spacer(minLength: 4)
+            Button {
+                onClose()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(chrome.unselected)
+                    .frame(width: 30, height: 30)
+                    .background(chrome.softCircle, in: Circle())
+                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+            .accessibilityLabel("Hide tools")
+            .accessibilityIdentifier("tab.accessory.panel.close")
+            .accessibilityFocused($headerFocused)
+        }
+        .contentShape(Rectangle())
+        // High priority for the bar's reason: a flick down commits at
+        // 14 pt, inside a context name or the close chevron, and a
+        // simultaneous drag would also tap the button it ends in. Once
+        // the drag recognises it owns the touch — committed it closes
+        // only, under commit it does nothing — and a touch under the
+        // recognition distance stays the button's plain tap.
+        .highPriorityGesture(
+            DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
+                .onEnded { value in
+                    if AccessoryBarGesture.closesPanel(translation: value.translation,
+                                                       velocity: value.velocity) {
+                        onClose()
+                    }
+                }
+        )
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            ForEach(contexts) { context in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.title.uppercased())
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, ModulaSpacing.xs)
+                        .accessibilityAddTraits(.isHeader)
+                    // Two columns where the labels genuinely fit (155 pt a
+                    // cell at 375 pt); one column at accessibility sizes,
+                    // rows growing, never compressing below target height.
+                    LazyVGrid(
+                        columns: Array(
+                            repeating: GridItem(.flexible(), spacing: ModulaSpacing.sm),
+                            count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
+                        alignment: .leading, spacing: 0
+                    ) {
+                        ForEach(ShellAccessoryActions.items(context: context, route: route, app: app)) { item in
+                            Button {
+                                onAction(item.run)
+                            } label: {
+                                HStack(spacing: ModulaSpacing.xs) {
+                                    Image(systemName: item.symbol)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(Color.primary)
+                                        .frame(width: 28, height: 28)
+                                        .background(chrome.softCircle, in: Circle())
+                                    Text(item.title)
+                                        .font(.callout.weight(.medium))
+                                        .foregroundStyle(Color.primary)
+                                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                                        .minimumScaleFactor(0.85)
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+                            .accessibilityLabel(item.title)
+                            .accessibilityIdentifier(item.accessibilityIdentifier)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.bottom, ModulaSpacing.xxs)
+    }
+}
+
+
 /// Destination-scoped tool accessory. Modes stay on the context rail.
 struct ShellAccessoryHost: View {
     let route: AppRoute
@@ -711,31 +1278,6 @@ struct ShellAccessoryHost: View {
         .accessibilityHidden(true)
     }
 
-    private struct ContextItem: Identifiable { let id: String; let title: String; let symbol: String; let run: () -> Void }
-
-    private func contextItems(_ page: Int) -> [ContextItem] {
-        if page == 1 {
-            return [
-                ContextItem(id: "hub", title: "Product Hub", symbol: "shippingbox") { app.navigation.open(.productHub(.featured)) },
-                ContextItem(id: "installed", title: app.navigation.spatialEnabled ? "Modules Dock" : "Installed",
-                            symbol: app.navigation.spatialEnabled ? "square.grid.3x3.square" : "checkmark.circle") {
-                    if app.navigation.spatialEnabled {
-                        app.navigation.spatial.openDock()
-                    } else {
-                        app.navigation.open(.productHub(.collection(.installed)))
-                    }
-                },
-                ContextItem(id: "updates", title: "Updates", symbol: "arrow.triangle.2.circlepath") { app.navigation.open(.productHub(.collection(.updates))) }
-            ]
-        }
-        return [
-            ContextItem(id: "search", title: "Search", symbol: "magnifyingglass") { app.navigation.open(.search(.root(nil))) },
-            ContextItem(id: "command", title: "Command Center", symbol: "command") { PresentationCoordinator.present(.commandCenter, in: app.navigation) },
-            ContextItem(id: "saved", title: "Saved", symbol: "bookmark") { app.navigation.open(.saved(.root)) },
-            ContextItem(id: "drafts", title: "Drafts", symbol: "doc.text") { app.navigation.open(.drafts(.root)) }
-        ]
-    }
-
     @ViewBuilder
     private func contextRow(_ page: Int) -> some View {
         if !embedded {
@@ -744,7 +1286,8 @@ struct ShellAccessoryHost: View {
                 .lineLimit(1)
             Spacer(minLength: 6)
         }
-        ForEach(contextItems(page)) { item in
+        ForEach(ShellAccessoryActions.items(context: page == 1 ? .modules : .quick,
+                                            route: route, app: app)) { item in
             Button {
                 iconPulse[item.id, default: 0] += 1
                 HapticEngine.shared.play(.navigation)
@@ -754,7 +1297,7 @@ struct ShellAccessoryHost: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(item.title)
-            .accessibilityIdentifier("accessory.\(item.id)")
+            .accessibilityIdentifier(item.accessibilityIdentifier)
         }
     }
 
@@ -870,65 +1413,7 @@ struct ShellAccessoryHost: View {
     }
 
     private func perform(_ action: ShellAccessoryAction) {
-        HapticEngine.shared.play(.selection)
-        switch action.id {
-        case "feeds":
-            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
-        case "customise":
-            PresentationCoordinator.present(.discoverFilter, in: app.navigation)
-        case "summary":
-            if case .home = route {
-                PresentationCoordinator.present(.homeSummary, in: app.navigation)
-            } else {
-                PresentationCoordinator.present(.activitySummary, in: app.navigation)
-            }
-        case "tools":
-            PresentationCoordinator.present(.homeFeedTools, in: app.navigation)
-        case "filter":
-            if case .activity = route {
-                PresentationCoordinator.present(.activityFilter, in: app.navigation)
-            } else {
-                PresentationCoordinator.present(.discoverFilter, in: app.navigation)
-            }
-        case "mark-read":
-            if case .activity(let mode) = route {
-                Task { await app.activity.markAllRead(mode: mode) }
-            }
-        case "search":
-            app.navigation.open(.search(.root(nil)))
-            HapticEngine.shared.play(.navigation)
-        case "refresh":
-            if case .discover(let scope) = route {
-                Task {
-                    await app.discover.refresh(scope)
-                    HapticEngine.shared.play(.confirmation)
-                }
-            } else if case .home(let feedID) = route {
-                Task {
-                    if let mode = HomeMode(rawValue: feedID) {
-                        await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
-                    } else {
-                        await app.feeds.refreshFeed(feedID)
-                    }
-                    HapticEngine.shared.play(.confirmation)
-                }
-            }
-        case "edit":
-            switch route {
-            case .me:
-                app.navigation.replaceContextOrTop(with: .me(.edit))
-            case .profile(let id, _):
-                app.navigation.replaceContextOrTop(with: .profile(id, .edit))
-            default:
-                app.navigation.open(.me(.edit))
-            }
-            HapticEngine.shared.play(.navigation)
-        case "share":
-            PresentationCoordinator.present(.share(route), in: app.navigation)
-            HapticEngine.shared.play(.lightImpact)
-        default:
-            break
-        }
+        ShellAccessoryActions.perform(action, route: route, app: app)
     }
 }
 

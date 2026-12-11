@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -33,24 +34,24 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(store.state, .resting)
     }
 
-    func testToolsTrayAndPanelExcludeEachOther() {
+    func testAccessoriesPanelAndIdentityPanelExcludeEachOther() {
         let store = ExpandableTabBarStore()
-        store.toggleTools()
-        XCTAssertEqual(store.state, .tools)
+        store.toggleAccessories()
+        XCTAssertEqual(store.state, .accessories)
         store.openPanel()
-        XCTAssertEqual(store.state, .panel, "Identity circle works under the tray: tools yields, never both")
+        XCTAssertEqual(store.state, .panel, "Identity circle works under the panel: accessories yields, never both")
         store.dismiss()
-        store.toggleTools()
+        store.toggleAccessories()
         store.dismiss()
-        XCTAssertEqual(store.state, .resting, "One outside tap closes the tray")
-        store.toggleTools()
-        store.toggleTools()
+        XCTAssertEqual(store.state, .resting, "One outside tap closes the panel")
+        store.toggleAccessories()
+        store.toggleAccessories()
         XCTAssertEqual(store.state, .resting, "The Home long-press toggles")
-        store.toggleTools()
+        store.toggleAccessories()
         store.collapse()
-        XCTAssertEqual(store.state, .resting, "Navigation/keyboard collapse the tray")
+        XCTAssertEqual(store.state, .resting, "Navigation/keyboard collapse the panel")
         store.applyPolicy(bottomBarVisible: false)
-        store.toggleTools()
+        store.toggleAccessories()
         XCTAssertEqual(store.state, .suppressed, "Nothing expands while suppressed")
     }
 
@@ -323,5 +324,122 @@ final class ExpandableTabBarTests: XCTestCase {
     func testAccessoriesSurvivesSanitising() {
         let bar = AppTab.sanitizedBar([.home, .modules, .accessories, .activity])
         XCTAssertEqual(bar, [.home, .modules, .accessories, .activity])
+    }
+    // MARK: Tab bar v2 accessory bar
+
+    func testAccessoryExpandYieldsIdentityPanel() {
+        let store = ExpandableTabBarStore()
+        store.openPanel()
+        store.openMenu()
+        store.openAccessories()
+        XCTAssertEqual(store.state, .accessories,
+                       "The bar stays interactive under the identity panel; one state, never both")
+        store.applyPolicy(bottomBarVisible: false)
+        store.openAccessories()
+        XCTAssertEqual(store.state, .suppressed)
+    }
+
+    func testAccessoryCustomizationSanitising() {
+        XCTAssertEqual(AccessoryBarCustomization.sanitizedContexts(["quick", "nope", "quick", "tools"]),
+                       [.quick, .tools], "Unknown ids and duplicates dropped, order kept")
+        XCTAssertEqual(AccessoryBarCustomization.sanitizedContexts([]), AccessoryBarContext.allCases,
+                       "No contexts falls back to all three, never an empty capsule")
+        XCTAssertEqual(AccessoryBarCustomization.sanitizedContexts(["future"]), AccessoryBarContext.allCases)
+        XCTAssertEqual(AccessoryBarCustomization.default.visibility, .homeOnly)
+        XCTAssertEqual(AccessoryBarCustomization.default.contexts, [.tools, .modules, .quick])
+    }
+
+    func testAccessoryCustomizationDecodesUnknownValuesSafely() throws {
+        let json = Data(#"{"version":99,"visibility":"everywhere","contexts":["quick","hologram","quick"]}"#.utf8)
+        let decoded = try JSONDecoder().decode(AccessoryBarCustomization.self, from: json)
+        XCTAssertEqual(decoded.visibility, .homeOnly, "An unknown visibility defaults, never fails the snapshot")
+        XCTAssertEqual(decoded.contexts, [.quick])
+        XCTAssertEqual(decoded.version, AccessoryBarCustomization.currentVersion)
+        let roundTrip = try JSONDecoder().decode(
+            AccessoryBarCustomization.self,
+            from: JSONEncoder().encode(AccessoryBarCustomization(visibility: .allTabs, contexts: [.modules, .tools])))
+        XCTAssertEqual(roundTrip.visibility, .allTabs)
+        XCTAssertEqual(roundTrip.contexts, [.modules, .tools], "Order is the default and survives relaunch")
+    }
+
+    func testAccessoryVisibilityPolicyFirst() {
+        let home = AccessoryBarCustomization.default
+        XCTAssertTrue(home.showsBar(bottomBarVisible: true, isHome: true))
+        XCTAssertFalse(home.showsBar(bottomBarVisible: true, isHome: false), "Home only is the default")
+        XCTAssertFalse(home.showsBar(bottomBarVisible: false, isHome: true),
+                       "Policy hides the chrome, the accessory bar goes with it")
+        let all = AccessoryBarCustomization(visibility: .allTabs, contexts: [.tools, .modules, .quick])
+        XCTAssertTrue(all.showsBar(bottomBarVisible: true, isHome: false))
+        XCTAssertEqual(all.availableContexts(isHome: false), [.modules, .quick],
+                       "Off Home, Modules and Quick only — no invented route tools")
+        XCTAssertEqual(all.availableContexts(isHome: true), [.tools, .modules, .quick])
+        let toolsOnly = AccessoryBarCustomization(visibility: .allTabs, contexts: [.tools])
+        XCTAssertFalse(toolsOnly.showsBar(bottomBarVisible: true, isHome: false),
+                       "Nothing this route can perform means no empty capsule")
+        XCTAssertFalse(AccessoryBarCustomization(visibility: .off, contexts: [.tools])
+            .showsBar(bottomBarVisible: true, isHome: true))
+    }
+
+    func testAccessoryContextCycleAndSwipeSteps() {
+        let available: [AccessoryBarContext] = [.tools, .modules, .quick]
+        XCTAssertEqual(AccessoryBarCustomization.cycled(after: .quick, in: available), .tools,
+                       "The context button wraps")
+        XCTAssertNil(AccessoryBarCustomization.cycled(after: .tools, in: [.tools]))
+        XCTAssertEqual(AccessoryBarCustomization.neighbour(of: .tools, step: 1, in: available), .modules)
+        XCTAssertNil(AccessoryBarCustomization.neighbour(of: .quick, step: 1, in: available),
+                     "A swipe past the end does nothing, never teleports")
+        XCTAssertNil(AccessoryBarCustomization.neighbour(of: .tools, step: -1, in: available))
+    }
+
+    func testAccessoryGestureArbitration() {
+        func outcome(_ dx: CGFloat, _ dy: CGFloat, vx: CGFloat = 0, vy: CGFloat = 0)
+            -> AccessoryBarGesture.Outcome? {
+            AccessoryBarGesture.outcome(translation: CGSize(width: dx, height: dy),
+                                        velocity: CGSize(width: vx, height: vy))
+        }
+        XCTAssertEqual(outcome(0, -60), .expand)
+        XCTAssertEqual(outcome(-60, 4), .switchContext(step: 1), "Swipe left, next context")
+        XCTAssertEqual(outcome(60, -4), .switchContext(step: -1))
+        XCTAssertNil(outcome(0, 60), "Downward at rest is nobody's")
+        XCTAssertNil(outcome(-20, 0), "Under commit, no action")
+        XCTAssertNil(outcome(0, -20), "A short lift is not an expand")
+        XCTAssertEqual(outcome(-18, 0, vx: -800), .switchContext(step: 1), "A clear flick commits")
+        XCTAssertNil(outcome(-18, 0, vx: 800), "A flick back across the origin cancels")
+        XCTAssertNil(outcome(-50, -50), "A true diagonal has no dominant axis")
+        XCTAssertTrue(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 2, height: 60), velocity: .zero))
+        XCTAssertFalse(AccessoryBarGesture.closesPanel(
+            translation: CGSize(width: 60, height: 10), velocity: .zero))
+    }
+
+    func testAccessoryMetricsAt375AndDynamicType() {
+        // 351 pt inside the margins; Quick's four actions are the hardest case.
+        XCTAssertEqual(ShellTabBarMetrics.accessoryCellWidth(barWidth: 375 - 24, actionCount: 4),
+                       63.75, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(
+            ShellTabBarMetrics.accessoryCellWidth(barWidth: 375 - 24, actionCount: 4),
+            ModulaLayout.minimumTouch)
+        XCTAssertGreaterThanOrEqual(ShellTabBarMetrics.accessoryExpandWidth, ModulaLayout.minimumTouch)
+        XCTAssertGreaterThan(ShellTabBarMetrics.accessoryGap, ShellTabBarMetrics.glassFusionSpacing,
+                             "The capsules must not fuse into one slab")
+        XCTAssertEqual(ShellTabBarMetrics.accessoryBarHeight(for: .large), 48)
+        XCTAssertEqual(ShellTabBarMetrics.accessoryBarHeight(for: .xxxLarge), 54)
+        XCTAssertEqual(ShellTabBarMetrics.accessoryBarHeight(for: .accessibility1), 58)
+    }
+
+    func testPresetsNeverStrandTheDock() {
+        for preset in TabBarPreset.allCases {
+            XCTAssertTrue(preset.tabs.contains(.accessories),
+                          "\(preset.title) keeps the Modules Dock's visible door")
+            XCTAssertEqual(AppTab.sanitizedBar(preset.tabs), preset.tabs)
+        }
+        // Customisation still wins by hand.
+        XCTAssertEqual(AppTab.sanitizedBar([.home, .activity]), [.home, .activity])
+    }
+
+    func testAccessoryContextsNameOnlyRealActions() {
+        XCTAssertEqual(AccessoryBarContext.allCases.map(\.title), ["Tools", "Modules", "Quick"])
+        XCTAssertTrue(AccessoryBarContext.tools.blurb.contains("Summary"),
+                      "Summary has no other live entry; the bar is its home")
     }
 }
