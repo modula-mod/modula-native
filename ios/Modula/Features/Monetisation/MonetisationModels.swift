@@ -322,10 +322,16 @@ enum MonetisationPaymentConfirmation: Equatable, Sendable {
 /// failure: the money may have moved, so the UI must not invite a second
 /// payment. Stops early only on a definite server answer.
 enum MonetisationSettlementPoller {
+    // MainActor throughout: every caller is a SwiftUI sheet whose service is
+    // built from the app environment, so the refetch closure captures
+    // non-Sendable main-actor state. Isolating the poll and its closure is
+    // the honest fix; a Sendable closure would have to pretend that state
+    // can cross actors. The sleep only suspends, it does not block the UI.
+    @MainActor
     static func poll(
         attempts: Int = 6,
         delay: Duration = .seconds(1),
-        fetch: () async throws -> MonetisationPaymentConfirmation
+        fetch: @MainActor () async throws -> MonetisationPaymentConfirmation
     ) async -> MonetisationPaymentConfirmation {
         for attempt in 0..<max(1, attempts) {
             if Task.isCancelled { return .pending }
