@@ -257,7 +257,7 @@ struct Lab30MascotRefreshTrick: ViewModifier {
         content
             .overlay(alignment: .top) {
                 if showing, let kind = ModulaMascotKind(rawValue: kindRaw) {
-                    TimelineView(.animation(paused: reduceMotion)) { ctx in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
                         ModulaMascotFigure(kind: kind, pose: MascotPose(t: ctx.date.timeIntervalSinceReferenceDate, mood: trick, amp: reduceMotion ? 0 : 1), size: 34)
                     }
                     .rotationEffect(.degrees(spin))

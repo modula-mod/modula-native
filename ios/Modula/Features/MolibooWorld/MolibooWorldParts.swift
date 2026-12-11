@@ -804,7 +804,7 @@ struct MolibooTreatCatchGame: View {
                           resultLine: newBest ? "New best! \(score) treats" : "\(score) treats · best \(best)",
                           finish: { finish(score) }, restart: restart) {
             GeometryReader { g in
-                TimelineView(.animation(paused: !running)) { ctx in
+                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !running)) { ctx in
                     let left = max(0, Self.length - ctx.date.timeIntervalSince(started))
                     ZStack(alignment: .topLeading) {
                         Capsule().fill(Color.primary.opacity(0.08)).frame(height: 4)

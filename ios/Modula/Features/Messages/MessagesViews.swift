@@ -8495,7 +8495,7 @@ struct ChatScreenEffectOverlay: View {
     var body: some View {
         if let effect = center.current, !reduceMotion {
             let start = center.startedAt
-            TimelineView(.animation) { ctx in
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
                 let t = ctx.date.timeIntervalSince(start)
                 Canvas { gc, size in
                     draw(effect, t: t, in: &gc, size: size)
