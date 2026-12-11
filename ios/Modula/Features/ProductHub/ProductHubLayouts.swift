@@ -76,8 +76,17 @@ final class ProductHubSession {
     var isWaiting: Bool { waitingOnly && place == .discover }
 
     /// The one manual place change (segment, swipe, empty-state button).
-    func select(_ newPlace: ProductHubPlace) {
-        if newPlace != place { waitingOnly = false }
+    /// While the District Spine is the control, places are districts and
+    /// only Discover has kind districts — so a neighbouring swipe (or
+    /// Browse) must clear the kind, or it lands on (Yours, Modules),
+    /// which is no district and the spine would vanish under the
+    /// gesture (review 6307956112 #2). With segment + rail showing,
+    /// the kind filter persists across places, as the rail displays it.
+    func select(_ newPlace: ProductHubPlace, spinePresent: Bool = false) {
+        if newPlace != place {
+            waitingOnly = false
+            if spinePresent { kind = nil }
+        }
         place = newPlace
     }
     private var accountID: String?
@@ -1228,7 +1237,7 @@ enum ProductHubDistricts {
     static let minimum = 4
     static let cancelDistance: CGFloat = 72
 
-    static func make(items: [ProductHubItem], query: String) -> [ProductHubDistrict] {
+    static func make(items: [ProductHubItem], query: String, gubicEnabled: Bool) -> [ProductHubDistrict] {
         let browsable = items.filter { $0.state.isBrowsable }
         let present = Set(browsable.map(\.kind))
         let ordered = ProductHubKinds.consumer
@@ -1237,7 +1246,11 @@ enum ProductHubDistricts {
         let kindCounts = Dictionary(grouping: discover, by: \.kind).mapValues(\.count)
         var districts = [ProductHubDistrict(
             place: .discover, kind: nil, title: "Discover", symbol: "house", count: discover.count)]
-        for kind in ordered where present.contains(kind) || kind == "game" {
+        // Gubic's designed empty place earns a node only while the
+        // feature is enabled — a disabled feature gets no node, even
+        // if a game record is in the list (review 6307956112 #4).
+        for kind in ordered where (present.contains(kind) || kind == "game")
+            && (kind != "game" || gubicEnabled) {
             districts.append(ProductHubDistrict(
                 place: .discover, kind: kind,
                 title: kind == "game" ? "Gubic" : ProductHubKinds.plural(kind),
@@ -1252,14 +1265,51 @@ enum ProductHubDistricts {
         return districts
     }
 
+    /// The honest minimum: enough districts AND at least one browsable
+    /// kind behind them. Discover + Gubic + Yours + Updates are always
+    /// four on their own, so the count alone could never fail — a Hub
+    /// of nothing but not-available records gets segment + rail, not
+    /// a spine of promises (review 6307956112 #4).
+    static func meetsMinimum(districts: [ProductHubDistrict], items: [ProductHubItem]) -> Bool {
+        districts.count >= minimum && items.contains { $0.state.isBrowsable }
+    }
+
+    /// The named panel is capped at the nodes' own window and scrolls
+    /// inside it, so it can never outgrow the free window or reach the
+    /// tab capsule (review 6307956112 #3).
+    static func panelHeight(count: Int) -> CGFloat {
+        min(CGFloat(max(count, 0)) * pitch, CGFloat(maximumVisible) * pitch)
+    }
+
     static func index(of districts: [ProductHubDistrict], place: ProductHubPlace, kind: String?) -> Int? {
         districts.firstIndex { $0.place == place && $0.kind == kind }
     }
 
-    /// Dragging up travels down the map; clamped, never wrapping.
+    /// A fixed scrubber, not a reel (review 6307956112 #1): the nodes
+    /// keep their places in the bounded window, so the selection is
+    /// the moving thing and it follows the finger — drag down towards
+    /// the node below and the selection goes there, exactly as a tap
+    /// on that node would. Clamped, never wrapping.
     static func detent(start: Int, translationY: CGFloat, count: Int) -> Int {
         guard count > 0 else { return 0 }
-        return min(max(start - Int((translationY / pitch).rounded()), 0), count - 1)
+        return min(max(start + Int((translationY / pitch).rounded()), 0), count - 1)
+    }
+
+    /// How far the selection ring sits from the current node's centre.
+    /// Only the ring moves — the track and nodes never offset, so there
+    /// is no whole-spine sawtooth. The ring's absolute position
+    /// (detent x pitch + this) is the finger's, continuous across a
+    /// detent; past either end it resists and stops just past half a pitch,
+    /// with no tick — silence is the edge of the map.
+    static func ringOffset(start: Int, translationY: CGFloat, count: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        let index = detent(start: start, translationY: translationY, count: count)
+        let raw = translationY - CGFloat(index - start) * pitch
+        let limit = pitch / 2
+        guard abs(raw) > limit else { return raw }
+        // Reachable only clamped at an end: damped, then held.
+        let damped = limit + (abs(raw) - limit) / 3
+        return (raw < 0 ? -1 : 1) * min(damped, limit + 6)
     }
 
     static func window(count: Int, current: Int) -> Range<Int> {
@@ -1347,6 +1397,9 @@ struct ProductHubDistrictSpine: View {
     let query: String
     let haptics: Bool
     let sounds: Bool
+    /// Owned by the Hub, so an outside tap and any district or
+    /// search change underneath can dismiss it.
+    @Binding var panelOpen: Bool
     var onSelect: (ProductHubDistrict) -> Void
 
     @Environment(AppEnvironment.self) private var app
@@ -1356,12 +1409,11 @@ struct ProductHubDistrictSpine: View {
     @State private var candidate: Int?
     @State private var applied: Int?
     @State private var startWindowLower = 0
-    @State private var residual: CGFloat = 0
+    @State private var ringOffset: CGFloat = 0
     @State private var rejected = false
     @State private var axisLocked = false
     @State private var cancelling = false
     @State private var awake = false
-    @State private var panelOpen = false
     @State private var awakeToken = 0
 
     private var effective: Int { cancelling ? (startIndex ?? currentIndex) : (candidate ?? currentIndex) }
@@ -1383,6 +1435,7 @@ struct ProductHubDistrictSpine: View {
 
     @ViewBuilder private var inward: some View {
         if panelOpen {
+            ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(districts.enumerated()), id: \.element.id) { index, item in
                     Button {
@@ -1404,6 +1457,9 @@ struct ProductHubDistrictSpine: View {
                 }
             }
             .frame(width: 220)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: 220, height: ProductHubDistricts.panelHeight(count: districts.count))
             .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
             .transition(.opacity)
         } else if awake {
@@ -1437,7 +1493,6 @@ struct ProductHubDistrictSpine: View {
                 node(index)
             }
         }
-        .offset(y: reduceMotion ? 0 : residual)
         .frame(width: 48)
         .background {
             ZStack {
@@ -1479,6 +1534,7 @@ struct ProductHubDistrictSpine: View {
                 if isCurrent {
                     Circle().fill(app.appearance.liveAccent.opacity(0.16))
                         .overlay { Circle().stroke(app.appearance.liveAccent, lineWidth: 1.5) }
+                        .offset(y: reduceMotion ? 0 : ringOffset)
                 }
             }
             .frame(width: 48, height: ProductHubDistricts.pitch)
@@ -1514,11 +1570,8 @@ struct ProductHubDistrictSpine: View {
                     start: start, translationY: value.translation.height, count: districts.count)
                 candidate = index
                 cancelling = ProductHubDistricts.isCancel(translationX: value.translation.width, side: side)
-                let raw = value.translation.height + CGFloat(index - start) * ProductHubDistricts.pitch
-                // Soft resistance past either end, no tick: silence is the
-                // feedback that this is the edge of the map.
-                let atEnd = (index == 0 && raw > 0) || (index == districts.count - 1 && raw < 0)
-                residual = min(max(atEnd ? raw / 3 : raw, -22), 22)
+                ringOffset = cancelling ? 0 : ProductHubDistricts.ringOffset(
+                    start: start, translationY: value.translation.height, count: districts.count)
                 let target = cancelling ? start : index
                 if target != applied {
                     applied = target
@@ -1534,7 +1587,7 @@ struct ProductHubDistrictSpine: View {
                     startIndex = nil
                     candidate = nil
                     applied = nil
-                    residual = 0
+                    ringOffset = 0
                     rejected = false
                     axisLocked = false
                     cancelling = false

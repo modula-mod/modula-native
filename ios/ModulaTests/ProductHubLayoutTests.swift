@@ -547,7 +547,7 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         let districts = ProductHubDistricts.make(
             items: [item("a", kind: "module"), item("b", kind: "module", state: .yours),
                     item("c", kind: "tool", state: .notAvailable("Coming soon"))],
-            query: "")
+            query: "", gubicEnabled: true)
         XCTAssertEqual(districts.map(\.title), ["Discover", "Modules", "Gubic", "Yours", "Updates"])
         XCTAssertEqual(districts[1].count, 2)
         XCTAssertEqual(districts[2].count, 0)
@@ -555,11 +555,77 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         XCTAssertNil(ProductHubDistricts.index(of: districts, place: .yours, kind: "module"))
     }
 
-    func testDetentsClampAndNeverWrap() {
-        XCTAssertEqual(ProductHubDistricts.detent(start: 0, translationY: -44, count: 5), 1)
-        XCTAssertEqual(ProductHubDistricts.detent(start: 0, translationY: 400, count: 5), 0)
-        XCTAssertEqual(ProductHubDistricts.detent(start: 4, translationY: -400, count: 5), 4)
-        XCTAssertEqual(ProductHubDistricts.detent(start: 2, translationY: -20, count: 5), 2)
+    /// A fixed scrubber: the selection follows the finger, the same
+    /// direction a tap on the node it moves towards would go.
+    func testDetentsFollowTheFingerClampAndNeverWrap() {
+        XCTAssertEqual(ProductHubDistricts.detent(start: 0, translationY: 44, count: 5), 1)
+        XCTAssertEqual(ProductHubDistricts.detent(start: 2, translationY: -44, count: 5), 1)
+        XCTAssertEqual(ProductHubDistricts.detent(start: 0, translationY: -400, count: 5), 0)
+        XCTAssertEqual(ProductHubDistricts.detent(start: 4, translationY: 400, count: 5), 4)
+        XCTAssertEqual(ProductHubDistricts.detent(start: 2, translationY: 20, count: 5), 2)
+    }
+
+    /// Only the ring moves, and its absolute position is the finger's:
+    /// no snap when the detent flips, resistance only past an end.
+    func testRingOffsetIsContinuousAcrossADetent() {
+        func ringPosition(_ translationY: CGFloat) -> CGFloat {
+            let index = ProductHubDistricts.detent(start: 2, translationY: translationY, count: 5)
+            return CGFloat(index - 2) * ProductHubDistricts.pitch
+                + ProductHubDistricts.ringOffset(start: 2, translationY: translationY, count: 5)
+        }
+        for translationY in stride(from: CGFloat(-88), through: 88, by: 4) {
+            XCTAssertEqual(ringPosition(translationY), translationY, accuracy: 0.001)
+            XCTAssertEqual(ringPosition(translationY + 2) - ringPosition(translationY), 2, accuracy: 0.001)
+        }
+        // Past the last node the ring resists instead of travelling on.
+        XCTAssertLessThanOrEqual(
+            ProductHubDistricts.ringOffset(start: 4, translationY: 400, count: 5), 28)
+        XCTAssertGreaterThanOrEqual(
+            ProductHubDistricts.ringOffset(start: 0, translationY: -400, count: 5), -28)
+    }
+
+    /// The place swipe and Browse cannot make the spine vanish: with
+    /// the spine present a place change clears the kind and lands on a
+    /// real district; with the rail showing, the filter persists.
+    func testSwipeFromAKindStaysADistrict() {
+        let items = [item("a", kind: "module")]
+        let districts = ProductHubDistricts.make(items: items, query: "", gubicEnabled: true)
+        let session = ProductHubSession()
+        session.kind = "module"
+        session.select(.yours, spinePresent: true)
+        XCTAssertNil(session.kind)
+        XCTAssertNotNil(ProductHubDistricts.index(
+            of: districts, place: session.place, kind: session.kind))
+        session.select(.discover, spinePresent: true)
+        XCTAssertNotNil(ProductHubDistricts.index(
+            of: districts, place: session.place, kind: session.kind))
+        session.kind = "module"
+        session.select(.updates, spinePresent: true)
+        XCTAssertNil(session.kind)
+        // Segment + rail: the rail shows the filter, so it stays.
+        session.kind = "module"
+        session.select(.yours)
+        XCTAssertEqual(session.kind, "module")
+    }
+
+    /// A disabled Gubic gets no node, and the minimum can actually
+    /// fail: nothing browsable, no spine.
+    func testGubicFlagAndHonestMinimum() {
+        let items = [item("a", kind: "module"), item("g", kind: "game")]
+        let disabled = ProductHubDistricts.make(items: items, query: "", gubicEnabled: false)
+        XCTAssertEqual(disabled.map(\.title), ["Discover", "Modules", "Yours", "Updates"])
+        XCTAssertTrue(ProductHubDistricts.meetsMinimum(districts: disabled, items: items))
+        let waiting = [item("a", kind: "module", state: .notAvailable("Coming soon")),
+                       item("b", kind: "tool", state: .notAvailable("Coming soon"))]
+        let districts = ProductHubDistricts.make(items: waiting, query: "", gubicEnabled: true)
+        XCTAssertEqual(districts.count, 4)
+        XCTAssertFalse(ProductHubDistricts.meetsMinimum(districts: districts, items: waiting))
+    }
+
+    func testPanelIsCappedAtTheNodeWindow() {
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 5), 5 * ProductHubDistricts.pitch)
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 14),
+                       CGFloat(ProductHubDistricts.maximumVisible) * ProductHubDistricts.pitch)
     }
 
     func testWindowAndArbitration() {

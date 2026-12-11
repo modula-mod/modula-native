@@ -2010,6 +2010,7 @@ struct ProductHubView: View {
     @State private var gubic: GubicStore?
     @State private var gubicAccount: String??
     @State private var isSearchPresented = false
+    @State private var spinePanelOpen = false
     @State private var appliedRoute = false
 
     init(route: ProductHubRoute) {
@@ -2040,7 +2041,7 @@ struct ProductHubView: View {
                     .foregroundStyle(.secondary)
                 sessionState
                 chrome(all, spine: spine)
-                content(all)
+                content(all, spinePresent: spine != nil)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             // The shelf reserves the spine's width, so no cell, price or
@@ -2054,6 +2055,12 @@ struct ProductHubView: View {
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.modules)
         }
+        // Outside tap dismisses the district panel (EDGE-REEL 3.3:
+        // nothing is modal). Simultaneous, so the shelf keeps every
+        // scroll and tap — this only closes the panel. The spine and
+        // panel sit in the overlay above, so their touches never
+        // reach it.
+        .simultaneousGesture(TapGesture().onEnded { spinePanelOpen = false })
         .overlay {
             if let spine, !isSearchPresented {
                 HStack(spacing: 0) {
@@ -2061,7 +2068,8 @@ struct ProductHubView: View {
                     ProductHubDistrictSpine(
                         districts: spine.districts, currentIndex: spine.index,
                         side: spine.side, query: session.query,
-                        haptics: spineHaptics, sounds: spineSounds) { district in
+                        haptics: spineHaptics, sounds: spineSounds,
+                        panelOpen: $spinePanelOpen) { district in
                         withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy) {
                             session.select(district.place)
                             session.kind = district.kind
@@ -2118,6 +2126,11 @@ struct ProductHubView: View {
         .accessibilityIdentifier("product-hub")
         .modulaCanvas()
         .onAppear { prepare() }
+        // The panel never outlives the state it named.
+        .onChange(of: session.place) { spinePanelOpen = false }
+        .onChange(of: session.kind) { spinePanelOpen = false }
+        .onChange(of: session.query) { spinePanelOpen = false }
+        .onChange(of: isSearchPresented) { spinePanelOpen = false }
         .task(id: app.auth.account?.accountId) {
             prepare()
             await loadGubic()
@@ -2202,8 +2215,9 @@ struct ProductHubView: View {
         let side = ProductHubSpineSide(rawValue: spineSide) ?? .right
         guard side != .off, !session.isWaiting, !all.isEmpty,
               dynamicTypeSize < .accessibility1 else { return nil }
-        let districts = ProductHubDistricts.make(items: all, query: session.query)
-        guard districts.count >= ProductHubDistricts.minimum,
+        let districts = ProductHubDistricts.make(
+            items: all, query: session.query, gubicEnabled: GubicFeature.enabled())
+        guard ProductHubDistricts.meetsMinimum(districts: districts, items: all),
               let index = ProductHubDistricts.index(of: districts, place: session.place, kind: session.kind)
         else { return nil }
         return (districts, index, side)
@@ -2220,7 +2234,7 @@ struct ProductHubView: View {
 
     // MARK: Content
 
-    @ViewBuilder private func content(_ all: [ProductHubItem]) -> some View {
+    @ViewBuilder private func content(_ all: [ProductHubItem], spinePresent: Bool) -> some View {
         let catalogueLoading = app.catalogue.loading && app.catalogue.products.isEmpty
         if catalogueLoading && all.isEmpty {
             ModulaLoadingState(title: "Loading Product Hub…")
@@ -2233,8 +2247,8 @@ struct ProductHubView: View {
                 query: session.query, sort: session.sort,
                 recents: ProductHubRecents.load(), saved: ProductHubSaved.load())
             if sections.isEmpty {
-                emptyState
-                    .modifier(placeSwipe)
+                emptyState(spinePresent: spinePresent)
+                    .modifier(placeSwipe(spinePresent: spinePresent))
                     .transition(contentTransition)
             } else {
                 ForEach(sections) { section in
@@ -2248,7 +2262,7 @@ struct ProductHubView: View {
                     .accessibilityIdentifier("product-hub.section.\(section.id)")
                     // Content only, never chrome or the kind rail; see
                     // the conflict map in ProductHubLayouts.
-                    .modifier(placeSwipe)
+                    .modifier(placeSwipe(spinePresent: spinePresent))
                     .transition(contentTransition)
                 }
             }
@@ -2257,8 +2271,10 @@ struct ProductHubView: View {
         }
     }
 
-    private var placeSwipe: ProductHubPlaceSwipe {
-        ProductHubPlaceSwipe(place: session.place, enabled: !isSearchPresented) { session.select($0) }
+    private func placeSwipe(spinePresent: Bool) -> ProductHubPlaceSwipe {
+        ProductHubPlaceSwipe(place: session.place, enabled: !isSearchPresented) {
+            session.select($0, spinePresent: spinePresent)
+        }
     }
 
     /// Crossfade with a small rise; Reduce Motion is the fade alone.
@@ -2394,7 +2410,7 @@ struct ProductHubView: View {
     /// Failure and filter first (ProductHubEmptyContent): no confident
     /// headline over a list that never fully arrived, and Coming soon
     /// with nothing waiting says exactly that.
-    @ViewBuilder private var emptyState: some View {
+    @ViewBuilder private func emptyState(spinePresent: Bool) -> some View {
         let query = session.query.trimmingCharacters(in: .whitespacesAndNewlines)
         switch ProductHubEmptyContent.resolve(
             place: session.place, kind: session.kind, query: session.query,
@@ -2455,7 +2471,9 @@ struct ProductHubView: View {
                     message: "What you install will live here, on your version, under your control.",
                     symbol: "square.and.arrow.down")
                 Button("Browse the Hub") {
-                    withAnimation(reduceMotion ? nil : .snappy) { session.select(.discover) }
+                    withAnimation(reduceMotion ? nil : .snappy) {
+                        session.select(.discover, spinePresent: spinePresent)
+                    }
                 }
                 .font(.subheadline.weight(.semibold))
                 .frame(minHeight: 44)
