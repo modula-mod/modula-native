@@ -524,6 +524,10 @@ struct ChatsSettingsHost: View {
     @State private var showsQuickReplies = false
     @State private var browserExtensions = ModulaBrowserExtensions.shared
     @State private var showsBrowserExtensions = false
+    @State private var confirmsClearBrowsingData = false
+    /// A retention wipe or Clear is running; the browsing-data controls
+    /// wait for it, so a fast off-then-on cannot race the erase.
+    @State private var browserDataBusy = false
 
     var body: some View {
         switch route {
@@ -590,7 +594,7 @@ struct ChatsSettingsHost: View {
                         Toggle("Link previews", isOn: $linkPreviews).settingsAnchor("settings.chats.linkPreviews")
                     }
                 }
-                SettingsGroup(title: "Links", subtitle: "Web links from posts, chats, bios, comments and notifications open in Modula’s browser, with the post or chat kept at hand. Modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in Modula to use Safari. Keep browsing data saves cookies and cached pages on this iPhone, so sites you visit again load faster; it takes effect the next time you open the browser. With it off, nothing is saved to disk. Clear browsing data erases everything saved, in either mode.") {
+                SettingsGroup(title: "Links", subtitle: "Web links from posts, chats, bios, comments and notifications open in Modula’s browser, with the post or chat kept at hand. Modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in Modula to use Safari; the browsing data controls below stay available either way.") {
                     SettingsToggleCard {
                     Toggle("Open links in Modula", isOn: $openLinksInApp).settingsAnchor("settings.links.openInApp")
                         .accessibilityIdentifier("settings.links.openInApp")
@@ -601,8 +605,28 @@ struct ChatsSettingsHost: View {
                             .accessibilityIdentifier("settings.links.blockTrackers")
                         Toggle("Check chat links first", isOn: $inspectChatLinks)
                             .accessibilityIdentifier("settings.links.inspectChatLinks")
-                        Toggle("Keep browsing data", isOn: $keepBrowsingData)
-                            .accessibilityIdentifier("settings.links.keepBrowsingData")
+                    }
+                    }
+                }
+                // S02: one truthful retention setting, and Clear always
+                // reachable. This group used to sit inside the Open links
+                // in Modula branch, so choosing Safari hid the only way
+                // to erase what the in-app browser had already saved.
+                SettingsGroup(title: "Browsing data", subtitle: "Keep browsing data is off by default. While it is on, Modula saves cookies, browser cache and website storage, your history, reading positions, per-site text size, sites set to always use Reader and browser extension site permissions on this iPhone. Turning it off erases that saved browsing data, the persistent website store included, and stops saving it: cookies, website storage and extension site permissions then stay in memory only, until Modula closes or you clear them. Reader appearance and installed browser extensions are separate choices and stay. Clear browsing data erases all of it, Reader settings and installed browser extensions included. It does not clear Safari, other apps, or data held by websites.") {
+                    SettingsToggleCard {
+                        Toggle("Keep browsing data", isOn: Binding(
+                            get: { keepBrowsingData },
+                            set: { enabled in
+                                keepBrowsingData = enabled
+                                browserDataBusy = true
+                                Task {
+                                    await ModulaBrowserWarmup.applyKeepBrowsingDataChange(enabled: enabled)
+                                    browserDataBusy = false
+                                }
+                            }
+                        ))
+                        .disabled(browserDataBusy)
+                        .accessibilityIdentifier("settings.links.keepBrowsingData")
                         if browserExtensions.enabled {
                             Button("Browser extensions") { showsBrowserExtensions = true }
                                 .accessibilityIdentifier("settings.links.extensions")
@@ -617,22 +641,31 @@ struct ChatsSettingsHost: View {
                                 }
                         }
                         Button("Clear browsing data", role: .destructive) {
-                            Task {
-                                await ModulaBrowserWarmup.clearBrowsingData()
-                                HapticEngine.shared.play(.success)
-                                ModulaToastCenter.shared.show("Browsing data cleared", symbol: "checkmark.circle")
-                            }
+                            confirmsClearBrowsingData = true
                         }
+                        .disabled(browserDataBusy)
                         .accessibilityIdentifier("settings.links.clearData")
-                        Button("Reset reader settings") {
-                            for key in ["browser.reader.theme", "browser.reader.font", "browser.reader.size", "browser.reader.autoDomains"] {
-                                UserDefaults.standard.removeObject(forKey: key)
+                        .confirmationDialog("Clear browsing data?", isPresented: $confirmsClearBrowsingData, titleVisibility: .visible) {
+                            Button("Clear browsing data", role: .destructive) {
+                                browserDataBusy = true
+                                Task {
+                                    await ModulaBrowserWarmup.clearBrowsingData()
+                                    browserDataBusy = false
+                                    HapticEngine.shared.play(.success)
+                                    ModulaToastCenter.shared.show("Browsing data cleared", symbol: "checkmark.circle")
+                                }
                             }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("This erases cookies, browser cache and website storage, history, reading positions, per-site text size, Reader settings, sites set to always use Reader, and installed browser extensions with their site permissions, on this iPhone. It does not clear Safari or data held by websites. This cannot be undone.")
+                        }
+                        Button("Reset reader settings") {
+                            ModulaBrowserWarmup.resetReaderSettings()
                             HapticEngine.shared.play(.success)
                             ModulaToastCenter.shared.show("Reader settings reset", symbol: "checkmark.circle")
                         }
+                        .disabled(browserDataBusy)
                         .accessibilityIdentifier("settings.links.resetReader")
-                    }
                     }
                 }
             }

@@ -10,29 +10,54 @@ struct SettingsHeroBanner: View {
     var symbol: String
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var appeared = false
 
     var body: some View {
+        // M07: an opaque, contrast-checked palette for whatever accent is live,
+        // including any colour from the unrestricted custom wheel. The glass
+        // behind the tile and the colour scheme can no longer change the pair
+        // the glyph is read against.
+        let palette = SettingsHeroContrast.palette(
+            for: app.appearance.liveAccent,
+            increasedContrast: contrast == .increased || app.appearance.contrastTransparency == .higherContrast
+        )
         HStack(alignment: .center, spacing: 16) {
             ZStack {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [
-                                app.appearance.liveAccent.opacity(0.95),
-                                app.appearance.liveAccent.opacity(0.45)
-                            ],
+                            colors: [palette.top.color, palette.bottom.color],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
                     .frame(width: 72, height: 72)
-                    .modulaHeroSheen(intensity: 0.9)
+                    .overlay {
+                        // The sheen keeps sweeping the rim, but it no longer
+                        // passes under the glyph: at its peak the shader adds
+                        // about 0.71 to every channel, which would put even a
+                        // white glyph on a black tile near 2.1:1 for that frame.
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [palette.top.color, palette.bottom.color],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 3
+                            )
+                            .modulaHeroSheen(intensity: 0.9)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(palette.glyph.color.opacity(0.16), lineWidth: 1)
+                    }
                     .overlay {
                         Image(systemName: symbol)
                             .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.glyph.color)
                             .symbolEffect(.bounce.up.byLayer, value: motionPolicy.trigger(appeared, still: false))
                     }
                     .shadow(color: app.appearance.liveAccent.opacity(0.28), radius: 16, y: 8)
@@ -774,20 +799,6 @@ enum SettingsInsets {
     static let bottom: CGFloat = 120
 }
 
-/// Routes that only preview features without a backend. Shown in DEBUG only.
-enum SettingsAudit {
-    static func previewOnly(_ route: SettingsRoute) -> Bool {
-        switch route {
-        case .privacy(.glassPrivacy), .connectors, .integrations, .monetisation, .family,
-             .widgets, .location, .passkeys, .labs, .developer, .features, .updates:
-            return true
-        default:
-            return false
-        }
-    }
-}
-
-
 /// Gestures + Typing + Search + Sharing + Photos + Focus: six thin pages folded into one.
 /// Same storage keys as the old pages. The composer-tool-swipe toggle is not shown:
 /// no composer behaviour ever read it, and it was removed entirely in the no-fakes pass.
@@ -1415,5 +1426,115 @@ enum SettingsTileContrast {
         guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else { return .white }
         let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
         return luminance > 0.72 ? .black : .white
+    }
+}
+
+
+/// Contrast-checked colours for the Settings hero tile (M07).
+///
+/// The accent is not a fixed swatch: the custom wheel accepts any opaque colour
+/// and `liveAccent` returns it raw, so no single glyph colour can be right, and
+/// the old tile made it worse by fading the accent to 0.45 opacity over glass
+/// whose colour depends on scheme, content and transparency settings. This
+/// palette is opaque and is computed from the accent itself, which is what makes
+/// the result provable from source rather than only measurable on a phone:
+///
+/// - An accent that can carry a white glyph at the 3:1 WCAG non-text level keeps
+///   the designed white glyph. Its tile colour is deepened by the smallest mix
+///   toward black that reaches the target (4.5:1, or 7:1 under increased
+///   contrast); accents already there are left exactly as chosen.
+/// - A lighter accent is never muddied into a dark tile. It stays the colour the
+///   person picked and takes a black glyph, which is always above 7:1 on this
+///   side of the 3:1 boundary, so both targets hold without a second rule.
+/// - The gradient only moves away from the glyph (darker under white, lighter
+///   under black), component by component, so every point between the two ends
+///   sits between their luminances and the weaker end is the tile's worst case.
+///
+/// Deliberately separate from `SettingsTileContrast`, whose weighted-sRGB
+/// threshold serves the small row tiles and is not a WCAG ratio.
+enum SettingsHeroContrast {
+    /// An opaque sRGB colour, components in 0...1.
+    struct RGB: Equatable {
+        var red: Double
+        var green: Double
+        var blue: Double
+
+        static let black = RGB(red: 0, green: 0, blue: 0)
+        static let white = RGB(red: 1, green: 1, blue: 1)
+
+        var color: Color { Color(red: red, green: green, blue: blue) }
+
+        /// WCAG relative luminance: linearised sRGB, not weighted sRGB.
+        var luminance: Double {
+            0.2126 * Self.linear(red) + 0.7152 * Self.linear(green) + 0.0722 * Self.linear(blue)
+        }
+
+        func contrast(with other: RGB) -> Double {
+            let mine = luminance, theirs = other.luminance
+            return (max(mine, theirs) + 0.05) / (min(mine, theirs) + 0.05)
+        }
+
+        func mixed(toward other: RGB, by amount: Double) -> RGB {
+            RGB(
+                red: red + (other.red - red) * amount,
+                green: green + (other.green - green) * amount,
+                blue: blue + (other.blue - blue) * amount
+            )
+        }
+
+        private static func linear(_ component: Double) -> Double {
+            let value = min(max(component, 0), 1)
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+    }
+
+    struct Palette: Equatable {
+        var top: RGB
+        var bottom: RGB
+        var glyph: RGB
+        /// The weakest glyph contrast anywhere on the tile.
+        var minimumContrast: Double { min(top.contrast(with: glyph), bottom.contrast(with: glyph)) }
+    }
+
+    static func palette(for accent: RGB, increasedContrast: Bool = false) -> Palette {
+        let target = increasedContrast ? 7.0 : 4.5
+        guard accent.contrast(with: .white) >= 3.0 else {
+            return Palette(top: accent.mixed(toward: .white, by: 0.28), bottom: accent, glyph: .black)
+        }
+        let base = deepened(accent, toReach: target)
+        return Palette(top: base, bottom: base.mixed(toward: .black, by: 0.28), glyph: .white)
+    }
+
+    static func palette(for accent: Color, increasedContrast: Bool = false) -> Palette {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        // `liveAccent` is always built from a six-digit hex value, so it resolves
+        // to concrete sRGB in either scheme. If that ever stops being true, fall
+        // back to Modula Teal and run it through the same checked palette rather
+        // than guessing a glyph colour.
+        guard UIColor(accent).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else {
+            return palette(for: RGB(red: Double(0x36) / 255, green: Double(0x9C) / 255, blue: Double(0xAA) / 255), increasedContrast: increasedContrast)
+        }
+        let clamp = { (value: CGFloat) in min(max(Double(value), 0), 1) }
+        return palette(
+            for: RGB(red: clamp(red), green: clamp(green), blue: clamp(blue)),
+            increasedContrast: increasedContrast
+        )
+    }
+
+    /// The smallest mix toward black that reaches `target` against white, or the
+    /// accent untouched when it is already there. Bisection keeps the meeting
+    /// side, so the returned colour never lands a rounding step below target.
+    private static func deepened(_ accent: RGB, toReach target: Double) -> RGB {
+        guard accent.contrast(with: .white) < target else { return accent }
+        var failing = 0.0, meeting = 1.0
+        for _ in 0..<40 {
+            let middle = (failing + meeting) / 2
+            if accent.mixed(toward: .black, by: middle).contrast(with: .white) >= target {
+                meeting = middle
+            } else {
+                failing = middle
+            }
+        }
+        return accent.mixed(toward: .black, by: meeting)
     }
 }

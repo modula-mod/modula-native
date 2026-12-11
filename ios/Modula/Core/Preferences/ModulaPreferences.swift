@@ -171,7 +171,7 @@ enum ModulaPreferences {
     /// in Creator settings.
     static var creatorDefaultAudience: AudienceSelection {
         guard let object = store.object(forKey: Key.creatorDefaultAudience) else { return .everyone }
-        switch object as? String {
+        return switch object as? String {
         case "public": .everyone
         case "followers": .followers
         default: .onlyMe

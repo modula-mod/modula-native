@@ -147,4 +147,133 @@ final class SettingsServiceTests: XCTestCase {
             XCTAssertEqual(markdown.contains("DRAFT"), document.isDraft)
         }
     }
+
+    // MARK: - Data export status, resume and temporary files (S09)
+
+    private func exportRow(state: String, expiresAt: String? = "2026-12-17T12:00:00.000Z") -> AccountDataRequestRow {
+        AccountDataRequestRow(
+            dataRequestId: "0192f0a0-1111-7222-8333-944445555666",
+            state: state,
+            accountId: nil,
+            expiresAt: expiresAt
+        )
+    }
+
+    func testExportStatusFailsClosedOnExpiryAndUnknownStates() throws {
+        let now = try XCTUnwrap(AccountExportModel.parseServerDate("2026-12-10T12:00:00.000Z"))
+        let expires = try XCTUnwrap(AccountExportModel.parseServerDate("2026-12-17T12:00:00.000Z"))
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "DISCOVERING"), now: now), .collecting)
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "COLLECTING"), now: now), .collecting)
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "READY"), now: now), .ready(expires: expires))
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "FAILED"), now: now), .failed)
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "CANCELLED"), now: now), .failed)
+        // An export is never COMPLETED on the server; a state this version does
+        // not understand must not be downloaded.
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "COMPLETED"), now: now), .unknown)
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "SOMETHING_NEW"), now: now), .unknown)
+        // Past, exactly at, missing or unparseable expiry is expired whatever
+        // the state says.
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "READY"), now: expires), .expired)
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "READY", expiresAt: nil), now: now), .expired)
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "READY", expiresAt: "soon"), now: now), .expired)
+        XCTAssertEqual(AccountExportModel.status(of: exportRow(state: "COLLECTING", expiresAt: "2026-12-01T12:00:00.000Z"), now: now), .expired)
+    }
+
+    func testExportServerDatesParseWithAndWithoutFractionalSeconds() {
+        XCTAssertEqual(
+            AccountExportModel.parseServerDate("2026-12-17T12:00:00.000Z"),
+            AccountExportModel.parseServerDate("2026-12-17T12:00:00Z")
+        )
+        XCTAssertNil(AccountExportModel.parseServerDate(""))
+    }
+
+    func testCurrentExportEnvelopeDecodesRowAndNull() throws {
+        let current = try GreenfieldValueDecoder.decode(AccountDataCurrentExportEnvelope.self, from: try json("""
+        {"request":{"data_request_id":"0192f0a0-1111-7222-8333-944445555666","state":"COLLECTING",
+         "created_at":"2026-12-10T12:00:00.000Z","completed_at":null,"expires_at":"2026-12-17T12:00:00.000Z"}}
+        """))
+        XCTAssertEqual(current.request?.state, "COLLECTING")
+        XCTAssertNil(current.request?.accountId, "The status endpoint sends no account id")
+        XCTAssertNotNil(current.request?.expiryDate)
+        let none = try GreenfieldValueDecoder.decode(AccountDataCurrentExportEnvelope.self, from: try json(#"{"request":null}"#))
+        XCTAssertNil(none.request)
+    }
+
+    func testMissingCurrentEndpointIsOnly404OrNonEnvelope() {
+        XCTAssertTrue(AccountExportModel.isMissingCurrentEndpoint(.rejected(404, "NOT_FOUND")))
+        XCTAssertTrue(AccountExportModel.isMissingCurrentEndpoint(.invalidResponse))
+        XCTAssertFalse(AccountExportModel.isMissingCurrentEndpoint(.rejected(401, "UNAUTHENTICATED")))
+        XCTAssertFalse(AccountExportModel.isMissingCurrentEndpoint(.rejected(500, "SERVER_UNAVAILABLE")))
+        XCTAssertFalse(AccountExportModel.isMissingCurrentEndpoint(.unauthenticated))
+    }
+
+    func testPendingExportIsBoundToOneAccountAndStoresNoAccountID() throws {
+        let suite = "SettingsServiceTests.Export.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let pending = AccountExportPending(
+            accountHash: AccountExportPendingStore.accountHash("account-a"),
+            idempotencyKey: "export-0192f0a0-1111-7222-8333-944445555666",
+            requestID: "0192f0a0-1111-7222-8333-944445555666"
+        )
+        AccountExportPendingStore.save(pending, defaults: defaults)
+        XCTAssertEqual(AccountExportPendingStore.load(accountID: "account-a", defaults: defaults), pending)
+        let stored = try XCTUnwrap(defaults.data(forKey: AccountExportPendingStore.key))
+        XCTAssertFalse(String(decoding: stored, as: UTF8.self).contains("account-a"), "Only a hash of the account is stored")
+        // Another identity can never resume it, and the record is removed.
+        XCTAssertNil(AccountExportPendingStore.load(accountID: "account-b", defaults: defaults))
+        XCTAssertNil(defaults.data(forKey: AccountExportPendingStore.key))
+    }
+
+    func testPendingExportDropsValuesThatNoLongerValidate() throws {
+        let suite = "SettingsServiceTests.Export.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        AccountExportPendingStore.save(
+            AccountExportPending(
+                accountHash: AccountExportPendingStore.accountHash("account-a"),
+                idempotencyKey: "bad key\r\nX-Injected: 1",
+                requestID: "../../v1/admin"
+            ),
+            defaults: defaults
+        )
+        XCTAssertNil(AccountExportPendingStore.load(accountID: "account-a", defaults: defaults))
+        XCTAssertNil(defaults.data(forKey: AccountExportPendingStore.key))
+    }
+
+    func testExportTemporaryFilesNeverCollideAndAreSwept() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SettingsServiceTests-Export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = try XCTUnwrap(AccountExportModel.parseServerDate("2026-12-10T12:00:00.000Z"))
+
+        // Two downloads in the same second — the old minute-stamped name made
+        // these the same file, so a ready URL could point at a later export.
+        let first = try AccountExportTemporaryFiles.write(Data("one".utf8), in: root, now: now)
+        let second = try AccountExportTemporaryFiles.write(Data("two".utf8), in: root, now: now)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(try Data(contentsOf: first), Data("one".utf8))
+        XCTAssertEqual(try Data(contentsOf: second), Data("two".utf8))
+        XCTAssertFalse(first.path.contains("account"), "No account identifier in an export path")
+
+        // Discarding one download leaves the other, and a URL outside the
+        // export directory is never deleted.
+        let unrelated = root.appendingPathComponent("keep.txt")
+        try Data("keep".utf8).write(to: unrelated)
+        AccountExportTemporaryFiles.discard(first)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+        AccountExportTemporaryFiles.discard(unrelated)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+
+        // The sweep removes the export directory and the legacy files the old
+        // exporter never deleted, and nothing else.
+        let legacy = root.appendingPathComponent("Modula-data-export-20261210-1200.json")
+        try Data("old".utf8).write(to: legacy)
+        AccountExportTemporaryFiles.sweep(in: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+    }
 }
