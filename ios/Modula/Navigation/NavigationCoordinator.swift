@@ -642,8 +642,12 @@ struct ShellChromePolicy: Equatable {
 }
 
 /// One source of truth for content clearance around persistent shell chrome.
-/// SwiftUI's TabView/safeAreaInset owns the occupied height; content adds only
-/// this optical clearance rather than guessing per screen.
+/// The custom chrome sits in a `safeAreaInset` OUTSIDE the system TabView, and
+/// the TabView does not propagate that inset into its tabs' scroll views
+/// (2026-12-11 phone video: Home and Product Hub content rendered underneath
+/// the Tools row and the tab bar). RootView therefore reserves
+/// `occupiedBottomHeight` itself, as bottom scroll content margins inside
+/// each tab's stack; screens add only the optical clearance.
 struct ShellChromeMetrics: Equatable, Sendable {
     let bottomBarHeight: CGFloat
     let accessoryHeight: CGFloat
@@ -652,15 +656,22 @@ struct ShellChromeMetrics: Equatable, Sendable {
 
     var occupiedBottomHeight: CGFloat { bottomBarHeight + accessoryHeight }
     var contentBottomInset: CGFloat {
-        // The floating Tools accessory (Following / For You / Discover / Modules) sits over the last
-        // cards even when the container reserves the tab bar, so always clear its height too.
-        containerReservesOccupiedRegion ? opticalClearance + accessoryHeight : occupiedBottomHeight + opticalClearance
+        // RootView reserves the whole occupied region (Tools row included), so
+        // a screen adding the accessory height again would double-count it.
+        containerReservesOccupiedRegion ? opticalClearance : occupiedBottomHeight + opticalClearance
     }
+
+    /// The "Acting as <identity>" pill above the bar, with its bottom padding.
+    /// RootView adds it to the reserved region only while it is shown.
+    static let actingPillHeight: CGFloat = 28
 
     static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true) -> Self {
         Self(
-            bottomBarHeight: policy.bottomBarVisible ? 49 : 0,
-            accessoryHeight: policy.shellAccessoryVisible ? 52 : 0,
+            // The custom bar, not the retired 49 pt system bar: 56 pt row
+            // plus the chrome's 2 pt top and 4 pt bottom padding.
+            bottomBarHeight: policy.bottomBarVisible ? 62 : 0,
+            // 48 pt Tools row plus its 4 pt top and 2 pt bottom padding.
+            accessoryHeight: policy.shellAccessoryVisible ? 54 : 0,
             containerReservesOccupiedRegion: containerReservesOccupiedRegion,
             opticalClearance: policy.bottomBarVisible ? 16 : 8
         )

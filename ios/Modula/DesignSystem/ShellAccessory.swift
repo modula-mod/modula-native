@@ -1668,9 +1668,14 @@ struct InstalledModulesPanel: View {
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                sectionHeader("Installed", identifier: "accessory.modules.installed.title")
-                installedGrid(products: rest)
+            // No heading over nothing: when every installed module is already
+            // in Recently used (the common two-module case), `rest` is empty
+            // and the panel showed a bare "Installed" section.
+            if !rest.isEmpty {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    sectionHeader("Installed", identifier: "accessory.modules.installed.title")
+                    installedGrid(products: rest)
+                }
             }
             if !exploreProducts.isEmpty {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {

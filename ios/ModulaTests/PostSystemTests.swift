@@ -44,7 +44,18 @@ final class PostSystemTests: XCTestCase {
         XCTAssertTrue(policy.bottomBarVisible)
         XCTAssertFalse(policy.shellAccessoryVisible)
         XCTAssertFalse(policy.contextRailVisible)
-        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 49)
+        // The custom bar (56 pt row + chrome padding), not the retired system bar.
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 62)
+    }
+
+    @MainActor
+    func testHomeChromeReservesToolsRowAndTabBarOnce() {
+        let metrics = ShellChromeMetrics.resolve(policy: .policy(for: .home("following")))
+        // 62 pt bar + 54 pt Tools row: what RootView reserves inside each
+        // tab's stack, because the TabView ignores the outer safe-area inset.
+        XCTAssertEqual(metrics.occupiedBottomHeight, 116)
+        // Screens add optical clearance only; the Tools row is not counted twice.
+        XCTAssertEqual(metrics.contentBottomInset, 16)
     }
 
     func testDecodeUnknownKindDoesNotCrash() {

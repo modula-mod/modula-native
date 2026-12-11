@@ -161,12 +161,9 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: false))
                 }
         }
-        // Motion step 5: the sheet content arrives with the slide — faint and
-        // slightly small at the start, full as the sheet settles. Driven by the
-        // same progress as the slide offset, so edge drags stay consistent.
-        // Static under Reduce Motion (the outer sheet already fades with progress).
-        .opacity(reduceMotion ? 1 : 0.55 + 0.45 * progress)
-        .scaleEffect(reduceMotion ? 1 : 0.98 + 0.02 * progress)
+        // The sheet slides as one opaque surface. Fading and shrinking the
+        // content inside it left the screen behind ghosting through the
+        // identity card for the whole transition (2026-12-11 video).
         .environment(\.routeTransitionNamespace, sheetRouteTransitions)
         .id(target)
         .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: .policy(for: target.route, isTabRoot: true)))
@@ -312,13 +309,11 @@ struct SpatialSheetBackground<S: Shape>: View {
 
     var body: some View {
         let canvas = ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
-        Group {
-            if opaque {
-                shape.fill(canvas)
-            } else {
-                shape.fill(canvas.opacity(0.94)).modulaGlass(in: shape, interactive: false)
-            }
-        }
+        // Always opaque: these are full-body panels and a near-full-width
+        // sheet, not floating glass. At 0.94 over glass the screen behind
+        // stayed readable through Search, the Modules Dock and the identity
+        // sheet, which read as two screens overlapping.
+        shape.fill(canvas)
         .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
         .accessibilityHidden(true)
     }
@@ -392,6 +387,12 @@ private struct SpatialDockLayer: View {
                     .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency) }
                     .clipShape(shape)
                     .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, y: -4)
+                    // The rect is the whole screen, insets included, but the
+                    // container's GeometryReader sits inside the safe area:
+                    // without this the panel started below the Dynamic Island
+                    // and ran off the bottom, exactly as the profile sheet
+                    // already avoided with its own ignoresSafeArea.
+                    .ignoresSafeArea()
                     .offset(y: reduceMotion ? 0 : rect.minY)
                     .opacity(reduceMotion ? Double(progress) : 1)
                     .accessibilityElement(children: .contain)
@@ -484,12 +485,8 @@ private struct SpatialSearchLayer: View {
     }
     /// Full body: square corners everywhere — the panel meets the screen edges.
     private var shape: Rectangle { Rectangle() }
-    /// Content fades/scales in with the morph, like the toast's content.
+    /// Content fades in with the morph; it is never scaled or blurred.
     private var contentOpacity: Double { Double(searchMorphSmoothstep(0.6, 0.92, m)) }
-    private var contentBlur: CGFloat { (1 - searchMorphSmoothstep(0.6, 0.95, m)) * 6 }
-    private var contentScale: CGFloat { 0.88 + 0.12 * searchMorphSmoothstep(0.5, 1, m) }
-    /// The real panel background hands over from the entrance silhouette.
-    private var backgroundOpacity: Double { Double(searchMorphSmoothstep(0.8, 1, m)) }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -501,7 +498,6 @@ private struct SpatialSearchLayer: View {
                     SearchIslandMorph(metrics: metrics, containerWidth: containerWidth,
                                       panelWidth: panelWidth, panelHeight: panelHeight,
                                       fill: canvasColor, morph: m)
-                        .opacity(1 - backgroundOpacity)
                         .allowsHitTesting(false)
                 }
 
@@ -516,15 +512,22 @@ private struct SpatialSearchLayer: View {
                                     }
                                 ))
                     .opacity(contentOpacity)
-                    .blur(radius: contentBlur)
-                    .scaleEffect(contentScale, anchor: .top)
                 }
                 .padding(.top, contentTopInset)
                 .padding(.bottom, bottomInset)
-                .frame(width: bodyRect.width, height: max(bodyRect.height, 1))
-                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency).opacity(backgroundOpacity) }
+                // Laid out once, at the settled full-body size, then clipped
+                // by the morphing rect. Laying Search out IN the morphing
+                // frame (and scaling it) reflowed it every frame: the field
+                // read "earch people…", the scope chips ran off the edge and
+                // the keyboard arrived over a half-sized panel.
+                .frame(width: panelWidth, height: panelHeight)
+                .frame(width: bodyRect.width, height: max(bodyRect.height, 1), alignment: .top)
+                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency) }
                 .clipShape(shape)
                 .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, x: 0, y: 6)
+                // As the Dock: the rect includes the insets, the container
+                // does not, and `bottomInset` already carries the keyboard.
+                .ignoresSafeArea()
                 .offset(y: bodyRect.minY)
                 .transition(reduceMotion ? .opacity : .identity)
                 .accessibilityElement(children: .contain)

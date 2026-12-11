@@ -7,6 +7,8 @@ struct RootView: View {
     /// The expandable tab bar's one state machine (tab-bar DESIGN §1.4),
     /// owned here so policy, navigation and keyboard changes can drive it.
     @State private var expandableBar = ExpandableTabBarStore()
+    /// Drives `ShellChromePolicy.hidesForKeyboard`, which nothing consumed before.
+    @State private var keyboardVisible = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
@@ -135,8 +137,15 @@ struct RootView: View {
             expandableBar.collapse()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            // The bar never floats over the keyboard (DESIGN §3).
+            // The bar never floats over the keyboard (DESIGN §3): collapse any
+            // expansion and, where the policy says so, take the whole chrome
+            // (Tools row included) off screen instead of letting the bottom
+            // safe-area inset ride up on top of the keyboard.
+            keyboardVisible = true
             expandableBar.collapse()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
         }
         .onChange(of: scenePhase) { previous, phase in
             if phase == .active {
@@ -178,8 +187,17 @@ struct RootView: View {
         // semantics, on iOS 26 and below alike. The system bar and the old
         // ModulaBottomChrome are retired as bar renderers, so bar behaviour
         // exists exactly once and cannot drift between paths (the F2 lesson).
+        let chromeVisible = policy.bottomBarVisible && !(keyboardVisible && policy.hidesForKeyboard)
+        // The safeAreaInset below is outside the TabView, whose tabs ignore it,
+        // so the chrome's height is reserved again inside each stack as scroll
+        // content margins (see ShellChromeMetrics). Zero while the chrome is
+        // hidden, so focused screens and the keyboard get the full height.
+        let chromeClearance = chromeVisible
+            ? ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight
+                + (app.actingActor.actingIdentityName == nil ? 0 : ShellChromeMetrics.actingPillHeight)
+            : 0
         ZStack {
-            tabs(navigation: navigation, hidesSystemTabBar: true)
+            tabs(navigation: navigation, hidesSystemTabBar: true, accessoryClearance: chromeClearance)
             if expandableBar.state == .panel || expandableBar.state == .menu {
                 // Scrim over the content only — the bar lives in the inset
                 // below and stays interactive. An outside tap dismisses one
@@ -193,7 +211,7 @@ struct RootView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if policy.bottomBarVisible {
+            if chromeVisible {
                 ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: policy.shellAccessoryVisible, store: expandableBar)
             }
         }
