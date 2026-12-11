@@ -39,6 +39,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.shellChromeMetrics) private var chromeMetrics
 
     /// Edge-swipe open (negative = finger moving left from the right edge).
     @GestureState(resetTransaction: Transaction(animation: SpatialSheetMetrics.settleSpring))
@@ -103,7 +104,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .padding(.top, insets.top + 52)
-                        .padding(.bottom, insets.bottom + 120)
+                        // Derived, not the old magic 120: the accessory
+                        // bar made the chrome taller, and the strip must
+                        // end above whatever the shell actually drew.
+                        .padding(.bottom, insets.bottom + chromeMetrics.occupiedBottomHeight + ModulaSpacing.xs)
                         .ignoresSafeArea()
                         .highPriorityGesture(edgeOpenGesture(width: width))
                         .accessibilityHidden(true)

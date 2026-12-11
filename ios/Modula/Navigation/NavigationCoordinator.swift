@@ -668,6 +668,39 @@ enum ShellTabBarMetrics {
     /// Between the resting row and a temporary expansion card.
     static let expansionGap: CGFloat = 10
     static let panelMaximumWidth: CGFloat = 340
+    // Tab bar v2 accessory bar. The 6 pt gap stays above the 4 pt glass
+    // fusion spacing, so the slim capsule and the tab capsule read as two
+    // objects with air between them, never one fused slab.
+    static let accessoryGap: CGFloat = 6
+    /// The labelled context button (Tools / Modules / Quick) at the leading edge.
+    static let accessoryContextWidth: CGFloat = 52
+    /// The expand chevron's hit area: a full touch target inside the
+    /// capsule, around a smaller soft circle. The gap below is never bridged.
+    static let accessoryExpandWidth: CGFloat = ModulaLayout.minimumTouch
+    /// Inside the 12 pt margins the bar spans a phone; on iPad it stops
+    /// here and centres, a floating object rather than a full-width shelf.
+    /// (It does not copy the tab capsule's width: a two-tab capsule is
+    /// 160 pt, and four labelled actions cannot honestly live in that.)
+    static let accessoryMaximumWidth: CGFloat = 560
+
+    /// 48 pt at default text, 54 pt at the largest non-accessibility size,
+    /// 58 pt at accessibility sizes (actions go icon-only there; the
+    /// context keeps its name). Same enum the view draws with.
+    static func accessoryBarHeight(for size: DynamicTypeSize) -> CGFloat {
+        if size.isAccessibilitySize { return 58 }
+        switch size {
+        case .xLarge: return 50
+        case .xxLarge: return 52
+        case .xxxLarge: return 54
+        default: return 48
+        }
+    }
+
+    /// One accessory action cell at a given bar width. Hardest real case,
+    /// 375 pt phone and Quick's four actions: (351 - 52 - 44) / 4 = 63.75 pt.
+    static func accessoryCellWidth(barWidth: CGFloat, actionCount: Int) -> CGFloat {
+        (barWidth - accessoryContextWidth - accessoryExpandWidth) / CGFloat(max(actionCount, 1))
+    }
 
     /// 60 pt at default text, growing with the labels to 68 pt at the
     /// largest non-accessibility size and 76 pt at accessibility sizes.
@@ -749,8 +782,14 @@ struct ShellChromeMetrics: Equatable, Sendable {
     /// RootView adds it to the reserved region only while it is shown.
     static let actingPillHeight: CGFloat = 28
 
+    /// `accessoryVisible` is the effective truth the shell drew with —
+    /// policy first, then the user's accessory-bar choice inside it
+    /// (`AccessoryBarCustomization.showsBar`). It defaults to false so a
+    /// surface that does not draw the bar (a spatial sheet, a focused
+    /// route) never reserves height for one; the shell always passes it.
     static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true,
-                        dynamicTypeSize: DynamicTypeSize = .large) -> Self {
+                        dynamicTypeSize: DynamicTypeSize = .large,
+                        accessoryVisible: Bool = false) -> Self {
         Self(
             // The floating capsule + identity circle and the offset they
             // float at, from the same metrics the bar draws with. Dynamic
@@ -758,10 +797,14 @@ struct ShellChromeMetrics: Equatable, Sendable {
             bottomBarHeight: policy.bottomBarVisible
                 ? ShellTabBarMetrics.barHeight(for: dynamicTypeSize) + ShellTabBarMetrics.bottomOffset
                 : 0,
-            // Nothing permanent above the bar any more: the overlapping
-            // tools handle is gone (2026-12-11) and its tray is a
-            // temporary expansion, which reserves nothing at rest.
-            accessoryHeight: 0,
+            // Tab bar v2: the visible accessory bar is reserved height,
+            // not an overlay — its capsule plus the 6 pt gap to the tab
+            // capsule, only where it actually shows. Its expanded panel
+            // is temporary and reserves nothing beyond this.
+            accessoryHeight: policy.bottomBarVisible && accessoryVisible
+                ? ShellTabBarMetrics.accessoryBarHeight(for: dynamicTypeSize)
+                    + ShellTabBarMetrics.accessoryGap
+                : 0,
             containerReservesOccupiedRegion: containerReservesOccupiedRegion,
             opticalClearance: policy.bottomBarVisible ? 16 : 8
         )

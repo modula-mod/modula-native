@@ -2,19 +2,22 @@ import XCTest
 import UIKit
 
 /// Following, For You, and Modules use the Feeds sheet. Other routes still scrub the Edge Picker.
-/// The open tools tray puts a full-content scrim up; close it before
-/// touching content (scrubs, segments), or the first tap only dismisses.
+/// The open accessories panel puts a clear outside-tap catcher up; close
+/// it before touching content (scrubs, segments), or the first tap only
+/// dismisses. The resting accessory bar itself is visible chrome and
+/// needs no closing.
 @MainActor
 func closeToolsTray(_ app: XCUIApplication) {
-    let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
-    guard accessory.exists else { return }
-    // No overlapping handle any more (2026-12-11): the same Home
-    // long-press that opens the tray closes it.
-    let home = app.buttons["tab.home"].firstMatch
-    guard home.exists else { return }
-    home.press(forDuration: 0.7)
+    let panel = app.descendants(matching: .any)["tab.accessory.panel"].firstMatch
+    guard panel.exists else { return }
+    let close = app.buttons["tab.accessory.panel.close"].firstMatch
+    if close.exists {
+        close.tap()
+    } else {
+        app.buttons["tab.home"].firstMatch.press(forDuration: 0.7)
+    }
     _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(
-        predicate: NSPredicate(format: "exists == false"), object: accessory)], timeout: 5)
+        predicate: NSPredicate(format: "exists == false"), object: panel)], timeout: 5)
 }
 
 @MainActor
@@ -222,7 +225,7 @@ final class N2PolishAccessibilityUITests: XCTestCase {
         showAccessoryToolsPage(app)
         XCTAssertTrue(app.descendants(matching: .any)["accessory.feeds"].firstMatch.isHittable
             || app.descendants(matching: .any)["tab.accessory"].firstMatch.exists)
-        closeToolsTray(app) // tray closed: its scrim covers content
+        closeToolsTray(app) // panel closed if it was open
         XCTAssertTrue(app.tabBars.buttons["Home"].firstMatch.isHittable)
         XCTAssertTrue(app.descendants(matching: .any)["shell.edge-loop"].firstMatch.isHittable)
         scrubEdgePicker(app, to: "/home/for-you")
@@ -1766,14 +1769,14 @@ final class N3AActivityAuthUITests: XCTestCase {
         scrubEdgePicker(app, to: "/activity/mentions", forward: false)
         scrubEdgePicker(app, to: "/activity/all", forward: false)
 
-        // ShellChromePolicy: the accessory is Home-only — Activity has no
-        // tray, and no route has an overlapping handle any more.
+        // Default customisation is Home-only — Activity has no accessory
+        // bar, and no route has an overlapping handle.
         XCTAssertFalse(app.buttons["tabbar.toolsHandle"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["tab.accessory"].exists)
         selectTab(app, "Home")
         showAccessoryToolsPage(app)
 
-        // The tray Home can actually show: Feeds / Summary / Refresh.
+        // The visible bar Home rests on: Feeds / Summary / Refresh.
         // Home's configuration is showsMore: false and no tray page renders
         // the More menu, so there is no More/Account leg to assert here —
         // More exists only on routes whose accessory the policy hides.
@@ -1781,7 +1784,7 @@ final class N3AActivityAuthUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["accessory.feeds"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["accessory.more"].exists)
 
-        attachScreenshot(app, name: "n3a-home-tools-tray")
+        attachScreenshot(app, name: "n3a-home-accessory-bar")
         closeToolsTray(app)
     }
 
@@ -2469,32 +2472,28 @@ final class POST03CatalogUITests: XCTestCase {
     }
 }
 
-/// The shell accessory opens on its quick-tabs page (Following / For You / Discover / Modules) on
-/// Home; the Feeds / Summary / Refresh tools are the next page. Swipe (or use the "Next context"
-/// accessibility action) until the tools are on screen.
+/// Tab bar v2: the accessory bar is visible on Home and rests on its
+/// first context (Tools by default). If a saved order rests elsewhere,
+/// tap the labelled context button to cycle until Feeds is on screen —
+/// the visible door, not a hidden long-press.
 @MainActor
 func showAccessoryToolsPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-    // The tools are a temporary card above the bar (2026-12-11): open
-    // them with a long-press on Home if they are not already open.
-    // Held well past the old 0.6 s suppression window on purpose: the
-    // release of a long hold must not reselect Home and collapse the
-    // tray it just opened.
-    if !app.descendants(matching: .any)["tab.accessory"].firstMatch.exists {
-        let home = app.buttons["tab.home"].firstMatch
-        if home.waitForExistence(timeout: 5) { home.press(forDuration: 1.3) }
+    closeToolsTray(app)
+    let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
+    guard accessory.waitForExistence(timeout: 5) else {
+        XCTFail("Missing shell accessory bar", file: file, line: line)
+        return
     }
     let feeds = app.descendants(matching: .any)["accessory.feeds"].firstMatch
     if feeds.exists && feeds.isHittable { return }
-    let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
-    guard accessory.waitForExistence(timeout: 5) else {
-        XCTFail("Missing shell accessory", file: file, line: line)
-        return
-    }
+    let context = app.buttons["tab.accessory.context"].firstMatch
     for _ in 0..<3 {
-        accessory.swipeLeft()
+        guard context.exists else { break }
+        context.tap()
         if feeds.waitForExistence(timeout: 1.5), feeds.isHittable { return }
     }
 }
+
 
 
 /// Motion polish step 1: the 18 Pro simulator is shared, so `launch()` may

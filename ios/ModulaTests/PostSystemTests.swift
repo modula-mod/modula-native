@@ -51,17 +51,24 @@ final class PostSystemTests: XCTestCase {
     }
 
     @MainActor
-    func testHomeChromeReservesTheBarOnceAndNothingAboveIt() {
-        let metrics = ShellChromeMetrics.resolve(policy: .policy(for: .home("following")))
-        // 60 pt capsule + 8 pt offset: what RootView reserves inside each
-        // tab's stack, because the TabView ignores the outer safe-area
-        // inset. No handle, no blur band, nothing permanent above the bar;
-        // the tools tray is a temporary card and reserves nothing at rest,
-        // so Home and every other bar route now reserve the same height.
-        XCTAssertEqual(metrics.occupiedBottomHeight, 68)
-        XCTAssertEqual(metrics.accessoryHeight, 0)
+    func testHomeChromeReservesTheAccessoryBarOnce() {
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        let metrics = ShellChromeMetrics.resolve(policy: policy, accessoryVisible: true)
+        // 60 pt capsule + 8 pt offset + 48 pt accessory capsule + 6 pt
+        // gap: what RootView reserves inside each tab's stack, because
+        // the TabView ignores the outer safe-area inset. The accessory
+        // bar is reserved height, not an overlay, and no blur band is
+        // reserved or drawn anywhere below the content.
+        XCTAssertEqual(metrics.occupiedBottomHeight, 122)
+        XCTAssertEqual(metrics.accessoryHeight, 54)
         // Screens add optical clearance only; nothing is counted twice.
         XCTAssertEqual(metrics.contentBottomInset, 16)
+        // Off, or on a route that does not draw it, it reserves nothing.
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).occupiedBottomHeight, 68)
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy, accessoryVisible: false).accessoryHeight, 0)
+        // Policy first: a hidden bar reserves no accessory either.
+        let hidden = ShellChromePolicy.policy(for: .post("x", .root), isTabRoot: false)
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: hidden, accessoryVisible: true).occupiedBottomHeight, 0)
     }
 
     @MainActor
@@ -73,6 +80,10 @@ final class PostSystemTests: XCTestCase {
             XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: size).occupiedBottomHeight,
                            height, "occupied height at \(size)")
             XCTAssertEqual(ShellTabBarMetrics.barHeight(for: size) + ShellTabBarMetrics.bottomOffset, height)
+            XCTAssertEqual(
+                ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: size, accessoryVisible: true).occupiedBottomHeight,
+                height + ShellTabBarMetrics.accessoryBarHeight(for: size) + ShellTabBarMetrics.accessoryGap,
+                "accessory reservation at \(size)")
         }
     }
 

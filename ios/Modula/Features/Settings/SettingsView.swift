@@ -2565,7 +2565,7 @@ struct CustomNavigationSettingsView: View {
             } header: {
                 Text("Preview")
             } footer: {
-                Text("Profile is always a swipe from the right edge.")
+                Text("Identity is always the circle beside the bar.")
             }
 
             Section {
@@ -2590,6 +2590,7 @@ struct CustomNavigationSettingsView: View {
                 }
             }
 
+            accessorySection
             lookSection
             behaviourSection
 
@@ -2603,8 +2604,8 @@ struct CustomNavigationSettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .modulaGlass(in: Capsule(), interactive: true)
-                .disabled(bar == AppTab.defaultBar && !custom.isCustomised)
-                .opacity(bar == AppTab.defaultBar && !custom.isCustomised ? 0.5 : 1)
+                .disabled(bar == AppTab.defaultBar && !custom.isCustomised && app.appearance.accessoryBar == .default)
+                .opacity(bar == AppTab.defaultBar && !custom.isCustomised && app.appearance.accessoryBar == .default ? 0.5 : 1)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .accessibilityIdentifier("custom-navigation.restore")
@@ -2757,15 +2758,107 @@ struct CustomNavigationSettingsView: View {
         .moveDisabled(true)
     }
 
+    /// Tab bar v2: the visible accessory bar and its panel, edited over
+    /// the same versioned value the bar reads — every control here changes
+    /// the real bar immediately. No scrub or identity-long-press choices:
+    /// those gestures are a later slice, and a toggle for a gesture that
+    /// does not exist would be a fake row.
+    @ViewBuilder private var accessorySection: some View {
+        let bar = app.appearance.accessoryBar
+        // Enabled contexts in the user's order, then the rest, so one
+        // reorderable list edits order and enablement together.
+        let display = bar.contexts + AccessoryBarContext.allCases.filter { !bar.contexts.contains($0) }
+        Section {
+            optionRow("Accessory bar") {
+                ModulaSegmentedControl(
+                    segments: AccessoryBarVisibility.allCases.map { .init(id: $0, title: $0.title) },
+                    selection: animated(Binding(
+                        get: { app.appearance.accessoryBar.visibility },
+                        set: { app.appearance.accessoryBar.visibility = $0 })))
+            }
+            ForEach(display) { context in
+                accessoryContextRow(context, bar: bar)
+                    .listRowBackground(CustomNavigationRowGlass())
+            }
+            .onMove { from, to in moveAccessoryContexts(display: display, from: from, to: to) }
+        } header: {
+            Text("Accessory bar & panels")
+        } footer: {
+            Text("The first context is the one the bar rests on. Drag to reorder. On the bar you can swipe sideways to change context and up to show everything — or always tap the context name and the chevron. Tools lives on Home; other tabs show Modules and Quick.")
+        }
+    }
+
+    private func accessoryContextRow(_ context: AccessoryBarContext,
+                                     bar: AccessoryBarCustomization) -> some View {
+        let enabled = bar.contexts.contains(context)
+        return HStack(spacing: 12) {
+            Image(systemName: context.symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(enabled ? Color.primary : Color.secondary)
+                .frame(width: 40, height: 40)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: false)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(context.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                    if bar.contexts.first == context {
+                        Text("First")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(context.blurb)
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Toggle(context.title, isOn: Binding(
+                get: { app.appearance.accessoryBar.contexts.contains(context) },
+                set: { setAccessoryContext(context, enabled: $0) }))
+                .labelsHidden()
+                .accessibilityLabel("Show \(context.title)")
+                .accessibilityIdentifier("custom-navigation.accessory.\(context.rawValue)")
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func setAccessoryContext(_ context: AccessoryBarContext, enabled: Bool) {
+        var contexts = app.appearance.accessoryBar.contexts
+        if enabled {
+            guard !contexts.contains(context) else { return }
+            contexts.append(context)
+        } else {
+            guard contexts.count > 1 else {
+                flash("Keep at least one context, or turn the accessory bar off")
+                return
+            }
+            contexts.removeAll { $0 == context }
+        }
+        if custom.haptics { HapticEngine.shared.play(.selection) }
+        withAnimation(motionPolicy.animation(.snappy)) {
+            app.appearance.accessoryBar.contexts = contexts
+        }
+    }
+
+    private func moveAccessoryContexts(display: [AccessoryBarContext],
+                                       from source: IndexSet, to destination: Int) {
+        var ordered = display
+        ordered.move(fromOffsets: source, toOffset: destination)
+        let enabled = app.appearance.accessoryBar.contexts
+        if custom.haptics { HapticEngine.shared.play(.selection) }
+        app.appearance.accessoryBar.contexts = ordered.filter { enabled.contains($0) }
+    }
+
     @ViewBuilder private var lookSection: some View {
         @Bindable var custom = TabBarCustomization.shared
         Section {
             optionRow("Icons") {
                 ModulaSegmentedControl(segments: TabIconStyle.allCases.map { .init(id: $0, title: $0.title) }, selection: animated($custom.iconStyle))
             }
-            optionRow("Tab bar size") {
-                ModulaSegmentedControl(segments: TabBarSize.allCases.map { .init(id: $0, title: $0.title) }, selection: animated($custom.size))
-            }
+            // No tab-bar-size row: the live bar never honoured it (and
+            // compact-on-scroll exists nowhere), so the row is gone rather
+            // than lying. The stored field stays for a slice that builds
+            // size with its metrics; labels, tint and haptics are live.
             optionRow("Badges") {
                 ModulaSegmentedControl(segments: TabBadgeStyle.allCases.map { .init(id: $0, title: $0.title) }, selection: animated($custom.badgeStyle))
             }
@@ -2774,27 +2867,28 @@ struct CustomNavigationSettingsView: View {
         } header: {
             Text("Look")
         } footer: {
-            Text("Compact shrinks the bar while you scroll; Regular keeps it full size.")
+            Text("Labels off keeps the same bar and the same touch targets, icons only.")
         }
     }
 
     @ViewBuilder private var behaviourSection: some View {
         @Bindable var custom = TabBarCustomization.shared
         Section {
-            Picker("Double-tap a tab", selection: $custom.reselect) {
+            Picker("Tap the tab you are on", selection: $custom.reselect) {
                 ForEach(TabReselectAction.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.menu)
             .tint(.primary)
             .listRowBackground(CustomNavigationRowGlass())
-            Toggle("Long-press quick menu", isOn: $custom.longPressMenu)
-                .listRowBackground(CustomNavigationRowGlass())
+            // No long-press-menu toggle: the live bar has no per-tab menu
+            // to switch. Home long-press shows all tools; the rest is
+            // reserved until each tab has real actions to offer.
             Toggle("Haptics", isOn: $custom.haptics)
                 .listRowBackground(CustomNavigationRowGlass())
         } header: {
             Text("Behaviour")
         } footer: {
-            Text("Double-tap the tab you're on. Refresh reloads that tab's screen. The long-press menu works in Modula's own tab bar.")
+            Text("Tapping the tab you are on pops it to its start, or does this. Haptics cover tab taps, context changes and panels.")
         }
     }
 
@@ -2851,6 +2945,7 @@ struct CustomNavigationSettingsView: View {
     private func restore() {
         if custom.haptics { HapticEngine.shared.play(.selection) }
         custom.reset()
+        app.appearance.accessoryBar = .default
         commit(AppTab.defaultBar)
     }
 
@@ -2982,6 +3077,7 @@ private struct CustomNavigationRowGlass: View {
 /// Live, non-interactive copy of the bottom bar for the Custom navigation page.
 private struct CustomNavigationPreviewBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     let tabs: [AppTab]
 
@@ -3003,7 +3099,7 @@ private struct CustomNavigationPreviewBar: View {
                             .minimumScaleFactor(0.7)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: custom.size == .compact ? 44 : 54)
+                .frame(maxWidth: .infinity, minHeight: ShellTabBarMetrics.barHeight(for: dynamicTypeSize))
                 .transition(motionPolicy.transition(.scale.combined(with: .opacity)))
             }
         }

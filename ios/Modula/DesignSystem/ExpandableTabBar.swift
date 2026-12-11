@@ -22,10 +22,11 @@ import SwiftUI
 /// navigation or a policy change; Suppressed restores Resting only.
 enum ExpandableBarState: Equatable, Sendable {
     case resting
-    /// The route's tools, as a temporary card above the resting bar.
-    /// Not a second bar and never open at the same time as the identity
-    /// panel: one state means the expansions exclude each other.
-    case tools
+    /// The accessory bar grown into its panel: every enabled context at
+    /// once, anchored where the bar was. Never open at the same time as
+    /// the identity panel: one state means the expansions exclude each
+    /// other. (Was `.tools`, the hidden tray; renamed honestly in v2.)
+    case accessories
     case panel
     case menu
     case suppressed
@@ -44,19 +45,27 @@ final class ExpandableTabBarStore {
     var actingIdentityName: String?
     var actingIdentityAvatarURL: URL?
 
-    func toggleTools() {
+    func toggleAccessories() {
         switch state {
-        case .resting: state = .tools
-        case .tools: state = .resting
+        case .resting: state = .accessories
+        case .accessories: state = .resting
         case .panel, .menu, .suppressed: break
         }
     }
 
+    /// The accessory bar stays visible and interactive under the identity
+    /// panel, so its expand chevron and swipe-up must work there too: the
+    /// panel yields, one state still means never both.
+    func openAccessories() {
+        guard state != .suppressed else { return }
+        state = .accessories
+    }
+
     func openPanel() {
-        // Tools yields to the panel: the identity capsule stays visible
-        // and interactive under the tray, so its long-press, swipe-up and
+        // Accessories yields to the panel: the identity circle stays
+        // visible and interactive under it, so its long-press, swipe-up and
         // VoiceOver action must work. One state still means never both.
-        guard state == .resting || state == .tools else { return }
+        guard state == .resting || state == .accessories else { return }
         state = .panel
     }
 
@@ -75,14 +84,14 @@ final class ExpandableTabBarStore {
     func dismiss() {
         switch state {
         case .menu: state = .panel
-        case .panel, .tools: state = .resting
+        case .panel, .accessories: state = .resting
         case .resting, .suppressed: break
         }
     }
 
     /// Straight to Resting (navigation, spatial surface opening, keyboard).
     func collapse() {
-        if state == .panel || state == .menu || state == .tools { state = .resting }
+        if state == .panel || state == .menu || state == .accessories { state = .resting }
     }
 
     /// The policy is the only decider: hidden policy suppresses, and a
@@ -114,13 +123,12 @@ private struct ExpandableBarMorphID: ViewModifier {
     }
 }
 
-/// The tools door, after the overlapping `...` pill was removed
-/// (2026-12-11): a long-press on the Home tab, and the same action by
-/// name for VoiceOver. Only while Home's tools exist at all — the pill
-/// was Home-only too, so nothing lost a door it had. A long-press is
-/// less discoverable than a pill; that trade is recorded in the PR, and
-/// the tray itself (Summary included) is untouched.
-private struct HomeToolsDoor: ViewModifier {
+/// Home's long-press, kept as an accelerator in v2 — no longer a door
+/// anyone needs, because the accessory bar is visible and its chevron
+/// expands it, but the gesture people learned still lands in the same
+/// place. Only while the accessory bar itself is showing: a bar the user
+/// turned off does not keep a hidden panel behind a long-press.
+private struct HomeAccessoriesDoor: ViewModifier {
     let enabled: Bool
     let isOpen: Bool
     let longPress: () -> Void
@@ -133,8 +141,8 @@ private struct HomeToolsDoor: ViewModifier {
                     LongPressGesture(minimumDuration: 0.45)
                         .onEnded { _ in longPress() }
                 )
-                .accessibilityAction(named: Text(isOpen ? "Hide tools" : "Tools")) { toggle() }
-                .accessibilityHint(isOpen ? "" : "Long-press for this screen's tools")
+                .accessibilityAction(named: Text(isOpen ? "Hide tools" : "Show all tools")) { toggle() }
+                .accessibilityHint(isOpen ? "" : "Long-press for all tools")
         } else {
             content
         }
@@ -505,8 +513,9 @@ struct ActingAsPill: View {
 
 // MARK: - Bottom chrome host
 
-/// The shell's bottom chrome (2026-12-11 redesign). At rest it is exactly
-/// two glass objects — the tab capsule and the identity circle — floating
+/// The shell's bottom chrome (2026-12-11 redesign, v2 accessory bar).
+/// At rest it is the tab capsule and identity circle, with the slim
+/// accessory capsule above them where the user keeps it — floating
 /// with visible air on every side, and NOTHING behind them: the bottom
 /// edge blur that used to sit here held full-strength triple material
 /// over most of its height, ate the content above the bar, and left the
@@ -598,8 +607,13 @@ struct ExpandableTabBar: View {
     /// button action, so the release of that same touch never also
     /// navigates/reselects however long the finger stays down. A timed
     /// window expired mid-hold: holding past about 1.05 s collapsed the
-    /// tray the long-press had just opened.
+    /// panel the long-press had just opened.
     @State private var homeReleaseSuppressed = false
+    /// The accessory context the user swiped or tapped to, this visit.
+    /// Nil means the resting one: the first enabled context this route
+    /// can perform, because order is the default. Reset on navigation
+    /// and on a customisation change, never stored.
+    @State private var accessoryContext: AccessoryBarContext?
 
     private var navigation: NavigationCoordinator { app.navigation }
     private var expanded: Bool { store.state == .panel || store.state == .menu }
@@ -624,6 +638,27 @@ struct ExpandableTabBar: View {
     private var unselectedColor: Color {
         contrast == .increased ? .primary : Color.primary.opacity(scheme == .dark ? 0.78 : 0.82)
     }
+    private var isHome: Bool {
+        if case .home = route { return true }
+        return false
+    }
+    private var accessoryContexts: [AccessoryBarContext] {
+        app.appearance.accessoryBar.availableContexts(isHome: isHome)
+    }
+    private var currentAccessoryContext: AccessoryBarContext? {
+        if let accessoryContext, accessoryContexts.contains(accessoryContext) {
+            return accessoryContext
+        }
+        return accessoryContexts.first
+    }
+
+    /// Every bar haptic, gated by the user's Custom navigation haptics
+    /// choice — the setting the live bar used to ignore. A haptic means
+    /// something happened: nothing here fires on a cancelled drag or a
+    /// gesture that died at arbitration.
+    private func barHaptic(_ semantic: HapticSemantic) {
+        if TabBarCustomization.shared.haptics { HapticEngine.shared.play(semantic) }
+    }
 
     var body: some View {
         // One glass container for capsule, circle and any temporary card,
@@ -634,7 +669,7 @@ struct ExpandableTabBar: View {
         // grey outline. Reduce Transparency and pre-26 keep the shared
         // kit's opaque/material answer at identical geometry.
         ModulaGlassGroup(spacing: ShellTabBarMetrics.glassFusionSpacing) {
-            VStack(spacing: ShellTabBarMetrics.expansionGap) {
+            VStack(spacing: 0) {
                 if expanded {
                     // The panel keeps its insides and its honest wiring;
                     // only the presentation changed. It is its own glass
@@ -658,22 +693,54 @@ struct ExpandableTabBar: View {
                             interactive: false
                         )
                         .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.bottom, ShellTabBarMetrics.expansionGap)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
-                if store.state == .tools, showsAccessory {
-                    // The route's tools as a temporary card: same host,
-                    // same pages (Tools / Modules / Quick), same swipe and
-                    // long-press, Summary included — and gone the moment
-                    // the user navigates, taps outside, or long-presses
-                    // Home again. In-flow growth, as before: an overlay
-                    // beyond the inset's bounds is the classic
-                    // visible-but-not-tappable trap.
-                    ShellAccessoryHost(route: route, embedded: true)
-                        .modulaGlass(
-                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
-                            interactive: false
-                        )
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                if showsAccessory, let current = currentAccessoryContext {
+                    // The accessory layer, visible at rest (v2): a slim
+                    // capsule above the tab capsule, or that same capsule
+                    // grown into its panel — exactly one of the two in the
+                    // hierarchy, sharing one glass identity so it morphs
+                    // rather than teleports. No scrim either way: RootView's
+                    // outside-tap catcher is clear, and the content scrolls
+                    // sharp behind and between all three glass shapes.
+                    Group {
+                        if store.state == .accessories {
+                            AccessoryBarPanel(
+                                route: route, contexts: accessoryContexts, current: current,
+                                onSelectContext: { context in
+                                    accessoryContext = context
+                                    store.dismiss()
+                                    barHaptic(.selection)
+                                },
+                                onClose: {
+                                    store.dismiss()
+                                    barHaptic(.lightImpact)
+                                },
+                                onAction: { run in
+                                    store.collapse()
+                                    run()
+                                }
+                            )
+                        } else {
+                            AccessoryBarView(
+                                route: route, contexts: accessoryContexts, current: current,
+                                onSelect: { context in
+                                    accessoryContext = context
+                                    barHaptic(.selection)
+                                },
+                                onExpand: {
+                                    store.openAccessories()
+                                    barHaptic(.lightImpact)
+                                }
+                            )
+                        }
+                    }
+                    .modifier(ExpandableBarMorphID(id: "tab-bar-accessory",
+                                                   active: !reduceMotion, namespace: glassMorph))
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, ShellTabBarMetrics.accessoryGap)
+                    .transition(.opacity)
                 }
                 bottomRow
             }
@@ -692,6 +759,18 @@ struct ExpandableTabBar: View {
         }
         .onChange(of: navigation.spatial.activeSheet) { _, sheet in
             if sheet != nil { store.collapse() }
+        }
+        .onChange(of: route) { _, _ in
+            // Order is the default: a new route rests on its first context.
+            accessoryContext = nil
+        }
+        .onChange(of: app.appearance.accessoryBar) { _, _ in
+            accessoryContext = nil
+        }
+        .onChange(of: showsAccessory) { _, shows in
+            // The bar the user just turned off (or policy just hid) does
+            // not leave its panel standing.
+            if !shows, store.state == .accessories { store.collapse() }
         }
         .task(id: app.auth.account?.accountId) {
             // Keyed to the account: a switch clears the previous
@@ -728,10 +807,10 @@ struct ExpandableTabBar: View {
             // are the Focus ones: the scrub crossing and the confirmed
             // Focus change, both `.selection` at their sites.
             if oldState == .resting, state == .panel {
-                HapticEngine.shared.play(.lightImpact)
+                barHaptic(.lightImpact)
             }
             if (oldState == .panel || oldState == .menu), state == .resting {
-                HapticEngine.shared.play(.lightImpact)
+                barHaptic(.lightImpact)
             }
             // Opening the panel re-reads both canonical stores, so the
             // menu's checks open on confirmed state, not on a stale cache.
@@ -858,6 +937,7 @@ struct ExpandableTabBar: View {
             // VoiceOver hears a button that opens the Dock, not a tab.
             Button {
                 store.collapse()
+                barHaptic(.selection)
                 openDock()
             } label: {
                 tabCell(tab, selected: false, badge: .none, custom: custom, cellWidth: cellWidth)
@@ -875,14 +955,14 @@ struct ExpandableTabBar: View {
                 tabCell(tab, selected: selected, badge: badge, custom: custom, cellWidth: cellWidth)
             }
             .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
-            .modifier(HomeToolsDoor(
+            .modifier(HomeAccessoriesDoor(
                 enabled: tab == .home && showsAccessory,
-                isOpen: store.state == .tools,
+                isOpen: store.state == .accessories,
                 longPress: {
                     homeReleaseSuppressed = true
-                    toggleTools()
+                    toggleAccessories()
                 },
-                toggle: { toggleTools() }
+                toggle: { toggleAccessories() }
             ))
             .accessibilityLabel(tab.title)
             .accessibilityValue(badgeAccessibilityValue(badge))
@@ -891,9 +971,9 @@ struct ExpandableTabBar: View {
         }
     }
 
-    private func toggleTools() {
-        store.toggleTools()
-        HapticEngine.shared.play(.selection)
+    private func toggleAccessories() {
+        store.toggleAccessories()
+        barHaptic(.selection)
     }
 
     private func badgeAccessibilityValue(_ badge: ModulaTabBarBadgeKind) -> String {
@@ -924,15 +1004,23 @@ struct ExpandableTabBar: View {
         // stays on one baseline, and VoiceOver names complete.
         let showsLabel = !dynamicTypeSize.isAccessibilitySize || selected || cellWidth >= 64
         let boldText = legibilityWeight == .bold
+        // The user's labels choice, honoured live at last: off centres the
+        // icon in the same cell at the same height — targets never shrink
+        // because a label left, and VoiceOver names stay complete.
         return VStack(spacing: 1) {
             ZStack(alignment: .topTrailing) {
                 tabIcon(tab, custom: custom)
-                    .foregroundStyle(selected ? app.appearance.liveAccent : unselectedColor)
+                    // A per-tab colour the user chose wins over the neutral
+                    // treatment; the label stays primary/unselected, so the
+                    // word's contrast is never the tint's to spend.
+                    .foregroundStyle(custom.tint(for: tab).color
+                        ?? (selected ? app.appearance.liveAccent : unselectedColor))
                     .frame(width: ShellTabBarMetrics.iconBox, height: ShellTabBarMetrics.iconBox)
                 // Anchored to the icon; a badge never moves the icon or label.
                 ModulaTabBarBadge(kind: badge, selected: selected)
                     .offset(x: 10, y: -6)
             }
+            if custom.showLabels {
             Group {
                 if showsLabel {
                     Text(tab.title)
@@ -947,6 +1035,7 @@ struct ExpandableTabBar: View {
                 }
             }
             .frame(height: labelSize + 2)
+            }
         }
         // Labels have no descenders in most tab names: one point above
         // mathematical centre is optical centre.
@@ -983,10 +1072,11 @@ struct ExpandableTabBar: View {
     /// to top / refreshes per Settings › Custom navigation › Reselect.
     /// `.refresh` needs RootView's rebuild token, which this bar does not
     /// own; it falls back to scroll-to-top, as the previous custom bar did.
-    /// No haptics here: DESIGN §4.1 specifies no haptic on tab
-    /// interactions, selection and reselect included.
+    /// The user's tab-haptics choice is honoured here (v2): one selection
+    /// haptic when a tap actually navigates or reselects, nothing when
+    /// the chosen reselect is "nothing".
     private func select(_ tab: AppTab, custom: TabBarCustomization) {
-        // The release after a Home long-press is the tools door closing
+        // The release after a Home long-press is the accessories door closing
         // its own gesture, not a tap: it must not reselect or pop Home.
         if tab == .home, homeReleaseSuppressed {
             homeReleaseSuppressed = false
@@ -997,12 +1087,15 @@ struct ExpandableTabBar: View {
             if !navigation.path(for: tab).isEmpty {
                 if custom.reselect != .nothing {
                     navigation.binding(for: tab).wrappedValue = []
+                    barHaptic(.selection)
                 }
             } else if custom.reselect == .scrollToTop || custom.reselect == .refresh {
                 ModulaTabReselect.post(tab)
+                barHaptic(.selection)
             }
         } else {
             navigation.select(tab)
+            barHaptic(.selection)
         }
     }
 
@@ -1494,7 +1587,7 @@ struct ExpandableTabBar: View {
                         // animation: it follows the finger with no
                         // trailing effect, Reduce Motion included
                         // (DESIGN §4.2).
-                        HapticEngine.shared.play(.selection)
+                        barHaptic(.selection)
                     }
                 }
                 .onEnded { value in
@@ -1587,7 +1680,7 @@ struct ExpandableTabBar: View {
                     if await focusSession.clearDoNotDisturb() {
                         // Selection haptic on the confirmed change
                         // only (DESIGN §4.1) — never on the tap.
-                        HapticEngine.shared.play(.selection)
+                        barHaptic(.selection)
                         store.collapse()
                     }
                 }
@@ -1610,7 +1703,7 @@ struct ExpandableTabBar: View {
                 // Selection haptic on the confirmed change only
                 // (DESIGN §4.1): after the server confirmed, so a
                 // failed apply — menu stays open — stays silent.
-                HapticEngine.shared.play(.selection)
+                barHaptic(.selection)
                 store.collapse()
             }
         }
@@ -1622,7 +1715,7 @@ struct ExpandableTabBar: View {
         Task {
             if await focusSession.applyDoNotDisturb(until: until) {
                 // Selection haptic on the confirmed change only (§4.1).
-                HapticEngine.shared.play(.selection)
+                barHaptic(.selection)
                 dndOptionsOpen = false
                 store.collapse()
             }
