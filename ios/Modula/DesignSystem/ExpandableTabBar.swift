@@ -191,7 +191,13 @@ private struct PanelHeaderSwipeDown: ViewModifier {
         if enabled {
             content
                 .contentShape(Rectangle())
-                .simultaneousGesture(
+                // High priority, never simultaneous (PR #595 B1, same rule):
+                // a flick down commits at 14 pt, inside the identity
+                // header buttons or the Spaces close chevron, and a
+                // simultaneous drag would also tap the button it ends in.
+                // Once recognised the drag owns the touch; a touch under
+                // the recognition distance stays the button plain tap.
+                .highPriorityGesture(
                     DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
                         .onEnded { value in
                             if AccessoryBarGesture.closesPanel(translation: value.translation,
