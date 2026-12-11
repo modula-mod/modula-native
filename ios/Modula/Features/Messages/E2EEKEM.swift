@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-#if canImport(Crypto)
+#if canImport(Crypto) && !canImport(Darwin)
 import Crypto
 #endif
 
@@ -10,10 +10,23 @@ import Crypto
 /// backs it:
 ///
 /// - iOS 26+: CryptoKit MLKEM1024 (platform implementation).
-/// - Below iOS 26 (deployment target is iOS 18): swift-crypto's Crypto
-///   module, which ships the same ML-KEM API backed by BoringSSL.
-///   swift-crypto is pinned to exactly 4.5.2 in the project (the same
-///   revision Package.resolved already carried transitively).
+/// - Non-Apple platforms: swift-crypto's Crypto module, which ships
+///   the same ML-KEM API backed by BoringSSL there. swift-crypto is
+///   pinned to exactly 4.5.2 in the project.
+/// - Below iOS 26 (deployment target is iOS 18): NO provider. This
+///   file originally assumed swift-crypto would supply a BoringSSL
+///   ML-KEM on Apple platforms; the pinned 4.5.2 does not. Its
+///   Package.swift only defines CRYPTO_IN_SWIFTPM_FORCE_BUILD_API
+///   (and links BoringSSL into the Crypto target) on non-Apple
+///   platforms, and Sources/Crypto/KEM/MLKEM.swift is an exported
+///   CryptoKit import otherwise, so Crypto.MLKEM1024 on iOS IS
+///   CryptoKit's, with CryptoKit's iOS 26 availability (the CI
+///   error that exposed this, 2026-12-10). Rather than pretend a
+///   fallback exists, activeProvider is nil below iOS 26 and the
+///   device stays v1-only through the designed fail-closed path
+///   (no KEM enrolment, no KEM prekey published, never a broken or
+///   hand-rolled v2). Giving iOS 18-25 a real ML-KEM needs an
+///   audited implementation decision; it is not a build fix.
 ///
 /// Private-key storage form (design section 3.3): the API's seed
 /// representation only (the 64-byte FIPS 203 seed, d || z). Both
@@ -58,8 +71,9 @@ enum E2EEKEMParameters {
     static let seedLength = 64
 }
 
-#if canImport(Crypto)
-/// swift-crypto path (all OS versions; the only path below iOS 26).
+#if canImport(Crypto) && !canImport(Darwin)
+/// swift-crypto path (non-Apple only, where its Crypto target really
+/// builds the BoringSSL-backed API; see the header note).
 struct SwiftCryptoKEMProvider: E2EEKEMProvider {
     var providerName: String { "swift-crypto" }
 
@@ -137,8 +151,10 @@ struct CryptoKitKEMProvider: E2EEKEMProvider {
     func encapsulate(to publicKey: Data) throws -> (sharedSecret: Data, ciphertext: Data) {
         guard publicKey.count == E2EEKEMParameters.publicKeyLength else { throw E2EEKEMError.invalidPublicKeyLength }
         let pub = try MLKEM1024.PublicKey(rawRepresentation: publicKey)
-        let (encapsulated, sharedSecret) = try pub.encapsulate()
-        return (sharedSecret.withUnsafeBytes { Data($0) }, encapsulated)
+        // CryptoKit returns the same KEM.EncapsulationResult struct as
+        // swift-crypto (sharedSecret / encapsulated), not a tuple.
+        let result = try pub.encapsulate()
+        return (result.sharedSecret.withUnsafeBytes { Data($0) }, result.encapsulated)
     }
 
     func decapsulate(ciphertext: Data, privateRepresentation: Data) throws -> Data {
@@ -150,13 +166,13 @@ struct CryptoKitKEMProvider: E2EEKEMProvider {
 
 enum E2EEKEM {
     /// The provider this device will actually use: CryptoKit on
-    /// iOS 26+, swift-crypto below. Nil only where neither exists
-    /// (no Crypto module in the build) — the device is then v1-only.
+    /// iOS 26+, swift-crypto on non-Apple platforms. Nil below
+    /// iOS 26 (see the header note) — the device is then v1-only.
     static var activeProvider: E2EEKEMProvider? {
         if #available(iOS 26.0, *) {
             return CryptoKitKEMProvider()
         }
-        #if canImport(Crypto)
+        #if canImport(Crypto) && !canImport(Darwin)
         return SwiftCryptoKEMProvider()
         #else
         return nil
@@ -168,7 +184,7 @@ enum E2EEKEM {
     static var allProviders: [E2EEKEMProvider] {
         var providers: [E2EEKEMProvider] = []
         if #available(iOS 26.0, *) { providers.append(CryptoKitKEMProvider()) }
-        #if canImport(Crypto)
+        #if canImport(Crypto) && !canImport(Darwin)
         providers.append(SwiftCryptoKEMProvider())
         #endif
         return providers

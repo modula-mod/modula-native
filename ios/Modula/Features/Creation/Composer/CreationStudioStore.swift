@@ -24,6 +24,17 @@ final class CreationStudioStore {
     var pasteLinkSuggestion: URL?
     var mentionSuggestions: [ModulaComposerMention] = []
     var hashtagSuggestions: [String] = []
+    /// The studio editor, owned by the view: suggestions are read at its
+    /// caret and applied to their token (I12). Weak and optional, so a
+    /// store without a field on screen reads at the end as before.
+    @ObservationIgnored weak var editorController: ModulaRichEditorController?
+    /// The caret as of the last suggestion refresh, observed so the
+    /// word-emoji rail follows a caret move and not only a text change.
+    /// Nil is an untouched field, which reads as the end.
+    private(set) var editorSelection: NSRange?
+    private(set) var editorComposing = false
+    @ObservationIgnored private var mentionToken: ModulaComposerToken?
+    @ObservationIgnored private var hashtagToken: ModulaComposerToken?
     /// Local link/poll staging UI (text paths when structured kinds are off).
     var showsLocalLinkEditor = false
     var showsLocalPollEditor = false
@@ -110,9 +121,14 @@ final class CreationStudioStore {
     }
 
     func startNew() {
-        if let restoreCandidate {
-            drafts.discardPost(id: restoreCandidate.id)
-        }
+        // I05: starting new is not deleting. This used to discard the
+        // restore candidate — by definition the person's latest draft,
+        // local media and synced server copy included, with no undo and no
+        // wording that said so. The draft stays in Drafts, where Discard is
+        // separately named and confirmed; the fresh draft below has its own
+        // id, so typing in it can never overwrite the kept one. Leaving the
+        // new composer empty means the kept draft is offered again next
+        // time, which is true: it is still unfinished.
         restoreCandidate = nil
         showRestorePrompt = false
         var fresh = CreationDraft.fresh(
@@ -143,16 +159,47 @@ final class CreationStudioStore {
     }
 
     func refreshSuggestions(for text: String) {
+        // I12: the token at the caret, kept with its range and draft. No
+        // query while an IME composition is active.
+        let selection = editorController?.knownSelection
+            ?? NSRange(location: (text as NSString).length, length: 0)
+        let composing = editorController?.hasMarkedText == true
+        editorSelection = editorController?.knownSelection
+        editorComposing = composing
+        mentionToken = composing ? nil : ModulaCaretText.mentionToken(in: text, selection: selection)
+        hashtagToken = composing ? nil : ModulaCaretText.hashtagToken(in: text, selection: selection)
         if capabilities.mentionsLookup {
-            updateMentionQuery(ModulaComposerState.mentionQuery(in: text))
+            updateMentionQuery(mentionToken?.query)
         } else {
             mentionSuggestions = []
         }
         if capabilities.topicsLookup {
-            updateHashtagQuery(ModulaComposerState.hashtagQuery(in: text))
+            updateHashtagQuery(hashtagToken?.query)
         } else {
             hashtagSuggestions = []
         }
+    }
+
+    /// The word the caret has just finished, for the word-emoji rail:
+    /// never the last word of the whole draft while the person is
+    /// editing in the middle of it, and nothing while an IME
+    /// composition owns the field.
+    var emojiSuggestionWord: String? {
+        editorComposing ? nil : ModulaCaretText.wordEndingAtCaret(in: draft.text, selection: editorSelection)
+    }
+
+    /// Replace a suggestion's token, or drop the suggestion: a draft that
+    /// moved on while the rail was showing is never rewritten at the end.
+    /// The editor commit runs textChanged through the binding, so only the
+    /// no-editor path reports the change itself.
+    private func applySuggestion(_ token: ModulaComposerToken?, word: String) -> Bool {
+        guard let token, editorController?.hasMarkedText != true else { return false }
+        if let editorController, editorController.apply(token, word: word) { return true }
+        guard let edit = ModulaCaretText.replacing(token, with: word, in: draft.text),
+              let range = Range(edit.range, in: draft.text) else { return false }
+        draft.text.replaceSubrange(range, with: edit.replacement)
+        textChanged(draft.text)
+        return true
     }
 
     func updateMentionQuery(_ query: String?) {
@@ -191,15 +238,19 @@ final class CreationStudioStore {
     }
 
     func applyMention(_ mention: ModulaComposerMention) {
-        draft.text = ModulaComposerState.applying(mention: mention.handle, to: draft.text)
-        textChanged(draft.text)
-        HapticEngine.shared.play(.selection)
+        if applySuggestion(mentionToken, word: "@\(mention.handle)") {
+            HapticEngine.shared.play(.selection)
+        }
+        mentionToken = nil
+        mentionSuggestions = []
     }
 
     func applyHashtag(_ tag: String) {
-        draft.text = ModulaComposerState.applying(hashtag: tag, to: draft.text)
-        textChanged(draft.text)
-        HapticEngine.shared.play(.selection)
+        if applySuggestion(hashtagToken, word: "#\(tag)") {
+            HapticEngine.shared.play(.selection)
+        }
+        hashtagToken = nil
+        hashtagSuggestions = []
     }
 
     /// Inserts a URL into post text without switching to the unavailable `.link` kind.
@@ -743,6 +794,10 @@ final class CreationStudioStore {
             persist(debounce: false)
             return nil
         }
+        // Whether the schedule request itself was reached decides what a
+        // failure may claim: an upload failure is a known not-scheduled, a
+        // 5xx after this point is not.
+        var scheduleRequestReached = false
         do {
             HapticEngine.shared.play(.confirmation)
             if !draft.media.isEmpty {
@@ -753,6 +808,7 @@ final class CreationStudioStore {
             draft.state = .publishing
             uploadFraction = nil
             persist(debounce: false)
+            scheduleRequestReached = true
             let scheduled = try await publisher.schedule(draft)
             drafts.markPublished(id: draft.id)
             draft.state = .published
@@ -788,14 +844,24 @@ final class CreationStudioStore {
             resetActiveUploads(to: .failed, message: "Sync required")
             draft.state = .failed
             persist(debounce: false)
-            publishError = Self.scheduleFailureMessage(api)
+            publishError = Self.scheduleFailureMessage(api, requestReached: scheduleRequestReached)
             HapticEngine.shared.play(.failure)
             return nil
         } catch {
             resetActiveUploads(to: .failed, message: "Upload failed")
             draft.state = .failed
             persist(debounce: false)
-            publishError = Self.scheduleKeptDraftMessage
+            // GreenfieldClient does not wrap URLSession failures in
+            // APIError, so a transport error (timeout, connection lost)
+            // lands here. After the schedule request was reached the
+            // server may still have committed, so it gets the same
+            // unknown-outcome sentence as a 5xx. Before it, an
+            // upload-stage error such as MediaUploadError is a known
+            // not-scheduled and keeps the plain sentence. Cancellation
+            // is caught above and never reaches this catch.
+            publishError = scheduleRequestReached
+                ? Self.scheduleUnknownOutcomeMessage
+                : Self.scheduleKeptDraftMessage
             ModulaLog.app.error("create.schedule.failed diagnostic=\(String(describing: error), privacy: .private)")
             HapticEngine.shared.play(.failure)
             return nil
@@ -925,11 +991,38 @@ final class CreationStudioStore {
     /// server, or the 50-pending cap was hit: the draft stays, nothing posts.
     private nonisolated static let scheduleKeptDraftMessage = "Couldn't schedule your post. Your draft is safe."
 
-    private nonisolated static func scheduleFailureMessage(_ error: APIError) -> String {
+    /// The one unknown-outcome sentence, shared by the APIError mapping
+    /// below and the generic catch in schedulePost, so a 5xx and a
+    /// transport timeout after the request can never drift apart.
+    private nonisolated static let scheduleUnknownOutcomeMessage = "We don’t know whether this was scheduled. Your draft is safe, and trying again with the same post won’t schedule it twice."
+
+    nonisolated static func scheduleFailureMessage(_ error: APIError, requestReached: Bool) -> String {
+        guard requestReached else {
+            // Media upload, or anything before it: nothing was scheduled,
+            // and the copy may say so plainly.
+            if error == .accountChanged {
+                return "The account changed before this was scheduled. Your draft is safe."
+            }
+            return error.isGenericServerFailure || error == .invalidResponse
+                ? scheduleKeptDraftMessage : error.userFacingMessage
+        }
         if case .rejected(409, _) = error {
             return "This schedule changed, or you already have 50 posts scheduled. Your draft is safe."
         }
-        return error.isGenericServerFailure ? scheduleKeptDraftMessage : error.userFacingMessage
+        // The one generic failure whose outcome is known: the client's own
+        // unavailable refusal, raised before any request is sent.
+        if error == .rejected(501, "UNAVAILABLE") { return scheduleKeptDraftMessage }
+        // A 5xx or an account change mid-request may still have committed
+        // on the server, so neither may be reported as a plain failure.
+        // The draft keeps its stable idempotency key and the server dedupes
+        // on it, so retrying the same post cannot schedule it twice.
+        if error == .accountChanged {
+            return "The account changed, so we don’t know whether this was scheduled. Your draft is safe."
+        }
+        if error.isGenericServerFailure || error == .invalidResponse {
+            return scheduleUnknownOutcomeMessage
+        }
+        return error.userFacingMessage
     }
 
     /// P13: fetch GET /v1/composer/capabilities at composer launch and drive the

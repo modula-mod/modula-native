@@ -59,3 +59,93 @@ final class Round17Tests: XCTestCase {
         XCTAssertFalse(ModulaBrowserProgressBar.isVisible(progress: 0.4, isLoading: false))
     }
 }
+
+/// I09: a recording that stops by itself is kept for a decision, and a
+/// microphone that refuses says so. Real capture, the limit on a clock, calls
+/// and backgrounding are device checks; these pin the state those paths land
+/// in, which is where the note used to be thrown away.
+@MainActor
+final class VoiceRecorderReviewTests: XCTestCase {
+    @MainActor
+    private final class PermissionProbe {
+        var calls = 0
+        var granted: Bool
+        init(granted: Bool) { self.granted = granted }
+    }
+
+    private func noteFile() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("voice-review-\(UUID().uuidString).m4a")
+        try Data("note".utf8).write(to: url)
+        return url
+    }
+
+    func testLimitIsFiveMinutes() {
+        XCTAssertEqual(ModulaVoiceRecorder.maximumDuration, 300)
+        XCTAssertFalse(ModulaVoiceRecorder.reachedLimit(elapsed: 299.9))
+        XCTAssertTrue(ModulaVoiceRecorder.reachedLimit(elapsed: 300))
+        XCTAssertTrue(ModulaVoiceRecorder.reachedLimit(elapsed: 301))
+    }
+
+    func testStoppedNoteWaitsForADecisionAndIsHandedOverOnce() throws {
+        let recorder = ModulaVoiceRecorder()
+        let url = try noteFile()
+        recorder.hold(ModulaVoiceNote(fileURL: url, durationMs: 300_000, waveform: [10, 80]), stop: .limit)
+        XCTAssertEqual(recorder.review?.stop, .limit)
+        XCTAssertEqual(recorder.review?.note.durationMs, 300_000)
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertEqual(recorder.takeReviewNote()?.fileURL, url)
+        XCTAssertNil(recorder.review)
+        XCTAssertNil(recorder.takeReviewNote(), "a note is handed over once")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "taking it is not deleting it")
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    func testAHeldNoteIsNeverRecordedOverOrReplaced() async throws {
+        let probe = PermissionProbe(granted: true)
+        let recorder = ModulaVoiceRecorder(requestPermission: {
+            probe.calls += 1
+            return probe.granted
+        })
+        let held = try noteFile()
+        recorder.hold(ModulaVoiceNote(fileURL: held, durationMs: 1_000, waveform: []), stop: .interrupted)
+        let started = await recorder.start()
+        XCTAssertFalse(started)
+        XCTAssertEqual(probe.calls, 0, "the strip is the way out, not a new recording")
+        let other = try noteFile()
+        recorder.hold(ModulaVoiceNote(fileURL: other, durationMs: 1_000, waveform: []), stop: .limit)
+        XCTAssertEqual(recorder.review?.note.fileURL, held)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other.path),
+                       "the note that could not be held leaves no orphan behind")
+        recorder.discardReviewNote()
+    }
+
+    func testDiscardDeletesTheFileAndTooShortHoldsNothing() throws {
+        let recorder = ModulaVoiceRecorder()
+        recorder.hold(nil, stop: .backgrounded)
+        XCTAssertNil(recorder.review)
+        let url = try noteFile()
+        recorder.hold(ModulaVoiceNote(fileURL: url, durationMs: 2_000, waveform: []), stop: .backgrounded)
+        recorder.discardReviewNote()
+        XCTAssertNil(recorder.review)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testPermissionDeniedIsSurfacedAndDismissable() async {
+        let recorder = ModulaVoiceRecorder(requestPermission: { false })
+        let started = await recorder.start()
+        XCTAssertFalse(started)
+        XCTAssertEqual(recorder.failure, .permissionDenied)
+        XCTAssertTrue(recorder.permissionDenied)
+        XCTAssertTrue(ModulaVoiceRecorderFailure.permissionDenied.message.contains("Microphone is off"))
+        XCTAssertTrue(ModulaVoiceRecorderFailure.couldNotStart.message.contains("Nothing was recorded"))
+        recorder.dismissFailure()
+        XCTAssertNil(recorder.failure)
+    }
+
+    func testEveryStopSaysTheNoteIsHere() {
+        for stop in [ModulaVoiceNoteStop.limit, .interrupted, .backgrounded] {
+            XCTAssertTrue(stop.message.hasSuffix("Your voice note is here."), stop.message)
+        }
+    }
+}

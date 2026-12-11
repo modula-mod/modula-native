@@ -125,7 +125,6 @@ struct ProfileEditView: View {
                 .accessibilityLabel(editing.status == .saving ? "Saving" : "Save")
             }
         }
-        .sensoryFeedback(.selection, trigger: mediaMenu)
         .confirmationDialog(mediaMenuTitle, isPresented: mediaMenuPresented, titleVisibility: .hidden, presenting: mediaMenu) { kind in
             Button(hasMedia(kind) ? "Change \(kind == .avatar ? "Photo" : "Cover")" : "Add \(kind == .avatar ? "Photo" : "Cover")") {
                 mediaAction = .pick(kind)
@@ -181,10 +180,10 @@ struct ProfileEditView: View {
                 tint: accentPreview,
                 pocketCenterX: ModulaLayout.contentInset + avatarSize / 2,
                 pocketRadius: ProfileIdentityMetrics.carveRadius(avatarSize: avatarSize),
-                onTap: { mediaMenu = .cover }
+                onTap: { openMediaMenu(.cover) }
             )
             .overlay(alignment: .bottomTrailing) {
-                editBadge(systemImage: "camera.fill", label: "Edit cover") { mediaMenu = .cover }
+                editBadge(systemImage: "camera.fill", label: "Edit cover") { openMediaMenu(.cover) }
                     .padding(.trailing, ModulaLayout.contentInset)
                     .padding(.bottom, 44)
             }
@@ -195,10 +194,10 @@ struct ProfileEditView: View {
                         bio: draft?.bio ?? liveProfile.bio
                     ),
                     tint: accentPreview,
-                    onTap: { mediaMenu = .avatar }
+                    onTap: { openMediaMenu(.avatar) }
                 )
                 .overlay(alignment: .bottomLeading) {
-                    editBadge(systemImage: "camera.fill", label: "Edit photo") { mediaMenu = .avatar }
+                    editBadge(systemImage: "camera.fill", label: "Edit photo") { openMediaMenu(.avatar) }
                         .offset(x: ModulaLayout.contentInset + avatarSize - 30, y: -4)
                 }
             }
@@ -529,6 +528,12 @@ struct ProfileEditView: View {
     }
 
     // MARK: Actions
+
+    /// Opening the menu is the user action; the dialog clearing `mediaMenu` must not tick.
+    private func openMediaMenu(_ kind: ProfileMediaKind) {
+        HapticEngine.shared.play(.selection)
+        mediaMenu = kind
+    }
 
     private var mediaMenuPresented: Binding<Bool> {
         Binding(get: { mediaMenu != nil }, set: { if !$0 { mediaMenu = nil } })

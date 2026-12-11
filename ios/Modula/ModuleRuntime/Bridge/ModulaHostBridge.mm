@@ -5,6 +5,8 @@
 // …and the AVKit PiP / AVFoundation speech delegate bridges.
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
+// …and the ARKit ARSCNViewDelegate conformance (CameraAREffectController).
+#import <ARKit/ARKit.h>
 #import "Modula-Swift.h"
 
 // Host events are no longer broadcast through the shared `onHostEvent` emitter: every
