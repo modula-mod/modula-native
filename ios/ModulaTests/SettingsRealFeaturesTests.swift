@@ -78,12 +78,12 @@ final class SettingsRealFeaturesTests: XCTestCase {
             PushPreferences.QuietHours(enabled: true, start: "21:30", end: "06:30", timezone: "Europe/London"),
             defaults: defaults
         )
-        XCTAssertEqual(QuietHoursWindow.stored(defaults), QuietHoursWindow(enabled: true, startMinutes: 21 * 60 + 30, endMinutes: 6 * 60 + 30))
+        XCTAssertEqual(QuietHoursWindow.stored(defaults), QuietHoursWindow(enabled: true, startMinutes: 21 * 60 + 30, endMinutes: 6 * 60 + 30, timezoneIdentifier: "Europe/London"))
         QuietHoursWindow.mirror(
             PushPreferences.QuietHours(enabled: false, start: "23:00", end: "08:00", timezone: "UTC"),
             defaults: defaults
         )
-        XCTAssertEqual(QuietHoursWindow.stored(defaults), QuietHoursWindow(enabled: false, startMinutes: 23 * 60, endMinutes: 8 * 60))
+        XCTAssertEqual(QuietHoursWindow.stored(defaults), QuietHoursWindow(enabled: false, startMinutes: 23 * 60, endMinutes: 8 * 60, timezoneIdentifier: "UTC"))
     }
 
     // MARK: Phase 2 — mutes/blocks, insights, payouts, invoices

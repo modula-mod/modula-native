@@ -2,33 +2,136 @@ import SwiftUI
 
 // MARK: - Digests (`/v1/accounts/me/app-preferences`)
 
+/// Digests state above navigation and bound to one account (audit
+/// S03). There is no device-global copy any more: the toggles show
+/// only a server state loaded for this account, overlaid with any
+/// change still syncing, so a previous account's choices can never
+/// appear and a failed save is kept visibly unsynced instead of
+/// silently reverting through a reload.
+@MainActor @Observable
+final class DigestsSettingsModel {
+    static let shared = DigestsSettingsModel()
+    static let path = "/v1/accounts/me/app-preferences"
+
+    private(set) var remote: AppPreferencesResponse?
+    private(set) var accountID: String?
+    var error: String?
+
+    private var pendingPatch: [String: JSONValue] = [:]
+    private var inFlightPatch: [String: JSONValue]?
+    private var flushing = false
+    private var flushTask: Task<Void, Never>?
+    private var transport: SettingsTransport?
+
+    var unsynced: Bool { !pendingPatch.isEmpty || inFlightPatch != nil }
+    var loaded: Bool { remote != nil }
+
+    private func intent(_ key: String) -> JSONValue? { pendingPatch[key] ?? inFlightPatch?[key] }
+    var weekly: Bool { intent("digests.weekly")?.bool ?? remote?.digests.weeklyEnabled ?? false }
+    var morning: Bool { intent("digests.morning")?.bool ?? remote?.digests.morningEnabled ?? false }
+    var timeZone: String { intent("digests.timeZone")?.string ?? remote?.digests.timeZone ?? "UTC" }
+
+    private func bind(accountID: String?) {
+        guard self.accountID != accountID else { return }
+        flushTask?.cancel(); flushTask = nil
+        remote = nil; error = nil; pendingPatch = [:]; inFlightPatch = nil; flushing = false
+        self.accountID = accountID
+    }
+
+    func load(transport: SettingsTransport, accountID: String?) async {
+        bind(accountID: accountID)
+        self.transport = transport
+        guard accountID != nil else { return }
+        do {
+            let account = self.accountID
+            let value = try await transport("GET", Self.path, nil)
+            guard account == self.accountID else { return }
+            let decoded = try GreenfieldValueDecoder.decode(AppPreferencesResponse.self, from: value)
+            if remote == nil || decoded.version >= remote!.version { remote = decoded }
+            if pendingPatch.isEmpty { error = nil } else { await flush() }
+        } catch {
+            self.error = remote == nil
+                ? "Digest settings couldn’t load. Pull to try again."
+                : "Couldn’t refresh digest settings. What you see may not be the latest."
+        }
+    }
+
+    func set(_ patch: [String: JSONValue], transport: SettingsTransport, accountID: String?) {
+        bind(accountID: accountID)
+        self.transport = transport
+        guard loaded else { return }
+        pendingPatch = SettingsPatch.merging(pendingPatch, patch)
+        guard !flushing else { return }
+        flushTask?.cancel()
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            await self?.flush()
+        }
+    }
+
+    func flushNow() async {
+        flushTask?.cancel(); flushTask = nil
+        await flush()
+    }
+
+    private func flush() async {
+        guard !flushing, let transport else { return }
+        flushing = true
+        defer { flushing = false }
+        let account = accountID
+        while !pendingPatch.isEmpty, account == accountID {
+            inFlightPatch = pendingPatch
+            pendingPatch = [:]
+            do {
+                // The server merges app preferences key by key under
+                // a row lock, so only the named keys are sent.
+                let value = try await transport("PATCH", Self.path, .object(["preferences": .object(inFlightPatch!)]))
+                guard account == accountID else { return }
+                let decoded = try GreenfieldValueDecoder.decode(AppPreferencesResponse.self, from: value)
+                inFlightPatch = nil
+                if remote == nil || decoded.version >= remote!.version { remote = decoded }
+                error = nil
+            } catch {
+                guard account == accountID else { return }
+                pendingPatch = SettingsPatch.merging(inFlightPatch ?? [:], pendingPatch)
+                inFlightPatch = nil
+                self.error = SettingsRemoteError.message(error, fallback: SettingsPatch.unsyncedMessage)
+                return
+            }
+        }
+    }
+}
+
 struct DigestsSettingsView: View {
     @Environment(AppEnvironment.self) private var app
-    @AppStorage("settings.digests.weekly") private var weekly = false
-    @AppStorage("settings.digests.morning") private var morning = false
-    @State private var remote: AppPreferencesResponse?
-    @State private var error: String?
-    @State private var saving = false
+    @State private var model = DigestsSettingsModel.shared
 
     var body: some View {
         SettingsScrollCanvas {
             SettingsHeroBanner(title: "Digests", subtitle: "A short email summary of what happened around you.", symbol: "envelope.open")
             SettingsSceneGraphic(style: .waves)
             SettingsToggleCard {
-                Toggle("Weekly recap", isOn: binding($weekly, key: "digests.weekly"))
+                Toggle("Weekly recap", isOn: binding(\.weekly, key: "digests.weekly"))
                     .accessibilityHint("Emails a summary every Monday morning")
-                Toggle("Morning summary", isOn: binding($morning, key: "digests.morning"))
+                Toggle("Morning summary", isOn: binding(\.morning, key: "digests.morning"))
                     .accessibilityHint("Emails a summary each morning when something happened")
             }
-            .disabled(saving || !app.auth.isSignedIn)
-            if let digests = remote?.digests {
+            .disabled(!model.loaded || model.accountID != app.auth.account?.accountId || !app.auth.isSignedIn)
+            if let digests = model.accountID == app.auth.account?.accountId ? model.remote?.digests : nil {
                 SettingsGroup(title: "Delivery") {
                     VStack(alignment: .leading, spacing: 10) {
                         LabeledContent("Sent to", value: digests.deliveryEmail ?? "No email on this account")
                         if digests.deliveryEmail != nil && !digests.emailVerified {
                             Text("Verify your email to receive digests.").font(.caption).foregroundStyle(.orange)
                         }
-                        LabeledContent("Time zone", value: digests.timeZone)
+                        LabeledContent("Time zone", value: model.timeZone)
+                        if model.timeZone != TimeZone.current.identifier {
+                            Button("Use this iPhone’s time zone (\(TimeZone.current.identifier))") {
+                                model.set(["digests.timeZone": .string(TimeZone.current.identifier)], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
+                            }
+                            .accessibilityIdentifier("settings.digests.useDeviceTimeZone")
+                        }
                         Text("Morning: \(digests.schedule.morning.lowercasedFirst). Weekly: \(digests.schedule.weekly.lowercasedFirst).")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -54,16 +157,18 @@ struct DigestsSettingsView: View {
                     }
                 }
             }
-            if let error {
+            if let error = model.error {
                 SettingsAPIFootnote(text: error)
+                Button("Try Again") { Task { await load() } }
             } else {
                 SettingsAPIFootnote(text: "Saved to your account. Quiet periods with nothing new are skipped, so you won’t get an empty email.")
             }
         }
         .navigationTitle("Digests")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .task(id: app.auth.account?.accountId) { await load() }
         .refreshable { await load() }
+        .onDisappear { Task { await model.flushNow() } }
     }
 
     nonisolated static func outcomeLabel(_ outcome: String) -> String {
@@ -75,45 +180,21 @@ struct DigestsSettingsView: View {
         }
     }
 
-    private func binding(_ value: Binding<Bool>, key: String) -> Binding<Bool> {
+    private func binding(_ value: KeyPath<DigestsSettingsModel, Bool>, key: String) -> Binding<Bool> {
         Binding(
-            get: { value.wrappedValue },
+            get: { model[keyPath: value] },
             set: { newValue in
-                value.wrappedValue = newValue
-                Task { await save([key: .bool(newValue), "digests.timeZone": .string(TimeZone.current.identifier)]) }
+                // Audit S04: a digest toggle no longer restamps the
+                // saved time zone with this iPhone's; that is the
+                // explicit button in Delivery.
+                model.set([key: .bool(newValue)], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
             }
         )
     }
 
     private func load() async {
         guard app.auth.isSignedIn else { return }
-        do {
-            let value = try await app.client.authenticatedJSON("GET", path: "/v1/accounts/me/app-preferences")
-            apply(try GreenfieldValueDecoder.decode(AppPreferencesResponse.self, from: value))
-            error = nil
-        } catch {
-            self.error = "Digest settings couldn’t load. Your last choice on this device is shown."
-        }
-    }
-
-    private func save(_ patch: [String: JSONValue]) async {
-        saving = true
-        defer { saving = false }
-        do {
-            let value = try await app.client.authenticatedJSON("PATCH", path: "/v1/accounts/me/app-preferences", body: .object(["preferences": .object(patch)]))
-            apply(try GreenfieldValueDecoder.decode(AppPreferencesResponse.self, from: value))
-            HapticEngine.shared.play(.confirmation)
-            error = nil
-        } catch {
-            self.error = SettingsRemoteError.message(error, fallback: "Couldn’t save. Check your connection and try again.")
-            await load()
-        }
-    }
-
-    private func apply(_ response: AppPreferencesResponse) {
-        remote = response
-        weekly = response.digests.weeklyEnabled
-        morning = response.digests.morningEnabled
+        await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
     }
 }
 

@@ -127,6 +127,8 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
         XCTAssertFalse(AccountScopedDefaultsPurge.accountKeyPrefixes.isEmpty)
         let quietHoursMirror: Set<String> = [
             "settings.quietHours.enabled", "settings.quietHours.start", "settings.quietHours.end",
+            "settings.quietHours.manualActive", "settings.quietHours.manualUntil", "settings.quietHours.timezone",
+            "settings.digests.weekly", "settings.digests.morning",
         ]
         for key in AccountScopedDefaultsPurge.accountKeys where key.hasPrefix("settings.") {
             XCTAssertTrue(
