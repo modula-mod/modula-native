@@ -453,9 +453,11 @@ struct SettingsView: View {
                         SettingsDivider()
                         SettingsTileRow(title: "Security Center", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
                             .accessibilityIdentifier("settings.security-center.open")
-                        SettingsDivider()
-                        SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
-                            .accessibilityIdentifier("settings.family-centre.open")
+                        if SettingsEligibility.decision(forRoute: .family(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
+                                .accessibilityIdentifier("settings.family-centre.open")
+                        }
                         SettingsDivider()
                         SettingsTileRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill") { showsPrivacyDashboard = true }
                             .accessibilityIdentifier("settings.privacy-dashboard.open")
@@ -487,11 +489,14 @@ struct SettingsView: View {
                         SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
                         SettingsDivider()
                         SettingsTileRow(title: "Power Saving", value: dataSaver ? "On" : "Off", symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
-                        SettingsDivider()
                         // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
-                        SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
-                            .accessibilityHint("Move your account to another GreenField node. Explanation only for now.")
-                            .accessibilityIdentifier("settings.migration")
+                        // Listable as an honest explanation, never a working command.
+                        if SettingsEligibility.decision(forRoute: .migration(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
+                                .accessibilityHint("Explanation only. Moving your account to another GreenField node is not available yet.")
+                                .accessibilityIdentifier("settings.migration")
+                        }
                     }
     }
 
@@ -745,26 +750,16 @@ struct SettingsView: View {
     }
 
     private func searchItems(for query: String) -> [SettingsSearchItem] {
-        var items = SettingsRegistry.search(query: query, includeDeveloper: {
-            #if DEBUG
-            true
-            #else
-            false
-            #endif
-        }()).filter { entry in
-            #if DEBUG
-            return true
-            #else
-            return !SettingsAudit.previewOnly(entry.route)
-            #endif
-        }.map {
-            SettingsSearchItem($0.title, $0.subtitle, $0.symbol, $0.route, $0.anchor, unavailable: $0.availability == .capabilityUnavailable)
+        // Eligibility (developer-only, preview, unavailable) is decided
+        // once in SettingsEligibility, inside the registry search.
+        var items = SettingsRegistry.search(query: query, includeDeveloper: SettingsEligibility.currentDeveloperMode).map {
+            SettingsSearchItem($0.title, $0.subtitle, $0.symbol, $0.route, $0.anchor, unavailable: SettingsEligibility.decision(for: $0, developerMode: SettingsEligibility.currentDeveloperMode) == .unavailable)
         }
         // Saved and Recent Activity are root rows, not settings pages, so the registry
         // never covers them — without these, "saved" and "activity" found nothing.
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.count >= 3, "saved".contains(q) {
-            items.append(SettingsSearchItem(appRoute: .saved(.root), title: "Saved", subtitle: "Posts, modules and links you kept", symbol: "bookmark.fill", category: "Content, Social & Activity"))
+            items.append(SettingsSearchItem(appRoute: .saved(.root), title: "Saved", subtitle: "Posts you kept", symbol: "bookmark.fill", category: "Content, Social & Activity"))
         }
         if q.count >= 3, ("recent activity".contains(q) || "activity".contains(q)) {
             items.append(SettingsSearchItem(appRoute: .activity(.all), title: "Recent Activity", subtitle: "Likes, follows, comments and mentions", symbol: "clock.fill", category: "Content, Social & Activity"))
@@ -936,10 +931,18 @@ struct SettingsView: View {
         .accessibilityIdentifier("settings.search.suggested")
     }
 
-    private static let suggestions: [(String, String)] = [
-        ("Privacy", "lock.fill"), ("Notifications", "bell.fill"), ("Appearance", "paintbrush.fill"),
-        ("Moliboo", "pawprint.fill"), ("Storage", "internaldrive.fill"), ("Accessibility", "accessibility")
-    ]
+    /// Each suggestion names the destination it searches for, so a
+    /// suggestion is only offered while that destination is available.
+    private static var suggestions: [(String, String)] {
+        let all: [(String, String, SettingsRoute)] = [
+            ("Privacy", "lock.fill", .privacy(.root)), ("Notifications", "bell.fill", .notifications(.root)),
+            ("Appearance", "paintbrush.fill", .appearance(.root)), ("Moliboo", "pawprint.fill", .moliboo),
+            ("Storage", "internaldrive.fill", .dataStorage(.root)), ("Accessibility", "accessibility", .accessibility(.root))
+        ]
+        return all.filter {
+            SettingsEligibility.decision(forRoute: $0.2, developerMode: SettingsEligibility.currentDeveloperMode) == .available
+        }.map { ($0.0, $0.1) }
+    }
 
     /// Opens a search result: a top-level route for Saved / Recent Activity, else the
     /// settings page (with the focus anchor when the destination can scroll to it).

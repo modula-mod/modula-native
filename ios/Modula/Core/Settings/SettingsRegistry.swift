@@ -36,6 +36,74 @@ struct SettingsDestination: Identifiable, Hashable, Sendable {
     }
 }
 
+/// The one place that decides whether a Settings destination may be
+/// offered, and as what. The root rows that are not hand-curated
+/// unconditionally, Settings search, the Command Centre and search
+/// suggestions all ask here, so a destination cannot be hidden from
+/// search yet presented as a working command (audit S06).
+///
+/// Fail-closed: a route with no registry entry is hidden everywhere.
+/// That is the seam for the later route-disposition pass (M08): when
+/// an unindexed typed route is registered, its disposition (for
+/// example in-flow only) belongs in this decision, not in per-surface
+/// filters.
+enum SettingsEligibility {
+    enum Decision: Equatable, Sendable {
+        /// A real, working destination.
+        case available
+        /// Listable so people can find an honest explanation, but never
+        /// an actionable command.
+        case unavailable
+        /// Debug builds only.
+        case developerOnly
+        /// Not offered on any surface.
+        case hidden
+    }
+
+    /// Debug is the only developer mode the app has; Release is not.
+    static var currentDeveloperMode: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// Routes that only preview features without a backend. Debug only.
+    /// Family Centre is deliberately absent: its screens are real and
+    /// server-driven (the family safety routes are registered on the
+    /// server, and the screen says so honestly if a server has not
+    /// shipped them), and the Settings root already offers it in
+    /// Release, so search and commands must offer it too.
+    static func previewOnly(_ route: SettingsRoute) -> Bool {
+        switch route {
+        case .privacy(.glassPrivacy), .connectors, .integrations, .monetisation,
+             .widgets, .location, .passkeys, .labs, .developer, .features, .updates:
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func decision(for destination: SettingsDestination, developerMode: Bool) -> Decision {
+        if destination.availability == .developerOnly {
+            return developerMode ? .developerOnly : .hidden
+        }
+        if previewOnly(destination.route) && !developerMode {
+            return .hidden
+        }
+        if destination.availability == .capabilityUnavailable {
+            return .unavailable
+        }
+        return .available
+    }
+
+    static func decision(forRoute route: SettingsRoute, developerMode: Bool) -> Decision {
+        guard let destination = SettingsRegistry.destination(for: route) else { return .hidden }
+        return decision(for: destination, developerMode: developerMode)
+    }
+}
+
 enum SettingsRegistry {
     static let destinations: [SettingsDestination] = makeDestinations()
 
@@ -49,7 +117,7 @@ enum SettingsRegistry {
         // Round 25 speed: the lower-cased haystacks are built once, not per destination per keystroke.
         let needle = trimmed.lowercased()
         return zip(destinations, haystacks).compactMap { destination, haystack in
-            if destination.availability == .developerOnly && !includeDeveloper { return nil }
+            if SettingsEligibility.decision(for: destination, developerMode: includeDeveloper) == .hidden { return nil }
             return haystack.contains(needle) ? destination : nil
         }
     }
@@ -63,18 +131,24 @@ enum SettingsRegistry {
 
     static func visibleRoots(includeDeveloper: Bool) -> [SettingsDestination] {
         destinations.filter { destination in
-            if destination.availability == .developerOnly && !includeDeveloper { return false }
+            if SettingsEligibility.decision(for: destination, developerMode: includeDeveloper) == .hidden { return false }
             return isRoot(destination.route)
         }
     }
 
     static func commands(signedIn: Bool, developerMode: Bool) -> [ModulaCommand] {
-        destinations.map { destination in
+        destinations.compactMap { destination in
             let availability: CommandAvailability
-            switch destination.availability {
+            switch SettingsEligibility.decision(for: destination, developerMode: developerMode) {
+            case .hidden:
+                return nil
             case .developerOnly:
                 availability = .developerOnly
-            case .implemented, .capabilityUnavailable:
+            case .unavailable:
+                // Never a working action: CommandRegistry.visible hides
+                // these and CommandExecutor refuses them.
+                availability = .unavailable
+            case .available:
                 if requiresSignIn(destination.route) && !signedIn {
                     availability = .requiresSignIn
                 } else {
@@ -92,10 +166,6 @@ enum SettingsRegistry {
                 aliases: destination.searchTerms,
                 accessibilityHint: "Opens \(destination.title)"
             )
-        }
-        .filter { command in
-            if command.availability == .developerOnly { return developerMode }
-            return true
         }
     }
 
@@ -249,11 +319,11 @@ enum SettingsRegistry {
             item(.help(.contact), "Contact", "Open a case or email support", "envelope", .implemented, terms: ["contact", "support", "email", "bug", "report a problem"]),
             item(.help(.status), "Status", "Live service health", "waveform.path.ecg", .implemented, terms: ["status", "uptime", "outage"]),
             item(.whatsNew(.root), "What’s New", "Release highlights", "sparkles", .implemented, terms: ["whats new", "release notes"]),
-            item(.migration(.root), "Migration", "Move your account to another GreenField node", "arrow.triangle.swap", .implemented, terms: ["migration", "node", "home node", "federation", "transfer", "identity", "portability", "identity portability", "move account"]),
-            item(.migration(.node), "My GreenField Node", "What this app connects to", "server.rack", .implemented, terms: ["greenfield node", "home node", "server"]),
-            item(.migration(.data), "Data Portability", "What a transfer would and wouldn’t include", "tray.and.arrow.up", .implemented, terms: ["portability", "data portability", "export"]),
-            item(.migration(.identity), "Identity & Recovery", "Portable identity explained", "person.badge.shield.checkmark", .implemented, terms: ["identity", "portable identity", "principal"]),
-            item(.migration(.help), "Migration Help", "Nodes, federation and moving explained", "questionmark.circle", .implemented, terms: ["federation", "what is a node", "migration help"]),
+            item(.migration(.root), "Migration", "Explanation only — moving your account isn’t available yet", "arrow.triangle.swap", .capabilityUnavailable, terms: ["migration", "node", "home node", "federation", "transfer", "identity", "portability", "identity portability", "move account"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
+            item(.migration(.node), "My GreenField Node", "What this app connects to", "server.rack", .capabilityUnavailable, terms: ["greenfield node", "home node", "server"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
+            item(.migration(.data), "Data Portability", "What a transfer would and wouldn’t include", "tray.and.arrow.up", .capabilityUnavailable, terms: ["portability", "data portability", "export"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
+            item(.migration(.identity), "Identity & Recovery", "Portable identity explained", "person.badge.shield.checkmark", .capabilityUnavailable, terms: ["identity", "portable identity", "principal"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
+            item(.migration(.help), "Migration Help", "Nodes, federation and moving explained", "questionmark.circle", .capabilityUnavailable, terms: ["federation", "what is a node", "migration help"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
             item(.creator(.root), "Creator", "Studio defaults", "paintbrush.pointed", .implemented, terms: ["creator", "studio"]),
             item(.creator(.studio), "Studio defaults", "Audience and hints", "slider.horizontal.2.square", .implemented, terms: ["audience"]),
             item(.creator(.insights), "Insights", "Engagement and followers from real activity", "chart.line.uptrend.xyaxis", .implemented, terms: ["insights", "analytics", "stats", "your stats"]),
