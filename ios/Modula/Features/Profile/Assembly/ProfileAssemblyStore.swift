@@ -167,7 +167,9 @@ final class ProfileAssemblyStore {
         } catch {
             // Capture is best-effort on switch-out: a conflict means another
             // device already saved a newer snapshot; the switch still runs.
-            lastError = Self.message(error, fallback: "Unable to save the current arrangement.")
+            // Deliberately no `lastError`: the activation itself succeeded,
+            // and surfacing the capture failure made Set Active look failed.
+            _ = error
         }
     }
 
@@ -371,11 +373,46 @@ final class ProfileAssemblyApplier {
 
     // MARK: Capture
 
+    /// The profile-package validator only accepts lowercase ids
+    /// (`^[a-z0-9][a-z0-9._-]{0,79}$`), unique, at most 48 — while
+    /// `BoardWidgetKind` raw values are camelCase (`worldClock`) and a
+    /// multi-page Board can repeat a kind. Sending raw values made every
+    /// switch-out capture fail validation. Wire form is kebab-case.
+    static func boardWidgetWireIDs(_ kinds: [BoardWidgetKind]) -> [String] {
+        var seen = Set<String>()
+        var ids: [String] = []
+        for kind in kinds {
+            var id = ""
+            for character in kind.rawValue {
+                if character.isUppercase {
+                    id.append("-")
+                    id.append(contentsOf: character.lowercased())
+                } else {
+                    id.append(character)
+                }
+            }
+            if seen.insert(id).inserted { ids.append(id) }
+            if ids.count == 48 { break }
+        }
+        return ids
+    }
+
+    /// Inverse of `boardWidgetWireIDs`; also accepts a legacy camelCase
+    /// raw value so an older stored document still applies.
+    static func boardWidgetKind(wireID: String) -> BoardWidgetKind? {
+        if let kind = BoardWidgetKind(rawValue: wireID) { return kind }
+        let parts = wireID.split(separator: "-")
+        guard let first = parts.first else { return nil }
+        let raw = String(first) + parts.dropFirst().map { $0.prefix(1).uppercased() + String($0.dropFirst()) }.joined()
+        return BoardWidgetKind(rawValue: raw)
+    }
+
     private func captureOutgoing(id: String, store: ProfileAssemblyStore) async {
         guard let current = await store.detail(id: id) else { return }
         var captured = current
-        captured.assembly.boardWidgetIds = BoardStore.shared.layout.pages
-            .flatMap(\.widgets).map { $0.kind.rawValue }
+        captured.assembly.boardWidgetIds = Self.boardWidgetWireIDs(
+            BoardStore.shared.layout.pages.flatMap(\.widgets).map(\.kind)
+        )
         if let serverAppearance = try? await client.serverAppearance() {
             captured.settings.appearance = serverAppearance
         }
@@ -387,7 +424,7 @@ final class ProfileAssemblyApplier {
     // MARK: Board
 
     private func applyBoard(_ widgetIds: [String]) async {
-        let kinds = widgetIds.compactMap(BoardWidgetKind.init(rawValue:))
+        let kinds = widgetIds.compactMap(Self.boardWidgetKind(wireID:))
         if !kinds.isEmpty {
             let widgets = kinds.map { BoardWidget(kind: $0, size: .medium) }
             BoardStore.shared.restore(BoardLayout(pages: [BoardPage(name: "Board", widgets: widgets)]))

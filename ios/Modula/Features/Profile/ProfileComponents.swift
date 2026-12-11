@@ -1171,7 +1171,7 @@ struct ProfileHeroActions: View {
             HStack(spacing: 10) {
                 if isOwn {
                     // Edit and QR live in the top bar now: one wide Share here.
-                    pill("Share profile", symbol: "square.and.arrow.up", prominent: true, id: "share", action: onShare)
+                    pill("Share identity", symbol: "square.and.arrow.up", prominent: true, id: "share", action: onShare)
                         .accessibilityIdentifier("profile.share")
                 } else {
                     followPill
