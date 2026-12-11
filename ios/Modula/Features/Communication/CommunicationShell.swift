@@ -62,6 +62,11 @@ final class CommunicationDockState {
     /// Round 61: bumps when Chats is tapped again while already showing; the inbox scrolls.
     private(set) var inboxReselectTick = 0
 
+    /// Round 62: live horizontal drag on the dock capsule, in points. Negative = the
+    /// finger moved left (toward the next mode), positive = right (previous mode).
+    /// Transient; never persisted. Zero unless a dock swipe is in progress.
+    var modeDragTranslation: CGFloat = 0
+
     /// Create-button sheets, owned here so the button only sets flags.
     var showNewChat = false
     var showNewGroup = false
@@ -170,6 +175,50 @@ final class CommunicationDockState {
         default: tab = .recents
         }
         UserDefaults.standard.set(tab.rawValue, forKey: CommunicationDock.callsTabKey)
+    }
+
+    // MARK: - Slidable dock (Round 62, swipe only)
+    //
+    // Addition-1 C0 also kept every visited hub page mounted in a pager. That
+    // half is deliberately NOT ported: since C0, each hub page draws its own
+    // trailing toolbar group (CommunicationHeaderActions, 2026-12-08), so
+    // hidden mounted pages would each contribute a toolbar item, and their
+    // tasks, sheets and focus observers would stay live off-screen. The hub
+    // keeps main's one-page scaffold; only the dock swipe lands.
+
+    /// The mode order the dock swipe walks: Chat, In-Mail, Voice.
+    /// CommunicationMode.allCases is declared in this order, so the swipe
+    /// order is the enum order.
+    static var modeOrder: [CommunicationMode] { CommunicationMode.allCases }
+
+    /// The neighbour of a mode in the swipe order, or nil past the ends (the
+    /// swipe clamps: no wrap-around, so a swipe past Chat or Voice goes nowhere).
+    static func neighbour(of mode: CommunicationMode, step: Int) -> CommunicationMode? {
+        let order = modeOrder
+        guard let index = order.firstIndex(of: mode) else { return nil }
+        let next = index + step
+        guard order.indices.contains(next) else { return nil }
+        return order[next]
+    }
+
+    /// The mode a dock swipe is currently dragging toward, if the finger is
+    /// moving toward a mode that exists. Nil at rest, or when dragging past an
+    /// end (clamped). Negative translation = left = next mode.
+    var modeDragTarget: CommunicationMode? {
+        guard modeDragTranslation != 0 else { return nil }
+        return Self.neighbour(of: mode, step: modeDragTranslation < 0 ? 1 : -1)
+    }
+
+    /// How far the finger must travel for a dock swipe to commit.
+    static let modeDragCommitThreshold: CGFloat = 80
+
+    /// The mode a completed dock swipe commits to, or nil when the swipe was
+    /// too short (snap back), mostly vertical (a scroll that started on the
+    /// dock, not a mode swipe), or ran past an end (clamped).
+    func mode(afterSwipe translation: CGSize) -> CommunicationMode? {
+        guard abs(translation.width) >= Self.modeDragCommitThreshold,
+              abs(translation.width) > abs(translation.height) else { return nil }
+        return Self.neighbour(of: mode, step: translation.width < 0 ? 1 : -1)
     }
 
     /// The one selected dock destination (see `CommunicationDockSelection`).
