@@ -575,6 +575,9 @@ struct HomeView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
                     .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+                    // Same trailing reserve as the mood line: a long name
+                    // scales down beside the figure, never under it.
+                    .padding(.trailing, 80)
                 // One line in the Moliboo's voice, with room kept for the
                 // figure beside it. The composed briefing sentence that
                 // used to sit under it repeated the glance chips' counts
@@ -585,7 +588,7 @@ struct HomeView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.trailing, 88)
+                    .padding(.trailing, 80)
                     .accessibilityIdentifier("home.greeting.molibooMood")
                 HStack(spacing: 6) {
                     if MascotProgressStore.shared.streak > 1 {
@@ -613,7 +616,7 @@ struct HomeView: View {
                         .padding(.horizontal, 10)
                         .frame(height: 26)
                         .modulaGlass(in: Capsule(), interactive: true)
-                        .frame(minHeight: 36)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -644,10 +647,13 @@ struct HomeView: View {
             Image(HomeMolibooGreeting.sprout(hour: hour))
                 .resizable()
                 .scaledToFit()
-                .frame(width: 92, height: 92)
+                .frame(width: 80, height: 80) // ends where the streak row begins
                 .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
                 .padding(.trailing, 10)
-                .padding(.top, 34)
+                // Below the greeting/date row, beside the reserved name
+                // and mood lines; decorative, so it never eats their taps.
+                .padding(.top, 50)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -2337,7 +2343,7 @@ private struct HomeModulesBanner: View {
                 } label: {
                     Label("Dock", systemImage: "chevron.up")
                         .font(.caption.weight(.semibold))
-                        .frame(minHeight: 32)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2356,7 +2362,7 @@ private struct HomeModulesBanner: View {
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
                     }
-                    .frame(minHeight: 36)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

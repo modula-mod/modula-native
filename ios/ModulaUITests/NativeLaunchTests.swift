@@ -2,8 +2,22 @@ import XCTest
 import UIKit
 
 /// Following, For You, and Modules use the Feeds sheet. Other routes still scrub the Edge Picker.
+/// The open tools tray puts a full-content scrim up; close it before
+/// touching content (scrubs, segments), or the first tap only dismisses.
+@MainActor
+func closeToolsTray(_ app: XCUIApplication) {
+    let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
+    guard accessory.exists else { return }
+    let handle = app.buttons["tabbar.toolsHandle"].firstMatch
+    guard handle.exists else { return }
+    handle.tap()
+    _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(
+        predicate: NSPredicate(format: "exists == false"), object: accessory)], timeout: 5)
+}
+
 @MainActor
 private func scrubEdgePicker(_ app: XCUIApplication, to route: String, forward: Bool = true) {
+    closeToolsTray(app)
     if let mode = homeFeedMode(route) {
         selectHomeFeed(app, route: route, mode: mode)
         return
@@ -1750,17 +1764,20 @@ final class N3AActivityAuthUITests: XCTestCase {
         scrubEdgePicker(app, to: "/activity/mentions", forward: false)
         scrubEdgePicker(app, to: "/activity/all", forward: false)
 
-        // Accessory tools (when signed in) — Search must not be required on Activity.
-        app.buttons["tabbar.toolsHandle"].firstMatch.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["tab.accessory"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["accessory.more"].exists)
+        // ShellChromePolicy: the accessory is Home-only — Activity has no
+        // handle and no tray. The More menu is reached via Home.
+        XCTAssertFalse(app.buttons["tabbar.toolsHandle"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["tab.accessory"].exists)
+        selectTab(app, "Home")
+        showAccessoryToolsPage(app)
+        XCTAssertTrue(app.descendants(matching: .any)["accessory.more"].waitForExistence(timeout: 5))
 
         app.descendants(matching: .any)["accessory.more"].firstMatch.tap()
         let account = app.buttons["Account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 3))
         account.tap()
 
-        // Account settings should be reachable from the Activity More menu.
+        // Account settings should be reachable from the tray More menu.
         XCTAssertTrue(
             app.descendants(matching: .any)["settings.account.root"].waitForExistence(timeout: 5)
                 || app.navigationBars.matching(NSPredicate(format: "identifier CONTAINS %@ OR label CONTAINS %@", "Account", "Account")).firstMatch.waitForExistence(timeout: 3)
@@ -3013,6 +3030,7 @@ final class HomeFeedSwitcherShellUITests: XCTestCase {
         accessory.swipeRight()
         XCTAssertTrue(app.buttons["accessory.feeds"].waitForExistence(timeout: 5),
                       "Edge-loop swipe back returns to Tools")
+        closeToolsTray(app)
         segment(app, "for-you").tap()
         XCTAssertTrue(waitForRoute(app, "/home/for-you"), "Switcher still switches to For You")
         XCTAssertTrue(segment(app, "for-you").isSelected, "Control follows the tap to For You")

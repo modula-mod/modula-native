@@ -51,7 +51,10 @@ final class ExpandableTabBarStore {
     }
 
     func openPanel() {
-        guard state == .resting else { return }
+        // Tools yields to the panel: the identity capsule stays visible
+        // and interactive under the tray, so its long-press, swipe-up and
+        // VoiceOver action must work. One state still means never both.
+        guard state == .resting || state == .tools else { return }
         state = .panel
     }
 
@@ -528,10 +531,11 @@ struct ExpandableBottomChrome: View {
     }
 
     /// The tools door: a centred glass handle merged into the capsule's top
-    /// edge. Net height is `ShellChromeMetrics.toolsHandleHeight` (the 32 pt
-    /// hit frame is pulled in by negative padding, so it stays easy to tap
-    /// without stealing a row of content or overlapping the tab targets
-    /// below it). VoiceOver gets a named button, not a gesture.
+    /// edge. Net height is `ShellChromeMetrics.toolsHandleHeight`: a full
+    /// 44 pt hit frame (the minimumTouch token) pulled in 8 pt each side,
+    /// raised above the capsule so the whole 44 pt is the handle's — the
+    /// 8 pt it borrows from the 56 pt row still leaves tabs 48 pt.
+    /// VoiceOver gets a named button, not a gesture.
     private var toolsHandle: some View {
         let open = store.state == .tools
         return Button {
@@ -543,11 +547,12 @@ struct ExpandableBottomChrome: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 54, height: 18)
                 .modulaGlass(in: Capsule(), interactive: true)
-                .frame(width: 96, height: 32)
+                .frame(width: 96, height: ModulaLayout.minimumTouch, alignment: .bottom)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .padding(.vertical, -8)
+        .zIndex(1)
         .accessibilityLabel(open ? "Hide tools" : "Tools")
         .accessibilityHint(open ? "" : "Shows this screen's tools in the bar")
         .accessibilityIdentifier("tabbar.toolsHandle")

@@ -663,6 +663,9 @@ struct ShellAccessoryHost: View {
         }
         .accessibilityAction(named: "Open sidebar") { app.navigation.presentSidebar() }
         .accessibilityAction(named: "Command Center") { PresentationCoordinator.present(.commandCenter, in: app.navigation) }
+        // Embedded, the tray shows dots only — VoiceOver still gets the
+        // current page name.
+        .accessibilityValue(Self.pageTitles[page])
         .accessibilityIdentifier("tab.accessory")
         .onChange(of: route) { _, next in page = Self.defaultPage(for: next) }
         .onAppear { page = Self.defaultPage(for: route) }

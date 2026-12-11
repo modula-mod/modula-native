@@ -669,7 +669,7 @@ struct ShellChromeMetrics: Equatable, Sendable {
     /// themselves expand inside the capsule as a tray, over the content,
     /// for as long as the user keeps them open — only the handle is
     /// permanent chrome, so only the handle is reserved.
-    static let toolsHandleHeight: CGFloat = 16
+    static let toolsHandleHeight: CGFloat = 28 // 44 pt target, 8 pt borrowed each side
 
     static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true) -> Self {
         Self(
