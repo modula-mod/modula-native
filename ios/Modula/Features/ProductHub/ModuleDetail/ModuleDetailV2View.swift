@@ -1259,12 +1259,14 @@ struct ModuleDetailV2View: View {
         }
         let ready = app.moduleActivation.active(accountID: account, moduleId: moduleID)?.version
         guard installed == nil || ready == installed else { return }
+        ProductHubRecents.note(moduleID)
         app.navigation.open(.module(moduleID, localPath: nil))
     }
 
     private func runRedownload(approvedPlan: PackageInstallPlan?) async {
         if await app.catalogue.redownloadInstalledPackage(moduleID, approvedPlan: approvedPlan) {
             HapticEngine.shared.play(.success)
+            ProductHubRecents.note(moduleID)
             app.navigation.open(.module(moduleID, localPath: nil))
         } else {
             HapticEngine.shared.play(.failure)

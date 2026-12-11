@@ -1426,33 +1426,12 @@ struct ExpandableTabBar: View {
         return "Identity, \(name), \(focus)"
     }
 
-    @ViewBuilder
+    /// The shared identity image (IdentityImageView) — the capsule and
+    /// the Modules Dock footer render the same resolution, never two.
     private func capsuleAvatar(size: CGFloat) -> some View {
-        if let acting = store.actingIdentityName {
-            // Acting as a saved identity: its identity image (resolved
-            // from its profile DTO by ActingActorStore), rounded-square
-            // + accent ring (§2.1).
-            ModulaAvatar(initials: String(acting.prefix(1)).uppercased(), url: store.actingIdentityAvatarURL, size: size, name: acting)
-                .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                        .stroke(app.appearance.liveAccent, lineWidth: 1.5)
-                }
-        } else if let image = app.profile.tabBarAvatar {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: size, height: size)
-                .clipShape(Circle())
-        } else {
-            ModulaAvatar(
-                initials: initials(of: app.profile.ownProfile?.displayName),
-                url: app.profile.ownProfile?.avatarURL,
-                size: size,
-                name: app.profile.ownProfile?.displayName
-            )
-            .clipShape(Circle())
-        }
+        IdentityImageView(actingName: store.actingIdentityName,
+                          actingAvatarURL: store.actingIdentityAvatarURL,
+                          size: size)
     }
 
     /// The Focus dot: the person's effective Focus, shape-coded (§§2.1, 4.3),
@@ -1471,10 +1450,6 @@ struct ExpandableTabBar: View {
         .accessibilityHidden(true)
     }
 
-    private func initials(of name: String?) -> String {
-        guard let name, !name.isEmpty else { return "?" }
-        return name.split(separator: " ").prefix(2).map { String($0.prefix(1)).uppercased() }.joined()
-    }
 
     // MARK: Switching panel (DESIGN §2.2)
 
