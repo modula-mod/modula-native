@@ -464,9 +464,14 @@ struct MolibooGoalCompletionAPI: Sendable {
 /// presentation state — the durable truth is the server's ledger.
 @MainActor @Observable
 final class MolibooCelebrationStore {
-    private let eventsAPI: MolibooCelebrationEventsAPI
-    private let taskAPI: MolibooDelegatedTaskAPI
-    private let goalAPI: MolibooGoalCompletionAPI
+    // The store's four sources as closures, so the World-arrival
+    // regression test can drive this exact store (presentation and
+    // record-on-show included) against an in-memory ledger. The
+    // production initialiser below wires the same three APIs as before.
+    private let fetchRecordedKeys: @Sendable () async throws -> Set<String>
+    private let recordMilestone: @Sendable (MolibooMilestone) async throws -> Void
+    private let fetchCompletedGoals: @Sendable () async throws -> [GoalDto]
+    private let fetchFirstCompletedTask: @Sendable (String) async throws -> MolibooMilestone?
 
     /// The milestone on screen now, if any. One at a time, always.
     private(set) var presented: MolibooMilestone?
@@ -474,9 +479,23 @@ final class MolibooCelebrationStore {
     private var presentedRecorded = false
 
     init(client: GreenfieldClient) {
-        self.eventsAPI = MolibooCelebrationEventsAPI(client: client)
-        self.taskAPI = MolibooDelegatedTaskAPI(client: client)
-        self.goalAPI = MolibooGoalCompletionAPI(client: client)
+        let eventsAPI = MolibooCelebrationEventsAPI(client: client)
+        let taskAPI = MolibooDelegatedTaskAPI(client: client)
+        let goalAPI = MolibooGoalCompletionAPI(client: client)
+        self.fetchRecordedKeys = { try await eventsAPI.recordedKeys() }
+        self.recordMilestone = { try await eventsAPI.record($0) }
+        self.fetchCompletedGoals = { try await goalAPI.completedGoals() }
+        self.fetchFirstCompletedTask = { try await taskAPI.firstCompletedTask(companionName: $0) }
+    }
+
+    init(fetchRecordedKeys: @escaping @Sendable () async throws -> Set<String>,
+         recordMilestone: @escaping @Sendable (MolibooMilestone) async throws -> Void,
+         fetchCompletedGoals: @escaping @Sendable () async throws -> [GoalDto],
+         fetchFirstCompletedTask: @escaping @Sendable (String) async throws -> MolibooMilestone?) {
+        self.fetchRecordedKeys = fetchRecordedKeys
+        self.recordMilestone = recordMilestone
+        self.fetchCompletedGoals = fetchCompletedGoals
+        self.fetchFirstCompletedTask = fetchFirstCompletedTask
     }
 
     /// THE SEAM: arriving at World. Callers pass the visit's real
@@ -492,7 +511,7 @@ final class MolibooCelebrationStore {
         guard presented == nil else { return }
         let recorded: Set<String>?
         do {
-            recorded = try await eventsAPI.recordedKeys()
+            recorded = try await fetchRecordedKeys()
         } catch {
             recorded = nil // ledger unreachable → the engine defers
         }
@@ -514,7 +533,7 @@ final class MolibooCelebrationStore {
             // only the celebrated markers. A failed goals read yields
             // no goal candidates — that source contributes nothing,
             // never an approximation (the greeting's posture, §3.2).
-            if let goals = try? await goalAPI.completedGoals() {
+            if let goals = try? await fetchCompletedGoals() {
                 candidates.append(contentsOf: MolibooGoalCompletionDetector.candidates(
                     completed: goals, recordedKeys: recorded,
                     companionName: companion?.displayName ?? "Your Moliboo"))
@@ -522,7 +541,7 @@ final class MolibooCelebrationStore {
             // The mission read is the expensive detector: run it only
             // when its record is not already on the ledger.
             if !recorded.contains(MolibooMilestone.firstDelegatedTask(objective: "", companionName: "").idempotencyKey),
-               let task = try? await taskAPI.firstCompletedTask(companionName: companion?.displayName ?? "Your Moliboo") {
+               let task = try? await fetchFirstCompletedTask(companion?.displayName ?? "Your Moliboo") {
                 candidates.append(task)
             }
         }
@@ -553,7 +572,7 @@ final class MolibooCelebrationStore {
     private func recordPresented() async {
         guard let presented else { return }
         do {
-            try await eventsAPI.record(presented)
+            try await recordMilestone(presented)
             if self.presented == presented { presentedRecorded = true }
         } catch {
             // Left unrecorded on purpose: dismissal retries once, and
