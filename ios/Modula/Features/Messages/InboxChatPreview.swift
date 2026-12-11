@@ -13,6 +13,9 @@ struct InboxChatPreviewLine: Identifiable, Hashable, Sendable {
     let id: String
     let text: String
     let isOwn: Bool
+    /// Disappearing deadline carried WITH the line, so a remembered line is
+    /// dropped on read once it passes — not only when the thread is rebuilt.
+    var expiresAt: Date? = nil
 }
 
 /// Layout for the long-press preview card. A tall fixed frame with a spacer used to leave a
@@ -43,56 +46,173 @@ enum InboxChatPreviewLayout {
 enum InboxChatPreviewCache {
     static let maxLines = 15
     private static let capacity = 24
-    private static let persistKey = "messages.inbox.previewLines.v1"
     private static var entries: [ConversationID: (key: String, lines: [InboxChatPreviewLine])] = [:]
     private static var order: [ConversationID] = []
-    private static var disk: [ConversationID: [InboxChatPreviewLine]] = loadDisk()
+    /// Ids this session has SEEN deleted or expired, per chat (bounded, newest
+    /// last). The inbox snippet (`MessagePreview`) carries no deleted/expiresAt
+    /// flag, so without this an all-expired thread would clear the lines and the
+    /// stale snippet would walk straight back in. What this cannot know: a
+    /// deletion in a chat never loaded this session, in a snippet the server
+    /// has not refreshed — the server blanks deleted bodies and excludes
+    /// expired rows at fetch, and the card fetches the real thread on open.
+    private static var retiredIDs: [ConversationID: [MessageID]] = [:]
+    private static let retiredCapacity = 64
+    private static var purgedLegacyDiskCache = false
 
-    /// Cached lines for a chat; rebuilt only when its newest message changes.
-    /// In-memory thread first, then a disk snapshot from the last time the thread was on
-    /// this device (so a long-press still shows recent messages after the thread is evicted),
-    /// then the inbox last-message snippet. A newer inbox snippet is appended onto a snapshot
-    /// so a message that arrived without opening the chat still appears.
-    static func lines(for conversation: Conversation, messages: [Message]) -> [InboxChatPreviewLine] {
-        // Key includes the live count so a 1-line inbox snippet cannot shadow a later full thread
-        // that ends on the same last-message id (the bug behind the "only Hey ya" preview).
-        let key = Self.cacheKey(messages: messages, conversation: conversation)
-        if let hit = entries[conversation.id], hit.key == key { return hit.lines }
-        let lines = build(conversation: conversation, messages: messages)
-        remember(conversation.id, key: key, lines: lines, persist: !messages.isEmpty || disk[conversation.id] != nil)
+    /// Settings audit S01: this cache used to persist the last 15 lines of up to 24 chats as
+    /// plaintext JSON in UserDefaults — and because decrypted E2EE messages are merged into
+    /// the same thread model, decrypted (and disappearing) text landed on disk in the clear,
+    /// where the old device-settings export also picked it up. The cache is now memory-only:
+    /// the preview card already fetches the real thread when only the inbox snippet is loaded,
+    /// so nothing is lost but a plaintext copy. The legacy key is deleted on the deferred
+    /// launch task (`purgeLegacyDiskCache()`, off the first-frame path) and, belt and
+    /// braces, on first cache use.
+    static func purgeLegacyDiskCache() {
+        purgeLegacyDiskCacheIfNeeded()
+    }
+
+    private static func purgeLegacyDiskCacheIfNeeded() {
+        guard !purgedLegacyDiskCache else { return }
+        purgedLegacyDiskCache = true
+        UserDefaults.standard.removeObject(forKey: "messages.inbox.previewLines.v1")
+    }
+
+    /// Lines for a chat, revalidated against `now` on every read. A loaded thread
+    /// is authoritative (including "nothing visible left" — no entry or snippet
+    /// fallback) and memoised only while its visible tail is unchanged; with no
+    /// thread loaded, the remembered lines are pruned of anything expired or
+    /// known-deleted and the inbox snippet is checked the same way, so a cache
+    /// hit can never return text built before it disappeared.
+    static func lines(for conversation: Conversation, messages: [Message], now: Date = Date()) -> [InboxChatPreviewLine] {
+        purgeLegacyDiskCacheIfNeeded()
+        let key = Self.cacheKey(messages: messages, conversation: conversation, now: now)
+        if !messages.isEmpty, let hit = entries[conversation.id], hit.key == key {
+            return revalidated(hit.lines, conversationID: conversation.id, now: now)
+        }
+        let lines = build(conversation: conversation, messages: messages, now: now)
+        if lines.isEmpty {
+            forget(conversation.id)
+        } else {
+            remember(conversation.id, key: key, lines: lines)
+        }
         return lines
     }
 
-    /// Persist the latest thread so a later long-press can show more than the inbox snippet.
-    static func cacheKey(messages: [Message], conversation: Conversation) -> String {
-        let count = messages.filter { !$0.isDeleted }.count
-        let last = messages.last?.id ?? conversation.lastMessage?.id ?? "empty"
-        return "\(last)#\(count)"
+    /// Keyed by the VISIBLE tail (ids + expiry), so a deletion or an expiry
+    /// changes the key even when the newest raw message and the raw count do
+    /// not, and a 1-line snippet cannot shadow a later full thread ending on
+    /// the same last-message id (the bug behind the "only Hey ya" preview).
+    static func cacheKey(messages: [Message], conversation: Conversation, now: Date = Date()) -> String {
+        guard !messages.isEmpty else {
+            return "snippet#\(conversation.lastMessage?.id ?? "empty")"
+        }
+        return threadKey(visible: visible(messages, now: now))
     }
 
-    static func remember(conversationID: ConversationID, messages: [Message]) {
-        let recent = messages.filter { !$0.isDeleted }
-        guard let last = recent.last else { return }
-        let lines = recent.suffix(maxLines).map(line(from:))
-        remember(conversationID, key: "\(last.id)#\(recent.count)", lines: lines, persist: true)
+    private static func threadKey(visible: [Message]) -> String {
+        let tail = visible.suffix(maxLines)
+            .map { "\($0.id)@\($0.expiresAt?.timeIntervalSince1970 ?? 0)" }
+            .joined(separator: ",")
+        return "thread#\(visible.count)#\(tail)"
     }
 
-    static func build(conversation: Conversation, messages: [Message]) -> [InboxChatPreviewLine] {
-        let recent = messages.filter { !$0.isDeleted }.suffix(maxLines)
-        if !recent.isEmpty {
+    /// `messages` is the unfiltered loaded thread: deleted/expired ids are
+    /// recorded, and a thread with nothing visible left CLEARS the entry
+    /// instead of leaving the old lines standing.
+    static func remember(conversationID: ConversationID, messages: [Message], now: Date = Date()) {
+        purgeLegacyDiskCacheIfNeeded()
+        recordRetired(messages, conversationID: conversationID, now: now)
+        let recent = visible(messages, now: now)
+        guard !recent.isEmpty else {
+            forget(conversationID)
+            return
+        }
+        remember(conversationID, key: threadKey(visible: recent),
+                 lines: recent.suffix(maxLines).map(line(from:)))
+    }
+
+    static func build(conversation: Conversation, messages: [Message], now: Date = Date()) -> [InboxChatPreviewLine] {
+        if !messages.isEmpty {
+            // Authoritative: all-expired/all-deleted previews as empty, never
+            // as the remembered lines or the snippet the thread just disproved.
+            recordRetired(messages, conversationID: conversation.id, now: now)
+            let recent = visible(messages, now: now).suffix(maxLines)
+            if recent.isEmpty { forget(conversation.id) }
             return recent.map(line(from:))
         }
-        var stored = disk[conversation.id] ?? []
-        if let last = conversation.lastMessage {
-            let snippet = line(from: last)
-            if stored.last?.id != last.id {
-                stored = Array((stored + [snippet]).suffix(maxLines))
-            } else if stored.isEmpty {
-                stored = [snippet]
-            }
+        // A snippet the server has since blanked (deleted) or whose timer has
+        // run out also retires a remembered line for the same message.
+        if let last = conversation.lastMessage,
+           (last.kind == .text && MessagePreviewText.plain(last.body).isEmpty)
+            || (inferredExpiry(last, conversation: conversation).map { $0 <= now } ?? false) {
+            retire(last.id, conversationID: conversation.id)
+        }
+        let stored = revalidated(entries[conversation.id]?.lines ?? [],
+                                 conversationID: conversation.id, now: now)
+        guard let last = conversation.lastMessage,
+              !stored.contains(where: { $0.id == last.id }),
+              let snippet = snippetLine(last, conversation: conversation, now: now) else {
             return stored
         }
-        return stored
+        // A newer inbox snippet is appended so a message that arrived without
+        // opening the chat still appears.
+        return Array((stored + [snippet]).suffix(maxLines))
+    }
+
+    /// The snippet, or nil when this session knows it is gone: its id was seen
+    /// deleted/expired, the server blanked a deleted text body, or the chat's
+    /// disappearing timer has run out since it was sent. The timer is the
+    /// CURRENT one (the snippet carries no deadline of its own), so a
+    /// pre-timer message can be hidden here until the card's thread fetch
+    /// restores it — privacy first, and it self-heals on open.
+    private static func snippetLine(_ last: MessagePreview, conversation: Conversation, now: Date) -> InboxChatPreviewLine? {
+        guard !(retiredIDs[conversation.id]?.contains(last.id) ?? false) else { return nil }
+        if last.kind == .text, MessagePreviewText.plain(last.body).isEmpty { return nil }
+        let expiry = inferredExpiry(last, conversation: conversation)
+        if let expiry, expiry <= now { return nil }
+        var snippet = line(from: last)
+        snippet.expiresAt = expiry
+        return snippet
+    }
+
+    private static func inferredExpiry(_ last: MessagePreview, conversation: Conversation) -> Date? {
+        conversation.disappearingTtlSeconds.flatMap { ttl -> Date? in
+            ttl > 0 ? last.sentAt.addingTimeInterval(TimeInterval(ttl)) : nil
+        }
+    }
+
+    /// Deleted and expired disappearing messages never enter even the in-memory preview.
+    private static func visible(_ messages: [Message], now: Date = Date()) -> [Message] {
+        messages.filter { !$0.isDeleted && ($0.expiresAt.map { $0 > now } ?? true) }
+    }
+
+    /// Drops lines whose deadline has passed or whose id is known retired;
+    /// a line dropped for expiry retires its id, so the snippet for the same
+    /// message cannot re-append the text the line just lost.
+    private static func revalidated(_ lines: [InboxChatPreviewLine], conversationID: ConversationID, now: Date) -> [InboxChatPreviewLine] {
+        for line in lines where (line.expiresAt.map { $0 <= now } ?? false) {
+            retire(line.id, conversationID: conversationID)
+        }
+        let retired = Set(retiredIDs[conversationID] ?? [])
+        return lines.filter { !retired.contains($0.id) && ($0.expiresAt.map { $0 > now } ?? true) }
+    }
+
+    private static func recordRetired(_ messages: [Message], conversationID: ConversationID, now: Date) {
+        for message in messages where message.isDeleted || (message.expiresAt.map { $0 <= now } ?? false) {
+            retire(message.id, conversationID: conversationID)
+        }
+    }
+
+    private static func retire(_ id: MessageID, conversationID: ConversationID) {
+        var retired = retiredIDs[conversationID] ?? []
+        guard !retired.contains(id) else { return }
+        retired.append(id)
+        retiredIDs[conversationID] = Array(retired.suffix(retiredCapacity))
+    }
+
+    private static func forget(_ id: ConversationID) {
+        entries[id] = nil
+        order.removeAll { $0 == id }
     }
 
     private static func line(from message: Message) -> InboxChatPreviewLine {
@@ -103,7 +223,7 @@ enum InboxChatPreviewCache {
         case .media: text = raw.isEmpty ? "Photo or video" : raw
         default: text = raw.isEmpty ? "Attachment" : raw
         }
-        return InboxChatPreviewLine(id: message.id, text: text, isOwn: message.isOwn)
+        return InboxChatPreviewLine(id: message.id, text: text, isOwn: message.isOwn, expiresAt: message.expiresAt)
     }
 
     private static func line(from last: MessagePreview) -> InboxChatPreviewLine {
@@ -112,7 +232,8 @@ enum InboxChatPreviewCache {
         return InboxChatPreviewLine(id: last.id, text: text, isOwn: false)
     }
 
-    private static func remember(_ id: ConversationID, key: String, lines: [InboxChatPreviewLine], persist: Bool) {
+    private static func remember(_ id: ConversationID, key: String, lines: [InboxChatPreviewLine]) {
+        guard !lines.isEmpty else { return }
         if let hit = entries[id], hit.key == key, hit.lines == lines { return }
         entries[id] = (key, lines)
         order.removeAll { $0 == id }
@@ -121,45 +242,22 @@ enum InboxChatPreviewCache {
             let evicted = order.removeFirst()
             entries[evicted] = nil
         }
-        guard persist, !lines.isEmpty else { return }
-        disk[id] = lines
-        if disk.count > capacity {
-            let extra = disk.keys.filter { !order.contains($0) }
-            for key in extra.prefix(disk.count - capacity) { disk[key] = nil }
-        }
-        saveDisk()
     }
 
     static func clear() {
         entries = [:]
         order = []
-        disk = [:]
-        UserDefaults.standard.removeObject(forKey: persistKey)
+        retiredIDs = [:]
+        purgedLegacyDiskCache = true
+        UserDefaults.standard.removeObject(forKey: "messages.inbox.previewLines.v1")
     }
 
-    /// Drops the in-memory table only, so tests can prove the disk snapshot is what fills a later preview.
+    /// Drops the in-memory table, so tests can prove a later preview is rebuilt from the
+    /// loaded thread rather than a stored snapshot.
     static func clearMemoryForTests() {
         entries = [:]
         order = []
-    }
-
-    private static func loadDisk() -> [ConversationID: [InboxChatPreviewLine]] {
-        guard let data = UserDefaults.standard.data(forKey: persistKey),
-              let raw = try? JSONDecoder().decode([String: [LineDTO]].self, from: data) else { return [:] }
-        return raw.mapValues { $0.map(\.line) }
-    }
-
-    private static func saveDisk() {
-        let raw = Dictionary(uniqueKeysWithValues: disk.map { ($0.key, $0.value.map(LineDTO.init)) })
-        UserDefaults.standard.set(try? JSONEncoder().encode(raw), forKey: persistKey)
-    }
-
-    private struct LineDTO: Codable {
-        var id: String
-        var text: String
-        var isOwn: Bool
-        init(_ line: InboxChatPreviewLine) { id = line.id; text = line.text; isOwn = line.isOwn }
-        var line: InboxChatPreviewLine { InboxChatPreviewLine(id: id, text: text, isOwn: isOwn) }
+        retiredIDs = [:]
     }
 }
 
@@ -243,7 +341,7 @@ struct InboxChatPreviewCard: View {
         if live.isEmpty, let last = conversation.lastMessage, let sender = last.senderID, let viewerID,
            let index = lines.lastIndex(where: { $0.id == last.id }) {
             let line = lines[index]
-            lines[index] = InboxChatPreviewLine(id: line.id, text: line.text, isOwn: sender == viewerID)
+            lines[index] = InboxChatPreviewLine(id: line.id, text: line.text, isOwn: sender == viewerID, expiresAt: line.expiresAt)
         }
         return lines
     }

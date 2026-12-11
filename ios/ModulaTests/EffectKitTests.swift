@@ -37,6 +37,73 @@ final class EffectKitTests: XCTestCase {
         XCTAssertTrue(ModulaEffectGate.reduceMotion(true))
     }
 
+    // MARK: - Motion policy (M02/M03)
+    //
+    // The decision matrix only: what a phone actually shows, the hero frame
+    // rate and any platform-level suppression are device checks, not claimed
+    // here. AnyTransition and ContentTransition are not Equatable, so the
+    // tests pin the decision those two are derived from, plus every part of
+    // the policy that can be observed directly.
+
+    func testMotionPolicyMatrix() {
+        let cases: [(system: Bool, extra: Bool, reduced: Bool)] = [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+            (true, true, true)
+        ]
+        for entry in cases {
+            let policy = ModulaMotionPolicy(systemReduceMotion: entry.system,
+                                            extraMotionReduction: entry.extra)
+            XCTAssertEqual(policy.isReduced, entry.reduced, "system \(entry.system), extra \(entry.extra)")
+            XCTAssertEqual(policy.allowsDecorativeMotion, !entry.reduced)
+        }
+    }
+
+    func testExtraMotionReductionAloneStopsDecorativeMotion() {
+        // The M02 bug in one case: iOS Reduce Motion off, Modula's own Extra
+        // motion reduction on. The hero used to bounce and orbit regardless.
+        let policy = ModulaMotionPolicy(systemReduceMotion: false, extraMotionReduction: true)
+        XCTAssertNil(policy.animation(.snappy), "no decorative state-change animation")
+        XCTAssertFalse(policy.isActive(true), "no orbit or pulse, even when its condition holds")
+        XCTAssertEqual(policy.trigger(true, still: false), false, "bounce trigger stays frozen")
+        XCTAssertEqual(policy.trigger("case-1", still: ""), "")
+        XCTAssertEqual(policy.trigger(4_096, still: 0), 0)
+    }
+
+    func testSystemReduceMotionAloneStopsDecorativeMotion() {
+        let policy = ModulaMotionPolicy(systemReduceMotion: true, extraMotionReduction: false)
+        XCTAssertNil(policy.animation(.spring(duration: 0.42, bounce: 0.2).delay(0.1)),
+                     "a stagger is not shortened, it does not run")
+        XCTAssertFalse(policy.isActive(true))
+        XCTAssertEqual(policy.trigger(true, still: false), false)
+    }
+
+    func testBothSwitchesOnIsStillReduced() {
+        let policy = ModulaMotionPolicy(systemReduceMotion: true, extraMotionReduction: true)
+        XCTAssertTrue(policy.isReduced)
+        XCTAssertNil(policy.animation(.default))
+        XCTAssertFalse(policy.isActive(true))
+    }
+
+    func testMotionPermittedKeepsTheCallersEffect() {
+        let policy = ModulaMotionPolicy(systemReduceMotion: false, extraMotionReduction: false)
+        XCTAssertNotNil(policy.animation(.snappy))
+        XCTAssertTrue(policy.isActive(true))
+        XCTAssertFalse(policy.isActive(false), "the caller condition still decides")
+        XCTAssertEqual(policy.trigger(true, still: false), true)
+        XCTAssertEqual(policy.trigger("case-1", still: ""), "case-1")
+    }
+
+    func testReducedTriggerNeverChangesWithTheUnderlyingState() {
+        // A bounce fires on a trigger change, so every state a status page
+        // can land in must map to the same still value.
+        let policy = ModulaMotionPolicy(systemReduceMotion: false, extraMotionReduction: true)
+        let states: [ServiceComponentState] = [.operational, .degraded, .outage, .unknown]
+        XCTAssertEqual(states.map { policy.trigger($0, still: .unknown) },
+                       [.unknown, .unknown, .unknown, .unknown])
+    }
+
     // MARK: - Hero morph hand-off (motion polish, sheet hero namespace)
 
     @MainActor func testHeroMorphArmConsumeOnce() {
