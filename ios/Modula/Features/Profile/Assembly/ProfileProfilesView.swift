@@ -69,7 +69,7 @@ struct ProfileProfilesView: View {
                     showsCreate = true
                 }
                 SettingsDivider()
-                SettingsTileRow(title: "Create from File", subtitle: "Import a .modula-profile.json package", symbol: "square.and.arrow.down") {
+                SettingsTileRow(title: "Create from File", subtitle: "Import a profile package", symbol: "square.and.arrow.down") {
                     showsImporter = true
                 }
             }
@@ -226,11 +226,6 @@ struct ProfileProfilesView: View {
                 }
                 .accessibilityLabel("Actions for \(profile.name)")
             }
-            if isActive {
-                Text("Active — this arrangement is driving the shell now.")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-            }
         }
         .padding(.vertical, 4)
         .accessibilityIdentifier("profiles.row.\(profile.id)")
@@ -263,14 +258,27 @@ struct ProfileProfilesView: View {
             }
         }
 
-        SettingsGroup(title: "Arrangement") {
-            SettingsTileRow(title: "Board widgets", value: "\(detail.assembly.boardWidgetIds.count)", symbol: "square.grid.3x3", showsChevron: false) {}
-            SettingsDivider()
-            SettingsTileRow(title: "Shell tabs", value: "\(detail.assembly.tabs.count)", symbol: "rectangle.bottomthird.inset.filled", showsChevron: false) {}
-            SettingsDivider()
-            SettingsTileRow(title: "Installed references", value: "\(detail.assembly.installed.count)", symbol: "shippingbox", showsChevron: false) {}
-            SettingsDivider()
-            SettingsTileRow(title: "Featured modules", value: "\(detail.assembly.featuredModuleIds.count)", symbol: "star", showsChevron: false) {}
+        // What this profile has saved, not what the phone is showing now.
+        // Capture writes the Board and settings today, so tabs and modules
+        // are commonly absent from the package while tabs are on screen and
+        // modules are installed — reporting those as 0 was the screen
+        // contradicting itself. Absent reads as "Not saved", never zero.
+        SettingsGroup(title: "Arrangement", subtitle: "Saved in \(detail.summary.name). “Not saved” means this profile does not carry it — not that you do not have it.") {
+            if detail.assembly.boardWidgetIds.isEmpty, detail.assembly.tabs.isEmpty,
+               detail.assembly.installed.isEmpty, detail.assembly.featuredModuleIds.isEmpty {
+                Text("Nothing saved yet. This profile is blank until an arrangement is saved into it.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            } else {
+                SettingsTileRow(title: "Board widgets", value: savedCount(detail.assembly.boardWidgetIds.count), symbol: "square.grid.3x3", showsChevron: false) {}
+                SettingsDivider()
+                SettingsTileRow(title: "Tabs", value: savedCount(detail.assembly.tabs.count), symbol: "rectangle.bottomthird.inset.filled", showsChevron: false) {}
+                SettingsDivider()
+                SettingsTileRow(title: "Modules saved", value: savedCount(detail.assembly.installed.count), symbol: "shippingbox", showsChevron: false) {}
+                SettingsDivider()
+                SettingsTileRow(title: "Featured modules", value: savedCount(detail.assembly.featuredModuleIds.count), symbol: "star", showsChevron: false) {}
+            }
         }
 
         if let tabs = detail.assembly.profileTabs, !tabs.isEmpty {
@@ -295,6 +303,10 @@ struct ProfileProfilesView: View {
                 }
             }
         }
+    }
+
+    private func savedCount(_ count: Int) -> String {
+        count > 0 ? "\(count)" : "Not saved"
     }
 
     private func importFile(_ url: URL) async {

@@ -47,10 +47,22 @@ struct ProductHubPurpose: Equatable, Identifiable, Sendable {
 }
 
 enum ProductHubCatalogue {
+    /// What the hub may present as a product: installable now, or already
+    /// installed. Registry placeholder rows (CRM, GAIA Atlas, Tasks and
+    /// friends, none installable) used to fill "Recommended for you", the
+    /// featured rail, the derived collections and the category counts —
+    /// three letter tiles wearing a recommendation engine's costume. They
+    /// stay reachable only through the explicit Coming soon collection
+    /// and search, where the label says what they are.
+    static func browsable(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
+        products.filter { $0.installable || installed.contains($0.id) }
+    }
+
     static func featured(in products: [CatalogueProduct], installed: Set<String>) -> CatalogueProduct? {
-        products.first(where: { $0.installable && !installed.contains($0.id) })
-            ?? products.first { $0.moduleId == "digital.modula.vault-notes" }
-            ?? products.first
+        let browsable = browsable(products, installed: installed)
+        return browsable.first(where: { $0.installable && !installed.contains($0.id) })
+            ?? browsable.first { $0.moduleId == "digital.modula.vault-notes" }
+            ?? browsable.first
     }
 
     static func installedProducts(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
@@ -58,7 +70,7 @@ enum ProductHubCatalogue {
     }
 
     static func discoverable(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
-        products.filter { !installed.contains($0.id) }
+        products.filter { $0.installable && !installed.contains($0.id) }
     }
 
     /// An update exists only when both versions are published and the registry version is newer.
@@ -112,11 +124,12 @@ struct ProductHubVariantView: View {
     var onUpdates: () -> Void
     @State private var recommendedExpanded = false
 
-    private var scoped: [CatalogueProduct] { ProductHubCatalogue.matching(products, query: "", kind: category) }
+    private var catalogue: [CatalogueProduct] { ProductHubCatalogue.browsable(products, installed: installedIDs) }
+    private var scoped: [CatalogueProduct] { ProductHubCatalogue.matching(catalogue, query: "", kind: category) }
     private var installed: [CatalogueProduct] { ProductHubCatalogue.installedProducts(scoped, installed: installedIDs) }
     private var discover: [CatalogueProduct] { ProductHubCatalogue.discoverable(scoped, installed: installedIDs) }
     private var updates: [CatalogueProduct] { ProductHubCatalogue.updates(products: scoped, installations: installations) }
-    private var purposes: [ProductHubPurpose] { ProductHubCatalogue.purposes(in: products) }
+    private var purposes: [ProductHubPurpose] { ProductHubCatalogue.purposes(in: catalogue) }
 
     var body: some View {
         if scoped.isEmpty {
@@ -140,7 +153,7 @@ struct ProductHubVariantView: View {
             onCategory: onCategory,
             onWhatsNew: onWhatsNew
         )
-        ProductHubChipRow(purposes: purposes, total: products.count, selected: category, onCategory: onCategory)
+        ProductHubChipRow(purposes: purposes, total: catalogue.count, selected: category, onCategory: onCategory)
         let recent = ProductHubRecents.load().compactMap { id in installed.first { $0.id == id } }
         if !recent.isEmpty {
             sectionHeader("Continue where you left off")
@@ -349,7 +362,7 @@ struct ProductHubVariantView: View {
             .modulaHorizontalRail()
             .scrollClipDisabled()
         }
-        ProductCategoryChips(products: products, selected: category, onOpen: onCategory)
+        ProductCategoryChips(products: catalogue, selected: category, onOpen: onCategory)
         categorySprout
         if !discover.isEmpty {
             sectionHeader("Recommended for you")
@@ -966,8 +979,6 @@ enum ProductHubCollections {
         if modula.count >= 2 { out.append(.init(id: "modula", title: "Made by Modula", products: modula)) }
         let games = products.filter { $0.productKind.lowercased() == "game" }
         if games.count >= 2 { out.append(.init(id: "games", title: "Games", products: games)) }
-        let soon = products.filter { !$0.installable }
-        if soon.count >= 2 { out.append(.init(id: "soon", title: "Coming soon", products: soon)) }
         return out
     }
 }
