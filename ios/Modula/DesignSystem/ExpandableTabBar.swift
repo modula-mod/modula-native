@@ -1033,8 +1033,7 @@ struct ExpandableTabBar: View {
     private var panelHeader: some View {
         HStack(spacing: ModulaSpacing.sm) {
             Button {
-                store.collapse()
-                navigation.select(.profile)
+                viewCurrentIdentity()
             } label: {
                 HStack(spacing: ModulaSpacing.sm) {
                     capsuleAvatar(size: 40)
@@ -1213,11 +1212,22 @@ struct ExpandableTabBar: View {
         }
     }
 
+    /// "View identity" opens the identity currently being acted as.
+    /// Selecting the profile tab always shows the primary identity, so
+    /// while acting as a page it showed the wrong person entirely.
+    private func viewCurrentIdentity() {
+        store.collapse()
+        if let acting = app.actingActor.actingProfile, !acting.handle.isEmpty {
+            navigation.open(.profile(acting.handle, .overview))
+        } else {
+            navigation.select(.profile)
+        }
+    }
+
     private var panelFooter: some View {
         HStack(spacing: ModulaSpacing.md) {
             Button {
-                store.collapse()
-                navigation.select(.profile)
+                viewCurrentIdentity()
             } label: {
                 Text("View identity")
                     .font(.subheadline.weight(.semibold))

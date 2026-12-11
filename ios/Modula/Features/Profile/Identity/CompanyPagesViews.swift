@@ -108,6 +108,12 @@ struct PageManagementView: View {
                 SettingsGroup(title: "") {
                     SettingsToggleCard {
                         Button {
+                            // Claim the submit synchronously: setting
+                            // `working` inside the Task let a second tap
+                            // fire a duplicate create before the first
+                            // Task ran (two POSTs 1 ms apart, 201 + 409).
+                            guard !working else { return }
+                            working = true
                             Task { await save() }
                         } label: {
                             Text(working ? "Saving…" : (hasPage ? "Save Page" : "Create Page"))
@@ -182,7 +188,7 @@ struct PageManagementView: View {
             )
         } else {
             ok = await store.createPage(
-                actorId: identity.actorId, category: category,
+                actorId: identity.actorId, handle: identity.handle, category: category,
                 about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks
             )
         }

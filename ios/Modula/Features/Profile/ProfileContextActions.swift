@@ -26,10 +26,10 @@ enum ProfileContextActions {
         if isOwn {
             var items: [ModulaContextAction] = []
             if capabilities.canShare {
-                items.append(.init(id: "share", title: "Share Profile", systemImage: "square.and.arrow.up"))
+                items.append(.init(id: "share", title: "Share Identity", systemImage: "square.and.arrow.up"))
             }
             if capabilities.canCopyLink {
-                items.append(.init(id: "copy-link", title: "Copy Profile Link", systemImage: "link"))
+                items.append(.init(id: "copy-link", title: "Copy Identity Link", systemImage: "link"))
             }
             items.append(.init(id: "saved", title: "Saved", systemImage: "bookmark"))
             items.append(.init(id: "drafts", title: "Drafts", systemImage: "doc.text"))
@@ -52,10 +52,10 @@ enum ProfileContextActions {
 
         var items: [ModulaContextAction] = []
         if capabilities.canShare {
-            items.append(.init(id: "share", title: "Share Profile", systemImage: "square.and.arrow.up"))
+            items.append(.init(id: "share", title: "Share Identity", systemImage: "square.and.arrow.up"))
         }
         if capabilities.canCopyLink {
-            items.append(.init(id: "copy-link", title: "Copy Profile Link", systemImage: "link"))
+            items.append(.init(id: "copy-link", title: "Copy Identity Link", systemImage: "link"))
         }
         if capabilities.canMute {
             items.append(.init(id: "mute", title: "Mute", systemImage: "speaker.slash"))
@@ -101,8 +101,8 @@ enum ProfileContextActions {
                 items.append(.init(id: "remove-photo", title: "Remove Photo", systemImage: "trash", role: .destructive))
             }
         } else {
-            items.append(.init(id: "share", title: "Share Profile", systemImage: "square.and.arrow.up"))
-            items.append(.init(id: "copy-link", title: "Copy Profile Link", systemImage: "link"))
+            items.append(.init(id: "share", title: "Share Identity", systemImage: "square.and.arrow.up"))
+            items.append(.init(id: "copy-link", title: "Copy Identity Link", systemImage: "link"))
         }
         return ModulaContextMenuOrder.normalized(items)
     }
@@ -127,7 +127,7 @@ enum ProfileContextActions {
                 items.append(.init(id: "remove-cover", title: "Remove Cover", systemImage: "trash", role: .destructive))
             }
         } else {
-            items.append(.init(id: "share", title: "Share Profile", systemImage: "square.and.arrow.up"))
+            items.append(.init(id: "share", title: "Share Identity", systemImage: "square.and.arrow.up"))
         }
         return ModulaContextMenuOrder.normalized(items)
     }
