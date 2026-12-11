@@ -399,7 +399,7 @@ final class CreationPublishingTests: XCTestCase {
     func testAudienceValuesAreGreenfieldOnly() {
         XCTAssertEqual(AudienceSelection.allCases.map(\.greenfieldValue), ["public", "followers", "private"])
         XCTAssertEqual(AudienceSelection(greenfield: "followers"), .followers)
-        XCTAssertEqual(AudienceSelection(greenfield: "mystery"), .everyone)
+        XCTAssertEqual(AudienceSelection(greenfield: "mystery"), .onlyMe, "unknown fails closed, never Everyone")
     }
 
     @MainActor

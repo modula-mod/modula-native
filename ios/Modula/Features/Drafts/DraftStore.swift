@@ -562,7 +562,7 @@ final class DraftStore {
         let postItems = posts.map {
             DraftLibraryItem(
                 id: $0.id, kind: .post, preview: $0.preview, lastEdited: $0.lastEdited,
-                mediaCount: $0.media.count, audienceTitle: AudienceSelection(greenfield: $0.audience).title,
+                mediaCount: $0.media.count, audienceTitle: DraftLibraryItem.audienceTitle(for: $0.audience),
                 syncState: $0.syncState
             )
         }
@@ -653,8 +653,11 @@ final class DraftStore {
         if UserDefaults.standard.object(forKey: ModulaPreferences.Key.creatorDefaultAudience) != nil {
             return ModulaPreferences.creatorDefaultAudience
         }
-        guard let accountID, let raw = defaults.string(forKey: Self.audienceKey(accountID)) else { return .everyone }
-        return AudienceSelection(greenfield: raw)
+        // Never chosen is the shipped Everyone, as in Settings. Anything
+        // stored is read fail closed: a wrongly-typed value is not a
+        // string, so the parser sees nil and answers Only Me.
+        guard let accountID, let object = defaults.object(forKey: Self.audienceKey(accountID)) else { return .everyone }
+        return AudienceSelection(greenfield: object as? String)
     }
 
     func rememberAudience(_ audience: AudienceSelection) {

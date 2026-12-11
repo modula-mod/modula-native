@@ -562,7 +562,9 @@ struct SocialArticleDraft: Codable, Hashable, Sendable, Identifiable {
         var image: ArticleDraftImage?
     }
 
-    static func fresh(mode: Mode, audience: String = AudienceSelection.everyone.rawValue) -> SocialArticleDraft {
+    // A new article starts at the creator default audience, not
+    // Everyone: a private default was silently ignored here.
+    static func fresh(mode: Mode, audience: String = ModulaPreferences.creatorDefaultAudience.greenfieldValue) -> SocialArticleDraft {
         SocialArticleDraft(
             id: UUID().uuidString,
             mode: mode,

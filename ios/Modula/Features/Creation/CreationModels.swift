@@ -99,12 +99,30 @@ enum AudienceSelection: String, Codable, Sendable, Hashable, CaseIterable {
         }
     }
 
-    init(greenfield raw: String?) {
-        switch (raw ?? "").lowercased() {
-        case "followers": self = .followers
-        case "private", "only-me", "only_me": self = .onlyMe
-        default: self = .everyone
+    /// The server post, draft and scheduled-post enum, verified read-only
+    /// against modula-latest main: exactly public, followers or private.
+    /// There is no post close-friends audience, so close is unknown here
+    /// and must never be widened to Followers. The two legacy spellings
+    /// below only ever meant Only Me, so keeping them cannot widen
+    /// anything; every other spelling, case included, is unknown.
+    /// Display code uses this and shows no audience for nil.
+    static func known(greenfield raw: String?) -> AudienceSelection? {
+        switch raw {
+        case "public": .everyone
+        case "followers": .followers
+        case "private", "only-me", "only_me": .onlyMe
+        default: nil
         }
+    }
+
+    /// Fail closed for a choice or a publish: missing, empty, unknown,
+    /// wrongly-cased or a future audience this build cannot represent
+    /// becomes Only Me, never Everyone. The picker shows Only Me before
+    /// anything is sent, so widening is always the person picking it.
+    /// This used to fail open, which reached the remembered composer
+    /// audience, draft conversion and sync, and the article editor.
+    init(greenfield raw: String?) {
+        self = AudienceSelection.known(greenfield: raw) ?? .onlyMe
     }
 }
 
@@ -287,7 +305,7 @@ struct CreationDraft: Identifiable, Codable, Equatable, Hashable, Sendable {
 
     /// Share Extension / pasteboard entry — architecture only in N4F (no extension target).
     static func fromShare(text: String?, url: URL?, imageIDs: [String], accountID: String) -> CreationDraft {
-        var draft = CreationDraft.fresh(kind: url != nil ? .link : (imageIDs.isEmpty ? .post : .photo), accountID: accountID, audience: .everyone)
+        var draft = CreationDraft.fresh(kind: url != nil ? .link : (imageIDs.isEmpty ? .post : .photo), accountID: accountID, audience: ModulaPreferences.creatorDefaultAudience)
         draft.text = text ?? ""
         if let url {
             draft.link = LinkDraft(urlString: url.absoluteString, title: nil, description: nil, domain: url.host, imageURLString: nil, previewFromServer: false)
