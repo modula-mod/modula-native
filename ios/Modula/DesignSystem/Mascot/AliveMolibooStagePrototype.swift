@@ -21,6 +21,45 @@ import SwiftUI
 // Sleep, work and celebration have no buttons here on purpose: they
 // exist only when a caller hands in a real `AliveMolibooSignal`.
 
+/// One journey across the stage, as a value. Keeping it out of the view
+/// means settling can be pinned by a test: when roaming stops being
+/// permitted the figure stays exactly where it had got to, and no later
+/// clock tick can slide it on toward the old target.
+struct AliveMolibooTravel: Equatable, Sendable {
+    private(set) var fromFraction = 0.5
+    private(set) var targetFraction = 0.5
+    private(set) var startedAt = Date(timeIntervalSinceReferenceDate: 0)
+    private(set) var duration: Double = 0
+
+    func isTravelling(at date: Date) -> Bool {
+        duration > 0 && date.timeIntervalSince(startedAt) < duration
+    }
+
+    func fraction(at date: Date) -> Double {
+        guard duration > 0 else { return targetFraction }
+        let progress = min(1, max(0, date.timeIntervalSince(startedAt) / duration))
+        // Ease the arrival so feet settle instead of stopping dead.
+        let eased = progress < 0.85 ? progress : 0.85 + (1 - pow(1 - (progress - 0.85) / 0.15, 2)) * 0.15
+        return fromFraction + (targetFraction - fromFraction) * eased
+    }
+
+    mutating func begin(toFraction target: Double, at date: Date, duration: Double) {
+        fromFraction = fraction(at: date)
+        targetFraction = target
+        startedAt = date
+        self.duration = duration
+    }
+
+    /// Stop here, not at the target and not back at the start.
+    mutating func settle(at date: Date) {
+        let here = fraction(at: date)
+        fromFraction = here
+        targetFraction = here
+        startedAt = date
+        duration = 0
+    }
+}
+
 struct AliveMolibooStagePrototypeView: View {
     let rig: MolibooRig
     var providedName: String?
@@ -36,10 +75,7 @@ struct AliveMolibooStagePrototypeView: View {
     @State private var movementStartedAt = Date()
     @State private var expressionStartedAt = Date()
     @State private var expressionUntil: Date?
-    @State private var fromFraction = 0.5
-    @State private var targetFraction = 0.5
-    @State private var travelStartedAt = Date()
-    @State private var travelDuration: Double = 0
+    @State private var journey = AliveMolibooTravel()
     @State private var facing: Double = 1
     @State private var gazeFrom = MolibooRigPoint(x: 0, y: 0)
     @State private var gazeTo = MolibooRigPoint(x: 0, y: 0)
@@ -61,6 +97,17 @@ struct AliveMolibooStagePrototypeView: View {
 
     private var name: String { AliveMolibooNaming.displayName(provided: providedName) }
 
+    /// Whether the behaviour plan would let this figure roam right now.
+    /// Asked of the plan itself (as a walk, a travelling
+    /// movement), so a real signal, Reduce Motion, Low Power, or any
+    /// fence the plan gains later all answer here in one place.
+    private var roamingPermitted: Bool {
+        AliveMolibooBehaviour.plan(AliveMolibooContext(
+            movement: .walk, signal: signal, teasing: teasing,
+            focusOrDND: focusOrDND, reduceMotion: reduceMotion,
+            lowPower: lowPower)).allowsRoaming
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
@@ -80,6 +127,15 @@ struct AliveMolibooStagePrototypeView: View {
         .onChange(of: signal) { _, _ in
             movementStartedAt = Date()
             expressionStartedAt = Date()
+        }
+        .onChange(of: roamingPermitted) { _, permitted in
+            // Disabling the controls never stopped a journey already
+            // started. The moment the plan forbids roaming — quiet
+            // hours, work, blocked, a milestone, Reduce Motion or Low
+            // Power — settle at the fraction reached, so the figure
+            // cannot keep sliding to a target it is no longer allowed
+            // to travel to.
+            if !permitted { settle() }
         }
     }
 
@@ -126,10 +182,9 @@ struct AliveMolibooStagePrototypeView: View {
     }
 
     private func makeScene(at date: Date) -> Scene {
-        let centre = currentFraction(at: date)
+        let centre = journey.fraction(at: date)
         var effectiveMovement = movement
-        if (movement == .walk || movement == .run), travelDuration <= 0
-            || date.timeIntervalSince(travelStartedAt) >= travelDuration {
+        if (movement == .walk || movement == .run), !journey.isTravelling(at: date) {
             effectiveMovement = .rest
         }
         if movement == .jump, date.timeIntervalSince(movementStartedAt) > 0.85 {
@@ -160,14 +215,6 @@ struct AliveMolibooStagePrototypeView: View {
                 enabled: !reduceMotion && signal != .quietHours),
             springOffsets: reduceMotion ? [:] : springOffsets(at: date)))
         return Scene(plan: plan, frame: frame, centreFraction: centre, gaze: gaze)
-    }
-
-    private func currentFraction(at date: Date) -> Double {
-        guard travelDuration > 0 else { return targetFraction }
-        let progress = min(1, max(0, date.timeIntervalSince(travelStartedAt) / travelDuration))
-        // Ease the arrival so feet settle instead of stopping dead.
-        let eased = progress < 0.85 ? progress : 0.85 + (1 - pow(1 - (progress - 0.85) / 0.15, 2)) * 0.15
-        return fromFraction + (targetFraction - fromFraction) * eased
     }
 
     private func smoothedGaze(at date: Date) -> MolibooRigPoint {
@@ -222,7 +269,7 @@ struct AliveMolibooStagePrototypeView: View {
                 if let region = region(at: value.location, scene: scene, size: size),
                    let response = AliveMolibooBehaviour.poke(region: region) {
                     apply(response, for: 1.0)
-                } else if !reduceMotion, !lowPower, !signal.isReal {
+                } else if roamingPermitted {
                     travel(toFraction: Double(value.location.x / max(size.width, 1)),
                            fast: nil)
                 }
@@ -258,18 +305,19 @@ struct AliveMolibooStagePrototypeView: View {
     }
 
     private func travel(toFraction destination: Double, fast: Bool?) {
+        // The plan decides, not the caller: no control or gesture can
+        // start a journey the plan forbids.
+        guard roamingPermitted else { return }
         let now = Date()
-        let start = currentFraction(at: now)
+        let start = journey.fraction(at: now)
         let target = min(0.82, max(0.18, destination))
         let distance = abs(target - start)
         guard distance > 0.02 else { return }
         let running = fast ?? (distance > 0.38)
-        fromFraction = start
-        targetFraction = target
         facing = target >= start ? 1 : -1
-        travelStartedAt = now
+        journey.begin(toFraction: target, at: now,
+                      duration: distance / (running ? 0.42 : 0.18))
         movementStartedAt = now
-        travelDuration = distance / (running ? 0.42 : 0.18)
         movement = running ? .run : .walk
     }
 
@@ -279,25 +327,23 @@ struct AliveMolibooStagePrototypeView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Button("Rest") { settle() }
-                Button("Walk") { travel(toFraction: targetFraction < 0.5 ? 0.78 : 0.22, fast: false) }
-                Button("Run") { travel(toFraction: targetFraction < 0.5 ? 0.82 : 0.18, fast: true) }
+                Button("Walk") { travel(toFraction: journey.targetFraction < 0.5 ? 0.78 : 0.22, fast: false) }
+                Button("Run") { travel(toFraction: journey.targetFraction < 0.5 ? 0.82 : 0.18, fast: true) }
                 Button("Jump") {
                     settle()
                     movement = .jump
                     movementStartedAt = Date()
                 }
             }
-            .disabled(reduceMotion || lowPower || signal.isReal)
+            .disabled(!roamingPermitted)
             HStack(spacing: 8) {
                 Button("Smile") { show(.smile, for: 1.6) }
                 Button("Laugh") { show(.laugh, for: 1.6) }
                 Button("Tease") { show(.tease, for: 1.0) }
                     .disabled(teasing == .off || focusOrDND || signal.isReal)
             }
-            Picker("Teasing", selection: $teasing) {
-                ForEach(AliveMolibooTeasing.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            ModulaSegmentedControl("Teasing", selection: $teasing,
+                                   options: AliveMolibooTeasing.allCases) { $0.label }
             Text("Tap the stage to walk there, tap the figure to poke it, rub its belly to tickle it. Sleep, work and celebrations only come from real signals.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -305,10 +351,7 @@ struct AliveMolibooStagePrototypeView: View {
     }
 
     private func settle() {
-        let here = currentFraction(at: Date())
-        fromFraction = here
-        targetFraction = here
-        travelDuration = 0
+        journey.settle(at: Date())
         movement = .rest
         movementStartedAt = Date()
     }

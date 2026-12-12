@@ -167,6 +167,28 @@ final class AliveMolibooRigTests: XCTestCase {
         XCTAssertFalse(low.allowsRoaming)
     }
 
+    func testForbiddenRoamingSettlesInFlightTravelWhereItIs() {
+        // Every real signal forbids a walk, not only quiet hours.
+        for signal in [AliveMolibooSignal.quietHours, .working(runID: "run-1"),
+                       .blocked, .milestone(id: "first-module")] {
+            XCTAssertFalse(AliveMolibooBehaviour.plan(AliveMolibooContext(
+                movement: .walk, signal: signal)).allowsRoaming, "\(signal) must not roam")
+        }
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        var journey = AliveMolibooTravel()
+        journey.begin(toFraction: 0.82, at: start, duration: 2)
+        XCTAssertTrue(journey.isTravelling(at: start.addingTimeInterval(1)))
+        let midway = journey.fraction(at: start.addingTimeInterval(1))
+        XCTAssertGreaterThan(midway, 0.5)
+        XCTAssertLessThan(midway, 0.82)
+        journey.settle(at: start.addingTimeInterval(1))
+        XCTAssertFalse(journey.isTravelling(at: start.addingTimeInterval(1)))
+        XCTAssertEqual(journey.fraction(at: start.addingTimeInterval(60)), midway,
+                       accuracy: 1e-9,
+                       "a settled figure never slides on to the old target")
+        XCTAssertEqual(journey.targetFraction, midway, accuracy: 1e-9)
+    }
+
     func testLocomotionAndTouch() {
         XCTAssertEqual(AliveMolibooBehaviour.plan(
             AliveMolibooContext(movement: .walk)).clipIDs, ["walk"])
