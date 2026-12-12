@@ -5,23 +5,49 @@ import Translation
 /// On-device post translation (Apple Translation framework), driven by
 /// Settings → Translate and Settings → Language:
 /// - "Show Translate on posts" shows the control at all.
-/// - "Auto-detect language" shows it only when the post looks like it's written in a
-///   language other than yours; off shows it on every text post.
+/// - "Auto-detect language" shows it inline only when the post confidently
+///   looks like a language other than the one it would be translated into
+///   (and, when the target is System, other than the languages this iPhone
+///   already prefers); off shows it on every text post that can be translated.
 /// - "Target language" picks the output language (System = your iOS language).
 /// - "Show translation hints" names the detected language ("Translate from French").
 /// Nothing leaves the device; iOS may ask to download a language the first time.
+/// There is deliberately no server translation provider: one would be worse
+/// on privacy and cost for text the iPhone can already translate itself.
 struct PostTranslationControl: View {
     let text: String
     /// Start translating as soon as it appears (post menu → "Translate post").
     var autoStart = false
+    /// The person asked for this translation by name (the post menu), so the
+    /// inline preferred-language suppression must not lock them out.
+    var explicitRequest = false
+    @AppStorage("settings.translate.target") private var target = "system"
+
+    var body: some View {
+        // Find 180: translation state is keyed by the exact text and target.
+        // A post edited in place, or a target changed in Settings, remounts
+        // the control instead of keeping a translation of the old text (or
+        // into the old language) and never re-offering Translate.
+        PostTranslationContent(text: text, autoStart: autoStart, explicitRequest: explicitRequest)
+            .id(PostTranslationPolicy.stateKey(text: text, target: target))
+    }
+}
+
+private struct PostTranslationContent: View {
+    let text: String
+    var autoStart = false
+    var explicitRequest = false
     @State private var configuration: TranslationSession.Configuration?
     @State private var translated: String?
-    @State private var failed = false
+    @State private var translatedSourceName: String?
+    @State private var failure: PostTranslationPolicy.Failure?
+    @State private var needsDownload = false
+    @State private var checking = false
     @State private var showsOriginal = false
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        if let decision = PostTranslationPolicy.decision(for: text) {
+        if let decision = PostTranslationPolicy.decision(for: text, explicitRequest: explicitRequest) {
             VStack(alignment: .leading, spacing: 6) {
                 if let translated, !showsOriginal {
                     Text(translated)
@@ -31,17 +57,15 @@ struct PostTranslationControl: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(app.appearance.liveAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                         .transition(.opacity)
+                    Text(PostTranslationPolicy.providerLabel(sourceName: translatedSourceName ?? decision.languageName))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
                 Button {
                     if translated != nil {
                         showsOriginal.toggle()
-                    } else if configuration == nil {
-                        configuration = TranslationSession.Configuration(
-                            source: decision.source,
-                            target: ModulaPreferences.translateTargetLanguage
-                        )
                     } else {
-                        configuration?.invalidate()
+                        Task { await start(decision) }
                     }
                 } label: {
                     Label(buttonTitle(decision), systemImage: "translate")
@@ -49,17 +73,15 @@ struct PostTranslationControl: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.primary)
+                .disabled(checking)
                 .accessibilityHint("Translates this post on your iPhone")
-                if failed {
-                    Text("Couldn’t translate this post.").font(.caption2).foregroundStyle(.secondary)
+                if let failure {
+                    Text(failure.message).font(.caption2).foregroundStyle(.secondary)
                 }
             }
             .onAppear {
                 guard autoStart, configuration == nil, translated == nil else { return }
-                configuration = TranslationSession.Configuration(
-                    source: decision.source,
-                    target: ModulaPreferences.translateTargetLanguage
-                )
+                Task { await start(decision) }
             }
             .translationTask(configuration) { session in
                 // The framework hands the session to this main-actor closure and keeps it
@@ -68,12 +90,49 @@ struct PostTranslationControl: View {
                 do {
                     let response = try await session.translate(text)
                     translated = response.targetText
+                    translatedSourceName = response.sourceLanguage.languageCode.flatMap {
+                        Locale.current.localizedString(forLanguageCode: $0.identifier)
+                    }
                     showsOriginal = false
-                    failed = false
+                    failure = nil
                 } catch {
-                    failed = true
+                    // A supported-but-not-installed pair that then fails is the
+                    // language download not finishing (declined or interrupted);
+                    // say that, not the same line as every other failure.
+                    failure = needsDownload ? .downloadDidNotFinish : .failed
                 }
             }
+        }
+    }
+
+    /// Ask Apple whether this pair exists before starting, so an unsupported
+    /// pair is named as such instead of failing as a generic error. With no
+    /// confident source there is nothing to check: the session identifies it.
+    private func start(_ decision: PostTranslationPolicy.Decision) async {
+        guard !checking else { return }
+        checking = true
+        defer { checking = false }
+        failure = nil
+        if let source = decision.source {
+            switch await LanguageAvailability().status(from: source, to: decision.effectiveTarget) {
+            case .unsupported:
+                failure = .unsupported
+                return
+            case .supported:
+                needsDownload = true
+            case .installed:
+                needsDownload = false
+            @unknown default:
+                needsDownload = false
+            }
+        }
+        if configuration == nil {
+            configuration = TranslationSession.Configuration(
+                source: decision.source,
+                target: decision.sessionTarget
+            )
+        } else {
+            configuration?.invalidate()
         }
     }
 
@@ -88,26 +147,128 @@ struct PostTranslationControl: View {
 
 enum PostTranslationPolicy {
     struct Decision: Equatable {
+        /// Confidently detected source, or nil to let Apple identify it.
         var source: Locale.Language?
+        /// Only set when detection cleared the confidence floor.
         var languageName: String?
+        /// What the session is asked for: nil follows the system language.
+        var sessionTarget: Locale.Language?
+        /// Explicit target, or the system language when the target is System.
+        /// Suppression and availability are judged against this, never against
+        /// the system language when the person chose something else.
+        var effectiveTarget: Locale.Language
+    }
+
+    enum Failure: Equatable {
+        case unsupported
+        case downloadDidNotFinish
+        case failed
+
+        var message: String {
+            switch self {
+            case .unsupported:
+                "Apple Translation can’t translate this language into your chosen language yet."
+            case .downloadDidNotFinish:
+                "The language download didn’t finish, so this post wasn’t translated. Try again to download it."
+            case .failed:
+                "Couldn’t translate this post."
+            }
+        }
+    }
+
+    /// Below this, a dominant language is a guess: never name it, and inline
+    /// auto-detect does not offer Translate on the strength of it.
+    static let confidenceFloor = 0.5
+    static let minimumTextCount = 12
+
+    static func stateKey(text: String, target: String) -> String {
+        "\(target)\u{1F}\(text)"
+    }
+
+    static func providerLabel(sourceName: String?) -> String {
+        if let sourceName, !sourceName.isEmpty {
+            return "Translated from \(sourceName) on your iPhone by Apple Translation"
+        }
+        return "Translated on your iPhone by Apple Translation"
+    }
+
+    /// Same language, not same region: English is English whether the post
+    /// was detected as `en` and the iPhone is `en-GB`, while Simplified and
+    /// Traditional Chinese stay different. No prefix matching.
+    static func isSameLanguage(_ lhs: Locale.Language, _ rhs: Locale.Language) -> Bool {
+        guard let left = lhs.languageCode?.identifier,
+              let right = rhs.languageCode?.identifier,
+              left == right else { return false }
+        if let leftScript = lhs.script?.identifier, let rightScript = rhs.script?.identifier {
+            return leftScript == rightScript
+        }
+        return true
     }
 
     static func decision(
         for text: String,
+        explicitRequest: Bool = false,
         showButton: Bool = ModulaPreferences.translateButton,
         autoDetect: Bool = ModulaPreferences.translateAutoDetect,
-        userLanguage: String? = Locale.current.language.languageCode?.identifier
+        explicitTarget: Locale.Language? = ModulaPreferences.translateTargetLanguage,
+        systemLanguage: Locale.Language = Locale.current.language,
+        preferredLanguages: [Locale.Language] = Locale.preferredLanguages.map { Locale.Language(identifier: $0) }
     ) -> Decision? {
-        guard showButton, text.count >= 12 else { return nil }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
-        let detected = recognizer.dominantLanguage
-        let source = detected.map { Locale.Language(identifier: $0.rawValue) }
-        let name = detected.flatMap { Locale.current.localizedString(forLanguageCode: $0.rawValue) }
-        if autoDetect {
-            guard let detected, detected != .undetermined else { return nil }
-            if let userLanguage, detected.rawValue.hasPrefix(userLanguage) { return nil }
+        let hypothesis = recognizer.languageHypotheses(withMaximum: 1).first
+        let detected = hypothesis.flatMap { language, _ in
+            language == .undetermined ? nil : Locale.Language(identifier: language.rawValue)
         }
-        return Decision(source: autoDetect ? source : nil, languageName: name)
+        return decision(
+            textCount: text.count,
+            detected: detected,
+            confidence: hypothesis?.value ?? 0,
+            explicitRequest: explicitRequest,
+            showButton: showButton,
+            autoDetect: autoDetect,
+            explicitTarget: explicitTarget,
+            systemLanguage: systemLanguage,
+            preferredLanguages: preferredLanguages
+        )
+    }
+
+    static func decision(
+        textCount: Int,
+        detected: Locale.Language?,
+        confidence: Double,
+        explicitRequest: Bool,
+        showButton: Bool,
+        autoDetect: Bool,
+        explicitTarget: Locale.Language?,
+        systemLanguage: Locale.Language,
+        preferredLanguages: [Locale.Language]
+    ) -> Decision? {
+        // "Keep original" and a switched-off button hide Translate everywhere,
+        // the post menu included; the menu escapes suppression, not the setting.
+        guard showButton, textCount >= minimumTextCount else { return nil }
+        let effectiveTarget = explicitTarget ?? systemLanguage
+        guard let detected, confidence >= confidenceFloor else {
+            // No confident reading. Inline auto-detect stays quiet rather than
+            // guessing; an explicit request, or auto-detect off, still offers
+            // a plain Translate and lets Apple identify the language.
+            guard explicitRequest || !autoDetect else { return nil }
+            return Decision(source: nil, languageName: nil, sessionTarget: explicitTarget, effectiveTarget: effectiveTarget)
+        }
+        // Translating a language into itself is not a thing Apple can do, so
+        // it is never offered — judged against the chosen target. Before
+        // find 180 this compared against the system language, so a French
+        // target on an English iPhone suppressed English posts and offered
+        // to translate French posts into French.
+        guard !isSameLanguage(detected, effectiveTarget) else { return nil }
+        // Target System, inline, auto-detect: a language this iPhone already
+        // prefers needs no Translate row. The post menu remains the escape,
+        // and an explicit target is an instruction, not a hint.
+        if autoDetect, !explicitRequest, explicitTarget == nil,
+           preferredLanguages.contains(where: { isSameLanguage(detected, $0) }) {
+            return nil
+        }
+        let name = detected.languageCode.flatMap { Locale.current.localizedString(forLanguageCode: $0.identifier) }
+        return Decision(source: detected, languageName: name, sessionTarget: explicitTarget, effectiveTarget: effectiveTarget)
     }
 }

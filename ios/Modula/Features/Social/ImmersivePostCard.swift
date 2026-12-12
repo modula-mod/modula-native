@@ -342,7 +342,7 @@ struct ImmersivePostCard: View {
     @ViewBuilder
     private var translationBlock: some View {
         if showsTranslation, let text = post.text, !text.isEmpty {
-            PostTranslationControl(text: text, autoStart: true)
+            PostTranslationControl(text: text, autoStart: true, explicitRequest: true)
                 .padding(.horizontal, 10)
                 .transition(.opacity.combined(with: .move(edge: .top)))
         }
@@ -641,7 +641,9 @@ struct ImmersivePostCard: View {
     }
 
     private func menuRequest(anchor: CGRect) -> PostMenuRequest {
-        let translatable = post.text.flatMap { PostTranslationPolicy.decision(for: $0) } != nil
+        // Find 180: the menu is the explicit escape from inline suppression
+        // (a preferred language, or a reading too unsure to name).
+        let translatable = post.text.flatMap { PostTranslationPolicy.decision(for: $0, explicitRequest: true) } != nil
         return PostMenuRequest(
             post: post,
             isOwn: isOwnPost,

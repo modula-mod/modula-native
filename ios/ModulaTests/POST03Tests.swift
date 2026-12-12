@@ -255,3 +255,112 @@ private actor CountingDownloader: AttachmentRemoteDownloading {
     }
     func calls() -> Int { count }
 }
+
+/// Find 180: translation is Apple on-device and stays that way; these pin
+/// the policy around it. On-device translation itself, the supported list
+/// on a real iOS and the download prompt are phone checks.
+final class Find180TranslationPolicyTests: XCTestCase {
+    private func lang(_ id: String) -> Locale.Language { Locale.Language(identifier: id) }
+
+    private func decide(
+        detected: String? = "fr",
+        confidence: Double = 0.95,
+        explicitRequest: Bool = false,
+        showButton: Bool = true,
+        autoDetect: Bool = true,
+        explicitTarget: String? = nil,
+        system: String = "en-GB",
+        preferred: [String] = ["en-GB"],
+        textCount: Int = 80
+    ) -> PostTranslationPolicy.Decision? {
+        PostTranslationPolicy.decision(
+            textCount: textCount,
+            detected: detected.map(lang),
+            confidence: confidence,
+            explicitRequest: explicitRequest,
+            showButton: showButton,
+            autoDetect: autoDetect,
+            explicitTarget: explicitTarget.map(lang),
+            systemLanguage: lang(system),
+            preferredLanguages: preferred.map(lang)
+        )
+    }
+
+    func testExplicitTargetIsWhatSuppressionJudges() {
+        // The bug: English iPhone, French target. English posts are exactly
+        // what was asked for; French posts cannot become French.
+        XCTAssertNotNil(decide(detected: "en", explicitTarget: "fr"))
+        XCTAssertNil(decide(detected: "fr", explicitTarget: "fr"))
+        XCTAssertNil(decide(detected: "fr", explicitTarget: "fr", explicitRequest: true))
+        XCTAssertNil(decide(detected: "fr", explicitTarget: "fr", autoDetect: false))
+        // An explicit target is an instruction: preferred languages do not veto it.
+        XCTAssertNotNil(decide(detected: "ro", explicitTarget: "fr", preferred: ["en-GB", "ro"]))
+    }
+
+    func testSystemTargetSuppressesTargetAndPreferredInlineOnly() {
+        XCTAssertNil(decide(detected: "en"))
+        XCTAssertNotNil(decide(detected: "fr"))
+        // Bilingual iPhone: Romanian needs no inline row, the menu still works.
+        XCTAssertNil(decide(detected: "ro", preferred: ["en-GB", "ro"]))
+        XCTAssertNotNil(decide(detected: "ro", explicitRequest: true, preferred: ["en-GB", "ro"]))
+        // Auto-detect off means show it, preferred or not.
+        XCTAssertNotNil(decide(detected: "ro", autoDetect: false, preferred: ["en-GB", "ro"]))
+        XCTAssertEqual(decide(detected: "fr")?.effectiveTarget, lang("en-GB"))
+        XCTAssertNil(decide(detected: "fr")?.sessionTarget)
+        XCTAssertEqual(decide(detected: "en", explicitTarget: "fr")?.sessionTarget, lang("fr"))
+    }
+
+    func testConfidenceFloorNeverNamesAGuess() {
+        XCTAssertNil(decide(confidence: 0.2))
+        XCTAssertNil(decide(detected: nil, confidence: 0))
+        let explicit = decide(confidence: 0.2, explicitRequest: true)
+        XCTAssertNotNil(explicit)
+        XCTAssertNil(explicit?.source)
+        XCTAssertNil(explicit?.languageName)
+        let off = decide(confidence: 0.2, autoDetect: false)
+        XCTAssertNil(off?.languageName)
+        XCTAssertNotNil(decide()?.languageName)
+    }
+
+    func testSettingAndLengthGateEverything() {
+        XCTAssertNil(decide(showButton: false))
+        XCTAssertNil(decide(showButton: false, explicitRequest: true))
+        XCTAssertNil(decide(textCount: 11, explicitRequest: true))
+        XCTAssertNotNil(decide(textCount: 12))
+    }
+
+    func testSameLanguageIgnoresRegionButNotScript() {
+        XCTAssertTrue(PostTranslationPolicy.isSameLanguage(lang("en"), lang("en-GB")))
+        XCTAssertTrue(PostTranslationPolicy.isSameLanguage(lang("pt-BR"), lang("pt-PT")))
+        XCTAssertFalse(PostTranslationPolicy.isSameLanguage(lang("zh-Hans"), lang("zh-Hant")))
+        XCTAssertFalse(PostTranslationPolicy.isSameLanguage(lang("fr"), lang("en")))
+        // No prefix matching: a code is not its first letters.
+        XCTAssertFalse(PostTranslationPolicy.isSameLanguage(lang("fil"), lang("fi")))
+    }
+
+    func testEditOrTargetChangeResetsState() {
+        let before = PostTranslationPolicy.stateKey(text: "Bonjour tout le monde", target: "system")
+        XCTAssertNotEqual(before, PostTranslationPolicy.stateKey(text: "Bonjour tout le monde !", target: "system"))
+        XCTAssertNotEqual(before, PostTranslationPolicy.stateKey(text: "Bonjour tout le monde", target: "fr"))
+        XCTAssertEqual(before, PostTranslationPolicy.stateKey(text: "Bonjour tout le monde", target: "system"))
+    }
+
+    func testFailuresAndProviderLabelAreDistinctAndNamed() {
+        let messages = [PostTranslationPolicy.Failure.unsupported, .downloadDidNotFinish, .failed].map(\.message)
+        XCTAssertEqual(Set(messages).count, 3)
+        XCTAssertTrue(messages[0].contains("Apple Translation"))
+        XCTAssertTrue(messages[1].contains("download"))
+        XCTAssertEqual(PostTranslationPolicy.providerLabel(sourceName: nil), "Translated on your iPhone by Apple Translation")
+        XCTAssertEqual(PostTranslationPolicy.providerLabel(sourceName: "French"), "Translated from French on your iPhone by Apple Translation")
+    }
+
+    func testTargetPickerIsSupportedListPlusKeptChoice() {
+        XCTAssertEqual(TranslateSettingsHost.targets(supported: ["en-GB", "fr", "fr"], current: "system"), ["en-GB", "fr"])
+        XCTAssertEqual(TranslateSettingsHost.targets(supported: ["en-GB", "fr"], current: "fr"), ["en-GB", "fr"])
+        // A legacy hand-listed choice is kept visible, never silently dropped.
+        XCTAssertEqual(TranslateSettingsHost.targets(supported: ["en-GB", "fr"], current: "en"), ["en-GB", "fr", "en"])
+        XCTAssertEqual(TranslateSettingsHost.targets(supported: [], current: "original"), [])
+        // Romanian appears when Apple supports it, because the list is Apple's.
+        XCTAssertTrue(TranslateSettingsHost.targets(supported: ["ro"], current: "system").contains("ro"))
+    }
+}
