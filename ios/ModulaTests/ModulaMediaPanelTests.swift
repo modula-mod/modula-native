@@ -1,5 +1,7 @@
+import Photos
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import Modula
 
@@ -677,6 +679,83 @@ final class CommentPanelMediaTests: XCTestCase {
         store.setAccountID("acct-a")
         store.upsertPost(previous, debounce: false)
         XCTAssertEqual(store.postDraft(id: "panel-draft")?.text, "Previous account draft")
+    }
+}
+
+/// Find 305A: picker first, grid by choice. The status mapping and the
+/// picker's video rules are pure; that no prompt appears until the library
+/// door is tapped, across all four iOS states, is Andrei's phone check.
+final class PhotoLibrarySurfaceTests: XCTestCase {
+
+    func testNotDeterminedIsAChoiceNeverAPromptOrAnEmptyGrid() {
+        XCTAssertEqual(ModulaPhotoLibrarySurface.resolve(.notDetermined), .choice)
+    }
+
+    func testGrantedAccessKeepsTheGrid() {
+        XCTAssertEqual(ModulaPhotoLibrarySurface.resolve(.authorized), .grid)
+        XCTAssertEqual(ModulaPhotoLibrarySurface.resolve(.limited), .grid,
+                       "limited is real access to a subset, not a refusal")
+    }
+
+    func testDeniedAndRestrictedGetThePickerNotADeadEnd() {
+        XCTAssertEqual(ModulaPhotoLibrarySurface.resolve(.denied), .pickerAndSettings)
+        XCTAssertEqual(ModulaPhotoLibrarySurface.resolve(.restricted), .pickerAndSettings)
+    }
+
+    func testSystemPickerVideosFollowTheGridRulesExactly() {
+        XCTAssertTrue(ModulaPhotoPickerRules.includesVideos(
+            modelIncludesVideos: true, allowsVideo: true, hasVideoHandler: true))
+        // Each gate on its own closes the video door: a photos-only model,
+        // a destination that blocks video, and a caller with no real video
+        // handler must never be offered a video it would drop.
+        XCTAssertFalse(ModulaPhotoPickerRules.includesVideos(
+            modelIncludesVideos: false, allowsVideo: true, hasVideoHandler: true))
+        XCTAssertFalse(ModulaPhotoPickerRules.includesVideos(
+            modelIncludesVideos: true, allowsVideo: false, hasVideoHandler: true))
+        XCTAssertFalse(ModulaPhotoPickerRules.includesVideos(
+            modelIncludesVideos: true, allowsVideo: true, hasVideoHandler: false))
+        XCTAssertFalse(ModulaPhotoPickerRules.includesVideos(
+            modelIncludesVideos: false, allowsVideo: false, hasVideoHandler: false))
+    }
+
+    func testLivePhotoStaysAPhotoAndARealVideoIsAVideo() {
+        XCTAssertTrue(ModulaPhotoPickerRules.isVideo([.mpeg4Movie, .movie]))
+        XCTAssertTrue(ModulaPhotoPickerRules.isVideo([.quickTimeMovie]))
+        XCTAssertFalse(ModulaPhotoPickerRules.isVideo([.heic, .image]))
+        XCTAssertFalse(ModulaPhotoPickerRules.isVideo([.heic, .image, .quickTimeMovie]),
+                       "image and movie types together is a Live Photo, not a video")
+        XCTAssertFalse(ModulaPhotoPickerRules.isVideo([]))
+        XCTAssertFalse(ModulaPhotoPickerRules.isVideo([.gif]))
+    }
+
+    /// #677 metadata contract: the two nil exceptions are deliberate,
+    /// and a still that cannot be re-encoded throws so callers fail
+    /// closed instead of uploading the original.
+    func testPreparePhotoForUploadExceptionsAndFailure() async {
+        do {
+            let gif = try await CreationStudioStore.preparePhotoForUpload(
+                Data([0x47, 0x49, 0x46]), type: .gif, keepOriginal: false, highResolution: true)
+            XCTAssertNil(gif, "GIFs are a named exception")
+            let kept = try await CreationStudioStore.preparePhotoForUpload(
+                Data([0xFF, 0xD8]), type: .jpeg, keepOriginal: true, highResolution: true)
+            XCTAssertNil(kept, "kept originals with high resolution on are a named exception")
+        } catch {
+            XCTFail("the named exceptions must not throw: \(error)")
+        }
+        do {
+            _ = try await CreationStudioStore.preparePhotoForUpload(
+                Data("not an image".utf8), type: .jpeg, keepOriginal: false, highResolution: true)
+            XCTFail("an unencodable still must throw, never fall back to the original")
+        } catch {
+            // Expected: the caller drops the photo.
+        }
+        do {
+            _ = try await CreationStudioStore.preparePhotoForUpload(
+                Data("not an image".utf8), type: .jpeg, keepOriginal: true, highResolution: false)
+            XCTFail("keep-original without high resolution still re-encodes, and failure throws")
+        } catch {
+            // Expected.
+        }
     }
 }
 

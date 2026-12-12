@@ -569,9 +569,20 @@ final class PostCommentsStore {
                 continue
             }
             var type = item.supportedContentTypes.first(where: { $0.conforms(to: isVideo ? .movie : .image) }) ?? (isVideo ? .mpeg4Movie : .jpeg)
-            if !isVideo, let prepared = try? await CreationStudioStore.preparePhotoForUpload(data, type: type) {
-                data = prepared.data
-                type = .jpeg
+            if !isVideo {
+                do {
+                    // Fail closed (#677): a re-encode failure drops
+                    // this photo instead of uploading the original
+                    // with its location and camera metadata.
+                    if let prepared = try await CreationStudioStore.preparePhotoForUpload(data, type: type) {
+                        data = prepared.data
+                        type = .jpeg
+                    }
+                } catch {
+                    releaseSlot(id: id)
+                    composerError = "That photo couldn’t be prepared, so it wasn’t added."
+                    continue
+                }
             }
             await upload(data: data, type: type, kind: isVideo ? .video : .image, reservedID: id)
         }

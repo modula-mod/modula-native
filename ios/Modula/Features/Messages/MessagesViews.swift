@@ -940,8 +940,8 @@ struct ConversationListView: View {
                             let viewerID = app.auth.account?.accountId
                             let pinned = app.messaging.isPinned(conversation.id)
                             let draft = app.messaging.draftPreview(for: conversation.id)
-                            ModulaEquatableRow(key: InboxRowKey(conversation: conversation, viewerID: viewerID, pinned: pinned, draft: draft)) {
-                                ConversationRow(conversation: conversation, viewerID: viewerID, pinned: pinned, draft: draft)
+                            ModulaEquatableRow(key: InboxRowKey(conversation: conversation, viewerID: viewerID, pinned: pinned, draft: draft, selecting: selecting)) {
+                                ConversationRow(conversation: conversation, viewerID: viewerID, pinned: pinned, draft: draft, affiliationNavigationEnabled: !selecting)
                             }
                             .equatable()
                                 // Long-press lifts exactly this row (not a detached slab below it).
@@ -1079,6 +1079,17 @@ struct ConversationListView: View {
         // Round 61: was a flat list of 12. Now: Open, three primary actions in one row, three
         // sub-menus (Move, Copy, More) and the destructive Leave for groups.
         Button("Open Chat", systemImage: "bubble.left.and.bubble.right") { open(conversation) }
+        // #675: the sighted route to the page from a one-to-one row —
+        // a real menu row, never a Button nested in the row Button,
+        // and never in selection mode.
+        if !selecting, conversation.kind != .group, conversation.participants.count == 1,
+           let other = conversation.participants.first,
+           let affiliation = AffiliationBadgeModel(other.affiliations) {
+            Button(affiliation.actionTitle, systemImage: "building.2") {
+                app.navigation.open(.profile(affiliation.destinationHandle, .overview))
+                HapticEngine.shared.play(.navigation)
+            }
+        }
         ControlGroup {
             Button(app.messaging.isPinned(conversation.id) ? "Unpin" : "Pin",
                    systemImage: app.messaging.isPinned(conversation.id) ? "pin.slash" : "pin") { togglePin(conversation) }
@@ -1638,18 +1649,42 @@ struct ConversationRow: View {
     var pinned = false
     /// Unsent text left in this chat's composer (device-local).
     var draft: String? = nil
+    /// False in selection mode: the named affiliation action must not
+    /// navigate away from selecting.
+    var affiliationNavigationEnabled = true
     @Environment(AppEnvironment.self) private var app
     @Environment(\.routeTransitionNamespace) private var routeTransitions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var isGroup: Bool { conversation.kind == .group || conversation.participants.count > 1 }
+    /// One-to-one chats only, from the same pure model as the bylines.
+    private var affiliationModel: AffiliationBadgeModel? {
+        guard !isGroup, let other = conversation.participants.first else { return nil }
+        return AffiliationBadgeModel(other.affiliations)
+    }
     private var lastIsOwn: Bool {
         guard let sender = conversation.lastMessage?.senderID, let viewerID else { return false }
         return sender == viewerID
     }
 
     var body: some View {
+        // #675 B1: one row element, no nested control. The mark is
+        // visual, the page names are in the row label, and this named
+        // action (on the single .ignore element below, the one
+        // VoiceOver sees) opens the first page.
+        if affiliationNavigationEnabled, let affiliation = affiliationModel {
+            rowContent
+                .accessibilityAction(named: Text(affiliation.actionTitle)) {
+                    app.navigation.open(.profile(affiliation.destinationHandle, .overview))
+                    HapticEngine.shared.play(.navigation)
+                }
+        } else {
+            rowContent
+        }
+    }
+
+    @ViewBuilder private var rowContent: some View {
         let unread = conversation.isUnread || MessagingExtras.shared.isMarkedUnread(conversation.id)
         let accent = app.appearance.liveAccent
         HStack(alignment: .center, spacing: 12) {
@@ -1663,30 +1698,36 @@ struct ConversationRow: View {
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
                 titleLayout {
-                    Text(MessageSearchHighlight.attributed(app.messaging.title(for: conversation), query: app.messaging.conversationQuery, accent: accent))
-                        .font(.body.weight(unread ? .bold : .medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                        // The name keeps its room while a swipe narrows the row; the time gives way first.
-                        .layoutPriority(1)
-                    if isGroup {
-                        Image(systemName: "person.2.fill").font(.caption2).foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    if !isGroup, let other = conversation.participants.first {
-                        // Company Pages §2.4: the affiliation badge in
-                        // the message header, only from the participant
-                        // DTO's affiliations.
-                        AffiliationBylineBadge(affiliations: other.affiliations, size: 15)
-                    }
-                    if conversation.isMuted {
-                        Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    if pinned {
-                        // Round 61: a quiet pin, not a black one.
-                        Image(systemName: "pin.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(45))
-                            .accessibilityHidden(true)
+                    // #675 B2: title, mark and muted/pin stay in one
+                    // HStack line at every size (the title wraps); at
+                    // accessibility sizes only the time moves below,
+                    // so the mark is never its own line.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(MessageSearchHighlight.attributed(app.messaging.title(for: conversation), query: app.messaging.conversationQuery, accent: accent))
+                            .font(.body.weight(unread ? .bold : .medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                            // The name keeps its room while a swipe narrows the row; the time gives way first.
+                            .layoutPriority(1)
+                        if isGroup {
+                            Image(systemName: "person.2.fill").font(.caption2).foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                        if let affiliation = affiliationModel {
+                            // Company Pages §2.4, visual only here: the
+                            // row is one swipeable, selectable Button.
+                            AffiliationBylineMark(model: affiliation, size: 15)
+                                .accessibilityHidden(true)
+                        }
+                        if conversation.isMuted {
+                            Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                        if pinned {
+                            // Round 61: a quiet pin, not a black one.
+                            Image(systemName: "pin.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                                .rotationEffect(.degrees(45))
+                                .accessibilityHidden(true)
+                        }
                     }
                     if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
                     // Fix: "now"/"5m" froze while the inbox sat open (rows only redraw on data changes);
@@ -1785,6 +1826,7 @@ struct ConversationRow: View {
 
     private var accessibilityLabel: String {
         var parts = [app.messaging.title(for: conversation)]
+        if let affiliation = affiliationModel { parts.append(affiliation.rowLabelFragment) }
         if pinned { parts.append("Pinned") }
         if conversation.isMuted { parts.append("Muted") }
         if let draft { parts.append("Draft: \(draft)") }
@@ -8139,6 +8181,9 @@ struct InboxRowKey: Equatable, Sendable {
     let viewerID: String?
     let pinned: Bool
     let draft: String?
+    /// Selection mode removes the row's affiliation action, so the
+    /// equatable row must re-render when it flips.
+    let selecting: Bool
 }
 
 

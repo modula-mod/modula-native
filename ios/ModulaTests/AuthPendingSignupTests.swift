@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -753,5 +754,35 @@ final class AuthPendingSignupTests: XCTestCase {
         XCTAssertFalse(sent)
         XCTAssertEqual(store.error, "Email required")
         XCTAssertTrue(PendingSignupRouter.log.isEmpty, "a blank email must not hit the network")
+    }
+
+    // MARK: AUTH5 hygiene (synthetic fixtures only)
+
+    func testResetSecretsClearDropsTokenPasswordAndConfirmation() {
+        var secrets = ResetPasswordSecrets(token: "synthetic-token", password: "synthetic-password-10", confirm: "synthetic-password-10")
+        XCTAssertTrue(secrets.canSubmit(busy: false))
+        secrets.clear()
+        XCTAssertEqual(secrets, ResetPasswordSecrets())
+        XCTAssertTrue(secrets.token.isEmpty)
+        XCTAssertTrue(secrets.password.isEmpty)
+        XCTAssertTrue(secrets.confirm.isEmpty)
+        XCTAssertFalse(secrets.canSubmit(busy: false), "a cleared reset screen can never resubmit")
+    }
+
+    func testResetSecretsCanSubmitKeepsTheOldRules() {
+        XCTAssertFalse(ResetPasswordSecrets(password: "synthetic-password-10", confirm: "synthetic-password-10").canSubmit(busy: false), "no token")
+        XCTAssertFalse(ResetPasswordSecrets(token: "synthetic-token", password: "short", confirm: "short").canSubmit(busy: false), "under the minimum")
+        XCTAssertFalse(ResetPasswordSecrets(token: "synthetic-token", password: "synthetic-password-10", confirm: "synthetic-password-11").canSubmit(busy: false), "mismatch")
+        XCTAssertFalse(ResetPasswordSecrets(token: "synthetic-token", password: "synthetic-password-10", confirm: "synthetic-password-10").canSubmit(busy: true), "busy")
+        XCTAssertTrue(ResetPasswordSecrets(token: "synthetic-token", password: "synthetic-password-10", confirm: "synthetic-password-10").canSubmit(busy: false))
+    }
+
+    func testRevealedPasswordHidesWhenSceneLeavesActiveAndStaysHidden() {
+        XCTAssertTrue(AuthPasswordReveal.revealed(true, afterScenePhase: .active))
+        XCTAssertFalse(AuthPasswordReveal.revealed(true, afterScenePhase: .inactive))
+        XCTAssertFalse(AuthPasswordReveal.revealed(true, afterScenePhase: .background))
+        let hidden = AuthPasswordReveal.revealed(true, afterScenePhase: .inactive)
+        XCTAssertFalse(AuthPasswordReveal.revealed(hidden, afterScenePhase: .active), "returning never re-reveals")
+        XCTAssertFalse(AuthPasswordReveal.revealed(false, afterScenePhase: .active))
     }
 }

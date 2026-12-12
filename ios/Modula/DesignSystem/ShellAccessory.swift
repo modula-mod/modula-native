@@ -1772,6 +1772,7 @@ struct InstalledModulesPanel: View {
     @ScaledMetric(relativeTo: .subheadline) private var compactMinimumWidth: CGFloat = 150
     @State private var newFolderFor: String?
     @State private var newFolderName = ""
+    @State private var confirmsLayoutReset = false
     private var folders: [ModulesDockFolder] { ModulesDockPrefs.decodeFolders(foldersRaw) }
     /// The custom-order grids (All, a folder, a small library's rest)
     /// arrange only where the order on screen is the custom order. Pinned
@@ -1911,6 +1912,38 @@ struct InstalledModulesPanel: View {
         HapticEngine.shared.play(.success)
     }
 
+    private var hasCustomLayout: Bool {
+        !pinned.isEmpty || !ModulesDockPrefs.decode(orderRaw).isEmpty
+            || !folders.isEmpty || sort != .standard
+    }
+
+    /// Pins, custom order, folders and sort, on this iPhone only. Installed
+    /// modules and recents are untouched; the panel returns to All.
+    private func resetLayout() {
+        pinnedRaw = ""
+        orderRaw = ""
+        foldersRaw = ""
+        sortRaw = ModulesDockSort.standard.rawValue
+        filter = .all
+        showsAllPins = false
+        HapticEngine.shared.play(.selection)
+    }
+
+    @ViewBuilder private var sortMenuContent: some View {
+        Picker("Sort", selection: $sortRaw) {
+            ForEach(ModulesDockSort.allCases, id: \.rawValue) { option in
+                Text(option.title).tag(option.rawValue)
+            }
+        }
+        if hasCustomLayout {
+            Divider()
+            Button("Reset Modules layout", systemImage: "arrow.counterclockwise", role: .destructive) {
+                confirmsLayoutReset = true
+            }
+            .accessibilityIdentifier("accessory.modules.resetLayout")
+        }
+    }
+
     private func movePin(_ id: String, by delta: Int) {
         pinnedRaw = ModulesDockPrefs.encode(ModulesDockPrefs.move(pinned, id: id, by: delta))
         HapticEngine.shared.play(.selection)
@@ -1992,11 +2025,7 @@ struct InstalledModulesPanel: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Picker("Sort", selection: $sortRaw) {
-                            ForEach(ModulesDockSort.allCases, id: \.rawValue) { option in
-                                Text(option.title).tag(option.rawValue)
-                            }
-                        }
+                        sortMenuContent
                     } label: { Image(systemName: "arrow.up.arrow.down") }
                     .accessibilityLabel("Sort modules")
                     .accessibilityIdentifier("accessory.modules.sort")
@@ -2019,6 +2048,12 @@ struct InstalledModulesPanel: View {
             TextField("Name", text: $newFolderName)
             Button("Create", action: createFolder)
             Button("Cancel", role: .cancel) { newFolderFor = nil; newFolderName = "" }
+        }
+        .alert("Reset Modules layout?", isPresented: $confirmsLayoutReset) {
+            Button("Reset Layout", role: .destructive, action: resetLayout)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Pins, your custom order, folders and sort on this iPhone are cleared. Installed modules and recents stay.")
         }
         .accessibilityIdentifier("accessory.modules.panel")
     }
@@ -2050,11 +2085,7 @@ struct InstalledModulesPanel: View {
     /// path); only one renders at a time.
     private var sortMenu: some View {
         Menu {
-            Picker("Sort", selection: $sortRaw) {
-                ForEach(ModulesDockSort.allCases, id: \.rawValue) { option in
-                    Text(option.title).tag(option.rawValue)
-                }
-            }
+            sortMenuContent
         } label: {
             Image(systemName: "arrow.up.arrow.down")
                 .font(.system(size: 15, weight: .medium))

@@ -69,16 +69,25 @@ actor LiveRepository {
 
     // MARK: - Capabilities
 
-    /// A 404 (routes not deployed yet) or 503 (capability off) both mean the
-    /// feature is unavailable; the UI hides Live instead of erroring.
-    func capabilities() async -> LiveCapabilities {
+    /// Only an answer that means off is disabled: enabled=false, a
+    /// missing route, or CAPABILITY_UNAVAILABLE. Offline, a 5xx or an
+    /// account change throw, so the UI can offer a retry instead of
+    /// claiming the streaming service is still being set up.
+    func capabilities() async throws -> LiveCapabilities {
         do {
             let value: JSONValue = try await client.authenticatedJSON("GET", path: Paths.capabilities)
             let capabilities = LivePayloadDecoder.capabilities(from: value)
             if let url = capabilities.liveKitURL { cachedLiveKitURL = url }
             return capabilities
-        } catch {
-            return .disabled
+        } catch let error as APIError {
+            switch error {
+            case .routeNotFound, .rejected(404, _), .reasonRejected(404, _, _),
+                 .rejected(_, "CAPABILITY_UNAVAILABLE"),
+                 .reasonRejected(_, "CAPABILITY_UNAVAILABLE", _):
+                return .disabled
+            default:
+                throw LiveError.underlying(error)
+            }
         }
     }
 
@@ -160,7 +169,16 @@ actor LiveRepository {
             guard let stream = LivePayloadDecoder.stream(from: value) else { throw APIError.invalidResponse }
             return stream
         } catch let error as APIError {
-            if case .rejected(_, "LIVE_AGE_DECLARATION_EXISTS") = error, birthdate != nil {
+            // The real shape is CONFLICT + details.reason; a top-level
+            // Live code is accepted defensively.
+            let declarationExists: Bool = {
+                if case .reasonRejected(_, _, let reason) = error {
+                    return reason.reason == "LIVE_AGE_DECLARATION_EXISTS"
+                }
+                if case .rejected(_, "LIVE_AGE_DECLARATION_EXISTS") = error { return true }
+                return false
+            }()
+            if declarationExists, birthdate != nil {
                 return try await goLiveWithoutBirthdate(id: id)
             }
             throw LiveError.from(error)

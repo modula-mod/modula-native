@@ -224,19 +224,34 @@ enum SettingsRegistry {
     static func search(query: String, includeDeveloper: Bool) -> [SettingsDestination] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return visibleRoots(includeDeveloper: includeDeveloper) }
-        // Round 25 speed: the lower-cased haystacks are built once, not per destination per keystroke.
-        let needle = trimmed.lowercased()
+        // Round 25 speed: the folded haystacks are built once, not per
+        // destination per keystroke. Cluster 6: every typed word must match,
+        // in any order, instead of the whole query having to appear as one
+        // phrase ("undo shake", "uploads wifi" and "lock app" found nothing).
+        // Folding is case- and diacritic-insensitive, so "capitalise" style
+        // queries with accents still land. Substring words keep the old
+        // behaviour for partial words ("haptic", "monetis").
+        let words = searchWords(trimmed)
+        guard !words.isEmpty else { return [] }
         return zip(destinations, haystacks).compactMap { destination, haystack in
             if !SettingsEligibility.decision(for: destination, developerMode: includeDeveloper).isOffered { return nil }
-            return haystack.contains(needle) ? destination : nil
+            return words.allSatisfy { haystack.contains($0) } ? destination : nil
         }
     }
 
-    /// Title + subtitle + search terms per destination, lower-cased once (same order as `destinations`).
+    /// Folded query words. Punctuation only separates words, so "wi-fi",
+    /// "24-hour" and "double-tap" search as the words people mean.
+    static func searchWords(_ query: String) -> [String] {
+        fold(query).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    /// Title + subtitle + search terms per destination, folded once (same order as `destinations`).
     static let haystacks: [String] = destinations.map { destination in
-        ([destination.title, destination.subtitle] + destination.searchTerms)
-            .joined(separator: " ")
-            .lowercased()
+        fold(([destination.title, destination.subtitle] + destination.searchTerms).joined(separator: " "))
     }
 
     static func visibleRoots(includeDeveloper: Bool) -> [SettingsDestination] {
@@ -392,36 +407,36 @@ enum SettingsRegistry {
             item(.premium(.upsell), "Upgrade preview", "Next plan, no urgency", "arrow.up.circle", .developerOnly, terms: ["upsell", "upgrade"]),
             item(.moliboo, MolibooWorldEntry.title, MolibooWorldEntry.blurb, MolibooWorldEntry.symbol, .implemented, terms: ["moliboo", "moliboos", "world", "mascot", "companion", "care", "chat", "wardrobe", "studio", "stickers", "pebble", "3d"]),
             item(.chats(.root), "Chats", "Composer, previews and chat privacy", "bubble.left.and.bubble.right", .implemented, terms: ["chats", "messages", "messaging", "links", "open links in modula", "browser", "safari", "trackers", "reader", "browsing data"]),
-            item(.chats(.composer), "Composer", "Enter to send and spell check", "keyboard", .implemented, terms: ["composer", "enter to send"]),
-            item(.chats(.previews), "Chat Previews", "Media and link previews", "eye", .implemented, terms: ["previews", "links"]),
-            item(.chats(.privacy), "Chat Privacy", "Read receipts display", "lock.rectangle.on.rectangle", .implemented, terms: ["receipts"]),
-            item(.audio(.root), "Audio", "Playback, voice and haptics", "speaker.wave.2", .implemented, terms: ["audio", "sound", "playback"]),
-            item(.audio(.playback), "Playback", "Autoplay previews", "play.circle", .implemented, terms: ["autoplay"]),
-            item(.audio(.voice), "Voice", "Voice note speed", "waveform", .implemented, terms: ["voice", "speed"]),
+            item(.chats(.composer), "Composer", "Enter to send and spell check", "keyboard", .implemented, terms: ["composer", "enter to send", "spell check"]),
+            item(.chats(.previews), "Chat Previews", "Media and link previews", "eye", .implemented, terms: ["previews", "links", "preview media inline", "link previews", "open links in modula", "block trackers", "browsing data"]),
+            item(.chats(.privacy), "Chat Privacy", "Read receipts display", "lock.rectangle.on.rectangle", .implemented, terms: ["receipts", "read receipts"]),
+            item(.audio(.root), "Audio", "Playback, voice and haptics", "speaker.wave.2", .implemented, terms: ["audio", "sound", "playback", "interface sounds"]),
+            item(.audio(.playback), "Playback", "Autoplay previews", "play.circle", .implemented, terms: ["autoplay", "autoplay previews"]),
+            item(.audio(.voice), "Voice", "Voice note speed", "waveform", .implemented, terms: ["voice", "speed", "raise to listen", "voice message speed"]),
             item(.audio(.haptics), "Audio Haptics", "Haptic on play", "hand.tap", .implemented, terms: ["haptics", "haptic"], anchor: "audio.haptics"),
             item(.language(.root), "Language", "App language on this device", "globe", .implemented, terms: ["language", "locale", "region", "translate", "english"]),
             item(.media(.root), "Media", "Video and image quality", "photo.on.rectangle.angled", .implemented, terms: ["media", "video", "images"]),
-            item(.media(.video), "Video", "Playback quality", "film", .implemented, terms: ["video quality"]),
-            item(.media(.images), "Images", "Upload preferences", "photo", .implemented, terms: ["images", "upload"]),
+            item(.media(.video), "Video", "Playback quality", "film", .implemented, terms: ["video quality", "start muted", "picture in picture", "pip"]),
+            item(.media(.images), "Images", "Upload preferences", "photo", .implemented, terms: ["images", "upload", "high-resolution uploads", "keep original file data", "photo metadata"]),
             item(.media(.downloads), "Media Downloads", "Offline media", "arrow.down.circle", .implemented, terms: ["downloads"]),
-            item(.feed(.root), "Feed", "Home defaults for this device", "rectangle.stack", .implemented, terms: ["feed", "home", "following", "for you"]),
+            item(.feed(.root), "Feed", "Home defaults for this device", "rectangle.stack", .implemented, terms: ["feed", "home", "following", "for you", "media only by default", "hide module posts", "expand reply threads"]),
             item(.battery(.root), "Battery & Data", "Data saver and Low Power", "battery.100.bolt", .implemented, terms: ["battery", "data saver", "low power", "autoplay", "cellular", "autoplay on cellular"]),
             item(.safety(.root), "Safety", "Reporting and sensitive content", "shield.checkered", .implemented, terms: ["safety", "report", "mute"]),
             item(.safety(.reporting), "Reporting", "Your reports and their status", "exclamationmark.bubble", .implemented, terms: ["report"]),
             item(.safety(.muted), "Muted", "Accounts you’ve muted", "speaker.slash", .implemented, terms: ["mute"]),
             item(.safety(.sensitive), "Sensitive content", "Media warnings", "eye.trianglebadge.exclamationmark", .capabilityUnavailable, terms: ["sensitive"], reason: "Posts don’t carry a sensitive-media label yet, so there is no warning to configure."),
             item(.camera(.root), "Camera", "Capture framing and save behaviour", "camera", .implemented, terms: ["camera", "capture"]),
-            item(.camera(.capture), "Capture", "Grid, mirror, format", "viewfinder", .implemented, terms: ["grid", "mirror"]),
+            item(.camera(.capture), "Capture", "Grid, mirror, format", "viewfinder", .implemented, terms: ["grid", "mirror", "show grid", "mirror front camera", "save to photos", "heic", "jpeg"]),
             item(.camera(.permissions), "Camera Permissions", "Camera & mic access", "hand.raised.square", .implemented, terms: ["camera permission", "microphone"]),
-            item(.gestures(.root), "Gestures", "Touch shortcuts", "hand.draw", .implemented, terms: ["gestures", "swipe", "double tap"], anchor: "behaviour.gestures"),
-            item(.finder(.root), "Search", "Lookup behaviour on this device", "magnifyingglass", .implemented, terms: ["search", "finder", "history"], anchor: "behaviour.search"),
-            item(.sharing(.root), "Sharing", "Share sheet defaults", "square.and.arrow.up", .implemented, terms: ["sharing", "share sheet"], anchor: "behaviour.sharing"),
+            item(.gestures(.root), "Gestures", "Touch shortcuts", "hand.draw", .implemented, terms: ["gestures", "swipe", "double tap", "gesture navigation", "edge swipe to go back", "pull down for search", "product hub edge reel", "shake to undo", "swipe posts to save or share", "double-tap to like", "swipe to reply in chats", "chat screen effects", "keep screen on in reels", "keep screen on in reader", "double-tap reaction", "swipe right on a chat", "swipe left on a chat"], anchor: "behaviour.gestures"),
+            item(.finder(.root), "Search", "Lookup behaviour on this device", "magnifyingglass", .implemented, terms: ["search", "finder", "history", "include modules in results", "show people first"], anchor: "behaviour.search"),
+            item(.sharing(.root), "Sharing", "Share sheet defaults", "square.and.arrow.up", .implemented, terms: ["sharing", "share sheet", "system share sheet", "include handle in share text", "copy link instead of opening sheet"], anchor: "behaviour.sharing"),
             item(.location(.root), "Location", "Precise and approximate access", "location", .capabilityUnavailable, terms: ["location", "gps", "map"], reason: "Location features aren’t available yet."),
             item(.location(.map), "Map posts", "Place attachments", "map", .capabilityUnavailable, terms: ["map posts"], reason: "Adding places to posts isn’t available yet."),
             item(.widgets(.root), "Widgets", "Home Screen surfaces", "rectangle.on.rectangle.angled", .capabilityUnavailable, terms: ["widgets", "widgetkit"], reason: "Widgets aren’t available yet."),
             item(.widgets(.gallery), "Widget gallery", "Sizes and timelines", "square.grid.3x3", .capabilityUnavailable, terms: ["widget gallery"], reason: "Widgets aren’t available yet."),
             item(.labs(.root), "Labs", "Optional local experiments", "flask", .implemented, terms: ["labs", "experiments"]),
-            item(.photos(.root), "Photos", "Library access and save behaviour", "photo.on.rectangle", .implemented, terms: ["photos", "library"], anchor: "behaviour.photos"),
+            item(.photos(.root), "Photos", "Library access and save behaviour", "photo.on.rectangle", .implemented, terms: ["photos", "library", "save stories you post", "explain photo access"], anchor: "behaviour.photos"),
             item(.network(.root), "Network", "Upload and preload behaviour", "network", .implemented, terms: ["network", "wifi", "preload"], anchor: "battery.network"),
             item(.digests(.root), "Digests", "Weekly and morning summaries", "envelope.open", .implemented, terms: ["digest", "email summary"]),
             item(.help(.root), "Help", "Guides, contact and status", "questionmark.circle", .implemented, terms: ["help", "support", "faq", "problem"]),
@@ -435,15 +450,15 @@ enum SettingsRegistry {
             item(.migration(.identity), "Identity & Recovery", "Portable identity explained", "person.badge.shield.checkmark", .capabilityUnavailable, terms: ["identity", "portable identity", "principal"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
             item(.migration(.help), "Migration Help", "Nodes, federation and moving explained", "questionmark.circle", .capabilityUnavailable, terms: ["federation", "what is a node", "migration help"], reason: "Moving your account isn’t available yet; these pages only explain how it is intended to work."),
             item(.creator(.root), "Creator", "Studio defaults", "paintbrush.pointed", .implemented, terms: ["creator", "studio"]),
-            item(.creator(.studio), "Studio defaults", "Audience and hints", "slider.horizontal.2.square", .implemented, terms: ["audience"]),
+            item(.creator(.studio), "Studio defaults", "Audience and hints", "slider.horizontal.2.square", .implemented, terms: ["audience", "default audience", "insights tip after publish"]),
             item(.creator(.insights), "Insights", "Engagement and followers from real activity", "chart.line.uptrend.xyaxis", .implemented, terms: ["insights", "analytics", "stats", "your stats"]),
-            item(.focus(.root), "Focus", "Behaviour during iOS Focus", "moon.stars", .implemented, terms: ["focus", "dnd"], anchor: "behaviour.focus"),
+            item(.focus(.root), "Focus", "Behaviour during iOS Focus", "moon.stars", .implemented, terms: ["focus", "dnd", "hide tab badges", "dim activity", "still allow mentions"], anchor: "behaviour.focus"),
             item(.passkeys(.root), "Passkeys", "Passkeys on your account", "person.badge.key", .implemented, terms: ["passkey", "webauthn", "face id sign in", "passwordless"]),
-            item(.translate(.root), "Translate", "Translation hints for posts", "character.book.closed", .implemented, terms: ["translate", "language detect"]),
+            item(.translate(.root), "Translate", "Translation hints for posts", "character.book.closed", .implemented, terms: ["translate", "language detect", "auto-detect language", "show translate on posts", "translation target"]),
             item(.qrCode(.root), "Modula Code", "Profile QR and scanner", "qrcode", .implemented, terms: ["qr", "modula code"]),
             item(.family(.root), "Family Centre", "Teen accounts, parental controls and screen time", "figure.2.and.child.holdinghands", .implemented, terms: ["family", "family centre", "parental", "teen", "teen account", "screen time", "quiet hours", "parent dashboard"]),
-            item(.timeUnits(.root), "Time & Units", "Clocks and measurement", "clock", .implemented, terms: ["time", "units", "metric", "24-hour"]),
-            item(.keyboard(.root), "Keyboard", "Typing shortcuts in Modula", "keyboard", .implemented, terms: ["keyboard", "typing"], anchor: "behaviour.typing"),
+            item(.timeUnits(.root), "Time & Units", "Clocks and measurement", "clock", .implemented, terms: ["time", "units", "metric", "24-hour", "relative timestamps", "distance units", "temperature units", "celsius", "fahrenheit"]),
+            item(.keyboard(.root), "Keyboard", "Typing shortcuts in Modula", "keyboard", .implemented, terms: ["keyboard", "typing", "autocorrect in composers", "auto-capitalise sentences", "autocapitalize"], anchor: "behaviour.typing"),
             item(.connectors(.root), "Connectors", "Services Modula can connect to", "link", .implemented, terms: ["connectors", "oauth", "link account"]),
             item(.integrations(.root), "Integrations", "Extend Modula with services", "puzzlepiece.extension", .capabilityUnavailable, terms: ["integrations", "third party"], reason: "Integrations aren’t available yet."),
             item(.monetisation(.root), "Monetisation", "Plans, payouts and invoices", "creditcard", .capabilityUnavailable, terms: ["monetisation", "monetization", "billing", "subscription", "wallet"], reason: "Plans and payments aren’t available yet."),
@@ -461,7 +476,7 @@ enum SettingsRegistry {
             item(.privacy(.security), "Security Center", "Passkeys, recovery codes, devices and App Lock", "lock.shield.fill", .implemented, terms: ["security", "security center", "2fa", "two-factor", "two factor", "recovery codes", "passkeys", "sign out other devices", "login alerts", "sign in with apple", "authenticator", "totp", "add passkey", "link apple"]),
             item(.privacy(.glassPrivacy), "Glass Privacy", "Conversation privacy levels", "bubble.left.and.bubble.right", .capabilityUnavailable, terms: ["protected chat", "vault chat", "glass"], reason: "Protected chats aren’t available yet."),
             item(.privacy(.blocked), "Blocked Accounts", "People you’ve blocked", "nosign", .implemented, terms: ["blocked", "block list"]),
-            item(.privacy(.appLock), "App Lock", "Passcode lock for this device", "lock.fill", .implemented, terms: ["app lock", "passcode", "pin"], anchor: "privacy.appLock"),
+            item(.privacy(.appLock), "App Lock", "Passcode lock for this device", "lock.fill", .implemented, terms: ["app lock", "passcode", "pin", "hide in app switcher", "lock now", "unlock method", "pattern", "lock backdrop"], anchor: "privacy.appLock"),
             item(.privacy(.biometrics), "Face ID & Biometrics", "Unlock with Face ID or Touch ID", "faceid", .implemented, terms: ["face id", "touch id", "biometrics"], anchor: "privacy.biometrics"),
             item(.modules(.root), "Modules", "Installed modules and permissions", "shippingbox", .implemented, terms: ["modules"]),
             item(.modules(.installed), "Installed Modules", "Modules on this account", "arrow.down.circle", .implemented, terms: ["installed"]),
@@ -469,9 +484,9 @@ enum SettingsRegistry {
             item(.modules(.autoUpdates), "Auto Updates", "Module auto-update policy", "arrow.clockwise", .capabilityUnavailable, terms: ["auto updates"], reason: "Automatic module updates aren’t available yet. App updates are managed by the App Store."),
             item(.modules(.permissions), "Module Permissions", "HostBridge grants", "switch.2", .implemented, terms: ["permissions"]),
             item(.modules(.extensions), "Extensions", "Composer panel tabs from modules", "puzzlepiece.extension", .implemented, terms: ["extensions", "panel extensions"]),
-            item(.dataStorage(.root), "Data & Storage", "Cache, downloads, backup and export", "internaldrive", .implemented, terms: ["storage", "cache", "data", "space", "free up"]),
+            item(.dataStorage(.root), "Data & Storage", "Cache, downloads, backup and export", "internaldrive", .implemented, terms: ["storage", "cache", "data", "space", "free up", "device settings export", "restore settings", "sync"]),
             item(.dataStorage(.storage), "Storage", "Measured local usage", "externaldrive", .implemented, terms: ["storage", "mb"]),
-            item(.dataStorage(.packages), "Storage & Downloads", "Downloaded packages and shared runtimes", "square.stack.3d.up", .implemented, terms: ["packages", "games", "runtimes", "models"]),
+            item(.dataStorage(.packages), "Storage & Downloads", "Downloaded packages and shared runtimes", "square.stack.3d.up", .implemented, terms: ["packages", "games", "runtimes", "models", "downloads over cellular"]),
             item(.dataStorage(.cache), "Cache", "Clear rebuildable cache", "xmark.bin", .implemented, terms: ["cache", "clear"]),
             item(.dataStorage(.downloads), "Downloads", "Downloaded content", "arrow.down.to.line", .implemented, terms: ["downloads"]),
             item(.dataStorage(.backup), "Backup", "Account or module backup", "arrow.clockwise.icloud", .capabilityUnavailable, terms: ["backup"], reason: "Backup isn’t available yet."),

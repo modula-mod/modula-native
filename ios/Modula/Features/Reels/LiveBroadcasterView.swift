@@ -33,6 +33,7 @@ struct LiveBroadcasterView: View {
     @State private var birthdate = Calendar.current.date(byAdding: .year, value: -25, to: Date()) ?? Date()
     @State private var birthdateConfirmed: Bool = UserDefaults.standard.bool(forKey: LiveBirthdateDefaults.confirmedKey)
     @State private var stats = LiveSessionStats()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Phase { case setup, live, summary }
 
@@ -120,13 +121,13 @@ struct LiveBroadcasterView: View {
             try await engine.connect(url: token.url, token: token.token, publish: true)
             stream = live
             stats.startedAt = Date()
-            withAnimation { phase = .live }
+            withAnimation(reduceMotion ? nil : .default) { phase = .live }
         } catch {
             // A failed start must not leave a half-connected room or an
             // orphaned scheduled stream behind.
             await engine.disconnect()
             if let created { try? await repository.cancelStream(id: created.id) }
-            errorMessage = (error as? LiveError)?.userFacingMessage
+            errorMessage = (error as? LiveError)?.userFacingMessage(capabilities: capabilities)
                 ?? (error as? LocalizedError)?.errorDescription
                 ?? "Couldn't start your live. Try again."
         }
@@ -144,7 +145,7 @@ struct LiveBroadcasterView: View {
         }
         stats.duration = Date().timeIntervalSince(stats.startedAt ?? Date())
         await engine.disconnect()
-        withAnimation { phase = .summary }
+        withAnimation(reduceMotion ? nil : .default) { phase = .summary }
     }
 }
 
@@ -271,7 +272,7 @@ private struct LiveBroadcasterSetupView: View {
                     .font(.system(size: 120, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .contentTransition(.numericText(countsDown: true))
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                     .accessibilityLabel("Going live in \(countdown)")
             }
         }
@@ -324,7 +325,7 @@ private struct LiveBroadcasterSetupView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.8))
                     .padding(.horizontal, 10)
-                    .frame(height: 34)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
                     .modulaGlass(in: Capsule(), interactive: false)
                     .accessibilityLabel("Everyone can watch this live")
             }
@@ -338,7 +339,7 @@ private struct LiveBroadcasterSetupView: View {
             .lineLimit(1)
             .foregroundStyle(.white)
             .padding(.horizontal, 10)
-            .frame(height: 34)
+            .frame(minHeight: ModulaLayout.minimumTouch)
             .modulaGlass(in: Capsule(), interactive: true, tint: on ? .white.opacity(0.25) : nil)
             .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -382,6 +383,12 @@ private struct LiveBroadcasterRoomView: View {
     @State private var modError: String?
     @State private var elapsed: TimeInterval = 0
     @State private var endedRemotely = false
+    @State private var chatAtBottom = true
+    @State private var newCommentIDs: Set<String> = []
+    @State private var pendingOwnScrollID: String?
+    /// At-bottom as it was when a merge began, before new content can
+    /// change the scroll geometry and flip it to false.
+    @State private var mergeWasAtBottom: Bool?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -433,7 +440,7 @@ private struct LiveBroadcasterRoomView: View {
         }
         .sheet(item: $modTarget) { message in
             LiveModerationSheet(
-                message: message,
+                message: message, hostActorId: stream.host.actorId,
                 onDelete: { await deleteMessage(message) },
                 onMute: { await muteViewer(message) },
                 onBan: { await banViewer(message) }
@@ -486,7 +493,7 @@ private struct LiveBroadcasterRoomView: View {
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(comments.filter { !$0.isDeleted }) { comment in
-                        Button { modTarget = comment } label: {
+                        HStack(alignment: .center, spacing: 6) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(comment.authorHandle.isEmpty ? "viewer" : comment.authorHandle)
                                     .font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.8))
@@ -494,23 +501,62 @@ private struct LiveBroadcasterRoomView: View {
                             }
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
+                            Button { modTarget = comment } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .foregroundStyle(.white)
+                                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Moderate comment from \(comment.authorHandle.isEmpty ? "viewer" : comment.authorHandle)")
                         }
-                        .buttonStyle(.plain)
                         .id(comment.id)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
             .frame(maxWidth: 280, maxHeight: 260)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)], startPoint: .top, endPoint: .bottom))
-            .onChange(of: comments.count) { _, _ in
-                if let last = comments.filter({ !$0.isDeleted }).last {
-                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                LiveChatScrollPolicy.isAtBottom(offsetY: Double(geo.contentOffset.y), containerHeight: Double(geo.containerSize.height), contentHeight: Double(geo.contentSize.height), bottomInset: Double(geo.contentInsets.bottom))
+            } action: { _, atBottom in
+                chatAtBottom = atBottom
+                if atBottom { newCommentIDs = [] }
+            }
+            .onChange(of: comments.map(\.id)) { old, new in
+                // Identity, not count: at the cap the count never changes.
+                newCommentIDs.formIntersection(new)
+                let wasAtBottom = mergeWasAtBottom ?? chatAtBottom
+                mergeWasAtBottom = nil
+                if let own = pendingOwnScrollID, new.contains(own) {
+                    pendingOwnScrollID = nil
+                    newCommentIDs = []
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(own, anchor: .bottom) }
+                } else if LiveChatScrollPolicy.shouldFollow(atBottom: wasAtBottom, old: old, new: new),
+                          let last = comments.last {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(last.id, anchor: .bottom) }
+                } else if !wasAtBottom {
+                    newCommentIDs.formUnion(LiveChatScrollPolicy.newlySeenIDs(old: old, new: new))
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if !newCommentIDs.isEmpty {
+                    Button("New comments") {
+                        newCommentIDs = []
+                        if let last = comments.filter({ !$0.isDeleted }).last {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(minHeight: ModulaLayout.minimumTouch)
+                    .modulaGlass(in: Capsule(), interactive: true)
+                    .accessibilityIdentifier("live.comments.new")
                 }
             }
         }
-        .accessibilityLabel("Live comments. Long-press a comment to moderate it.")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Live comments")
     }
 
     private var sideActions: some View {
@@ -524,14 +570,20 @@ private struct LiveBroadcasterRoomView: View {
                 systemImage: engine.isMicrophoneEnabled ? "mic.fill" : "mic.slash.fill",
                 foreground: .white
             ) {
-                Task { try? await engine.setMicrophoneEnabled(!engine.isMicrophoneEnabled) }
+                Task {
+                    do { try await engine.setMicrophoneEnabled(!engine.isMicrophoneEnabled); modError = nil }
+                    catch { modError = engine.isMicrophoneEnabled ? "Couldn't mute the microphone. It is still on." : "Couldn't unmute the microphone. It is still off." }
+                }
             }
             ModulaGlassIconButton(
                 title: engine.isCameraEnabled ? "Turn camera off" : "Turn camera on",
                 systemImage: engine.isCameraEnabled ? "video.fill" : "video.slash.fill",
                 foreground: .white
             ) {
-                Task { try? await engine.setCameraEnabled(!engine.isCameraEnabled) }
+                Task {
+                    do { try await engine.setCameraEnabled(!engine.isCameraEnabled); modError = nil }
+                    catch { modError = engine.isCameraEnabled ? "Couldn't turn the camera off. It is still on." : "Couldn't turn the camera on. It is still off." }
+                }
             }
             ModulaGlassIconButton(title: "Flip camera", systemImage: "arrow.triangle.2.circlepath.camera", foreground: .white) {
                 Task { await engine.flipCamera() }
@@ -574,7 +626,7 @@ private struct LiveBroadcasterRoomView: View {
                 let message = try await repository.sendChat(id: attempt.streamId, body: attempt.text)
                 if chat.succeed(attempt) {
                     stats.comments += 1
-                    merge(messages: [message])
+                    mergeOwn(message)
                 }
             } catch {
                 let failure = (error as? LiveError) ?? .underlying(.invalidResponse)
@@ -598,20 +650,25 @@ private struct LiveBroadcasterRoomView: View {
         Task { await repository.sendReaction(id: stream.id, emoji: "❤️") }
     }
 
-    private func merge(messages: [LiveChatMessage]) {
-        var byId = Dictionary(uniqueKeysWithValues: comments.map { ($0.id, $0) })
-        for message in messages { byId[message.id] = message }
-        var merged = Array(byId.values)
-        merged.sort { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
-        if merged.count > 100 { merged.removeFirst(merged.count - 100) }
+    private func mergePolled(page: [LiveChatMessage], isComplete: Bool, pollStartedAt: Date) {
+        mergeWasAtBottom = chatAtBottom
+        let merged = LiveChatMerge.polled(existing: comments, page: page, isComplete: isComplete, pollStartedAt: pollStartedAt)
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { comments = merged }
+    }
+
+    private func mergeOwn(_ message: LiveChatMessage) {
+        mergeWasAtBottom = chatAtBottom
+        pendingOwnScrollID = message.id
+        let merged = LiveChatMerge.own(existing: comments, message: message)
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { comments = merged }
     }
 
     private func pollLoop() async {
         while !Task.isCancelled {
             do {
+                let pollStartedAt = Date()
                 let page = try await repository.chatHistory(id: stream.id)
-                merge(messages: page.messages)
+                mergePolled(page: page.messages, isComplete: page.nextCursor == nil, pollStartedAt: pollStartedAt)
             } catch {
                 // Chat polling is best-effort; the room stays live on errors.
             }
@@ -673,6 +730,7 @@ private struct LiveBroadcasterRoomView: View {
 
 private struct LiveModerationSheet: View {
     let message: LiveChatMessage
+    let hostActorId: String
     var onDelete: () async -> Void
     var onMute: () async -> Void
     var onBan: () async -> Void
@@ -696,11 +754,15 @@ private struct LiveModerationSheet: View {
                         Button("Delete comment", role: .destructive) {
                             Task { await onDelete(); dismiss() }
                         }
-                        Button("Mute for 10 minutes") {
-                            Task { await onMute(); dismiss() }
-                        }
-                        Button("Ban from this live", role: .destructive) {
-                            Task { await onBan(); dismiss() }
+                        // The server rejects the host as a mute/ban
+                        // target; deleting your own comment stays.
+                        if message.actorId != hostActorId {
+                            Button("Mute for 10 minutes") {
+                                Task { await onMute(); dismiss() }
+                            }
+                            Button("Ban from this live", role: .destructive) {
+                                Task { await onBan(); dismiss() }
+                            }
                         }
                     }
                 }

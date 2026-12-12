@@ -57,6 +57,15 @@ struct DraftsView: View {
                         options: ScheduledPostState.allCases,
                         title: { $0.title }
                     )
+                    if app.scheduledPosts.filter == .failed && !app.scheduledPosts.items.isEmpty {
+                        Label(
+                            "Needs attention — these posts didn’t publish. Try again, pick a new time, copy the text to a draft, or discard them.",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("drafts.scheduled.needsAttention")
+                    }
                     if app.scheduledPosts.isLoading && app.scheduledPosts.items.isEmpty {
                         ProgressView()
                     } else if app.scheduledPosts.items.isEmpty {
@@ -73,11 +82,18 @@ struct DraftsView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.preview)
                                             .lineLimit(2)
-                                        Text(item.publishAt.formatted(date: .abbreviated, time: .shortened))
+                                        // Find 179: the zone this time is
+                                        // shown in, and a plain reason
+                                        // instead of the server's code.
+                                        Text(ScheduledPostTimeZone.line(for: item.publishAt))
                                             .font(.footnote)
                                             .foregroundStyle(.secondary)
-                                        if item.state != .pending {
-                                            Text(item.state.title + (item.state == .failed && item.failureReason != nil ? " — \(item.failureReason!)" : ""))
+                                        if item.state == .failed {
+                                            Text(item.plainFailureReason)
+                                                .font(.footnote)
+                                                .foregroundStyle(.secondary)
+                                        } else if item.state != .pending {
+                                            Text(item.state.title)
                                                 .font(.footnote)
                                                 .foregroundStyle(.secondary)
                                         }
@@ -92,6 +108,26 @@ struct DraftsView: View {
                                     }
                                     .font(.footnote.weight(.semibold))
                                     .buttonStyle(.bordered)
+                                }
+
+                                if item.state == .failed {
+                                    // Find 179: needs attention, with a way out.
+                                    // Try again and Reschedule go through the
+                                    // server retry, which re-checks the media
+                                    // and the pending cap; the text copy is
+                                    // local and says the media stays behind.
+                                    HStack {
+                                        Button("Try again") { Task { await app.scheduledPosts.retry(id: item.id) } }
+                                        Button("Reschedule") { rescheduleTarget = item }
+                                        Button("Discard") { pendingCancelScheduled = item }
+                                    }
+                                    .font(.footnote.weight(.semibold))
+                                    .buttonStyle(.bordered)
+                                    if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        Button("Copy text to a new draft") { copyTextToDraft(item) }
+                                            .font(.footnote.weight(.semibold))
+                                            .buttonStyle(.bordered)
+                                    }
                                 }
                             }
                             .accessibilityIdentifier("drafts.scheduled.\(item.id)")
@@ -256,14 +292,16 @@ struct DraftsView: View {
             Text("This cannot be undone.")
         }
         .confirmationDialog(
-            "Cancel this scheduled post?",
+            pendingCancelScheduled?.state == .failed
+                ? "Discard this failed post?"
+                : "Cancel this scheduled post?",
             isPresented: Binding(
                 get: { pendingCancelScheduled != nil },
                 set: { if !$0 { pendingCancelScheduled = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("Cancel post", role: .destructive) {
+            Button(pendingCancelScheduled?.state == .failed ? "Discard post" : "Cancel post", role: .destructive) {
                 if let pending = pendingCancelScheduled {
                     Task {
                         if await app.scheduledPosts.cancel(id: pending.id) {
@@ -275,15 +313,25 @@ struct DraftsView: View {
             }
             Button("Keep it", role: .cancel) { pendingCancelScheduled = nil }
         } message: {
-            Text("It won’t publish at the scheduled time.")
+            Text(pendingCancelScheduled?.state == .failed
+                ? "It will be removed from Failed. Copy the text to a draft first if you want to keep it."
+                : "It won’t publish at the scheduled time.")
         }
         .sheet(item: $rescheduleTarget) { item in
             NavigationStack {
                 PostScheduleSheet(
-                    initial: item.publishAt,
+                    // A failed post's time is in the past, outside the
+                    // picker's range: start from the sheet's own default.
+                    initial: item.state == .failed ? nil : item.publishAt,
                     policy: app.creationCapabilities.schedulePolicy,
                     onSave: { date in
-                        Task { await app.scheduledPosts.reschedule(id: item.id, to: date) }
+                        Task {
+                            if item.state == .failed {
+                                await app.scheduledPosts.retry(id: item.id, publishAt: date)
+                            } else {
+                                await app.scheduledPosts.reschedule(id: item.id, to: date)
+                            }
+                        }
                         rescheduleTarget = nil
                     },
                     onClear: { rescheduleTarget = nil },
@@ -291,6 +339,18 @@ struct DraftsView: View {
                 )
             }
         }
+    }
+
+    /// Find 179: text only, and the message says so. The scheduled post
+    /// stays where it is until the user discards it.
+    private func copyTextToDraft(_ item: ScheduledPost) {
+        guard let draft = item.textOnlyDraft() else { return }
+        app.drafts.upsertPost(draft, debounce: false)
+        HapticEngine.shared.play(.success)
+        app.navigation.flash(
+            "Text copied to a new draft. Photos and videos were not copied.",
+            symbol: "doc.text"
+        )
     }
 
     private func syncEnabled(for kind: DraftKind) -> Bool {

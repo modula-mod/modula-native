@@ -88,65 +88,14 @@ struct CameraSettingsHost: View {
 // swipe to reply, keep-awake, inbox swipe actions) — those controls now live on
 // the reachable page and this host was removed (UI audit 2026-12-08).
 
-// MARK: - Finder (search prefs — not Discover)
-
-struct FinderSettingsHost: View {
-    let route: FinderSettingsRoute
-    @Environment(AppEnvironment.self) private var app
-    @AppStorage("settings.finder.includeModules") private var includeModules = true
-    @AppStorage("settings.finder.peopleFirst") private var peopleFirst = false
-
-    var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Search", subtitle: "How lookup behaves on this device.", symbol: "magnifyingglass")
-                SettingsSceneGraphic(style: .constellation)
-                // Search doesn't keep a recent-searches history yet, so the
-                // "Save recent searches" toggle and "Clear" row were removed
-                // rather than shown as controls that do nothing.
-                SettingsToggleCard {
-                    Toggle("Include modules in results", isOn: $includeModules)
-                    Toggle("Prefer people first", isOn: $peopleFirst)
-                }
-                SettingsAPIFootnote(text: "Applies to the All results in Search. The Modules tab always shows modules.")
-            }
-            .navigationTitle("Search")
-            .navigationBarTitleDisplayMode(.inline)
-            .accessibilityIdentifier("settings.finder")
-        }
-    }
-}
-
-// MARK: - Sharing
-
-struct SharingSettingsHost: View {
-    let route: SharingSettingsRoute
-    @AppStorage("settings.sharing.includeHandle") private var includeHandle = true
-    @AppStorage("settings.sharing.preferNativeSheet") private var preferNative = true
-    @AppStorage("settings.sharing.copyAsLink") private var copyAsLink = false
-
-    var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Sharing", subtitle: "Defaults for the share sheet.", symbol: "square.and.arrow.up")
-                SharingFlowGraphic(preferSheet: preferNative, copyAsLink: copyAsLink)
-                SettingsToggleCard {
-                    Toggle("Include @handle in share text", isOn: $includeHandle)
-                        .settingsAnchor("sharing.handle")
-                    Toggle("Prefer system share sheet", isOn: $preferNative)
-                        .settingsAnchor("sharing.sheet")
-                    Toggle("Copy link instead of opening sheet", isOn: $copyAsLink)
-                        .settingsAnchor("sharing.link")
-                }
-                SettingsAPIFootnote(text: "Used when you share a post from Home or a post page. Copy link wins over the share sheet.")
-            }
-            .navigationTitle("Sharing")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-}
+// Search, Sharing, Photos and Network have no hosts here: the
+// destination host routes .finder/.sharing/.photos (with .gestures,
+// .keyboard and .focus) to GeneralBehaviourSettingsPage and .network
+// (with .battery) to BatteryNetworkSettingsPage. The four duplicate
+// hosts that stood here were unreachable, carried stale copy ("Search
+// doesn't keep a recent-searches history yet") and a second set of
+// anchors for the same keys — removed in screen pass C, exactly as the
+// old Gestures host was.
 
 // MARK: - Location
 
@@ -192,6 +141,7 @@ struct LocationSettingsHost: View {
 
 struct WidgetsSettingsHost: View {
     let route: WidgetsSettingsRoute
+    @Environment(AppEnvironment.self) private var app
 
     var body: some View {
         switch route {
@@ -205,7 +155,15 @@ struct WidgetsSettingsHost: View {
                     widgetPreview("Module", "shippingbox")
                     widgetPreview("Compose", "plus")
                 }
-                SettingsAPIFootnote(text: "Previews of Modula widgets.")
+                // No dead end: Home Screen widgets are not available, but
+                // the Board is the real widget surface today, so this page
+                // leads there instead of ending at previews.
+                SettingsGroup(title: "Available now") {
+                    SettingsNavigationRow(title: "Your Board", subtitle: "Clock, checklist, drafts, Moliboo and more — arranged by you", symbol: "square.grid.2x2") {
+                        app.navigation.push(.board)
+                    }
+                }
+                SettingsAPIFootnote(text: "Home Screen and Lock Screen widgets aren't available yet; the tiles above are previews, not widgets you can add. The Board inside Modula is real today.")
             }
             .navigationTitle("Widgets")
             .navigationBarTitleDisplayMode(.inline)
@@ -271,77 +229,6 @@ struct LabsSettingsHost: View {
             .navigationTitle("Labs")
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("settings.labs")
-        }
-    }
-}
-
-// MARK: - Photos library prefs
-
-struct PhotosSettingsHost: View {
-    let route: PhotosSettingsRoute
-    @AppStorage("settings.photos.autoSaveStories") private var autoSaveStories = false
-    @AppStorage("settings.photos.limitedLibraryHint") private var limitedHint = true
-
-    var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Photos", subtitle: "Library access and save behaviour.", symbol: "photo.on.rectangle")
-                SettingsSceneGraphic(style: .filmstrip)
-                SettingsToggleCard {
-                    Toggle("Save Stories you post to Photos", isOn: $autoSaveStories)
-                    Toggle("Explain photo access in the composer", isOn: $limitedHint)
-                }
-                Button("Open iOS Photos access") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
-                .buttonStyle(.modulaSecondary)
-                SettingsAPIFootnote(text: "Modula picks photos through the iOS picker, so it never needs your whole library. Saving Stories asks for add-only access the first time.")
-            }
-            .navigationTitle("Photos")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-}
-
-// MARK: - Network diagnostics feel (distinct from Battery)
-
-struct NetworkSettingsHost: View {
-    let route: NetworkSettingsRoute
-    @Environment(AppEnvironment.self) private var app
-    @AppStorage("settings.network.preferWiFiUploads") private var preferWiFi = true
-    @AppStorage("settings.network.preloadMedia") private var preload = true
-
-    var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Network", subtitle: "Upload and preload behaviour on this device.", symbol: "network")
-                SettingsSceneGraphic(style: .meter)
-                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
-                    SettingsStatChip(label: "Server", value: "Modula", symbol: "server.rack")
-                    SettingsStatChip(label: "Preload", value: preload ? "On" : "Off", symbol: "arrow.down.circle")
-                }
-                SettingsToggleCard {
-                    Toggle("Prefer Wi‑Fi for large uploads", isOn: $preferWiFi)
-                    Toggle("Preload media on Wi‑Fi", isOn: $preload)
-                }
-                Text("Uploads over 25 MB wait for Wi‑Fi on cellular or Low Data Mode. With preload on, videos in your feed download ahead of time on Wi‑Fi only.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                SettingsGroup(title: "Related") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Battery & Data", subtitle: "Data saver", symbol: "battery.100.bolt") {
-                            app.navigation.open(.settings(.battery(.root)))
-                        }
-                    }
-                }
-                SettingsAPIFootnote(text: "Saved on this device.")
-            }
-            .navigationTitle("Network")
-            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

@@ -29,7 +29,9 @@ import Foundation
 /// - `POST /v1/pages/:actorId/affiliations` `{personHandle, title}` —
 ///   page-side invite. `POST /v1/me/affiliations` `{pageHandle, title}` —
 ///   person-side request. `GET /v1/me/affiliation-invites` — the inbox,
-///   both directions. `POST /v1/me/affiliations/:id/accept|decline|revoke`,
+///   both directions. `GET /v1/me/affiliations` — the caller's own
+///   person-side rows in every state, both hide flags included.
+///   `POST /v1/me/affiliations/:id/accept|decline|revoke`,
 ///   `PATCH /v1/me/affiliations/:id` `{personHidden?|pageHidden?}`.
 /// - Profile DTOs gain `page` (§1.3) and `affiliations` (§2.4) blocks;
 ///   post authors carry them via the full profile DTO, comment authors
@@ -251,6 +253,71 @@ struct PageAffiliation: Equatable, Sendable, Identifiable {
     /// manage view is private to owner/Admin, so it shows every state.)
     var showsOnPageRoster: Bool { isActive && !pageHidden }
 
+    /// The server only accepts hide changes once a row is active
+    /// (`patchAffiliation` refuses invited and closed rows), and only
+    /// invited/active rows can be revoked. Controls follow exactly
+    /// that, so the screen never offers an action the server refuses.
+    var canChangePersonVisibility: Bool { isActive }
+    var canRevoke: Bool { isInvited || isActive }
+
+    /// Person-side state copy for My Affiliations. Deliberately never
+    /// claims a row is shown publicly: this DTO does not carry the
+    /// page owner's organisation-verification gate, so "active" is all
+    /// the client actually knows. Both hide flags are named when set.
+    var personStateLabel: String {
+        switch state {
+        case "invited":
+            return invitedBy == "page"
+                ? "Invited — waiting for you"
+                : "Requested — waiting for the page"
+        case "active":
+            switch (personHidden, pageHidden) {
+            case (true, true): return "Active — hidden by you and by the page"
+            case (true, false): return "Active — hidden by you"
+            case (false, true): return "Active — hidden by the page"
+            case (false, false): return "Active"
+            }
+        case "declined": return "Declined"
+        case "revoked": return "Revoked"
+        default: return state.capitalized
+        }
+    }
+
+    /// Withdrawing your own still-pending request and revoking an
+    /// agreed affiliation are the same server call, but not the same
+    /// act — label the one the person is actually doing.
+    var revokeActionLabel: String {
+        isInvited && invitedBy != "page" ? "Withdraw request" : "Revoke"
+    }
+
+    /// Unhiding only clears `personHidden`. Public display also needs
+    /// the page owner's organisation verification (and the page not
+    /// hiding its roster), neither of which this button controls — so
+    /// it never promises the row will be shown.
+    var personVisibilityActionLabel: String {
+        personHidden ? "Stop hiding" : "Hide from my identity"
+    }
+
+    /// A deleted page identity comes back with empty handle and name;
+    /// that must read as what it is, never as a bare "@" or a blank.
+    var pageDisplayLabel: String {
+        if !pageDisplayName.isEmpty { return pageDisplayName }
+        if !pageHandle.isEmpty { return "@\(pageHandle)" }
+        return "A page that is no longer available"
+    }
+
+    var pageHandleLabel: String? {
+        pageHandle.isEmpty ? nil : "@\(pageHandle)"
+    }
+
+    /// Accept/Decline live in Page invites; a pending invite here
+    /// offers only Revoke, so say where the decision is made.
+    var personInvitePointer: String? {
+        isInvited && invitedBy == "page"
+            ? "Accept or decline this invite in Page invites."
+            : nil
+    }
+
     static func from(_ value: JSONValue) -> PageAffiliation? {
         guard let affiliationId = value["affiliationId"]?.string,
               let pageActorId = value["pageActorId"]?.string,
@@ -275,6 +342,16 @@ struct PageAffiliation: Equatable, Sendable, Identifiable {
 
     static func decodeList(_ value: JSONValue?) -> [PageAffiliation] {
         (value?.array ?? []).compactMap(PageAffiliation.from)
+    }
+
+    /// `GET /v1/me/affiliations` exactly as the server sends it:
+    /// `{affiliations: [...]}`. A missing key or a malformed row is a
+    /// failed read, never a successfully empty or shortened list —
+    /// this is the one screen where a hidden row must be findable.
+    static func decodeMyAffiliations(_ value: JSONValue) -> [PageAffiliation]? {
+        guard let items = value["affiliations"]?.array else { return nil }
+        let rows = items.compactMap(PageAffiliation.from)
+        return rows.count == items.count ? rows : nil
     }
 }
 
@@ -483,6 +560,19 @@ extension GreenfieldClient {
     func listAffiliationInvites() async throws -> [PageAffiliation] {
         let value = try await authenticatedJSON("GET", path: "/v1/me/affiliation-invites")
         return PageAffiliation.decodeList(value["invites"] ?? value)
+    }
+
+    /// The caller's own person-side affiliation rows in EVERY state
+    /// (invited, active, declined, revoked), newest first, with both
+    /// hide flags — `listMyAffiliations` on the server. The public DTO
+    /// only carries displayable rows, so this private read is what
+    /// makes a hidden row findable again to unhide it.
+    func listMyAffiliations() async throws -> [PageAffiliation] {
+        let value = try await authenticatedJSON("GET", path: "/v1/me/affiliations")
+        guard let rows = PageAffiliation.decodeMyAffiliations(value) else {
+            throw APIError.invalidResponse
+        }
+        return rows
     }
 
     /// The non-initiating side accepts — the consent event for the title

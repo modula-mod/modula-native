@@ -1,6 +1,8 @@
+import CoreTransferable
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: - Shared Photo / Camera attach stage
 //
@@ -137,7 +139,9 @@ struct ComposeMediaAttachStage: View {
     var onPhotosPicked: ([PhotosPickerItem]) -> Void
     var onCameraPhoto: (UIImage) -> Void
     var onCameraVideo: ((URL) -> Void)? = nil
-    /// When set, the Library tab shows the in-app PhotoKit grid instead of the system picker.
+    /// When set, the Library tab shows the in-app PhotoKit grid, with the
+    /// permission-free system picker beside it (find 305A): opening the tab
+    /// never prompts, and a denied library is never a dead end.
     var photoLibrary: ModulaPhotoLibraryModel? = nil
     var onAssetsPicked: (([PHAsset]) -> Void)? = nil
     var allowsVideo = false
@@ -301,6 +305,8 @@ struct ComposeMediaAttachStage: View {
             onExpand: expandable ? { gridExpanded = true } : nil,
             allowsVideo: allowsVideo,
             onVideoBlocked: onVideoBlocked,
+            onSystemPickerItems: { items in handleSystemPickerItems(items) },
+            systemPickerCanHandleVideos: onCameraVideo != nil,
             onAdd: {
                 let ids = gridSelection
                 let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
@@ -313,6 +319,36 @@ struct ComposeMediaAttachStage: View {
                 HapticEngine.shared.play(.success)
             }
         )
+    }
+
+    /// Find 305A: what the system picker hands back goes through the same
+    /// doors as everything else here, never a shortcut. Photos go to the
+    /// existing photos-picked door, which re-encodes stills and fails
+    /// closed when it cannot (the photo is not added); the named
+    /// exceptions are GIFs, kept originals with high-resolution
+    /// uploads on, and videos, which are copied as they are — the
+    /// same wording Settings → Media → Images shows the person;
+    /// a video is copied to a file and given to the destination's video
+    /// handler, which is the same handler the grid's own videos use. The
+    /// picker carries no photo library, so no asset identifier exists to
+    /// keep. A mixed pick is two handlers, so the order between its photos
+    /// and its videos is the destination's, not promised here.
+    private func handleSystemPickerItems(_ items: [PhotosPickerItem]) {
+        let videos = items.filter { ModulaPhotoPickerRules.isVideo($0.supportedContentTypes) }
+        let photos = items.filter { !ModulaPhotoPickerRules.isVideo($0.supportedContentTypes) }
+        gridExpanded = false
+        withAnimation(motion) { stage = .collapsed }
+        if !photos.isEmpty { onPhotosPicked(photos) }
+        guard !videos.isEmpty, let onCameraVideo else { return }
+        Task {
+            for item in videos {
+                if let file = try? await item.loadTransferable(type: ComposePickedVideoFile.self) {
+                    onCameraVideo(file.url)
+                } else {
+                    HapticEngine.shared.play(.warning)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -382,6 +418,25 @@ private struct ComposeMediaLibraryPickerLabel: View {
         .overlay {
             RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                 .strokeBorder(accent.opacity(0.35), lineWidth: 0.9)
+        }
+    }
+}
+
+/// A picked video as a real file copy, because the picker's own file is
+/// only lent for the import. The destination imports it from here, exactly
+/// as it imports the grid's exported video file.
+private struct ComposePickedVideoFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { video in
+            SentTransferredFile(video.url)
+        } importing: { received in
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("compose-video-\(UUID().uuidString)")
+                .appendingPathExtension(received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return ComposePickedVideoFile(url: copy)
         }
     }
 }

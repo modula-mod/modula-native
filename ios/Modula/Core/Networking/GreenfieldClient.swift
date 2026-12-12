@@ -10,6 +10,17 @@ struct StepUpRequirement: Equatable, Sendable {
 /// One entry of the structured dependency details the server sends with
 /// `DEPENDENCY_UNSATISFIED` (in `error.details.missing`) and
 /// `DEPENDENCY_BLOCKED` (in `error.details.dependants`).
+/// The validated `error.details.reason` of a refusal whose top-level
+/// code is from the frozen v1 set (Live sends FORBIDDEN/CONFLICT/… with
+/// the Live-specific meaning in the reason), plus the follower counts
+/// the Live follower refusal carries. Only `LIVE_` reasons are carried:
+/// every other caller's `.rejected` handling is exactly as it was.
+struct APIErrorReason: Equatable, Sendable {
+    var reason: String
+    var followers: Int?
+    var minFollowers: Int?
+}
+
 struct APIDependencyDetail: Equatable, Sendable {
     let moduleId: String
     let versionRange: String?
@@ -34,6 +45,10 @@ enum APIError: Error, LocalizedError, Equatable {
     /// `DEPENDENCY_BLOCKED`); the third value names the modules involved, from
     /// `error.details.missing` / `error.details.dependants`.
     case dependencyRejected(Int, String, [APIDependencyDetail])
+    /// A refusal carrying a validated `LIVE_` `details.reason`. The
+    /// top-level code stays the frozen one the server sent; the reason
+    /// is never guessed from it.
+    case reasonRejected(Int, String, APIErrorReason)
     /// Session is still valid; the action needs a recent re-auth. Optional `action` and
     /// `maxAgeSeconds` come from `error.details` when the server provides them.
     case stepUpRequired(StepUpRequirement)
@@ -77,6 +92,12 @@ enum APIError: Error, LocalizedError, Equatable {
         case .rejected(let status, _) where status >= 500:
             "Modula is having trouble right now. Try again in a moment."
         case .rejected: "Unable to complete the request. Try again."
+        case .reasonRejected(let status, let code, _):
+            // Live maps its own reasons; anything reaching here unmapped
+            // gets the frozen code's copy, except bare FORBIDDEN module
+            // wording, which would be false for a Live refusal.
+            code == "FORBIDDEN" ? "Unable to complete the request. Try again."
+                : APIError.rejected(status, code).userFacingMessage
         }
     }
 
@@ -99,6 +120,8 @@ enum APIError: Error, LocalizedError, Equatable {
             true
         case .rejected(let status, _) where status >= 500:
             true
+        case .reasonRejected(let status, _, _) where status >= 500:
+            true
         default:
             false
         }
@@ -109,6 +132,8 @@ enum APIError: Error, LocalizedError, Equatable {
         case .rejected(let status, let code): return "Greenfield request failed (\(status), \(code))."
         case .dependencyRejected(let status, let code, let details):
             return "Greenfield request failed (\(status), \(code), dependencies=\(details.map(\.moduleId).joined(separator: ",")))."
+        case .reasonRejected(let status, let code, let reason):
+            return "Greenfield request failed (\(status), \(code), reason=\(reason.reason))."
         case .stepUpRequired(let requirement):
             let action = requirement.action ?? "unspecified"
             let age = requirement.maxAgeSeconds.map(String.init) ?? "unspecified"
@@ -121,6 +146,7 @@ enum APIError: Error, LocalizedError, Equatable {
         switch self {
         case .rejected(_, let code): return code
         case .dependencyRejected(_, let code, _): return code
+        case .reasonRejected(_, let code, _): return code
         case .stepUpRequired: return "STEP_UP_REQUIRED"
         default: return nil
         }
@@ -148,6 +174,7 @@ enum APIError: Error, LocalizedError, Equatable {
         // "unknown tag" case above.
         if case .routeNotFound = self { return true }
         if case .rejected(let status, _) = self, status == 404 { return true }
+        if case .reasonRejected(let status, _, _) = self, status == 404 { return true }
         return false
     }
 
@@ -310,6 +337,9 @@ private struct Envelope<T: Decodable>: Decodable {
             /// `DEPENDENCY_BLOCKED` refusal. Absent on every other failure.
             var missing: [DependencyEntry]?
             var dependants: [DependencyEntry]?
+            var reason: String?
+            var followers: Int?
+            var minFollowers: Int?
 
             struct DependencyEntry: Decodable {
                 let moduleId: String
@@ -326,7 +356,7 @@ private struct Envelope<T: Decodable>: Decodable {
                 }
             }
 
-            enum CodingKeys: String, CodingKey { case action, maxAgeSeconds, missing, dependants }
+            enum CodingKeys: String, CodingKey { case action, maxAgeSeconds, missing, dependants, reason, followers, minFollowers }
 
             init(from decoder: Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -341,6 +371,9 @@ private struct Envelope<T: Decodable>: Decodable {
                 // A malformed dependency list must not fail the whole envelope.
                 missing = try? container.decode([DependencyEntry].self, forKey: .missing)
                 dependants = try? container.decode([DependencyEntry].self, forKey: .dependants)
+                reason = try? container.decodeIfPresent(String.self, forKey: .reason)
+                followers = try? container.decodeIfPresent(Int.self, forKey: .followers)
+                minFollowers = try? container.decodeIfPresent(Int.self, forKey: .minFollowers)
             }
         }
 
@@ -1754,6 +1787,13 @@ actor GreenfieldClient {
                         APIDependencyDetail(moduleId: $0.moduleId, versionRange: $0.versionRange, state: $0.state)
                     })
                 }
+            }
+            if let reason = envelope.error?.details?.reason,
+               reason.range(of: "^LIVE_[A-Z0-9_]{1,60}$", options: .regularExpression) != nil {
+                throw APIError.reasonRejected(http.statusCode, safeCode, APIErrorReason(
+                    reason: reason,
+                    followers: envelope.error?.details?.followers,
+                    minFollowers: envelope.error?.details?.minFollowers))
             }
             throw APIError.rejected(http.statusCode, safeCode)
         }

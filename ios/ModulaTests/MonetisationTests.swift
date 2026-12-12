@@ -236,3 +236,58 @@ private actor ConfirmationScript {
         return result
     }
 }
+
+// MARK: - Creator Studio Performance window (screen customisation slice 4)
+//
+// Pure logic only, in this existing file because project.pbxproj is owned
+// by other open PRs and there is no Creator test file. The window choice
+// may only ever be the two `days` values the screen already requested.
+
+@MainActor
+final class CreatorPerformanceWindowTests: XCTestCase {
+    func testOnlyTheTwoAlreadyRequestedWindowsExist() {
+        XCTAssertEqual(CreatorPerformanceWindow.allCases.map(\.days), [7, 28])
+        XCTAssertEqual(CreatorPerformanceWindow.standard, .twentyEightDays, "The default is the window Performance always showed")
+        XCTAssertNil(CreatorPerformanceWindow(rawValue: 90), "90 days is not verified for this surface")
+    }
+
+    func testStoredValueFallsBackToStandard() {
+        XCTAssertEqual(CreatorPerformanceWindow.stored(7), .sevenDays)
+        XCTAssertEqual(CreatorPerformanceWindow.stored(28), .twentyEightDays)
+        for unknown in [0, 1, 30, 90, -7] {
+            XCTAssertEqual(CreatorPerformanceWindow.stored(unknown), .standard, "\(unknown) must not reach the server")
+        }
+    }
+
+    func testPathsAndLabelsMoveTogether() {
+        XCTAssertEqual(CreatorPerformanceWindow.sevenDays.insightsPath, "/v1/creator/insights?days=7")
+        XCTAssertEqual(CreatorPerformanceWindow.twentyEightDays.insightsPath, "/v1/creator/insights?days=28")
+        XCTAssertEqual(CreatorPerformanceWindow.sevenDays.periodLabel, "Last 7 days")
+        XCTAssertEqual(CreatorPerformanceWindow.twentyEightDays.menuLabel, "28 days")
+    }
+
+    func testResponseMustBeTheWindowAskedFor() {
+        XCTAssertTrue(CreatorPerformanceWindow.sevenDays.accepts(responseDays: 7))
+        XCTAssertFalse(CreatorPerformanceWindow.sevenDays.accepts(responseDays: 28))
+        XCTAssertFalse(CreatorPerformanceWindow.twentyEightDays.accepts(responseDays: 90))
+    }
+
+    func testFailureNeverRelabelsTheLastTrueCopy() {
+        XCTAssertEqual(
+            CreatorPerformanceWindow.failureMessage(requested: .sevenDays, showing: .twentyEightDays),
+            "Couldn’t load the last 7 days. Showing the last 28 days."
+        )
+        XCTAssertEqual(
+            CreatorPerformanceWindow.failureMessage(requested: .twentyEightDays, showing: .sevenDays),
+            "Couldn’t load the last 28 days. Showing the last 7 days."
+        )
+        XCTAssertEqual(
+            CreatorPerformanceWindow.failureMessage(requested: .sevenDays, showing: .sevenDays),
+            "Couldn’t refresh the last 7 days. Showing the last copy loaded."
+        )
+        XCTAssertEqual(
+            CreatorPerformanceWindow.failureMessage(requested: .sevenDays, showing: nil),
+            "Couldn’t load insights for the last 7 days. Pull to try again."
+        )
+    }
+}

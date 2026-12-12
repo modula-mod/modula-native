@@ -28,6 +28,9 @@ final class LiveBroadcastGate {
         case unknown
         case available(LiveCapabilities)
         case unavailable
+        /// The probe itself failed (offline, 5xx, account changed):
+        /// retryable, and never dressed as unavailable.
+        case failed(String)
     }
 
     private(set) var state: State = .unknown
@@ -46,8 +49,13 @@ final class LiveBroadcastGate {
     var canBroadcast: Bool { capabilities != nil }
 
     func load() async {
-        let capabilities = await repository.capabilities()
-        state = capabilities.enabled ? .available(capabilities) : .unavailable
+        do {
+            let capabilities = try await repository.capabilities()
+            state = capabilities.enabled ? .available(capabilities) : .unavailable
+        } catch {
+            state = .failed((error as? LiveError)?.userFacingMessage
+                ?? "Live couldn't be checked right now.")
+        }
     }
 }
 
@@ -69,6 +77,20 @@ struct LiveHostFlow: View {
                 LiveBroadcasterView(client: app.client, capabilities: capabilities) { dismiss() }
             } else if gate?.state == .unavailable {
                 LiveUnavailableView { dismiss() }
+            } else if case .failed(let message) = gate?.state {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    ContentUnavailableView {
+                        Label("Live couldn't be checked", systemImage: "dot.radiowaves.left.and.right")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("Try again") { Task { await gate?.load() } }
+                        Button("Done") { dismiss() }
+                    }
+                    .foregroundStyle(.white)
+                }
+                .environment(\.colorScheme, .dark)
             } else {
                 ZStack {
                     Color.black.ignoresSafeArea()
@@ -171,6 +193,8 @@ struct LiveSummaryView: View {
 struct FloatingHeart: Identifiable, Equatable {
     let id = UUID()
     var xJitter: CGFloat
+    /// Precomputed at creation, never random in body.
+    var drift: CGFloat = CGFloat.random(in: -20...20)
 }
 
 struct FloatingHeartView: View {
@@ -179,13 +203,15 @@ struct FloatingHeartView: View {
     @State private var rise = false
 
     var body: some View {
+        let motion = LiveHeartMotion.make(reduceMotion: reduceMotion, risen: rise, xJitter: Double(heart.xJitter), drift: Double(heart.drift))
         Image(systemName: "heart.fill")
             .font(.system(size: 28))
             .foregroundStyle(.pink)
             .shadow(color: .pink.opacity(0.5), radius: 6)
-            .offset(x: heart.xJitter + (rise && !reduceMotion ? CGFloat.random(in: -20...20) : 0), y: rise ? (reduceMotion ? -40 : -260) : 0)
-            .opacity(rise ? 0 : 1)
-            .scaleEffect(rise ? 1.2 : 0.6)
+            .offset(x: motion.offsetX, y: motion.offsetY)
+            .opacity(motion.opacity)
+            .scaleEffect(motion.scale)
+            .accessibilityHidden(true)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .padding(.trailing, 34)
             .padding(.bottom, 120)

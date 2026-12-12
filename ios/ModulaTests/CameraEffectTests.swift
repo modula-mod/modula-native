@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import UIKit
 import XCTest
@@ -561,4 +562,55 @@ private struct FakeServerRepository: EffectsRepository {
     func setFavourite(id: String, favourite: Bool) async throws {}
 
     func recordUse(id: String) async {}
+}
+
+/// CM7: pure camera motion, target, permission and preview decisions.
+/// No camera, prompt or phone — device behaviour still owes phone QA.
+final class StoryCameraPolicyTests: XCTestCase {
+    func testReducedMotionHasNoDecorativeAnimationOrTravel() {
+        for policy in [
+            ModulaMotionPolicy(systemReduceMotion: true, extraMotionReduction: false),
+            ModulaMotionPolicy(systemReduceMotion: false, extraMotionReduction: true),
+        ] {
+            XCTAssertTrue(policy.isReduced)
+            XCTAssertNil(policy.animation(.snappy))
+            XCTAssertFalse(policy.allowsDecorativeMotion)
+        }
+        let full = ModulaMotionPolicy(systemReduceMotion: false, extraMotionReduction: false)
+        XCTAssertFalse(full.isReduced)
+        XCTAssertNotNil(full.animation(.snappy))
+    }
+
+    func testCameraControlsMeetTheMinimumTarget() {
+        XCTAssertGreaterThanOrEqual(StoryCameraLayout.minimumControl, 44)
+    }
+
+    func testMicrophoneTruthOnlyOnceKnown() {
+        XCTAssertFalse(StoryCameraAudioTruth.recordsWithoutSound(status: .notDetermined, inputAdded: false))
+        XCTAssertFalse(StoryCameraAudioTruth.recordsWithoutSound(status: .authorized, inputAdded: true))
+        XCTAssertTrue(StoryCameraAudioTruth.recordsWithoutSound(status: .denied, inputAdded: false))
+        XCTAssertTrue(StoryCameraAudioTruth.recordsWithoutSound(status: .restricted, inputAdded: false))
+        // Authorised but the input could not be added is still silent.
+        XCTAssertTrue(StoryCameraAudioTruth.recordsWithoutSound(status: .authorized, inputAdded: false))
+        XCTAssertTrue(StoryCameraAudioTruth.withoutSoundMessage.contains("without sound"))
+    }
+
+    func testRecordActionOnlyForPhotoHoldToRecord() {
+        XCTAssertTrue(StoryCameraRecordAction.isAvailable(mode: .photo, canVideo: true, isRecording: false, isReady: true, countingDown: false))
+        for mode in [StoryCaptureMode.video, .handsFree, .boomerang, .ar, .text, .layout] {
+            XCTAssertFalse(StoryCameraRecordAction.isAvailable(mode: mode, canVideo: true, isRecording: false, isReady: true, countingDown: false), mode.rawValue)
+        }
+        XCTAssertFalse(StoryCameraRecordAction.isAvailable(mode: .photo, canVideo: false, isRecording: false, isReady: true, countingDown: false))
+        XCTAssertFalse(StoryCameraRecordAction.isAvailable(mode: .photo, canVideo: true, isRecording: true, isReady: true, countingDown: false))
+        XCTAssertFalse(StoryCameraRecordAction.isAvailable(mode: .photo, canVideo: true, isRecording: false, isReady: false, countingDown: false))
+        XCTAssertFalse(StoryCameraRecordAction.isAvailable(mode: .photo, canVideo: true, isRecording: false, isReady: true, countingDown: true))
+    }
+
+    func testLoopingPreviewStartsPausedUnderReduceMotion() {
+        XCTAssertFalse(StoryLoopingPreviewPolicy.isPlaying(reduceMotion: true, userChoice: nil))
+        XCTAssertTrue(StoryLoopingPreviewPolicy.isPlaying(reduceMotion: false, userChoice: nil))
+        // The person's explicit choice wins either way.
+        XCTAssertTrue(StoryLoopingPreviewPolicy.isPlaying(reduceMotion: true, userChoice: true))
+        XCTAssertFalse(StoryLoopingPreviewPolicy.isPlaying(reduceMotion: false, userChoice: false))
+    }
 }

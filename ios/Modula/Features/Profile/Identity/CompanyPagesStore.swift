@@ -173,6 +173,86 @@ final class ActingActorStore {
     }
 }
 
+/// Ordering and account isolation for affiliation reads and writes,
+/// as a pure value so every race is testable without a client.
+///
+/// - `accountGeneration` changes on account change: a load or mutation
+///   started for one account is never accepted into another's state,
+///   including its error and any follow-on load.
+/// - Each load takes a sequence token, so of two concurrent loads only
+///   the newest may land — an older response or error arriving late
+///   cannot overwrite a newer one.
+/// - In-flight mutations are held here, in the store, keyed by row (or
+///   by requested handle), so the guard survives dismiss and reopen.
+///   The generation is kept beside each key so a stale completion can
+///   never clear the new account's in-flight entry for the same row.
+struct AffiliationSyncGuard: Equatable {
+    struct LoadToken: Equatable {
+        let accountGeneration: Int
+        let sequence: Int
+    }
+
+    private(set) var accountGeneration = 0
+    private var myAffiliationsSequence = 0
+    private var invitesSequence = 0
+    private(set) var mutationsInFlight: [String: Int] = [:]
+
+    mutating func beginMyAffiliationsLoad() -> LoadToken {
+        myAffiliationsSequence += 1
+        return LoadToken(accountGeneration: accountGeneration, sequence: myAffiliationsSequence)
+    }
+
+    func acceptsMyAffiliations(_ token: LoadToken) -> Bool {
+        token.accountGeneration == accountGeneration && token.sequence == myAffiliationsSequence
+    }
+
+    mutating func beginInvitesLoad() -> LoadToken {
+        invitesSequence += 1
+        return LoadToken(accountGeneration: accountGeneration, sequence: invitesSequence)
+    }
+
+    func acceptsInvites(_ token: LoadToken) -> Bool {
+        token.accountGeneration == accountGeneration && token.sequence == invitesSequence
+    }
+
+    /// The generation the mutation belongs to, or nil when the same
+    /// row already has a mutation in flight.
+    mutating func beginMutation(_ key: String) -> Int? {
+        guard mutationsInFlight[key] == nil else { return nil }
+        mutationsInFlight[key] = accountGeneration
+        return accountGeneration
+    }
+
+    func isCurrentAccount(_ generation: Int) -> Bool {
+        generation == accountGeneration
+    }
+
+    func isMutating(_ key: String) -> Bool {
+        mutationsInFlight[key] != nil
+    }
+
+    mutating func endMutation(_ key: String, generation: Int) {
+        if mutationsInFlight[key] == generation {
+            mutationsInFlight[key] = nil
+        }
+    }
+
+    mutating func resetForAccountChange() {
+        accountGeneration += 1
+        mutationsInFlight = [:]
+    }
+}
+
+/// A row mutation that failed, kept beside the row it belongs to so
+/// the recovery is where the person is looking — not a line at the
+/// bottom of the scroll. `needsReload` marks the server's CONFLICT:
+/// the row on screen is stale and its controls may no longer apply.
+struct AffiliationRowFailure: Equatable {
+    let affiliationId: String
+    let message: String
+    let needsReload: Bool
+}
+
 /// Page / team / affiliation management state (company-pages DESIGN
 /// §§1–2, §7): page fields, roles, affiliation invites and rosters for
 /// the pages the signed-in account owns or admins. Joins the
@@ -185,6 +265,23 @@ final class CompanyPagesStore {
     /// The affiliation inbox: invites awaiting the caller's decision,
     /// both directions.
     private(set) var invites: [PageAffiliation] = []
+    /// The caller's own person-side rows in every state (My
+    /// Affiliations). Hidden and closed rows stay listed here — this
+    /// private list is the one place they can be found again.
+    private(set) var myAffiliations: [PageAffiliation] = []
+    /// False until a load has succeeded, so an empty list is never
+    /// confused with "not loaded yet" or "load failed".
+    private(set) var myAffiliationsLoaded = false
+    private(set) var isLoadingMyAffiliations = false
+    private(set) var myAffiliationsError: String?
+    /// Account generation, load ordering and in-flight mutations for
+    /// every affiliation read and write (see `AffiliationSyncGuard`).
+    /// Observed, so a row's working state follows the store across
+    /// dismiss and reopen.
+    private(set) var affiliationGuard = AffiliationSyncGuard()
+    /// The last row mutation failure, shown in that row with its
+    /// recovery.
+    private(set) var affiliationRowFailure: AffiliationRowFailure?
     /// Page blocks resolved per identity (create/update responses and
     /// profile DTO reads), keyed by actor id. A missing key after a load
     /// means the identity has no page — that is how "no page" is known,
@@ -298,12 +395,15 @@ final class CompanyPagesStore {
 
     @discardableResult
     func loadTeam(pageActorId: String) async -> PageTeam? {
+        let generation = affiliationGuard.accountGeneration
         do {
             let team = try await client.pageTeam(pageActorId: pageActorId)
+            guard affiliationGuard.isCurrentAccount(generation) else { return nil }
             teams[pageActorId] = team
             lastError = nil
             return team
         } catch {
+            guard affiliationGuard.isCurrentAccount(generation) else { return nil }
             lastError = IdentityStore.message(error, fallback: "Unable to load the team.")
             return teams[pageActorId]
         }
@@ -336,25 +436,133 @@ final class CompanyPagesStore {
 
     // MARK: Affiliations
 
-    func loadInvites() async {
-        isLoading = true
-        defer { isLoading = false }
+    func loadMyAffiliations() async {
+        let token = affiliationGuard.beginMyAffiliationsLoad()
+        isLoadingMyAffiliations = true
+        // Only the newest load owns the loading flag; an older one
+        // finishing late must not clear it under the newer.
+        defer {
+            if affiliationGuard.acceptsMyAffiliations(token) { isLoadingMyAffiliations = false }
+        }
         do {
-            invites = try await client.listAffiliationInvites()
+            let rows = try await client.listMyAffiliations()
+            guard affiliationGuard.acceptsMyAffiliations(token) else { return }
+            myAffiliations = rows
+            myAffiliationsLoaded = true
+            myAffiliationsError = nil
+            // A fresh list supersedes the stale row a failure pointed
+            // at, and the error that went with it.
+            if affiliationRowFailure != nil {
+                affiliationRowFailure = nil
+                actionError = nil
+            }
+        } catch {
+            guard affiliationGuard.acceptsMyAffiliations(token) else { return }
+            // Rows already on screen stay; the error is shown beside
+            // them rather than blanking a list the person was reading.
+            myAffiliationsError = IdentityStore.message(error, fallback: "Unable to load your affiliations.")
+        }
+    }
+
+    func isAffiliationMutating(_ affiliationId: String) -> Bool {
+        affiliationGuard.isMutating(affiliationId)
+    }
+
+    /// The server's CONFLICT: the row changed elsewhere, so what is
+    /// on screen is stale and only a reload settles it.
+    static func isAffiliationConflict(_ error: Error) -> Bool {
+        if case APIError.rejected(_, "CONFLICT") = error { return true }
+        return false
+    }
+
+    static func affiliationRowFailure(
+        affiliationId: String, error: Error, fallback: String
+    ) -> AffiliationRowFailure {
+        AffiliationRowFailure(
+            affiliationId: affiliationId,
+            message: IdentityStore.message(error, fallback: fallback),
+            needsReload: isAffiliationConflict(error)
+        )
+    }
+
+    /// Records a row failure in its row and as the shared action
+    /// error (the team and invites surfaces read that one). Returns
+    /// whether the row is stale and needs a reload.
+    @discardableResult
+    private func recordRowFailure(affiliationId: String, error: Error, fallback: String) -> Bool {
+        let failure = Self.affiliationRowFailure(
+            affiliationId: affiliationId, error: error, fallback: fallback
+        )
+        affiliationRowFailure = failure
+        actionError = failure.message
+        return failure.needsReload
+    }
+
+    private func clearRowFailure(for affiliationId: String) {
+        if affiliationRowFailure?.affiliationId == affiliationId {
+            affiliationRowFailure = nil
+        }
+    }
+
+    /// Replaces a row already in the list with the server's mutation
+    /// response, in place and whatever its new state — a hidden or
+    /// revoked row stays listed to its owner. A row that was never in
+    /// the list is NOT inserted: accepting a request to a page you
+    /// manage returns somebody else's person-side row.
+    static func replacing(_ updated: PageAffiliation, in rows: [PageAffiliation]) -> [PageAffiliation] {
+        rows.map { $0.affiliationId == updated.affiliationId ? updated : $0 }
+    }
+
+    /// A newly requested affiliation is the caller's own row, newest
+    /// first like the server list, without duplicating an existing id.
+    static func insertingOwn(_ created: PageAffiliation, in rows: [PageAffiliation]) -> [PageAffiliation] {
+        rows.contains { $0.affiliationId == created.affiliationId }
+            ? replacing(created, in: rows)
+            : [created] + rows
+    }
+
+    private func applyToMyAffiliations(_ updated: PageAffiliation) {
+        myAffiliations = Self.replacing(updated, in: myAffiliations)
+    }
+
+    func loadInvites() async {
+        let token = affiliationGuard.beginInvitesLoad()
+        isLoading = true
+        defer {
+            if affiliationGuard.acceptsInvites(token) { isLoading = false }
+        }
+        do {
+            let rows = try await client.listAffiliationInvites()
+            guard affiliationGuard.acceptsInvites(token) else { return }
+            invites = rows
             lastError = nil
         } catch {
+            guard affiliationGuard.acceptsInvites(token) else { return }
             lastError = IdentityStore.message(error, fallback: "Unable to load page invites.")
         }
     }
 
+    // Every mutation below captures the account generation before
+    // its first await and drops its completion, its error and any
+    // follow-on load if the account changed underneath it: a write
+    // started for one account can never insert, update or error
+    // into another's state (§3.3). The in-flight key is held for the
+    // whole mutation, follow-on loads included, so a second tap on
+    // the same row — even after dismiss and reopen — issues nothing.
+
     @discardableResult
     func inviteAffiliation(pageActorId: String, personHandle: String, title: String) async -> Bool {
+        let key = "invite:\(pageActorId):\(personHandle.lowercased())"
+        guard let generation = affiliationGuard.beginMutation(key) else { return false }
+        defer { affiliationGuard.endMutation(key, generation: generation) }
         do {
             _ = try await client.inviteAffiliation(pageActorId: pageActorId, personHandle: personHandle, title: title)
+            guard affiliationGuard.isCurrentAccount(generation) else { return false }
             actionError = nil
             await loadTeam(pageActorId: pageActorId)
-            return true
+            return affiliationGuard.isCurrentAccount(generation)
         } catch {
+            guard affiliationGuard.isCurrentAccount(generation) else { return false }
             actionError = IdentityStore.message(error, fallback: "Unable to invite that person.")
             return false
         }
@@ -362,69 +570,124 @@ final class CompanyPagesStore {
 
     @discardableResult
     func requestAffiliation(pageHandle: String, title: String) async -> Bool {
+        let key = "request:\(pageHandle.lowercased())"
+        guard let generation = affiliationGuard.beginMutation(key) else { return false }
+        defer { affiliationGuard.endMutation(key, generation: generation) }
         do {
-            _ = try await client.requestAffiliation(pageHandle: pageHandle, title: title)
+            let created = try await client.requestAffiliation(pageHandle: pageHandle, title: title)
+            // Checked before the insert, not just the loaded flag:
+            // after a switch the new account's list may be loaded
+            // again, and the previous account's own row must never
+            // appear in it.
+            guard affiliationGuard.isCurrentAccount(generation) else { return false }
+            if myAffiliationsLoaded {
+                myAffiliations = Self.insertingOwn(created, in: myAffiliations)
+            }
             actionError = nil
             return true
         } catch {
+            guard affiliationGuard.isCurrentAccount(generation) else { return false }
             actionError = IdentityStore.message(error, fallback: "Unable to request that affiliation.")
             return false
         }
     }
 
     func acceptInvite(affiliationId: String) async {
+        guard let generation = affiliationGuard.beginMutation(affiliationId) else { return }
+        defer { affiliationGuard.endMutation(affiliationId, generation: generation) }
+        clearRowFailure(for: affiliationId)
         do {
-            _ = try await client.acceptAffiliation(affiliationId: affiliationId)
+            let updated = try await client.acceptAffiliation(affiliationId: affiliationId)
+            guard affiliationGuard.isCurrentAccount(generation) else { return }
+            applyToMyAffiliations(updated)
             actionError = nil
             await loadInvites()
         } catch {
-            actionError = IdentityStore.message(error, fallback: "Unable to accept that invite.")
+            guard affiliationGuard.isCurrentAccount(generation) else { return }
+            // A conflict means the inbox on screen is stale; re-read
+            // it in place rather than leaving decided rows tappable.
+            if recordRowFailure(affiliationId: affiliationId, error: error, fallback: "Unable to accept that invite.") {
+                await loadInvites()
+            }
         }
     }
 
     func declineInvite(affiliationId: String) async {
+        guard let generation = affiliationGuard.beginMutation(affiliationId) else { return }
+        defer { affiliationGuard.endMutation(affiliationId, generation: generation) }
+        clearRowFailure(for: affiliationId)
         do {
-            _ = try await client.declineAffiliation(affiliationId: affiliationId)
+            let updated = try await client.declineAffiliation(affiliationId: affiliationId)
+            guard affiliationGuard.isCurrentAccount(generation) else { return }
+            applyToMyAffiliations(updated)
             actionError = nil
             await loadInvites()
         } catch {
-            actionError = IdentityStore.message(error, fallback: "Unable to decline that invite.")
+            guard affiliationGuard.isCurrentAccount(generation) else { return }
+            if recordRowFailure(affiliationId: affiliationId, error: error, fallback: "Unable to decline that invite.") {
+                await loadInvites()
+            }
         }
     }
 
     /// Revokes an affiliation from whichever side the caller stands on
     /// (the server authorises per side), then refreshes the surfaces
     /// that showed it.
-    func revokeAffiliation(affiliationId: String, pageActorId: String?) async {
+    @discardableResult
+    func revokeAffiliation(affiliationId: String, pageActorId: String?) async -> Bool {
+        guard let generation = affiliationGuard.beginMutation(affiliationId) else { return false }
+        defer { affiliationGuard.endMutation(affiliationId, generation: generation) }
+        clearRowFailure(for: affiliationId)
         do {
-            _ = try await client.revokeAffiliation(affiliationId: affiliationId)
+            let updated = try await client.revokeAffiliation(affiliationId: affiliationId)
+            guard affiliationGuard.isCurrentAccount(generation) else { return false }
+            applyToMyAffiliations(updated)
             actionError = nil
             if let pageActorId { await loadTeam(pageActorId: pageActorId) }
+            guard affiliationGuard.isCurrentAccount(generation) else { return false }
             await loadInvites()
+            return affiliationGuard.isCurrentAccount(generation)
         } catch {
-            actionError = IdentityStore.message(error, fallback: "Unable to revoke that affiliation.")
+            guard affiliationGuard.isCurrentAccount(generation) else { return false }
+            recordRowFailure(affiliationId: affiliationId, error: error, fallback: "Unable to revoke that affiliation.")
+            return false
         }
     }
 
     /// Page-side hide/unhide of an affiliation on the page's roster.
     func setPageHidden(affiliationId: String, pageActorId: String, hidden: Bool) async {
+        guard let generation = affiliationGuard.beginMutation(affiliationId) else { return }
+        defer { affiliationGuard.endMutation(affiliationId, generation: generation) }
+        clearRowFailure(for: affiliationId)
         do {
             _ = try await client.patchAffiliation(affiliationId: affiliationId, personHidden: nil, pageHidden: hidden)
+            guard affiliationGuard.isCurrentAccount(generation) else { return }
             actionError = nil
             await loadTeam(pageActorId: pageActorId)
         } catch {
-            actionError = IdentityStore.message(error, fallback: "Unable to change that visibility.")
+            guard affiliationGuard.isCurrentAccount(generation) else { return }
+            recordRowFailure(affiliationId: affiliationId, error: error, fallback: "Unable to change that visibility.")
         }
     }
 
     /// Person-side hide/unhide of an affiliation on the person's own
-    /// identity.
-    func setPersonHidden(affiliationId: String, hidden: Bool) async {
+    /// identity. Clearing the flag is all this does; public display
+    /// additionally needs the page owner's organisation verification.
+    @discardableResult
+    func setPersonHidden(affiliationId: String, hidden: Bool) async -> Bool {
+        guard let generation = affiliationGuard.beginMutation(affiliationId) else { return false }
+        defer { affiliationGuard.endMutation(affiliationId, generation: generation) }
+        clearRowFailure(for: affiliationId)
         do {
-            _ = try await client.patchAffiliation(affiliationId: affiliationId, personHidden: hidden, pageHidden: nil)
+            let updated = try await client.patchAffiliation(affiliationId: affiliationId, personHidden: hidden, pageHidden: nil)
+            guard affiliationGuard.isCurrentAccount(generation) else { return false }
+            applyToMyAffiliations(updated)
             actionError = nil
+            return true
         } catch {
-            actionError = IdentityStore.message(error, fallback: "Unable to change that visibility.")
+            guard affiliationGuard.isCurrentAccount(generation) else { return false }
+            recordRowFailure(affiliationId: affiliationId, error: error, fallback: "Unable to change that visibility.")
+            return false
         }
     }
 
@@ -451,6 +714,12 @@ final class CompanyPagesStore {
     func resetForAccountChange() {
         teams = [:]
         invites = []
+        myAffiliations = []
+        myAffiliationsLoaded = false
+        isLoadingMyAffiliations = false
+        myAffiliationsError = nil
+        affiliationGuard.resetForAccountChange()
+        affiliationRowFailure = nil
         pageBlocks = [:]
         pageBlockLoaded = []
         ownedSections = [:]
