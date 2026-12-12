@@ -170,6 +170,14 @@ final class ReelRemixModelsTests: XCTestCase {
         XCTAssertEqual(ReelServerFailure.from(APIError.rejected(429, "RATE_LIMITED")), .rateLimited)
         XCTAssertEqual(ReelServerFailure.from(APIError.rejected(400, "BAD_REQUEST")), .validation)
         XCTAssertEqual(ReelServerFailure.from(APIError.accountChanged), .accountChanged)
+        // A reason-carrying refusal (#682: validated LIVE_ details.reason,
+        // frozen top-level code) maps by the same code/status table as a
+        // plain rejection; the Live reason is not remix copy.
+        let liveReason = APIErrorReason(reason: "LIVE_MIN_FOLLOWERS", followers: nil, minFollowers: nil)
+        XCTAssertEqual(ReelServerFailure.from(APIError.reasonRejected(403, "FORBIDDEN", liveReason)), .forbidden)
+        let reasonServer = ReelServerFailure.from(APIError.reasonRejected(503, "SERVER_ERROR", liveReason))
+        XCTAssertEqual(reasonServer, .server)
+        XCTAssertTrue(reasonServer.mayHaveLanded)
         XCTAssertTrue(ReelServerFailure.offline.allowsDeviceOnlyFallback)
         XCTAssertTrue(ReelServerFailure.unavailable.allowsDeviceOnlyFallback)
         for failure in [ReelServerFailure.forbidden, .conflict, .validation, .server, .unknown] {

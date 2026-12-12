@@ -145,7 +145,8 @@ enum ReelServerFailure: String, Codable, Hashable, Sendable {
             return .invalidResponse
         case .accountChanged:
             return .accountChanged
-        case .rejected(let status, let code), .dependencyRejected(let status, let code, _):
+        case .rejected(let status, let code), .dependencyRejected(let status, let code, _),
+             .reasonRejected(let status, let code, _):
             // Only codes the server actually sends (ApiErrorCode).
             switch code {
             case "FORBIDDEN", "PERMISSION_DENIED": return .forbidden
