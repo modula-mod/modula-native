@@ -780,6 +780,7 @@
 		C0MM00010000000000000031 /* CommunityDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000032 /* CommunityDetailViews.swift */; };
 		C0MM00010000000000000051 /* CommunityLocalShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000052 /* CommunityLocalShell.swift */; };
 		C0MM00010000000000000041 /* CommunityShellTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000042 /* CommunityShellTests.swift */; };
+		C197A0000000000000000001 /* CommunityEventCapacityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C197A0000000000000000002 /* CommunityEventCapacityTests.swift */; };
 		BA3CBDA15E1CF9C455A1179C /* Round29Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA120CDABA3CBDA15E1CF9C4 /* Round29Tests.swift */; };
 		1F4B2755C757D3E436F2113C /* Round40Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD44BF01F4B2755C757D3E4 /* Round40Tests.swift */; };
 		24F2CFB1B11186296AB3DA9E /* Round41Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 116AC7E424F2CFB1B1118629 /* Round41Tests.swift */; };
@@ -1677,6 +1678,7 @@
 		C0MM00010000000000000032 /* CommunityDetailViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityDetailViews.swift; path = Features/Community/CommunityDetailViews.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000052 /* CommunityLocalShell.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityLocalShell.swift; path = Features/Community/CommunityLocalShell.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000042 /* CommunityShellTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommunityShellTests.swift; sourceTree = "<group>"; };
+		C197A0000000000000000002 /* CommunityEventCapacityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommunityEventCapacityTests.swift; sourceTree = "<group>"; };
 		DA120CDABA3CBDA15E1CF9C4 /* Round29Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round29Tests.swift; path = Round29Tests.swift; sourceTree = "<group>"; };
 		5BD44BF01F4B2755C757D3E4 /* Round40Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round40Tests.swift; path = Round40Tests.swift; sourceTree = "<group>"; };
 		116AC7E424F2CFB1B1118629 /* Round41Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round41Tests.swift; path = Round41Tests.swift; sourceTree = "<group>"; };
@@ -1880,6 +1882,7 @@
 				878DB46F26B16EDEA1A7C3FF /* ProfilePostsFetchRetryTests.swift */,
 				C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */,
 				C0MM00010000000000000042 /* CommunityShellTests.swift */,
+				C197A0000000000000000002 /* CommunityEventCapacityTests.swift */,
 				DA120CDABA3CBDA15E1CF9C4 /* Round29Tests.swift */,
 				5BD44BF01F4B2755C757D3E4 /* Round40Tests.swift */,
 				116AC7E424F2CFB1B1118629 /* Round41Tests.swift */,
@@ -3133,6 +3136,7 @@
 				5950694F1084A846229A0592 /* ProfilePostsFetchRetryTests.swift in Sources */,
 				C0F11D1A0000000000000B01 /* PhotoFilterDialTests.swift in Sources */,
 				C0MM00010000000000000041 /* CommunityShellTests.swift in Sources */,
+				C197A0000000000000000001 /* CommunityEventCapacityTests.swift in Sources */,
 				BA3CBDA15E1CF9C455A1179C /* Round29Tests.swift in Sources */,
 				1F4B2755C757D3E436F2113C /* Round40Tests.swift in Sources */,
 				24F2CFB1B11186296AB3DA9E /* Round41Tests.swift in Sources */,
