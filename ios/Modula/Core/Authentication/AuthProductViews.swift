@@ -35,6 +35,15 @@ struct AuthChrome<Content: View>: View {
 
 // MARK: - Liquid Glass field
 
+/// A revealed password never survives the scene leaving the foreground: the app
+/// switcher, a lock, or an interruption must not greet anyone with plain text.
+/// Returning to active does not re-reveal it; only the eye toggle can.
+enum AuthPasswordReveal {
+    static func revealed(_ current: Bool, afterScenePhase phase: ScenePhase) -> Bool {
+        phase == .active && current
+    }
+}
+
 /// Liquid Glass text input for the auth flow: a capsule of real glass on iOS 26
 /// (`glassEffect`, grouped by `ModulaGlassGroup`), and a solid fill before that and
 /// under Reduce Transparency. Leading icon, floating label, an inner top
@@ -61,6 +70,7 @@ struct AuthGlassField<Focus: Hashable>: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .body) private var height = 58.0
     @ScaledMetric(relativeTo: .body) private var iconWidth = 22.0
     @State private var revealed = false
@@ -134,6 +144,9 @@ struct AuthGlassField<Focus: Hashable>: View {
         .animation(reduceMotion ? nil : .linear(duration: 0.42), value: shake + ownShake)
         .onChange(of: message) { old, new in
             if old == nil, new != nil { ownShake += 1 }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            revealed = AuthPasswordReveal.revealed(revealed, afterScenePhase: phase)
         }
         .accessibilityElement(children: .contain)
     }
@@ -926,12 +939,30 @@ struct VerifyEmailView: View {
 
 // MARK: - Reset
 
+/// Everything secret on the reset screen, as one value so it can be dropped in
+/// one step. The reset token is a bearer secret from an email; it must not sit
+/// in view state behind the success screen, and none of the three fields may
+/// survive leaving the screen. Nothing here is persisted or logged.
+struct ResetPasswordSecrets: Equatable {
+    var token = ""
+    var password = ""
+    var confirm = ""
+
+    func canSubmit(busy: Bool) -> Bool {
+        !token.isEmpty && password.count >= AuthPasswordRequirement.minimumLength && password == confirm && !busy
+    }
+
+    mutating func clear() {
+        token = ""
+        password = ""
+        confirm = ""
+    }
+}
+
 struct ResetPasswordView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
-    @State private var token = ""
-    @State private var password = ""
-    @State private var confirm = ""
+    @State private var secrets = ResetPasswordSecrets()
     @State private var error: String?
     @State private var done = false
     @State private var busy = false
@@ -948,22 +979,22 @@ struct ResetPasswordView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                    AuthGlassField(title: "Reset token", symbol: "key", text: $token,
+                    AuthGlassField(title: "Reset token", symbol: "key", text: $secrets.token,
                                    focus: $focus, focusValue: Field.token, identifier: "auth.reset.token")
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.next)
                         .onSubmit { focus = .password }
                     VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                        AuthGlassField(title: "New password", symbol: "lock", text: $password, kind: .secure,
+                        AuthGlassField(title: "New password", symbol: "lock", text: $secrets.password, kind: .secure,
                                        focus: $focus, focusValue: Field.password, identifier: "auth.reset.password", shake: shake)
                             .textContentType(.newPassword)
                             .submitLabel(.next)
                             .onSubmit { focus = .confirm }
-                        AuthPasswordStrengthMeter(password: password)
+                        AuthPasswordStrengthMeter(password: secrets.password)
                     }
-                    AuthGlassField(title: "Confirm password", symbol: "lock.rotation", text: $confirm, kind: .secure,
-                                   message: (!confirm.isEmpty && password != confirm) ? "Passwords don’t match." : nil,
+                    AuthGlassField(title: "Confirm password", symbol: "lock.rotation", text: $secrets.confirm, kind: .secure,
+                                   message: (!secrets.confirm.isEmpty && secrets.password != secrets.confirm) ? "Passwords don’t match." : nil,
                                    focus: $focus, focusValue: Field.confirm, identifier: "auth.reset.confirm")
                         .textContentType(.newPassword)
                         .submitLabel(.go)
@@ -973,7 +1004,10 @@ struct ResetPasswordView: View {
                     AuthPrimaryButton(title: "Update Password", busy: busy, enabled: canSubmit) {
                         Task { await submit() }
                     }
-                    Button("Back to Sign In") { app.navigation.open(.auth(.login)) }
+                    Button("Back to Sign In") {
+                        secrets.clear()
+                        app.navigation.open(.auth(.login))
+                    }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(app.appearance.liveAccent)
                         .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
@@ -981,11 +1015,13 @@ struct ResetPasswordView: View {
             }
         }
         .accessibilityIdentifier("auth.reset")
+        // The reset screen has no child screens, so disappearing always means
+        // leaving it. Backgrounding does not fire this, so an interruption
+        // mid-reset keeps the fields; navigating away drops all three secrets.
+        .onDisappear { secrets.clear() }
     }
 
-    private var canSubmit: Bool {
-        !token.isEmpty && password.count >= AuthPasswordRequirement.minimumLength && password == confirm && !busy
-    }
+    private var canSubmit: Bool { secrets.canSubmit(busy: busy) }
 
     private func submit() async {
         guard !busy else { return }
@@ -994,9 +1030,11 @@ struct ResetPasswordView: View {
         error = nil
         defer { busy = false }
         do {
-            try await app.client.resetPassword(token: token, newPassword: password)
-            password = ""
-            confirm = ""
+            // Capture by value for the request, then drop every secret on success,
+            // the bearer token included.
+            let submitted = secrets
+            try await app.client.resetPassword(token: submitted.token, newPassword: submitted.password)
+            secrets.clear()
             withAnimation(reduceMotion ? nil : .snappy) { done = true }
         } catch let api as APIError {
             error = api.userFacingMessage
