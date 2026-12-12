@@ -1,0 +1,852 @@
+{
+  "note": "Golden frames for Swift (A2) / Kotlin / TypeScript (A3) conformance. Regenerate only with a rigVersion bump and a reviewed reason.",
+  "cases": {
+    "groundedIdle": {
+      "rig": "grounded",
+      "input": {
+        "playing": [
+          {
+            "clip": "idle",
+            "time": 1.4
+          }
+        ]
+      },
+      "frame": {
+        "rig": "grounded-blob",
+        "rigVersion": "1.0.0",
+        "slots": {
+          "body": "bodyMain",
+          "eyeL": "eyeBead",
+          "eyeR": "eyeBead",
+          "browL": "brow",
+          "browR": "brow",
+          "mouth": "mouthSmile",
+          "armL": "armNub",
+          "armR": "armNub",
+          "footL": "foot",
+          "footR": "foot"
+        },
+        "world": {
+          "armL": {
+            "x": -0.46,
+            "y": 0.16968,
+            "rotationDeg": 3,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "armR": {
+            "x": 0.46,
+            "y": 0.16968,
+            "rotationDeg": -3,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "body": {
+            "x": 0,
+            "y": 0.048,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "browL": {
+            "x": -0.18,
+            "y": -0.18522,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "browR": {
+            "x": 0.18,
+            "y": -0.18522,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "eyeL": {
+            "x": -0.18,
+            "y": -0.06354,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "eyeR": {
+            "x": 0.18,
+            "y": -0.06354,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "face": {
+            "x": 0,
+            "y": -0.01284,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "footL": {
+            "x": -0.2,
+            "y": 0.5,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "footR": {
+            "x": 0.2,
+            "y": 0.5,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "handL": {
+            "x": -0.546259,
+            "y": 0.287006,
+            "rotationDeg": 3,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "handR": {
+            "x": 0.546259,
+            "y": 0.287006,
+            "rotationDeg": -3,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "mouth": {
+            "x": 0,
+            "y": 0.08856,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1.014,
+            "opacity": 1
+          },
+          "root": {
+            "x": 0,
+            "y": 0,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          }
+        }
+      }
+    },
+    "groundedWalkTeaseGaze": {
+      "rig": "grounded",
+      "input": {
+        "playing": [
+          {
+            "clip": "walk",
+            "time": 0.18
+          },
+          {
+            "clip": "tease",
+            "time": 0.3
+          }
+        ],
+        "gaze": {
+          "x": 0.8,
+          "y": -0.3
+        },
+        "blink": 0
+      },
+      "frame": {
+        "rig": "grounded-blob",
+        "rigVersion": "1.0.0",
+        "slots": {
+          "body": "bodyMain",
+          "eyeL": "eyeNarrow",
+          "eyeR": "eyeBead",
+          "browL": "brow",
+          "browR": "brow",
+          "mouth": "mouthGrin",
+          "armL": "armNub",
+          "armR": "armNub",
+          "footL": "foot",
+          "footR": "foot"
+        },
+        "world": {
+          "armL": {
+            "x": -0.46,
+            "y": 0.155,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "armR": {
+            "x": 0.46,
+            "y": 0.155,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "body": {
+            "x": 0,
+            "y": 0.035,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "browL": {
+            "x": -0.098896,
+            "y": -0.223323,
+            "rotationDeg": 9.864,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "browR": {
+            "x": 0.260014,
+            "y": -0.18599,
+            "rotationDeg": 9.864,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "eyeL": {
+            "x": -0.093476,
+            "y": -0.108211,
+            "rotationDeg": 9.864,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "eyeR": {
+            "x": 0.261202,
+            "y": -0.046539,
+            "rotationDeg": 9.864,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "face": {
+            "x": 0.04932,
+            "y": -0.025,
+            "rotationDeg": 9.864,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "footL": {
+            "x": -0.2,
+            "y": 0.445,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "footR": {
+            "x": 0.2,
+            "y": 0.5,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "handL": {
+            "x": -0.54,
+            "y": 0.275,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "handR": {
+            "x": 0.54,
+            "y": 0.275,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "mouth": {
+            "x": 0.032189,
+            "y": 0.073522,
+            "rotationDeg": 9.864,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "root": {
+            "x": 0,
+            "y": 0,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          }
+        }
+      }
+    },
+    "groundedRunCrossFade": {
+      "rig": "grounded",
+      "input": {
+        "playing": [
+          {
+            "clip": "walk",
+            "time": 0.36,
+            "weight": 0.4
+          },
+          {
+            "clip": "run",
+            "time": 0.11,
+            "weight": 0.6
+          }
+        ],
+        "blink": 1,
+        "springOffsets": {
+          "bodySquash": 0.05
+        }
+      },
+      "frame": {
+        "rig": "grounded-blob",
+        "rigVersion": "1.0.0",
+        "slots": {
+          "body": "bodyMain",
+          "eyeL": "eyeBead",
+          "eyeR": "eyeBead",
+          "browL": "brow",
+          "browR": "brow",
+          "mouth": "mouthSmile",
+          "armL": "armNub",
+          "armR": "armNub",
+          "footL": "foot",
+          "footR": "foot"
+        },
+        "world": {
+          "armL": {
+            "x": -0.469141,
+            "y": 0.107577,
+            "rotationDeg": -2.4,
+            "scaleX": 1,
+            "scaleY": 1.071,
+            "opacity": 1
+          },
+          "armR": {
+            "x": 0.447632,
+            "y": 0.184561,
+            "rotationDeg": 12,
+            "scaleX": 1,
+            "scaleY": 1.071,
+            "opacity": 1
+          },
+          "body": {
+            "x": 0,
+            "y": 0.018,
+            "rotationDeg": 4.8,
+            "scaleX": 1,
+            "scaleY": 1.071,
+            "opacity": 1
+          },
+          "browL": {
+            "x": -0.158756,
+            "y": -0.242528,
+            "rotationDeg": 4.8,
+            "scaleX": 1,
+            "scaleY": 1.071,
+            "opacity": 1
+          },
+          "browR": {
+            "x": 0.199981,
+            "y": -0.212404,
+            "rotationDeg": 4.8,
+            "scaleX": 1,
+            "scaleY": 1.071,
+            "opacity": 1
+          },
+          "eyeL": {
+            "x": -0.169511,
+            "y": -0.114459,
+            "rotationDeg": 4.8,
+            "scaleX": 1,
+            "scaleY": 0.08568,
+            "opacity": 1
+          },
+          "eyeR": {
+            "x": 0.189227,
+            "y": -0.084335,
+            "rotationDeg": 4.8,
+            "scaleX": 1,
+            "scaleY": 0.08568,
+            "opacity": 1
+          },
+          "face": {
+            "x": 0.005377,
+            "y": -0.046035,
+            "rotationDeg": 4.8,
+            "scaleX": 1,
+            "scaleY": 1.071,
+            "opacity": 1
+          },
+          "footL": {
+            "x": -0.164,
+            "y": 0.434,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "footR": {
+            "x": 0.164,
+            "y": 0.494,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "handL": {
+            "x": -0.543689,
+            "y": 0.239335,
+            "rotationDeg": -2.4,
+            "scaleX": 1,
+            "scaleY": 1.071,
+            "opacity": 1
+          },
+          "handR": {
+            "x": 0.499163,
+            "y": 0.326906,
+            "rotationDeg": 12,
+            "scaleX": 1,
+            "scaleY": 1.071,
+            "opacity": 1
+          },
+          "mouth": {
+            "x": -0.003585,
+            "y": 0.06069,
+            "rotationDeg": 4.8,
+            "scaleX": 1,
+            "scaleY": 1.071,
+            "opacity": 1
+          },
+          "root": {
+            "x": 0,
+            "y": 0,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          }
+        }
+      }
+    },
+    "groundedJumpApex": {
+      "rig": "grounded",
+      "input": {
+        "playing": [
+          {
+            "clip": "jump",
+            "time": 0.38
+          },
+          {
+            "clip": "laugh",
+            "time": 0.125
+          }
+        ]
+      },
+      "frame": {
+        "rig": "grounded-blob",
+        "rigVersion": "1.0.0",
+        "slots": {
+          "body": "bodyMain",
+          "eyeL": "eyeHappy",
+          "eyeR": "eyeHappy",
+          "browL": "brow",
+          "browR": "brow",
+          "mouth": "mouthGrin",
+          "armL": "armNub",
+          "armR": "armNub",
+          "footL": "foot",
+          "footR": "foot"
+        },
+        "world": {
+          "armL": {
+            "x": -0.46,
+            "y": -0.071918,
+            "rotationDeg": -55,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "armR": {
+            "x": 0.46,
+            "y": -0.071918,
+            "rotationDeg": 55,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "body": {
+            "x": 0,
+            "y": -0.2,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "browL": {
+            "x": -0.186223,
+            "y": -0.439097,
+            "rotationDeg": -2,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "browR": {
+            "x": 0.173558,
+            "y": -0.451661,
+            "rotationDeg": -2,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "eyeL": {
+            "x": -0.181753,
+            "y": -0.311094,
+            "rotationDeg": -2,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "eyeR": {
+            "x": 0.178028,
+            "y": -0.323658,
+            "rotationDeg": -2,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "face": {
+            "x": 0,
+            "y": -0.264041,
+            "rotationDeg": -2,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "footL": {
+            "x": -0.2,
+            "y": 0.34,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "footR": {
+            "x": 0.2,
+            "y": 0.35,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "handL": {
+            "x": -0.400968,
+            "y": 0.067078,
+            "rotationDeg": -55,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "handR": {
+            "x": 0.400968,
+            "y": 0.067078,
+            "rotationDeg": 55,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "mouth": {
+            "x": 0.003725,
+            "y": -0.157371,
+            "rotationDeg": -2,
+            "scaleX": 1,
+            "scaleY": 1.067347,
+            "opacity": 1
+          },
+          "root": {
+            "x": 0,
+            "y": 0,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          }
+        }
+      }
+    },
+    "groundedDNA": {
+      "rig": "grounded",
+      "input": {
+        "playing": [
+          {
+            "clip": "run",
+            "time": 0.11
+          }
+        ],
+        "personality": {
+          "tempo": 0.9922,
+          "amplitude": 0.9453999999999999,
+          "bounce": 0.4575,
+          "blinkInterval": 4.616,
+          "gazeLag": 0.1448,
+          "curiosity": 0.72,
+          "shyness": 0.3360000000000001,
+          "mischief": 0.61795,
+          "recovery": 0.8400000000000001
+        }
+      },
+      "frame": {
+        "rig": "grounded-blob",
+        "rigVersion": "1.0.0",
+        "slots": {
+          "body": "bodyMain",
+          "eyeL": "eyeBead",
+          "eyeR": "eyeBead",
+          "browL": "brow",
+          "browR": "brow",
+          "mouth": "mouthSmile",
+          "armL": "armNub",
+          "armR": "armNub",
+          "footL": "foot",
+          "footR": "foot"
+        },
+        "world": {
+          "armL": {
+            "x": -0.470001,
+            "y": 0.071724,
+            "rotationDeg": 6.230647,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "armR": {
+            "x": 0.445494,
+            "y": 0.162657,
+            "rotationDeg": 5.114153,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "body": {
+            "x": 0,
+            "y": -0.006172,
+            "rotationDeg": 5.6724,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "browL": {
+            "x": -0.155633,
+            "y": -0.260409,
+            "rotationDeg": 5.6724,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "browR": {
+            "x": 0.202604,
+            "y": -0.224826,
+            "rotationDeg": 5.6724,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "eyeL": {
+            "x": -0.167886,
+            "y": -0.137046,
+            "rotationDeg": 5.6724,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "eyeR": {
+            "x": 0.190351,
+            "y": -0.101464,
+            "rotationDeg": 5.6724,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "face": {
+            "x": 0.006127,
+            "y": -0.067854,
+            "rotationDeg": 5.6724,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "footL": {
+            "x": -0.202204,
+            "y": 0.396016,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "footR": {
+            "x": 0.202204,
+            "y": 0.490693,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "handL": {
+            "x": -0.562983,
+            "y": 0.186279,
+            "rotationDeg": 6.230647,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "handR": {
+            "x": 0.514125,
+            "y": 0.293265,
+            "rotationDeg": 5.114153,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "mouth": {
+            "x": -0.004084,
+            "y": 0.034949,
+            "rotationDeg": 5.6724,
+            "scaleX": 1,
+            "scaleY": 1.033083,
+            "opacity": 1
+          },
+          "root": {
+            "x": 0,
+            "y": 0,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          }
+        }
+      }
+    },
+    "wispGlide": {
+      "rig": "wisp",
+      "input": {
+        "playing": [
+          {
+            "clip": "glide",
+            "time": 0.55
+          },
+          {
+            "clip": "smile",
+            "time": 0.4
+          }
+        ],
+        "gaze": {
+          "x": -1,
+          "y": 0.5
+        },
+        "springOffsets": {
+          "tailLag": -0.06
+        }
+      },
+      "frame": {
+        "rig": "wisp-drop",
+        "rigVersion": "1.0.0",
+        "slots": {
+          "body": "bodyMain",
+          "eyeL": "eyeBead",
+          "eyeR": "eyeBead",
+          "browL": "brow",
+          "browR": "brow",
+          "mouth": "mouthGrin"
+        },
+        "world": {
+          "body": {
+            "x": 0,
+            "y": -0.06,
+            "rotationDeg": 8,
+            "scaleX": 1,
+            "scaleY": 1.05,
+            "opacity": 1
+          },
+          "browL": {
+            "x": -0.159997,
+            "y": -0.268246,
+            "rotationDeg": 4.42,
+            "scaleX": 1,
+            "scaleY": 1.05,
+            "opacity": 1
+          },
+          "browR": {
+            "x": 0.159051,
+            "y": -0.243584,
+            "rotationDeg": 4.42,
+            "scaleX": 1,
+            "scaleY": 1.05,
+            "opacity": 1
+          },
+          "eyeL": {
+            "x": -0.201144,
+            "y": -0.142386,
+            "rotationDeg": 4.42,
+            "scaleX": 1,
+            "scaleY": 1.05,
+            "opacity": 1
+          },
+          "eyeR": {
+            "x": 0.117904,
+            "y": -0.117725,
+            "rotationDeg": 4.42,
+            "scaleX": 1,
+            "scaleY": 1.05,
+            "opacity": 1
+          },
+          "face": {
+            "x": -0.012611,
+            "y": -0.098884,
+            "rotationDeg": 4.42,
+            "scaleX": 1,
+            "scaleY": 1.05,
+            "opacity": 1
+          },
+          "mouth": {
+            "x": -0.020703,
+            "y": 0.005804,
+            "rotationDeg": 4.42,
+            "scaleX": 1,
+            "scaleY": 1.05,
+            "opacity": 1
+          },
+          "root": {
+            "x": 0,
+            "y": 0,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "tailTip": {
+            "x": -0.179073,
+            "y": 0.423786,
+            "rotationDeg": 8,
+            "scaleX": 1,
+            "scaleY": 1.05,
+            "opacity": 1
+          }
+        }
+      }
+    }
+  }
+}
