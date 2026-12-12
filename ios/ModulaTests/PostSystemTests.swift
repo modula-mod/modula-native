@@ -825,4 +825,51 @@ final class ArticlePublishIdentityTests: XCTestCase {
         XCTAssertEqual(all.count, 10)
         XCTAssertEqual(Set(all.map(\.id)), Set(stored.map(\.id)))
     }
+    // MARK: - Find 210a Quotes list (written, not run)
+
+    func testQuotesPageDecodesCountAboveVisibleItems() {
+        let page = PostQuotePage.decode(from: .object([
+            "items": .array([.object([
+                "id": .string("q1"), "createdAt": .string("2026-12-12T09:00:00.000Z"),
+                "kind": .string("text"), "text": .string("Quoting this"), "quoteCount": .number(0)
+            ])]),
+            "hasMore": .bool(true), "nextCursor": .string("2026-12-12T09:00:00.000Z|q1"),
+            "quoteCount": .number(6)
+        ]))
+        XCTAssertEqual(page.items.map(\.id), ["q1"])
+        XCTAssertEqual(page.quoteCount, 6)
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.nextCursor, "2026-12-12T09:00:00.000Z|q1")
+        // Missing fields never invent a count or another page.
+        let bare = PostQuotePage.decode(from: .object([:]))
+        XCTAssertTrue(bare.items.isEmpty)
+        XCTAssertEqual(bare.quoteCount, 0)
+        XCTAssertFalse(bare.hasMore)
+    }
+
+    func testQuotesFailureKeepsOldServerApartFromUnavailablePost() {
+        XCTAssertEqual(PostQuotesLogic.failure(for: .routeNotFound), .notOnThisServer)
+        XCTAssertEqual(PostQuotesLogic.failure(for: .rejected(404, "NOT_FOUND")), .postUnavailable)
+        if case .failed = PostQuotesLogic.failure(for: .rejected(500, "SERVER_ERROR")) {} else {
+            XCTFail("a server error is a retryable failure, not an empty list")
+        }
+    }
+
+    func testQuotesHiddenNoteAndMerging() {
+        XCTAssertTrue(PostQuotesLogic.showsHiddenQuotesNote(loaded: 2, quoteCount: 6, hasMore: false))
+        XCTAssertFalse(PostQuotesLogic.showsHiddenQuotesNote(loaded: 2, quoteCount: 6, hasMore: true))
+        XCTAssertFalse(PostQuotesLogic.showsHiddenQuotesNote(loaded: 6, quoteCount: 6, hasMore: false))
+        XCTAssertFalse(PostQuotesLogic.showsHiddenQuotesNote(loaded: 0, quoteCount: 0, hasMore: false))
+        XCTAssertEqual(PostQuotesLogic.countLabel(1), "1 quote")
+        XCTAssertEqual(PostQuotesLogic.countLabel(6), "6 quotes")
+        func post(_ id: String) -> SocialPost {
+            SocialPayloadDecoder.post(.object([
+                "id": .string(id), "createdAt": .string("2026-12-12T09:00:00.000Z"),
+                "kind": .string("text"), "text": .string(id)
+            ]))!
+        }
+        let merged = PostQuotesLogic.merging([post("a"), post("b")], page: [post("b"), post("c")])
+        XCTAssertEqual(merged.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(RouteParser.parse("/post/post-abc/quotes"), .post("post-abc", .quotes))
+    }
 }

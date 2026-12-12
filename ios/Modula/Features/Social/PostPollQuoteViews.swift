@@ -214,3 +214,134 @@ struct PostQuoteCard: View {
         return "Quoting \(quoted.author?.displayName ?? "a post"): \(quoted.text ?? "")"
     }
 }
+
+// MARK: - Find 210a: Quotes list
+
+/// The real quotes of a post, newest first, from GET /v1/posts/:id/quotes.
+/// No detach here (that needs server schema, parked). The server skips every
+/// quote this viewer cannot read, so when the stored count is higher than
+/// the fully loaded list the footer says so plainly instead of pretending
+/// the list is the total. A server without the route says that, never an
+/// empty list.
+struct PostQuotesView: View {
+    let postID: String
+    @Environment(AppEnvironment.self) private var app
+    @State private var items: [SocialPost] = []
+    @State private var nextCursor: String?
+    @State private var hasMore = false
+    @State private var quoteCount = 0
+    @State private var loading = true
+    @State private var loadingMore = false
+    @State private var failure: PostQuotesLogic.Failure?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                if loading && items.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+                } else if let failure, items.isEmpty {
+                    failureView(failure)
+                } else if items.isEmpty {
+                    ContentUnavailableView {
+                        Label(quoteCount > 0 ? "No quotes you can see" : "No quotes yet", systemImage: "quote.bubble")
+                    } description: {
+                        Text(quoteCount > 0
+                            ? "This post has been quoted, but none of those quotes are visible to you."
+                            : "Posts that quote this one show up here.")
+                    }
+                    .padding(.top, 40)
+                } else {
+                    ForEach(items) { post in
+                        SharedFeedPostCard(post: post, identifierPrefix: "quotes")
+                    }
+                    if hasMore {
+                        Button {
+                            Task { await loadMore() }
+                        } label: {
+                            if loadingMore {
+                                ProgressView()
+                            } else {
+                                Text("Show more quotes")
+                            }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .disabled(loadingMore)
+                        .accessibilityIdentifier("post.quotes.more")
+                    } else if PostQuotesLogic.showsHiddenQuotesNote(loaded: items.count, quoteCount: quoteCount, hasMore: hasMore) {
+                        Label("Some quotes aren't visible to you.", systemImage: "lock")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, ModulaSpacing.sm)
+                    }
+                }
+            }
+            .padding(ModulaSpacing.md)
+        }
+        .refreshable { await load() }
+        .modulaSoftScrollEdge()
+        .navigationTitle("Quotes")
+        .task { if items.isEmpty { await load() } }
+        .accessibilityIdentifier("post.quotes")
+    }
+
+    @ViewBuilder
+    private func failureView(_ failure: PostQuotesLogic.Failure) -> some View {
+        switch failure {
+        case .notOnThisServer:
+            ContentUnavailableView {
+                Label("Quotes aren't available yet", systemImage: "quote.bubble")
+            } description: {
+                Text("This server doesn't have the Quotes list yet. The quote count on the post is still real.")
+            }
+            .padding(.top, 40)
+        case .postUnavailable:
+            ContentUnavailableView {
+                Label("This post isn't available.", systemImage: "eye.slash")
+            }
+            .padding(.top, 40)
+        case .failed(let message):
+            ContentUnavailableView {
+                Label("Couldn't load quotes", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Retry") { Task { await load() } }
+            }
+            .padding(.top, 40)
+        }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        do {
+            let page = try await app.postActions.loadQuotes(postID: postID, cursor: nil)
+            items = page.items
+            nextCursor = page.nextCursor
+            hasMore = page.hasMore
+            quoteCount = page.quoteCount
+            failure = nil
+        } catch let error as APIError {
+            failure = PostQuotesLogic.failure(for: error)
+        } catch {
+            failure = .failed("Couldn't load quotes. Try again.")
+        }
+    }
+
+    private func loadMore() async {
+        guard hasMore, !loadingMore, let cursor = nextCursor else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        do {
+            let page = try await app.postActions.loadQuotes(postID: postID, cursor: cursor)
+            items = PostQuotesLogic.merging(items, page: page.items)
+            nextCursor = page.nextCursor
+            hasMore = page.hasMore
+            quoteCount = page.quoteCount
+        } catch {
+            // Keep the loaded quotes; the button stays for another try.
+        }
+    }
+}

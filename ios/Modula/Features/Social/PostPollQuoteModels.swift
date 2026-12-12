@@ -160,3 +160,64 @@ struct SocialQuotedPost: Identifiable, Hashable, Sendable {
         )
     }
 }
+
+// MARK: - Find 210a: the real Quotes list
+
+/// One page of GET /v1/posts/:postId/quotes (authenticated; server find
+/// 210a). `quoteCount` is the stored counter and can honestly exceed the
+/// visible items — private, blocked, muted, deleted or hidden quotes are
+/// skipped server-side and never sent — so the list length is never the total.
+struct PostQuotePage: Sendable, Equatable {
+    var items: [SocialPost]
+    var nextCursor: String?
+    var hasMore: Bool
+    var quoteCount: Int
+
+    static func decode(from value: JSONValue) -> PostQuotePage {
+        let payload = value["data"] ?? value
+        let nextCursor = payload["nextCursor"]?.string
+        return PostQuotePage(
+            items: (payload["items"]?.array ?? []).compactMap(SocialPayloadDecoder.post),
+            nextCursor: nextCursor,
+            hasMore: payload["hasMore"]?.bool ?? (nextCursor != nil),
+            quoteCount: max(payload["quoteCount"]?.int ?? 0, 0)
+        )
+    }
+}
+
+/// Pure list rules, tested without a view or a server.
+enum PostQuotesLogic {
+    enum Failure: Equatable {
+        /// Non-envelope 404: the route is not on this server build yet.
+        /// Deliberately NOT `APIError.isRouteNotFound`, which also matches
+        /// an envelope 404 — a live route saying this post is unavailable
+        /// must never read as "old server", and an old server must never
+        /// read as an empty list.
+        case notOnThisServer
+        case postUnavailable
+        case failed(String)
+    }
+
+    static func failure(for error: APIError) -> Failure {
+        if error == .routeNotFound { return .notOnThisServer }
+        if case .rejected(404, _) = error { return .postUnavailable }
+        return .failed(error.userFacingMessage)
+    }
+
+    /// Append a page, dropping ids already shown (a quote created between
+    /// pages can shift nothing with a cursor, but a retry can repeat one).
+    static func merging(_ shown: [SocialPost], page: [SocialPost]) -> [SocialPost] {
+        var seen = Set(shown.map(\.id))
+        return shown + page.filter { seen.insert($0.id).inserted }
+    }
+
+    /// The honest footer: only once the list is fully loaded and the stored
+    /// count is higher than what this viewer can see.
+    static func showsHiddenQuotesNote(loaded: Int, quoteCount: Int, hasMore: Bool) -> Bool {
+        !hasMore && quoteCount > loaded
+    }
+
+    static func countLabel(_ count: Int) -> String {
+        count == 1 ? "1 quote" : "\(count) quotes"
+    }
+}
