@@ -182,7 +182,7 @@ struct ImageRedactionEditor: View {
                     .disabled(boxes.isEmpty)
                 Spacer()
                 Button("Check") { checking = true }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.modulaPrimary)
                     .disabled(boxes.isEmpty || image == nil)
             }
         }
@@ -211,7 +211,7 @@ struct ImageRedactionEditor: View {
                         }
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.modulaPrimary)
                 .disabled(applying || boxes.isEmpty)
             }
         }
