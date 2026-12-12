@@ -105,6 +105,54 @@ enum ActivityDestination: Hashable, Sendable {
     }
 }
 
+/// Explicit notification tiers recorded by the server (find 30, server
+/// migration 186). `alwaysInterrupt` exists only by the person's own rule;
+/// Focus, quiet hours and iOS permission still apply -- never a critical
+/// or time-sensitive claim. Priority is shown by label and position,
+/// never colour alone.
+enum NotificationPriorityTier: String, Hashable, Sendable {
+    case alwaysInterrupt = "always_interrupt"
+    case interrupt, standard, digest, held
+
+    var label: String {
+        switch self {
+        case .alwaysInterrupt: "Always interrupt"
+        case .interrupt: "Interrupts you"
+        case .standard: "Normal"
+        case .digest: "Digest"
+        case .held: "Held"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .alwaysInterrupt: "bell.badge.fill"
+        case .interrupt: "bell.fill"
+        case .standard: "bell"
+        case .digest: "tray.full"
+        case .held: "moon.zzz"
+        }
+    }
+    /// Position within a section: what interrupts sits above the digest.
+    var rank: Int {
+        switch self {
+        case .alwaysInterrupt: 0
+        case .interrupt: 1
+        case .standard: 2
+        case .digest: 3
+        case .held: 4
+        }
+    }
+}
+
+/// The tier and plain-language reason the server recorded when the
+/// notification arrived. Absent on servers without migration 186 and on
+/// rows that predate it -- the app invents no reason for those.
+struct ActivityPriority: Hashable, Sendable {
+    let tier: NotificationPriorityTier
+    let reason: String
+    let digestDueAt: Date?
+}
+
 struct ActivityEvent: Identifiable, Hashable, Sendable {
     let id: ActivityEventID
     let kind: ActivityEventKind
@@ -118,6 +166,7 @@ struct ActivityEvent: Identifiable, Hashable, Sendable {
     let descriptionText: String
     let groupHint: String?
     let requestID: String?
+    var priority: ActivityPriority? = nil
 
     var primaryActors: [ActivityActor] {
         if !actors.isEmpty { return actors }
@@ -135,7 +184,8 @@ struct ActivityEvent: Identifiable, Hashable, Sendable {
         default: who = "\(names[0]) and \(names.count - 1) others"
         }
         let read = isRead ? "Read" : "Unread"
-        return "\(who). \(descriptionText). \(read)."
+        let why = priority.map { " \($0.tier.label). \($0.reason)" } ?? ""
+        return "\(who). \(descriptionText). \(read).\(why)"
     }
 }
 

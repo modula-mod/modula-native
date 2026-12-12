@@ -97,7 +97,7 @@ actor GreenfieldActivityRepository: ActivityRepository {
                 id: event.id, kind: event.kind, actor: event.actor, actors: event.actors,
                 createdAt: event.createdAt, isRead: true, subject: event.subject, preview: event.preview,
                 destination: event.destination, descriptionText: event.descriptionText,
-                groupHint: event.groupHint, requestID: event.requestID
+                groupHint: event.groupHint, requestID: event.requestID, priority: event.priority
             )
         }
     }
@@ -165,7 +165,7 @@ actor GreenfieldActivityRepository: ActivityRepository {
                 id: event.id, kind: event.kind, actor: event.actor, actors: event.actors,
                 createdAt: event.createdAt, isRead: true, subject: event.subject, preview: event.preview,
                 destination: event.destination, descriptionText: event.descriptionText,
-                groupHint: event.groupHint, requestID: event.requestID
+                groupHint: event.groupHint, requestID: event.requestID, priority: event.priority
             )
         }
     }
@@ -258,7 +258,7 @@ actor GreenfieldActivityRepository: ActivityRepository {
             id: event.id, kind: event.kind, actor: event.actor, actors: event.actors,
             createdAt: event.createdAt, isRead: true, subject: event.subject, preview: event.preview,
             destination: event.destination, descriptionText: event.descriptionText,
-            groupHint: event.groupHint, requestID: event.requestID
+            groupHint: event.groupHint, requestID: event.requestID, priority: event.priority
         )
     }
 
@@ -353,8 +353,18 @@ enum ActivityPayloadDecoder {
             destination: destination,
             descriptionText: description,
             groupHint: value["group"]?.string,
-            requestID: requestID
+            requestID: requestID,
+            priority: decodePriority(value)
         )
+    }
+
+    /// Only a tier AND its recorded reason count; a server that sends
+    /// neither (or an unknown tier) leaves the row unlabelled.
+    private static func decodePriority(_ value: JSONValue) -> ActivityPriority? {
+        guard let raw = value["priorityTier"]?.string,
+              let tier = NotificationPriorityTier(rawValue: raw),
+              let reason = value["priorityReason"]?.string, !reason.isEmpty else { return nil }
+        return ActivityPriority(tier: tier, reason: reason, digestDueAt: decodeDate(value["digestDueAt"]?.string))
     }
 
     private static func decodeActors(_ value: JSONValue) -> [ActivityActor] {

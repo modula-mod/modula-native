@@ -323,3 +323,68 @@ final class NotificationDetailResolverTests: XCTestCase {
         XCTAssertEqual(result, .signedOut)
     }
 }
+
+final class NotificationPriorityTests: XCTestCase {
+    private func event(_ id: String, tier: NotificationPriorityTier?) -> ActivityEvent {
+        ActivityEvent(
+            id: id, kind: .mention, actor: nil, actors: [], createdAt: Date(), isRead: false,
+            subject: nil, preview: nil, destination: .none, descriptionText: "mentioned you",
+            groupHint: nil, requestID: nil,
+            priority: tier.map { ActivityPriority(tier: $0, reason: "because", digestDueAt: nil) }
+        )
+    }
+
+    func testDecodesRecordedTierAndReasonOnly() {
+        let payload: JSONValue = .array([
+            .object(["id": .string("a"), "type": .string("module_event"), "body": .string("timer"),
+                     "priorityTier": .string("digest"), "priorityReason": .string("Module notifications wait in your digest."),
+                     "digestDueAt": .string("2026-12-12T18:00:00.000Z")]),
+            .object(["id": .string("b"), "type": .string("like"), "body": .string("liked")]),
+            .object(["id": .string("c"), "type": .string("like"), "body": .string("liked"),
+                     "priorityTier": .string("critical"), "priorityReason": .string("self-declared")]),
+            .object(["id": .string("d"), "type": .string("like"), "body": .string("liked"),
+                     "priorityTier": .string("interrupt")])
+        ])
+        let events = ActivityPayloadDecoder.page(from: payload).events
+        XCTAssertEqual(events[0].priority?.tier, .digest)
+        XCTAssertEqual(events[0].priority?.reason, "Module notifications wait in your digest.")
+        XCTAssertNotNil(events[0].priority?.digestDueAt)
+        // Undeployed server, unknown tier, and tier-without-reason stay unlabelled.
+        XCTAssertNil(events[1].priority)
+        XCTAssertNil(events[2].priority)
+        XCTAssertNil(events[3].priority)
+    }
+
+    func testPriorityOrdersByPositionStably() {
+        let clusters = ActivityCluster.build([
+            event("digest", tier: .digest), event("normal", tier: nil),
+            event("always", tier: .alwaysInterrupt), event("direct", tier: .interrupt),
+            event("held", tier: .held), event("direct2", tier: .interrupt)
+        ])
+        XCTAssertEqual(clusters.map(\.lead.id), ["always", "direct", "direct2", "normal", "digest", "held"])
+        XCTAssertEqual(NotificationPriorityTier.digest.label, "Digest")
+    }
+
+    func testStackShowsAndSpeaksLeadPriority() {
+        let stack = ActivityCluster(events: [event("lead", tier: .digest), event("other", tier: .standard)])
+        XCTAssertTrue(stack.isStack)
+        XCTAssertEqual(stack.displayedPriority?.tier, .digest)
+        XCTAssertEqual(stack.displayedPriority?.reason, "because")
+        XCTAssertTrue(stack.voiceOver.contains("Digest. because"))
+        let unlabelled = ActivityCluster(events: [event("a", tier: nil), event("b", tier: nil)])
+        XCTAssertNil(unlabelled.displayedPriority)
+        XCTAssertFalse(unlabelled.voiceOver.contains("because"))
+    }
+
+    func testRulesDecodeAndLabels() {
+        let rules = NotificationPriorityRulesSection.Rule.decode(.object([
+            "rules": .array([
+                .object(["id": .string("1"), "scopeLabel": .string("Module notifications (timer)"), "action": .string("digest")]),
+                .object(["id": .string("2"), "scopeLabel": .string("mention from Bob"), "action": .string("always_interrupt")]),
+                .object(["id": .string("broken")])
+            ])
+        ]))
+        XCTAssertEqual(rules.map(\.id), ["1", "2"])
+        XCTAssertTrue(rules[1].actionLabel.contains("Focus and iOS still apply"))
+    }
+}

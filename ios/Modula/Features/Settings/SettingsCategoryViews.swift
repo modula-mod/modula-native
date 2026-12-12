@@ -176,6 +176,7 @@ struct NotificationSettingsHost: View {
                         }
                     }
                 }
+                NotificationPriorityRulesSection()
                 SettingsAPIFootnote(text: "Notification permission comes from iOS. Push categories and quiet hours sync to your account.")
             }
             .modulaSoftScrollEdge()

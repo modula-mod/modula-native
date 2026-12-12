@@ -526,3 +526,107 @@ struct MyReportsView: View {
         }
     }
 }
+
+// MARK: - Notification priority rules (find 30, `/v1/notifications/priority-rules`)
+
+/// Every explicit correction this identity made, viewable and deletable.
+/// These rules are the only personal input to priority -- no behavioural
+/// signals are collected. On a server without the routes the section says
+/// so plainly instead of showing an empty list that looks like truth.
+struct NotificationPriorityRulesSection: View {
+    struct Rule: Identifiable, Equatable, Sendable {
+        let id: String
+        let scopeLabel: String
+        let action: String
+        let snoozeUntil: Date?
+
+        var actionLabel: String {
+            switch action {
+            case "digest": "Goes to your digest"
+            case "always_interrupt": "Always interrupt (Focus and iOS still apply)"
+            case "snooze": snoozeUntil.map { "Snoozed until \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Snoozed"
+            default: action
+            }
+        }
+
+        static func decode(_ value: JSONValue) -> [Rule] {
+            guard case .array(let items)? = value["rules"] else { return [] }
+            return items.compactMap { item in
+                guard let id = item["id"]?.string, let label = item["scopeLabel"]?.string,
+                      let action = item["action"]?.string else { return nil }
+                return Rule(id: id, scopeLabel: label, action: action,
+                            snoozeUntil: QuietHoursWindow.isoDate(item["snoozeUntil"]?.string))
+            }
+        }
+    }
+
+    @Environment(AppEnvironment.self) private var app
+    @State private var rules: [Rule]?
+    @State private var unavailable = false
+    @State private var error: String?
+
+    var body: some View {
+        SettingsGroup(title: "Your notification rules", subtitle: "Corrections you made from Activity. Nothing else about your behaviour is used.") {
+            SettingsToggleCard {
+                if unavailable {
+                    Text("Notification rules are not on this server yet.")
+                        .foregroundStyle(.secondary)
+                } else if let rules {
+                    // A failed delete must be visible alongside the list it
+                    // failed to change, not only when there is no list.
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                            .accessibilityIdentifier("settings.notificationRules.error")
+                    }
+                    if rules.isEmpty {
+                        Text("No rules yet. Long-press a notification in Activity to snooze it, ask for fewer like it, or always be interrupted.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(rules) { rule in
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(rule.scopeLabel).font(.subheadline.weight(.medium))
+                                Text(rule.actionLabel).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Button("Delete", role: .destructive) { Task { await delete(rule) } }
+                                .font(.footnote.weight(.semibold))
+                                .accessibilityLabel("Delete rule for \(rule.scopeLabel)")
+                                .accessibilityIdentifier("settings.notificationRules.delete.\(rule.id)")
+                        }
+                    }
+                } else if let error {
+                    Text(error).foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                }
+            }
+        }
+        .task(id: app.auth.account?.accountId) { await load() }
+    }
+
+    private func load() async {
+        rules = nil; unavailable = false; error = nil
+        guard app.auth.isSignedIn else { rules = []; return }
+        do {
+            let value = try await app.client.authenticatedJSON("GET", path: "/v1/notifications/priority-rules")
+            rules = Rule.decode(value); unavailable = false; error = nil
+        } catch APIError.routeNotFound {
+            unavailable = true
+        } catch {
+            self.error = "Couldn't load your notification rules."
+        }
+    }
+
+    private func delete(_ rule: Rule) async {
+        do {
+            let _: JSONValue = try await app.client.authenticatedJSON(
+                "DELETE",
+                path: "/v1/notifications/priority-rules/\(rule.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rule.id)")
+            rules?.removeAll { $0.id == rule.id }
+            error = nil
+        } catch {
+            self.error = "Couldn’t delete that rule."
+        }
+    }
+}
