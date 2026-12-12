@@ -675,7 +675,7 @@ struct ChatsSettingsHost: View {
         case .privacy:
             SettingsScrollCanvas {
                 if app.messaging.capabilities.privacyControls {
-                    SettingsGroup(title: "", subtitle: "These apply across your chats. Turning receipts or last seen off is reciprocal — you won't see other people's either.") {
+                    SettingsGroup(title: "", subtitle: "These apply across your chats. Turning receipts or last seen off is reciprocal — you won't see other people's either. One exception: opening a disappearing encrypted message sends the read signal that starts its timer, so its disappearance can reveal roughly when you opened it.") {
                         SettingsToggleCard {
                         Toggle("Read receipts", isOn: Binding(
                             get: { app.messaging.privacy.readReceipts },

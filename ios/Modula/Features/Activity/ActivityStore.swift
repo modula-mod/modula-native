@@ -297,7 +297,8 @@ final class ActivityStore {
                 id: event.id, kind: event.kind, actor: event.actor, actors: event.actors,
                 createdAt: event.createdAt, isRead: isRead, subject: event.subject, preview: event.preview,
                 destination: event.destination, descriptionText: event.descriptionText,
-                groupHint: event.groupHint, requestID: event.requestID
+                groupHint: event.groupHint, requestID: event.requestID,
+                priority: event.priority, isAnnouncement: event.isAnnouncement
             )
         }
         modes[mode] = state
@@ -310,7 +311,8 @@ final class ActivityStore {
                 id: $0.id, kind: $0.kind, actor: $0.actor, actors: $0.actors,
                 createdAt: $0.createdAt, isRead: true, subject: $0.subject, preview: $0.preview,
                 destination: $0.destination, descriptionText: $0.descriptionText,
-                groupHint: $0.groupHint, requestID: $0.requestID
+                groupHint: $0.groupHint, requestID: $0.requestID,
+                priority: $0.priority, isAnnouncement: $0.isAnnouncement
             )
         }
         state.unreadCount = 0

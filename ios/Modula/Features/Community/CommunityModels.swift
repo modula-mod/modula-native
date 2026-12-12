@@ -268,6 +268,44 @@ struct CommunityEvent: Identifiable, Equatable, Sendable {
     let version: Int
 }
 
+extension CommunityEvent {
+    /// Capacity is decoded from the server event row, which stays
+    /// authoritative: a stale screen can still be refused when it responds.
+    /// Nil when the organiser set no capacity; never negative, even if a
+    /// payload ever shows more people going than there are places.
+    var placesRemaining: Int? {
+        guard let capacity else { return nil }
+        return max(0, capacity - goingCount)
+    }
+
+    var isFull: Bool {
+        guard let capacity else { return false }
+        return goingCount >= capacity
+    }
+
+    /// True only when capacity should stop this identity choosing Going.
+    /// An identity already going on a full event keeps the button, so it
+    /// can still withdraw. Interested is never blocked by capacity, and
+    /// it is not a queue: no place is held or offered through it.
+    var goingBlockedByCapacity: Bool { isFull && viewerResponse != .going }
+
+    /// "3 of 10 places taken", or "Full · 10 of 10 places taken".
+    /// Nil without a capacity, so uncapped events keep their plain counts.
+    /// The going count is shown as the server sent it, never clamped.
+    var capacitySummary: String? {
+        guard let capacity else { return nil }
+        let taken = "\(goingCount) of \(capacity) places taken"
+        return isFull ? "Full · \(taken)" : taken
+    }
+
+    /// One attendance line for cards and detail: capacity truth when the
+    /// event has a capacity, the original counts when it does not.
+    var attendanceSummary: String {
+        if let capacitySummary { return "\(capacitySummary) · \(interestedCount) interested" }
+        return "\(goingCount) going · \(interestedCount) interested"
+    }
+}
+
 struct CommunityPollOption: Identifiable, Equatable, Sendable {
     let id: String
     let position: Int

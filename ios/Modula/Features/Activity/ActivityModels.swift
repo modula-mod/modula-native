@@ -167,6 +167,10 @@ struct ActivityEvent: Identifiable, Hashable, Sendable {
     let groupHint: String?
     let requestID: String?
     var priority: ActivityPriority? = nil
+    /// The in-app Activity mirror of an operator announcement
+    /// (`admin_announcement`): its push is sent separately by the
+    /// broadcast, so this row offers no priority correction.
+    var isAnnouncement: Bool = false
 
     var primaryActors: [ActivityActor] {
         if !actors.isEmpty { return actors }
