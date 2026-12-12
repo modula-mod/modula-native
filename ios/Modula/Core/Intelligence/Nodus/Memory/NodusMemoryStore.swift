@@ -19,16 +19,58 @@ struct NodusMemorySnapshot: Sendable, Codable, Equatable {
     var mode: NodusMemoryLearningMode { learningMode ?? .suggested }
     var recalls: [NodusMemoryRecallEvent] { recallLog ?? [] }
 
+    // Presentation uses exactly the same boundary as retrieval. A
+    // Personal screen must never count, preview, export or clear a
+    // Specialist casebook by reaching for the unfiltered arrays, and an
+    // unknown partition belongs to neither side.
+    func items(in partition: NodusMemoryPartition) -> [NodusMemoryItem] {
+        items.filter { $0.partition == partition }
+    }
+    func suggestions(in partition: NodusMemoryPartition) -> [NodusMemorySuggestion] {
+        suggestions.filter { $0.partition == partition }
+    }
+    /// Recall events for one partition, with any item reference that does
+    /// not resolve inside that same partition dropped. The store only
+    /// records same-partition ids, but a corrupted or hand-edited file
+    /// must not turn a Personal recall row or export into a casebook
+    /// disclosure (or the reverse).
+    func recalls(in partition: NodusMemoryPartition) -> [NodusMemoryRecallEvent] {
+        let itemIDs = Set(items(in: partition).map(\.id))
+        return recalls.compactMap { event in
+            guard event.partition == partition else { return nil }
+            var event = event
+            event.itemIDs = event.itemIDs.filter { itemIDs.contains($0) }
+            return event.itemIDs.isEmpty ? nil : event
+        }
+    }
+    /// Only casebooks that actually hold an entry or a pending suggestion
+    /// in this snapshot. No roster is consulted and no casebook is
+    /// invented for a Specialist who has never written one.
+    var specialistPartitions: [NodusMemoryPartition] {
+        let present = Set(items.compactMap(\.partition) + suggestions.compactMap(\.partition))
+        return present.filter { $0 != .personal }.sorted { $0.key < $1.key }
+    }
+    /// Entries whose partition key is unknown or malformed. Their content
+    /// is never displayed as Personal or as a casebook; only this count
+    /// is shown, beside a way to delete them.
+    var quarantinedCount: Int {
+        items.filter { $0.partition == nil }.count
+            + suggestions.filter { $0.partition == nil }.count
+            + recalls.filter { $0.partition == nil }.count
+    }
+
     // "This chat" (find 23). Legacy entries may carry only their scoped
     // conversationID, so both identifiers count, for pending items too.
-    func items(inChat id: UUID) -> [NodusMemoryItem] {
-        items.filter { $0.originConversationID == id || $0.conversationID == id }
+    // Personal by default: a chat screen does not pull a casebook in
+    // merely because a conversation identifier matches.
+    func items(inChat id: UUID, partition: NodusMemoryPartition = .personal) -> [NodusMemoryItem] {
+        items(in: partition).filter { $0.originConversationID == id || $0.conversationID == id }
     }
-    func pendingSuggestions(inChat id: UUID) -> [NodusMemorySuggestion] {
-        suggestions.filter { $0.originConversationID == id || $0.conversationID == id }
+    func pendingSuggestions(inChat id: UUID, partition: NodusMemoryPartition = .personal) -> [NodusMemorySuggestion] {
+        suggestions(in: partition).filter { $0.originConversationID == id || $0.conversationID == id }
     }
-    func recalls(inChat id: UUID) -> [NodusMemoryRecallEvent] {
-        recalls.filter { $0.conversationID == id }
+    func recalls(inChat id: UUID, partition: NodusMemoryPartition = .personal) -> [NodusMemoryRecallEvent] {
+        recalls(in: partition).filter { $0.conversationID == id }
     }
 }
 
@@ -51,9 +93,9 @@ actor NodusMemoryStore {
 
     func snapshot() -> NodusMemorySnapshot { state }
 
-    func items(query: String = "") -> [NodusMemoryItem] {
+    func items(query: String = "", partition: NodusMemoryPartition = .personal) -> [NodusMemoryItem] {
         let clean = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return state.items.filter { clean.isEmpty || $0.text.lowercased().contains(clean) }
+        return state.items(in: partition).filter { clean.isEmpty || $0.text.lowercased().contains(clean) }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -228,10 +270,11 @@ actor NodusMemoryStore {
         }
     }
 
-    /// Exact duplicates (same normalised text, partition, scope and
-    /// conversation), however they got in.
-    func duplicateCount() -> Int {
-        duplicateGroups().reduce(0) { $0 + $1.count - 1 }
+    /// Exact duplicates (same normalised text, scope and conversation)
+    /// inside one partition, however they got in. Counting Personal
+    /// duplicates never reveals that a casebook has any.
+    func duplicateCount(partition: NodusMemoryPartition = .personal) -> Int {
+        duplicateGroups(partition: partition).reduce(0) { $0 + $1.count - 1 }
     }
 
     /// Keeps one of each duplicate set — active before disabled (one tap
@@ -239,9 +282,10 @@ actor NodusMemoryStore {
     /// then the oldest so provenance survives — carries a pin from any
     /// copy onto the survivor, and deletes the rest for real.
     @discardableResult
-    func deduplicate() throws -> Int {
+    func deduplicate(partition: NodusMemoryPartition = .personal) throws -> Int {
+        guard partition.isValid else { throw NodusMemoryError.invalidPartition }
         var removed = 0
-        for group in duplicateGroups() {
+        for group in duplicateGroups(partition: partition) {
             let ordered = group.sorted {
                 if $0.active != $1.active { return $0.active }
                 if $0.isPinned != $1.isPinned { return $0.isPinned }
@@ -261,10 +305,12 @@ actor NodusMemoryStore {
         return removed
     }
 
-    private func duplicateGroups() -> [[NodusMemoryItem]] {
+    private func duplicateGroups(partition: NodusMemoryPartition) -> [[NodusMemoryItem]] {
         // Quarantined items are left alone: only the person deletes them.
-        Dictionary(grouping: state.items.filter { $0.partition != nil }) {
-            "\($0.partition?.key ?? "-")|\($0.scope.rawValue)|\($0.conversationID?.uuidString ?? "-")|\(Self.normalised($0.text))"
+        // The other partitions are left alone too — one tap in the
+        // Personal centre must not rewrite a casebook.
+        Dictionary(grouping: state.items(in: partition)) {
+            "\($0.scope.rawValue)|\($0.conversationID?.uuidString ?? "-")|\(Self.normalised($0.text))"
         }.values.filter { $0.count > 1 }
     }
 
@@ -275,12 +321,18 @@ actor NodusMemoryStore {
             .trimmingCharacters(in: CharacterSet(charactersIn: "."))
     }
 
-    /// The person's own copy: mode, entries with provenance, the approval
-    /// queue and the recall log, as readable JSON. Generated on device;
-    /// where it goes next is the person's choice in the share sheet.
-    func exportJSON(now: Date = Date()) throws -> String {
+    /// The person's own copy of ONE partition: mode, entries with
+    /// provenance, the approval queue and the recall log, as readable
+    /// JSON naming the partition it came from. A Personal export holds
+    /// no casebook text, suggestion or recall reference, and a casebook
+    /// export holds no Personal memory. Quarantined entries are in
+    /// neither. Generated on device; where it goes next is the person's
+    /// choice in the share sheet.
+    func exportJSON(partition: NodusMemoryPartition = .personal, now: Date = Date()) throws -> String {
+        guard partition.isValid else { throw NodusMemoryError.invalidPartition }
         struct Export: Codable {
             var exportedAt: Date
+            var partition: String
             var learningMode: NodusMemoryLearningMode
             var items: [NodusMemoryItem]
             var suggestions: [NodusMemorySuggestion]
@@ -289,15 +341,32 @@ actor NodusMemoryStore {
         let encoder = Self.encoder
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(Export(
-            exportedAt: now, learningMode: state.mode, items: state.items,
-            suggestions: state.suggestions, recallLog: state.recalls))
+            exportedAt: now, partition: partition.key, learningMode: state.mode,
+            items: state.items(in: partition),
+            suggestions: state.suggestions(in: partition),
+            recallLog: state.recalls(in: partition)))
         return String(decoding: data, as: UTF8.self)
     }
 
-    func clear() throws {
-        state.items = []
-        state.suggestions = []
-        state.recallLog = []
+    /// Clear one partition only. Clearing Personal memory leaves every
+    /// casebook (and anything quarantined) exactly as it was, and
+    /// deleting a casebook leaves Personal memory alone. Account change
+    /// is the only whole-store wipe, below.
+    func clear(partition: NodusMemoryPartition = .personal) throws {
+        guard partition.isValid else { throw NodusMemoryError.invalidPartition }
+        state.items.removeAll { $0.partition == partition }
+        state.suggestions.removeAll { $0.partition == partition }
+        state.recallLog = state.recalls.filter { $0.partition != partition }
+        try persist()
+    }
+
+    /// The person's way out for entries whose partition key is unknown
+    /// or malformed: never displayed, never recalled, and deletable
+    /// without touching a valid partition.
+    func deleteQuarantined() throws {
+        state.items.removeAll { $0.partition == nil }
+        state.suggestions.removeAll { $0.partition == nil }
+        state.recallLog = state.recalls.filter { $0.partition != nil }
         try persist()
     }
 

@@ -85,15 +85,15 @@ struct IntelligenceSettingsRootView: View {
                 }
                 .padding(ModulaSpacing.sm)
             }
-            SettingsGroup(title: "Memory", subtitle: "Confirmed local memory. Not model training.") {
+            SettingsGroup(title: "Personal memory", subtitle: "Confirmed local Personal memory. Not model training. A Specialist casebook is never counted or shown here.") {
                 VStack(spacing: 0) {
-                    labeled("Active", value: "\(memory.items.filter(\.active).count)")
+                    labeled("Active", value: "\(memory.items(in: .personal).filter(\.active).count)")
                     SettingsDivider()
-                    labeled("Disabled", value: "\(memory.items.filter { !$0.active }.count)")
-                    if memory.items.isEmpty {
+                    labeled("Disabled", value: "\(memory.items(in: .personal).filter { !$0.active }.count)")
+                    if memory.items(in: .personal).isEmpty {
                         Text("No stored memory.").font(.subheadline).foregroundStyle(.secondary).padding(ModulaSpacing.sm)
                     } else {
-                        ForEach(memory.items.prefix(6)) { item in
+                        ForEach(memory.items(in: .personal).prefix(6)) { item in
                             SettingsDivider()
                             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(item.text).font(.subheadline).lineLimit(2)
