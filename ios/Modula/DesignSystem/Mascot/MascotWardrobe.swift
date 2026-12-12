@@ -601,7 +601,7 @@ final class MascotWardrobeStore {
     /// False while a Legend is the selected Moliboo. Nothing worn is applied, changed or cleared then: the saved outfit
     /// is durable user data and comes back as soon as a wardrobe-capable Moliboo is picked again.
     var selectionSupportsWardrobe: Bool {
-        let raw = UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey) ?? ModulaMascotKind.pip.rawValue
+        let raw = UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey) ?? ModulaMascotSettings.off
         return MascotSelection.resolve(raw: raw).supportsWardrobe
     }
     /// Only a Scene (the stage behind the character) may change while a Legend is selected.

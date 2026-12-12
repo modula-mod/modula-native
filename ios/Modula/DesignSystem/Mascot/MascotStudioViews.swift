@@ -44,7 +44,7 @@ struct MascotDressedLive: View {
 
 struct MascotStudioView: View {
     var initialTab: StudioTab = .wardrobe
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotSettings.off // legacy DEBUG studio only (A0)
     @State private var tab: StudioTab = .wardrobe
     @State private var slot: MascotWardrobeSlot = .hat
     @State private var brain = MascotBrain()
@@ -1470,7 +1470,7 @@ struct MascotAssistantSettingsSection: View {
             .font(.subheadline.weight(.semibold))
 
             if store.enabled {
-                Text("When a comment on a post you wrote matches a keyword, \(store.selection.displayName) drafts a reply for you to send.")
+                Text("When a comment on a post you wrote matches a keyword, \(store.resident?.displayName ?? \"your Moliboo\") drafts a reply for you to send.")
                     .font(.caption).foregroundStyle(.secondary)
 
                 assistantMascotPicker
@@ -1524,45 +1524,13 @@ struct MascotAssistantSettingsSection: View {
     }
 
     private var assistantMascotPicker: some View {
-        let outfit = MascotWardrobeStore.shared.outfit
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("Assistant Moliboo").font(.subheadline.weight(.semibold))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ModulaSpacing.xs) {
-                    ForEach(ModulaMascotKind.roster) { kind in
-                        let on = store.kindRaw == kind.rawValue
-                        Button {
-                            guard MascotEntitlements.canUse(kind) else { return }
-                            store.kindRaw = kind.rawValue
-                        } label: {
-                            VStack(spacing: ModulaSpacing.hairline) {
-                                ModulaMascotFigure(kind: kind, pose: .still(on ? .happy : .idle), size: 26, outfit: on ? outfit : .empty)
-                                    .frame(width: 52, height: 46)
-                                Text(kind.name).font(.caption2)
-                            }
-                            .padding(6)
-                            .background(RoundedRectangle(cornerRadius: ModulaRadius.control).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
-                            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.control).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
-                        }
-                        .buttonStyle(.plain)
-                        .opacity(MascotEntitlements.canUse(kind) ? 1 : 0.4)
-                    }
-                    ForEach(CustomMascotStore.shared.items) { custom in
-                        let on = store.kindRaw == custom.id
-                        Button { store.kindRaw = custom.id } label: {
-                            VStack(spacing: ModulaSpacing.hairline) {
-                                CustomMascotFigure(mascot: custom, pose: .still(on ? .happy : .idle), size: 26, outfit: on ? outfit : .empty)
-                                    .frame(width: 52, height: 46)
-                                Text(custom.name).font(.caption2).lineLimit(1)
-                            }
-                            .padding(6)
-                            .background(RoundedRectangle(cornerRadius: ModulaRadius.control).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
-                            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.control).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+        // A0 fix 2: there is no assistant character to pick. Your own
+        // Moliboo drafts; unresolved, the assistant drafts nothing.
+        HStack(spacing: ModulaSpacing.xs) {
+            if let dna = store.resident?.dna { MolibooGenesisDNAFigure(dna: dna, size: 40) }
+            Text(store.resident.map { "\($0.displayName) drafts for you." }
+                 ?? (MolibooResidentCenter.shared.state.unresolvedTitle ?? "Your Moliboo"))
+                .font(.subheadline.weight(.semibold))
         }
     }
 
@@ -1617,14 +1585,25 @@ struct MascotAssistantSettingsSection: View {
 /// lands here: the Living (3D) Studio when 3D Moliboos are on and the character has a 3D model, otherwise the
 /// classic 2D Studio (the rollback path behind `dev.moliboo.native3D`).
 struct MolibooStudioEntry: View {
-    /// nil = open the Studio with no panel up.
+    /// nil = the resident Studio.
     var tab: MascotStudioView.StudioTab? = .wardrobe
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    private var residentState: MolibooResidentState { MolibooResidentCenter.shared.state }
+    // A0 fix 2: every Studio link lands on the Genesis resident or the
+    // resident assistant. The classic kind Studio (wardrobe, customs,
+    // rewards on a Pip default) is not reachable in production while
+    // local wardrobe/customs/coins are Andrei's flagged decision.
     var body: some View {
-        if MolibooFeatureFlags.native3DEnabled, MolibooRegistry.has3D(kindRaw) {
-            MolibooLivingStudioView(characterID: kindRaw, initialPanel: tab.map { $0 == .wardrobe ? .wardrobe : .style }, moreTab: tab ?? .rewards)
+        if let resident = residentState.companion {
+            if tab == .assistant {
+                ScrollView { MascotAssistantSettingsSection().padding(ModulaSpacing.md) }
+                    .navigationTitle("Assistant").navigationBarTitleDisplayMode(.inline)
+            } else {
+                MolibooResidentStudioView(resident: resident)
+            }
         } else {
-            MascotStudioView(initialTab: tab ?? .wardrobe)
+            ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo",
+                                   systemImage: "pawprint",
+                                   description: Text(residentState.unresolvedMessage ?? ""))
         }
     }
 }
@@ -1651,12 +1630,8 @@ struct MascotDressUpSheet: View {
 struct ProfileMascotChip: View {
     var size: CGFloat = 36
     var onLongPress: (() -> Void)? = nil
-
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var show = true
-    @State private var brain = MascotBrain()
     @State private var dressUp = false
-    private var wardrobe = MascotWardrobeStore.shared
 
     init(size: CGFloat = 36, onLongPress: (() -> Void)? = nil) {
         self.size = size
@@ -1664,36 +1639,20 @@ struct ProfileMascotChip: View {
     }
 
     var body: some View {
-        let selection = MascotSelection.resolve(raw: kindRaw)
-        if show, selection != .off {
-            ZStack {
-                if let bg = wardrobe.outfit.background {
-                    MascotSceneView(item: bg, dye: wardrobe.outfit.color(for: .background))
-                        .frame(width: size * 1.7, height: size * 1.7)
-                        .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1.5))
-                        .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+        // A0 fix 2: the DNA resident, no kind, no wardrobe scene.
+        if show, let resident = MolibooResidentCenter.shared.state.companion, let dna = resident.dna {
+            MolibooGenesisDNAFigure(dna: dna, size: size * 1.6)
+                .frame(width: size * 2.2, height: size * 2.0)
+                .contentShape(Rectangle())
+                .onLongPressGesture(minimumDuration: 0.4) {
+                    HapticEngine.shared.play(.contextOpen)
+                    dressUp = true
+                    onLongPress?()
                 }
-                MascotDressedLive(selection: selection, size: size, brain: brain, showsShadow: wardrobe.outfit.background == nil, outfit: wardrobe.outfit)
-            }
-            .frame(width: size * 2.2, height: size * 2.0)
-            .contentShape(Rectangle())
-            .onTapGesture { brain.hop(burst: .sparkle); MascotSound.shared.play(.hop) }
-            .onLongPressGesture(minimumDuration: 0.4) {
-                HapticEngine.shared.play(.contextOpen)
-                dressUp = true
-                onLongPress?()
-            }
-            .sheet(isPresented: $dressUp) { MascotDressUpSheet().modulaSheetStyle() }
-            .onReceive(NotificationCenter.default.publisher(for: .mascotOutfitDidChange)) { _ in brain.outfitChanged() }
-            .accessibilityLabel("Your Moliboo")
-            .accessibilityHint("Long-press to dress up")
-            .accessibilityIdentifier("profile.mascot")
-            .onAppear {
-                MascotProgressStore.shared.touchDay()
-                _ = wardrobe.applyOutfitOfTheDayIfNeeded()
-                _ = wardrobe.applyBirthdayOutfitIfNeeded(birthday: MascotAssistantStore.shared.context.birthday)
-            }
+                .sheet(isPresented: $dressUp) { MascotDressUpSheet().modulaSheetStyle() }
+                .accessibilityLabel("\(resident.displayName). The DNA figure is still for now.")
+                .accessibilityHint("Long-press to open the Studio")
+                .accessibilityIdentifier("profile.mascot")
         }
     }
 }
@@ -1701,28 +1660,14 @@ struct ProfileMascotChip: View {
 /// Avatar replacement: dressed mascot inside a circle ring (scene behind when one is equipped).
 struct MascotAvatarView: View {
     var size: CGFloat
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
-    @State private var brain = MascotBrain()
-    private var wardrobe = MascotWardrobeStore.shared
-
-    init(size: CGFloat) {
-        self.size = size
-    }
-
+    init(size: CGFloat) { self.size = size }
     var body: some View {
-        let selection = MascotSelection.resolve(raw: kindRaw)
-        let figureSize = size * 0.5
         ZStack {
-            if let bg = wardrobe.outfit.background {
-                MascotSceneView(item: bg, dye: wardrobe.outfit.color(for: .background))
+            Circle().fill(Color.secondary.opacity(0.18))
+            if let dna = MolibooResidentCenter.shared.state.companion?.dna {
+                MolibooGenesisDNAFigure(dna: dna, size: size * 0.72)
             } else {
-                Circle().fill(selection.accent.opacity(0.35))
-            }
-            if case .off = selection {
                 Image(systemName: "pawprint.fill").font(.system(size: size * 0.35)).foregroundStyle(.secondary)
-            } else {
-                MascotDressedLive(selection: selection, size: figureSize, brain: brain, showsShadow: false, outfit: wardrobe.outfit)
-                    .offset(y: size * 0.04)
             }
         }
         .frame(width: size, height: size)
@@ -1743,7 +1688,7 @@ struct MascotProfileSettingsSection: View {
         } header: {
             Text("Profile Moliboo")
         } footer: {
-            Text("Your dressed Moliboo (and its scene) appears on your Profile. Long-press it there to open the wardrobe.")
+            Text("Your Moliboo’s DNA figure appears on your Profile. Long-press it there to open the Studio. Wardrobe dressing is not ready yet.")
         }
     }
 }

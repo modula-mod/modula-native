@@ -650,7 +650,7 @@ extension MolibooCareStore {
     }
 
     func shareFeeling(_ feeling: MolibooFeeling, id: String, name: String, now: Date = Date()) {
-        guard !id.isEmpty else { return }
+        guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         _ = adjustState(id) { $0.adjust(mood: 2, energy: 0, bond: 2, at: now) || true }
         var life = life(for: id)
         life.log("face.smiling", "Told \(name) you feel \(feeling.label.lowercased())", at: now)

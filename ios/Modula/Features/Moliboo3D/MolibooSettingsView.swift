@@ -31,7 +31,6 @@ struct MolibooSettingsView: View {
     @State private var hop = false
     @State private var cheer = 0
     @State private var showOnboarding = false
-    @State private var premiumKind: ModulaMascotKind?
     @State private var route: Route?
     @State private var segment: MolibooHubSegment = .collection
     @State private var search = ""
@@ -41,7 +40,7 @@ struct MolibooSettingsView: View {
     private var care = MolibooCareStore.shared
 
     enum Route: Hashable { case studio3D(String), studio(MascotStudioView.StudioTab), collection, cards, preview(String), residentStudio }
-    enum Sort: String, CaseIterable { case catalogue = "Catalogue", name = "Name", premium = "Premium first" }
+    enum Sort: String, CaseIterable { case catalogue = "Catalogue", name = "Name" }
 
     private var feel: MolibooMotionFeelPolicy {
         .current(systemReduceMotion: reduceMotion, playfulAnimations: playful, hapticsEnabled: haptics)
@@ -55,7 +54,6 @@ struct MolibooSettingsView: View {
         switch sort {
         case .catalogue: ks.sort { $0.number < $1.number }
         case .name: ks.sort { $0.name < $1.name }
-        case .premium: ks.sort { ($0.isPremium ? 0 : 1, $0.name) < ($1.isPremium ? 0 : 1, $1.name) }
         }
         return ks
     }
@@ -117,15 +115,6 @@ struct MolibooSettingsView: View {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .full) {
                     MolibooWelcomeSheet { onboarded = true; showOnboarding = false }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(item: $premiumKind) { kind in
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .content()) {
-                    MascotPremiumSheet(kind: kind)
                 }
             }
             .modulaSheetStyle()
@@ -285,15 +274,12 @@ struct MolibooSettingsView: View {
                     }
                 }
             }
-            HStack(spacing: ModulaSpacing.sm) {
-                offCard.frame(maxWidth: .infinity)
-                createCard.frame(maxWidth: .infinity)
-            }
+            offCard.frame(maxWidth: .infinity)
             .frame(height: 88)
 
             sectionTitle("The Originals").id("hub.originals")
             originals
-            Text("25 founding Moliboos. Collect them as they arrive.")
+            Text("25 founding Moliboos, to meet — preview only.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -301,24 +287,26 @@ struct MolibooSettingsView: View {
     private var settingsSection: some View {
         VStack(alignment: .leading, spacing: 22) {
             if residentState.isResident {
-                settingsGroup("Show Moliboo on", footer: "Your Moliboo appears next to these inputs. On Home it walks along the bottom, peeks over posts and naps when idle.") {
+                settingsGroup("Show Moliboo on", footer: "Your Moliboo appears next to these inputs. On Home it moves along the bottom and can be dragged. The DNA figure itself is still for now.") {
                     toggleRow("bubble.left.and.text.bubble.right.fill", .purple, "Nodus", "Your AI companion", $nodus, "moliboo.hub.show.nodus")
                     rowDivider
                     toggleRow("text.bubble.fill", .blue, "Comment inputs", "Chats & comments", $comments, "moliboo.hub.show.comments")
                     rowDivider
                     toggleRow("pencil.line", .teal, "Other composers", "Posts, notes and more", $other, "moliboo.hub.show.other")
                     rowDivider
-                    toggleRow("house.fill", .orange, "Home companion", "Walks along Home", $homeCompanion, "moliboo.hub.show.home")
+                    toggleRow("house.fill", .orange, "Home companion", "Moves along Home", $homeCompanion, "moliboo.hub.show.home")
                 }
                 .id("hub.show")
             } else {
                 Color.clear.frame(height: 0).id("hub.show")
             }
 
-            settingsGroup("Profile", footer: nil) {
-                toggleRow("person.crop.circle.fill", .indigo, "Show on Profile", "With its scene", $showOnProfile, "moliboo.hub.profile.show")
-                rowDivider
-                toggleRow("person.crop.square.fill", .pink, "Use as avatar", "Long-press for wardrobe", $asAvatar, "moliboo.hub.profile.avatar")
+            if residentState.isResident {
+                settingsGroup("Profile", footer: nil) {
+                    toggleRow("person.crop.circle.fill", .indigo, "Show on Profile", "The DNA figure", $showOnProfile, "moliboo.hub.profile.show")
+                    rowDivider
+                    toggleRow("person.crop.square.fill", .pink, "Use as avatar", "The DNA figure", $asAvatar, "moliboo.hub.profile.avatar")
+                }
             }
 
             settingsGroup("Motion & feel", footer: feel.calmFooter) {
@@ -427,12 +415,6 @@ struct MolibooSettingsView: View {
                                 .padding(.horizontal, 7).padding(.vertical, 3)
                                 .background(Capsule().fill(Color(red: 0.21, green: 0.61, blue: 0.67)))
                         }
-                        if k.isPremium {
-                            Image(systemName: locked ? "lock.fill" : "crown.fill")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.secondary)
-                                .padding(5)
-                        }
                     }
                     .padding(ModulaSpacing.xs)
                 }
@@ -443,6 +425,7 @@ struct MolibooSettingsView: View {
                         .font(.caption2.weight(.bold).monospaced())
                         .foregroundStyle(.secondary)
                 }
+                Text("Meet · preview only").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 Text(k.shortPersonality)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -457,7 +440,7 @@ struct MolibooSettingsView: View {
         }
         .buttonStyle(MolibooSpringPress(enabled: motionOn))
         .accessibilityIdentifier("moliboo.hub.char.\(k.rawValue)")
-        .accessibilityLabel("\(k.name)\(k.isPremium ? ", Premium" : ""). \(k.personality)")
+        .accessibilityLabel("\(k.name), Meet, preview only. \(k.personality)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -469,8 +452,7 @@ struct MolibooSettingsView: View {
         } label: {
             VStack(spacing: ModulaSpacing.xxs) {
                 Image(systemName: "eye.slash").font(.title2).foregroundStyle(.secondary)
-                Text("Off").font(.footnote.weight(.bold))
-                Text("Clear preview").font(.system(size: 9)).foregroundStyle(.secondary)
+                Text("Clear preview").font(.footnote.weight(.bold))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.04)))
@@ -478,25 +460,8 @@ struct MolibooSettingsView: View {
         }
         .buttonStyle(MolibooSpringPress(enabled: motionOn))
         .accessibilityIdentifier("moliboo.hub.off")
-        .accessibilityLabel("Moliboo off")
+        .accessibilityLabel("Clear preview")
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var createCard: some View {
-        Button { route = .studio(.custom) } label: {
-            VStack(spacing: 6) {
-                // Black/white action (no blue accent).
-                Image(systemName: "plus").font(.headline).foregroundStyle(Color(uiColor: .systemBackground)).frame(width: 30, height: 30).background(Circle().fill(Color.primary))
-                Text("Create").font(.footnote.weight(.bold)).foregroundStyle(.primary)
-                Text("Custom").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.blue.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(Color.blue.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-        }
-        .buttonStyle(MolibooSpringPress(enabled: motionOn))
-        .accessibilityIdentifier("moliboo.hub.create")
-        .accessibilityLabel("Create custom Moliboo")
     }
 
     private func sectionTitle(_ s: String) -> some View {
@@ -573,8 +538,8 @@ struct MolibooWelcomeSheet: View {
         return pick.isEmpty ? Array(ids.prefix(3)) : pick
     }
     private let pages: [(String, String, String)] = [
-        ("Little friends, big feelings.", "Meet your Moliboo. It notices what you do and keeps you company across Modula.", "heart.fill"),
-        ("Dress them up.", "Hats, outfits and backgrounds in the Studio, in real 3D. Save looks and share photos.", "tshirt.fill"),
+        ("Little friends, big feelings.", "These are Moliboos to meet, preview only. Your own is born to your identity — nobody else has them.", "heart.fill"),
+        ("Yours, from their DNA.", "Your Moliboo is drawn from their own DNA and is still for now. Wardrobe dressing is not ready yet.", "sparkles"),
         ("Care for them.", "Play, feed and tuck them in. Their mood and your bond grow day by day.", "leaf.fill")
     ]
 
@@ -705,14 +670,8 @@ struct MolibooWelcomeSheet: View {
     }
 
     private func finish() {
-        guard motionOn else { done(); return }
-        if heroNS != nil {   // World: grow into the hero spot, then hand the figure to the World stage
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) { launching = true }
-            Task { try? await Task.sleep(for: .milliseconds(420)); withAnimation(.spring(response: 0.7, dampingFraction: 0.78)) { done() } }
-            return
-        }
-        withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) { launching = true }
-        Task { try? await Task.sleep(for: .milliseconds(650)); done() }
+        // A0 fix 2: no catalogue hero grows into your Moliboo.
+        done()
     }
 }
 

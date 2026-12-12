@@ -78,6 +78,7 @@ struct QuickAccessMolibooRow: View {
         .accessibilityLabel(resident.map { "\(MolibooWorldEntry.title), \($0.displayName)" } ?? MolibooWorldEntry.title)
         .accessibilityHint(MolibooWorldEntry.blurb)
         .accessibilityIdentifier("quickaccess.moliboo")
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
     }
 }
 
@@ -265,6 +266,7 @@ struct QuickAccessMolibooTile: View {
                     .accessibilityHidden(true)
             }
         }
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
     }
 }
 

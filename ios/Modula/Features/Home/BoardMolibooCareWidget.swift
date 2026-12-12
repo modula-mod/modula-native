@@ -4,9 +4,8 @@ import SwiftUI
 /// coins, and the next achievement's progress bar (or the daily chest state).
 ///
 /// Data (all on-device, no new permissions/backend):
-/// - Equipped Moliboo: read from `ModulaMascotSettings.kindKey` in
-///   UserDefaults (the same key the persona seam reads; `ModulaMascotKind`
-///   is a String enum, "off" or absent means none equipped).
+/// - Resident: the Genesis Personal from `MolibooResidentCenter` only;
+///   unresolved shows honest copy and no stats (A0).
 /// - Streak / coins / achievements / chest: `MascotProgressStore.shared`
 ///   (UserDefaults-backed, "composer.mascot.progress").
 ///
@@ -51,15 +50,21 @@ struct BoardMolibooCareFace: View {
     private var smallFace: some View {
         VStack(spacing: ModulaSpacing.xxs) {
             molibooArt(size: 44)
-            HStack(spacing: ModulaSpacing.xxs) {
-                Image(systemName: "flame.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.orange)
-                Text("\(progress.streak)")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .monospacedDigit()
+            if residentState.isResident {
+                HStack(spacing: ModulaSpacing.xxs) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.orange)
+                    Text("\(progress.streak)")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .accessibilityLabel("\(progress.streak) day streak")
+            } else {
+                Text(residentState.unresolvedTitle ?? "")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).lineLimit(3)
             }
-            .accessibilityLabel("\(progress.streak) day streak")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(ModulaSpacing.xs)
@@ -71,39 +76,38 @@ struct BoardMolibooCareFace: View {
         HStack(spacing: 14) {
             molibooArt(size: 56)
             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                if let resident = residentState.companion {
-                    Text(resident.displayName)
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .lineLimit(1)
+                Text(residentState.companion?.displayName ?? residentState.unresolvedTitle ?? "Your Moliboo")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                if residentState.isResident {
+                    HStack(spacing: ModulaSpacing.xxs) {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.orange)
+                        Text(progress.streak == 1 ? "1 day" : "\(progress.streak) days")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("· \(progress.coins) coins")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("\(progress.streak) day streak, \(progress.coins) coins")
+                    HStack(spacing: ModulaSpacing.xxs) {
+                        Image(systemName: boardMode.symbol)
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(boardMode.title)
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Mode: \(boardMode.title)")
+                    Spacer(minLength: 0)
+                    nextAchievementRow
                 } else {
-                    Text(residentState.unresolvedTitle ?? "Your Moliboo")
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .lineLimit(1)
+                    // A0 fix 2: unresolved shows no streak, coins, mode or
+                    // achievement — legacy numbers under "No Moliboo born
+                    // yet" would claim a resident that is not resolved.
+                    Text(residentState.unresolvedMessage ?? "")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(4)
                 }
-                HStack(spacing: ModulaSpacing.xxs) {
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.orange)
-                    Text(progress.streak == 1 ? "1 day" : "\(progress.streak) days")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("· \(progress.coins) coins")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityLabel("\(progress.streak) day streak, \(progress.coins) coins")
-                // Presence S3 (§2.3): the current mode as a small
-                // READ-ONLY mark — the doorstep tells the truth, but
-                // changing mode happens in World or chat, never here.
-                HStack(spacing: ModulaSpacing.xxs) {
-                    Image(systemName: boardMode.symbol)
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(boardMode.title)
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Mode: \(boardMode.title)")
-                Spacer(minLength: 0)
-                nextAchievementRow
             }
             Spacer(minLength: 0)
         }

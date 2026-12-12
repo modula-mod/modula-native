@@ -877,7 +877,7 @@ final class DeviceSettingsBackupTests: XCTestCase {
 
         XCTAssertFalse(store.enabled)
         XCTAssertFalse(store.autoSend)
-        XCTAssertEqual(store.kindRaw, ModulaMascotKind.pip.rawValue)
+        XCTAssertEqual(store.kindRaw, ModulaMascotSettings.off, "no Pip assistant default (A0)")
         XCTAssertNil(store.match(in: "zebra-secret"))
         XCTAssertTrue(store.context.isEmpty)
         // The didSets wrote defaults on the way through; none may be left behind.

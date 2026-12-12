@@ -271,6 +271,13 @@ final class AppEnvironment {
                 }
                 await MainActor.run { self?.refreshLaunchState() }
             }
+            // A0 fix 2: the resident loads with the account, so surfaces
+            // with no client of their own (empty art, composer host) read
+            // a real state instead of waiting for Home to appear.
+            if let self, let accountID = account?.accountId {
+                let client = self.client
+                Task { await MolibooResidentCenter.shared.load(client: client, accountID: accountID) }
+            }
         }
         ModulaBridge.shared.client = client
         let sessionClient = client

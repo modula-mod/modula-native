@@ -61,6 +61,7 @@ final class MolibooGenesisStore {
             phase = .failed
             errorMessage = (error as? APIError)?.userFacingMessage ?? "Couldn’t reach Modula to meet your Moliboo."
         }
+        MolibooResidentCenter.shared.adoptFromStore(residentState, accountID: accountID)
     }
 
     /// Names (or renames) the companion. Returns true on success; on
@@ -81,6 +82,9 @@ final class MolibooGenesisStore {
         do {
             genesis = try await api.name(trimmed)
             errorMessage = nil
+            // A0 fix 2: every rename door (reveal, Genesis studio, World)
+            // lands in the centre at once, so no surface keeps the old name.
+            MolibooResidentCenter.shared.adoptFromStore(residentState, accountID: accountID)
             return true
         } catch {
             errorMessage = (error as? APIError)?.userFacingMessage ?? "Couldn’t save that name. Try again."
@@ -102,6 +106,7 @@ final class MolibooGenesisStore {
         do {
             if let updated = try await api.reveal() {
                 genesis = updated
+                MolibooResidentCenter.shared.adoptFromStore(residentState, accountID: accountID)
             }
         } catch {
             revealRecorded = false
@@ -187,13 +192,28 @@ final class MolibooResidentCenter {
     private(set) var accountID: String?
     private var store: MolibooGenesisStore?
     private var inFlight = false
+    private(set) var lastLoadedAt: Date?
+    static let refreshInterval: TimeInterval = 60
+
+    /// A resident is re-read, never pinned for the session: fresh inside
+    /// the interval, stale after it. Failed always retries; force wins.
+    static func shouldReload(state: MolibooResidentState, lastLoadedAt: Date?,
+                             now: Date = Date(), force: Bool = false) -> Bool {
+        if force { return true }
+        switch state {
+        case .signedOut, .loading, .failed: return true
+        case .resident, .notBorn:
+            guard let lastLoadedAt else { return true }
+            return now.timeIntervalSince(lastLoadedAt) >= refreshInterval
+        }
+    }
 
     func load(client: GreenfieldClient, accountID: String?, force: Bool = false) async {
         guard let accountID, !accountID.isEmpty else { resetForAccountChange(); return }
         if self.accountID != accountID {
-            self.accountID = accountID; store = nil; state = .loading
+            self.accountID = accountID; store = nil; state = .loading; lastLoadedAt = nil
         }
-        if state.isResident, !force { return }
+        guard Self.shouldReload(state: state, lastLoadedAt: lastLoadedAt, force: force) else { return }
         guard !inFlight else { return }
         inFlight = true; defer { inFlight = false }
         let store = self.store ?? MolibooGenesisStore(client: client, accountID: accountID)
@@ -202,14 +222,24 @@ final class MolibooResidentCenter {
         await store.load()
         guard self.accountID == accountID else { return }
         state = store.residentState
+        lastLoadedAt = state == .failed ? nil : Date()
     }
 
     func adopt(_ state: MolibooResidentState, accountID: String) {
         self.accountID = accountID
         self.state = state
+        lastLoadedAt = state == .failed ? nil : Date()
+    }
+
+    /// A Genesis store reporting its own result. Ignored only when the
+    /// centre already belongs to a different account (a late completion
+    /// from a departed identity must never land).
+    func adoptFromStore(_ state: MolibooResidentState, accountID: String) {
+        guard self.accountID == nil || self.accountID == accountID else { return }
+        adopt(state, accountID: accountID)
     }
 
     func resetForAccountChange() {
-        state = .signedOut; accountID = nil; store = nil; inFlight = false
+        state = .signedOut; accountID = nil; store = nil; inFlight = false; lastLoadedAt = nil
     }
 }

@@ -237,7 +237,7 @@ struct MolibooWorldView: View {
                     }
                     if shows("identity") || shows("stage") { heroDashboardCard }
                     if shows("stage"), residentState.isResident { atHomeCard }
-                    if let greetingLine = greetingStore?.line {
+                    if residentState.isResident, let greetingLine = greetingStore?.line {
                         // Presence S4 (§3): the ONE proactive line for
                         // this arrival — rendered only when the pure
                         // selector found a true fact; silence (nil)
@@ -314,7 +314,7 @@ struct MolibooWorldView: View {
                     .transition(.opacity)
                     .zIndex(10)
             }
-            if let presentedCelebration = celebrationStore?.presented {
+            if residentState.isResident, let presentedCelebration = celebrationStore?.presented {
                 // Presence S6 (§5): a celebration, full-screen, over the
                 // home it belongs to — presented only by the arrival-seam
                 // evaluation below, never over another surface.
@@ -454,6 +454,7 @@ struct MolibooWorldView: View {
                     guard !showWelcome, route == nil else { return }
                     await greetingStore?.evaluateAtWorldArrival(
                         client: app.client,
+                        resident: genesisStore?.genesis,
                         bonding: bondingStore?.state,
                         suppressed: suppressed)
                 })

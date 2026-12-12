@@ -399,4 +399,34 @@ final class AliveMolibooA0Tests: XCTestCase {
         let night = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 2))!
         XCTAssertFalse(MolibooDayMood.resolve(now: night, resident: nil, streak: 9, calendar: cal).line.contains("Moliboo"))
     }
+    @MainActor func testNoResidentCelebrationConsumesNothingAndWhitespaceFeeling() async {
+        let probe = A0Probe()
+        let store = MolibooCelebrationStore(
+            fetchRecordedKeys: { await probe.markFetched(); return [] },
+            recordMilestone: { _ in await probe.markRecorded() },
+            fetchCompletedGoals: { [] },
+            fetchFirstCompletedTask: { _ in nil })
+        await store.evaluateAtWorldArrival(companion: nil, bonding: nil,
+                                           hasOriginCertificate: false, suppressed: false)
+        XCTAssertNil(store.presented); let fetched = await probe.fetched; let recorded = await probe.recorded; XCTAssertFalse(fetched); XCTAssertFalse(recorded)
+        let d = UserDefaults(suiteName: "a0-\(UUID().uuidString)")!
+        MolibooCareStore(defaults: d).shareFeeling(.good, id: "  \n", name: "x")
+        XCTAssertTrue(d.dictionaryRepresentation().keys.filter { $0.hasPrefix("moliboo.") }.isEmpty)
+    }
+    @MainActor func testCentreAdoptsRenameAndReloadsWhenStale() {
+        let c = MolibooResidentCenter.shared; c.resetForAccountChange()
+        defer { c.resetForAccountChange() }
+        c.adoptFromStore(.resident(companion(name: "Old")), accountID: "a")
+        c.adoptFromStore(.resident(companion(name: "Luna")), accountID: "a")
+        XCTAssertEqual(c.state.companion?.displayName, "Luna")
+        c.adoptFromStore(.resident(companion(name: "Other")), accountID: "b")
+        XCTAssertEqual(c.state.companion?.displayName, "Luna", "departed account never lands")
+        let now = Date()
+        XCTAssertFalse(MolibooResidentCenter.shouldReload(state: c.state, lastLoadedAt: now, now: now))
+        XCTAssertTrue(MolibooResidentCenter.shouldReload(state: c.state, lastLoadedAt: now.addingTimeInterval(-61), now: now))
+        XCTAssertTrue(MolibooResidentCenter.shouldReload(state: .failed, lastLoadedAt: now, now: now))
+        XCTAssertTrue(MolibooResidentCenter.shouldReload(state: c.state, lastLoadedAt: now, now: now, force: true))
+    }
 }
+
+private actor A0Probe { var fetched = false; var recorded = false; func markFetched() { fetched = true }; func markRecorded() { recorded = true } }

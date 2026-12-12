@@ -390,9 +390,13 @@ final class MolibooGreetingStore {
     /// still recorded — the absence fact is about arrivals, not
     /// about lines shown.
     func evaluateAtWorldArrival(client: GreenfieldClient,
+                                resident: MolibooGenesisCompanion?,
                                 bonding: MolibooBondingState?,
                                 suppressed: Bool,
                                 now: Date = Date()) async {
+        // A0 fix 2: no resident, no greeting, and nothing consumed —
+        // not even the arrival stamp, so failed/not-born loses no line.
+        guard resident != nil else { line = nil; return }
         let previousArrival = visits.lastArrival()
         defer { visits.recordArrival(now) }
         guard !suppressed else { line = nil; return }

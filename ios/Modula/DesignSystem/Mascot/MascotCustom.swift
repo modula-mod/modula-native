@@ -123,7 +123,7 @@ final class CustomMascotStore {
     func delete(id: String) {
         items.removeAll { $0.id == id }
         if UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey) == id {
-            UserDefaults.standard.set(ModulaMascotKind.pip.rawValue, forKey: ModulaMascotSettings.kindKey)
+            UserDefaults.standard.set(ModulaMascotSettings.off, forKey: ModulaMascotSettings.kindKey) // never a Pip resident (A0)
         }
         persist()
     }
