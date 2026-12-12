@@ -174,8 +174,8 @@ struct NodusModelSettingsCard: View {
         case .downloading(let progress):
             VStack(alignment: .leading, spacing: 6) {
                 Text("Downloading and verifying…")
-                ProgressView(value: progress)
-                    .accessibilityValue("\(Int(progress * 100)) percent")
+                AppearanceProgressView(value: progress, style: app.appearance.progressStyle,
+                                       tint: app.appearance.liveAccent, label: "Download progress")
             }
         case .bundled(let name):
             Label("\(name) · bundled with this developer build", systemImage: "shippingbox.fill")

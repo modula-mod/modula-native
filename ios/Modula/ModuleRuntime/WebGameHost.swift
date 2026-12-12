@@ -307,8 +307,8 @@ struct WebGameHost: View {
                     Text(packageVerified ? "Verified game package" : "Verifying game package")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    ProgressView(value: loadingProgress)
-                        .tint(.white)
+                    AppearanceProgressView(value: loadingProgress, style: app.appearance.progressStyle,
+                                           tint: .white, label: "Loading progress")
                         .frame(maxWidth: 240)
                     Text(packageVerified ? "Loading game…" : "Checking installation…")
                         .font(.caption)
