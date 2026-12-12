@@ -195,9 +195,16 @@ final class ModuleHostEcosystemTests: XCTestCase {
     }
 
     func testLocalOnlyIntelligenceNeverInvented() {
-        let session = ModuleSession(manifest: Self.manifest("digital.modula.intel", "0.1.0"), environment: environment)
-        let result = ModuleCapabilityBroker.invoke("localIntelligence", session: session, localOnly: true)
-        XCTAssertEqual(result, "CAPABILITY_UNAVAILABLE")
+        let manifest = Self.manifest("digital.modula.intel", "0.1.0")
+        let granted = ModuleSession(manifest: manifest, environment: environment,
+                                    granted: ["localIntelligence"])
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("localIntelligence", session: granted, localOnly: true),
+                       "CAPABILITY_UNAVAILABLE")
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("localIntelligence", session: granted, localOnly: false),
+                       "CAPABILITY_UNAVAILABLE")
+        let ungranted = ModuleSession(manifest: manifest, environment: environment)
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("localIntelligence", session: ungranted, localOnly: true),
+                       "PERMISSION_DENIED")
     }
 
     func testAccountIsolationOfArtifactCache() throws {
@@ -411,7 +418,11 @@ final class ModuleHostEcosystemTests: XCTestCase {
             ModulePolicy.hostCapabilities(coveredBy: ["media:module.digital.modula.vault-notes.note:write"]),
             ["mediaPicker"]
         )
+        // Supported is not granted: this session holds only record actions.
         let pickerSession = ModuleSession(manifest: Self.manifest("digital.modula.vault-notes", "2.0.0"), environment: environment)
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("media.picker@1", session: pickerSession, localOnly: false),
+                       "PERMISSION_DENIED")
+        pickerSession.grantedCapabilities.insert("mediaPicker")
         XCTAssertEqual(ModuleCapabilityBroker.invoke("media.picker@1", session: pickerSession, localOnly: false), "ok")
     }
 
@@ -757,6 +768,75 @@ final class ModuleHostEcosystemTests: XCTestCase {
         var invalid = edited
         invalid.moduleId = "../evil"
         XCTAssertFalse(ModuleProjectGenerator.validate(invalid).isEmpty)
+    }
+
+    func testBrokerDeniesSupportedButUngrantedAndNeverFakesPlaceholders() {
+        let manifest = Self.manifest("digital.modula.basic", "0.1.0")
+        let none = ModuleSession(manifest: manifest, environment: environment, granted: [])
+        for capability in ModuleCapabilityBroker.supported {
+            XCTAssertEqual(ModuleCapabilityBroker.invoke(capability, session: none, localOnly: false),
+                           "PERMISSION_DENIED", capability)
+        }
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("unknown.thing", session: none, localOnly: false),
+                       "PERMISSION_DENIED")
+        // Granted placeholders and other executors' actions: unavailable.
+        let all = ModuleSession(manifest: manifest, environment: environment,
+                                granted: ModuleCapabilityBroker.supported)
+        for capability in ["share", "share.native@1", "biometrics", "secureStorage", "backgroundTask",
+                           "localIntelligence", "ui.canvas@1", "ai.generate@1", "backend.records.list",
+                           "navigation.open", "identity.userID", "ui.referencePicker@1",
+                           "ui.propertyEditor@1", "ui.mediaAttach@1", "haptics.selection"] {
+            XCTAssertEqual(ModuleCapabilityBroker.invoke(capability, session: all, localOnly: false),
+                           "CAPABILITY_UNAVAILABLE", capability)
+        }
+        // The two real dispatches, alias-aware in both directions.
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("media.picker@1", session: all, localOnly: false), "ok")
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("ui.richText.commands@1", session: all, localOnly: false), "ok")
+        let alias = ModuleSession(manifest: manifest, environment: environment, granted: ["media.picker@1"])
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("mediaPicker", session: alias, localOnly: false), "ok")
+        all.isValid = false
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("mediaPicker", session: all, localOnly: false),
+                       "REQUEST_DENIED")
+    }
+
+    func testDeclaredInertUIKeepsVaultFormattingWithoutGrantingSensitive() throws {
+        XCTAssertEqual(
+            ModuleCapabilityBroker.declaredInertUI(
+                required: ["ui.richText@1", "ui.mediaAttach@1"],
+                optional: ["ui.richText.commands@1", "ui.reference-picker@1", "media.picker@1",
+                           "share.native@1", "ui.canvas@1", "ai.generate@1", "backend.records.list"]),
+            ["ui.richText@1", "ui.richText.commands@1", "ui.referencePicker@1"])
+        // Through the real runtime init, with a session registry grants left
+        // without any ui.* id (the installed Vault shape).
+        let json = """
+        {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","productId":"digital.modula.vault-notes","releaseVersion":"2.1.0","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"capabilities":{"required":["ui.richText@1"],"optional":["ui.richText.commands@1","media.picker@1","ui.local-intelligence@1"]},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"collection","title":"Vault","root":{"type":"section","children":[]},"states":{}}],"actions":[],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+        """
+        let document = try ProductUIDocument.parse(data: Data(json.utf8),
+                                                   productId: "digital.modula.vault-notes", version: "2.1.0")
+        let session = ModuleSession(manifest: Self.manifest("digital.modula.vault-notes", "2.1.0"),
+                                    environment: environment, granted: ["backend.records.list"])
+        _ = ProductUIRuntime(document: document, session: session, initialPath: "/")
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("ui.richText.commands@1", session: session, localOnly: false), "ok")
+        // Declared in the frontend is not a picker or intelligence grant.
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("media.picker@1", session: session, localOnly: false),
+                       "PERMISSION_DENIED")
+        XCTAssertEqual(ModuleCapabilityBroker.invoke("ui.local-intelligence@1", session: session, localOnly: true),
+                       "PERMISSION_DENIED")
+    }
+
+    func testGeneratedProductDeclaresNoLicenceThePublisherNeverChose() throws {
+        for template in DeveloperModuleDraft.templates {
+            var draft = DeveloperModuleDraft.new(name: "Sample", template: template)
+            draft.moduleId = "digital.modula.\(template)"
+            let generated = ModuleProjectGenerator.generate(draft)
+            XCTAssertTrue(generated.issues.isEmpty, template)
+            let product = try JSONDecoder().decode(JSONValue.self, from: generated.product)
+            XCTAssertNil(product["licence"], template)
+            let text = String(decoding: generated.product, as: UTF8.self)
+            XCTAssertFalse(text.contains("declaredByPublisher"), template)
+            XCTAssertFalse(text.contains("\"MIT\""), template)
+            XCTAssertFalse(text.contains("LICENSE"), template)
+        }
     }
 
     func testShareActionPreparesNativeShareSheet() throws {

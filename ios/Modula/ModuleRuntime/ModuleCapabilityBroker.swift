@@ -63,6 +63,49 @@ enum ModuleCapabilityBroker {
         supported.contains(capability) || supported.contains(canonical(capability))
     }
 
+    /// Declarative rendering/editor features over a module's own already-bound
+    /// data. They reach no device service, account data or network, so a
+    /// frontend declaring one (required or optional) is its grant:
+    /// registry permissions never carried these ids, and denying them would
+    /// break e.g. Vault Notes formatting for a vocabulary gap, not a risk.
+    /// Deliberately excluded: media attach/open (record data), the canvas
+    /// (Forge submission), AI, the picker, share and every bridge action.
+    static let inertDeclarativeUI: Set<String> = [
+        "ui.richText@1", "ui.textTransform@1", "ui.recordRevisions@1",
+        "ui.richText.commands@1", "ui.graph@1", "ui.revisions@1",
+        "ui.attachments@1", "ui.propertyEditor@1", "ui.referencePicker@1",
+        "ui.recordTable@1", "ui.recordBoard@1", "ui.commandMenu@1",
+    ]
+
+    /// The only capabilities `invoke` can truthfully accept: the runtime
+    /// opens the file picker on a picker "ok", and dispatches the accepted
+    /// action to the mounted rich-text editor on a commands "ok". Everything
+    /// else in `supported` is executed elsewhere (the bridge, the runtime's
+    /// own canvas/AI/record families, the renderer) or not at all
+    /// (share/biometrics/secureStorage/backgroundTask/localIntelligence are
+    /// presence placeholders here), so the broker answers unavailable rather
+    /// than inventing an execution.
+    static let brokerExecutable: Set<String> = ["mediaPicker", "ui.richText.commands@1"]
+
+    /// Grant check, alias-aware in both directions: a grant recorded as
+    /// `media.picker@1` covers `mediaPicker` and the reverse.
+    static func isGranted(_ capability: String, granted: Set<String>) -> Bool {
+        let capability = canonical(capability)
+        return granted.contains { canonical($0) == capability }
+    }
+
+    static func declaredInertUI(required: [String], optional: [String]) -> Set<String> {
+        Set((required + optional).map(canonical)).intersection(inertDeclarativeUI)
+    }
+
+    /// Adds a frontend's declared inert UI features to its session. Sensitive
+    /// capabilities are never added here, declared or not: they still need a
+    /// real manifest/registry grant through ModulePolicy.
+    @MainActor
+    static func grantDeclaredInertUI(required: [String], optional: [String], session: ModuleSession) {
+        session.grantedCapabilities.formUnion(declaredInertUI(required: required, optional: optional))
+    }
+
     /// `localOnly` never leaves the device. Missing local providers return CAPABILITY_UNAVAILABLE.
     @MainActor
     static func invoke(_ capability: String, session: ModuleSession, localOnly: Bool) -> String {
@@ -80,21 +123,18 @@ enum ModuleCapabilityBroker {
         // ModulePolicy and execution is denied here for every session,
         // Finance included.
         guard !FinanceBridge.isScoped(capability) else { return "PERMISSION_DENIED" }
-        guard session.grantedCapabilities.contains(capability) || hostSupports(capability) else {
+        // Host-supported is compatibility, not permission. A capability this
+        // session was not granted is denied however well the host implements
+        // it; `hostSupports` stays only for install/compatibility checks.
+        guard isGranted(capability, granted: session.grantedCapabilities) else {
             return "PERMISSION_DENIED"
         }
-        if localOnly && (capability == "localIntelligence" || capability.hasPrefix("ai.") || capability.hasPrefix("intelligence.")) {
-            return "CAPABILITY_UNAVAILABLE"
-        }
-        switch capability {
-        case "share":
-            return "ok"
-        case "mediaPicker", "biometrics", "secureStorage", "backgroundTask":
-            return "ok"
-        case "localIntelligence":
-            return localOnly ? "CAPABILITY_UNAVAILABLE" : "CAPABILITY_UNAVAILABLE"
-        default:
-            return hostSupports(capability) ? "ok" : "CAPABILITY_UNAVAILABLE"
-        }
+        // Granted but not broker-executable (placeholder, renderer feature,
+        // or another executor's action): unavailable, never a fake "ok".
+        // No broker-executable capability is an AI/intelligence call, so
+        // `localOnly` can never be silently satisfied off-device either.
+        _ = localOnly
+        guard brokerExecutable.contains(capability) else { return "CAPABILITY_UNAVAILABLE" }
+        return "ok"
     }
 }

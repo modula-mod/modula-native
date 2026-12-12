@@ -401,7 +401,12 @@ enum ModuleProjectGenerator {
             "manifestPath": "modula.product.json",
             "provider": "github",
         ]
-        document["licence"] = ["spdx": "MIT", "evidence": ["LICENSE"], "declaredByPublisher": true] as [String: Any]
+        // No licence is written. Developer Studio offers no licence choice
+        // and emits no LICENSE file, so any spdx/declaredByPublisher value
+        // here would be a declaration the publisher never made. The product
+        // standard (schemas/1.0/product.schema.json) requires `licence`, so
+        // omitting it fails closed at publish validation until a real choice
+        // exists, while this local development draft keeps working on device.
         document["release"] = [
             "channel": "development",
             "notes": "Generated in the Modula app. Not a public registry release.",
