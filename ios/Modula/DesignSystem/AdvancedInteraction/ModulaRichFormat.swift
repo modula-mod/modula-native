@@ -256,6 +256,15 @@ enum ModulaMarkup {
         return result as String
     }
 
+    /// UTF-16 ranges of the unrevealed spoiler/details content in `text`,
+    /// merged and in source order. For extractors that must leave the
+    /// source itself intact (so a later reveal still has its words) but
+    /// may not act on anything touching a hidden run.
+    static func hiddenContentRanges(in text: String) -> [NSRange] {
+        guard text.contains("||") || text.range(of: "<details", options: .caseInsensitive) != nil else { return [] }
+        return hiddenRuns(in: parse(text)).map(\.range)
+    }
+
     private static func renderUncached(_ text: String, revealSpoilers: Bool) -> AttributedString {
         let runs = parse(text)
         var result = PostTextLinks.attributed(text)

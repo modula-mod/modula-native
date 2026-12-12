@@ -247,4 +247,111 @@ final class SpoilerRedactionTests: XCTestCase {
             MessagesPinnedGridPreference.bubbleText(preview("See you soon\nbring snacks")),
             "See you soon")
     }
+
+    // MARK: - B2: sticker tokens inside hidden runs
+
+    @MainActor
+    func testHiddenCommentStickerIsNotExtractedAndRevealKeepsTheSource() {
+        // The review's exact bypass: the emoji value is arbitrary text
+        // and the sticker row would have shown it large, pre-reveal.
+        let source = "Before ||{{sticker:emoji:ending-secret}}|| after"
+        let parsed = ModulaLocalSticker.extract(source)
+        XCTAssertTrue(parsed.stickers.isEmpty)
+        XCTAssertEqual(parsed.text, source, "the token stays in the source for the renderer")
+        XCTAssertEqual(
+            String(CommentRichTextCache.attributed(parsed.text, reveal: false).characters),
+            "Before Spoiler hidden after")
+        // Reveal has the original words, as the literal token.
+        XCTAssertEqual(
+            String(CommentRichTextCache.attributed(parsed.text, reveal: true).characters),
+            "Before {{sticker:emoji:ending-secret}} after")
+        // Every kind, not only emoji.
+        XCTAssertTrue(ModulaLocalSticker.extract("||{{sticker:anim:party}}||").stickers.isEmpty)
+        XCTAssertTrue(ModulaLocalSticker.extract("||{{sticker:sprout:02_21_security_engineer}}||").stickers.isEmpty)
+    }
+
+    @MainActor
+    func testHiddenMessageStickerReachesNoBubblePreviewOrLabelText() {
+        let source = "Look ||{{sticker:emoji:message-secret}}||"
+        let parsed = ModulaLocalSticker.extract(source)
+        XCTAssertTrue(parsed.stickers.isEmpty)
+        XCTAssertEqual(String(MessageLinkText.attributed(parsed.text).characters), "Look Spoiler hidden")
+        XCTAssertEqual(MessagePreviewText.plain(source), "Look Spoiler hidden")
+        // What the bubble accessibility label now appends.
+        XCTAssertEqual(ModulaRichText.plainText(parsed.text), "Look Spoiler hidden")
+        XCTAssertEqual(MessagePreviewText.plain("||{{sticker:emoji:message-secret}}||"), "Spoiler hidden")
+    }
+
+    func testVisibleStickerAfterAndBeforeAHiddenOneIsPreserved() {
+        let after = ModulaLocalSticker.extract(
+            "||{{sticker:emoji:hidden-secret}}|| {{sticker:emoji:\u{1F984}}}")
+        XCTAssertEqual(after.stickers.map(\.value), ["\u{1F984}"])
+        XCTAssertEqual(ModulaRichText.plainText(after.text), "Spoiler hidden")
+        let before = ModulaLocalSticker.extract(
+            "{{sticker:anim:party}} ||{{sticker:emoji:hidden-secret}}||")
+        XCTAssertEqual(before.stickers.map(\.value), ["party"])
+        XCTAssertEqual(ModulaRichText.plainText(before.text), "Spoiler hidden")
+        // Ordinary stickers are unchanged, text and all.
+        let ordinary = ModulaLocalSticker.extract("Hello {{sticker:emoji:\u{1F984}}}")
+        XCTAssertEqual(ordinary.stickers.map(\.value), ["\u{1F984}"])
+        XCTAssertEqual(ordinary.text, "Hello")
+        XCTAssertEqual(ModulaLocalSticker.extract("{{sticker:anim:party}}").text, "")
+    }
+
+    func testDetailsBodyStickerAndASummaryOnlySticker() {
+        let parsed = ModulaLocalSticker.extract(
+            "<details><summary>Notes</summary>{{sticker:emoji:details-secret}}</details> {{sticker:anim:party}}")
+        XCTAssertEqual(parsed.stickers.map(\.value), ["party"])
+        XCTAssertEqual(ModulaRichText.plainText(parsed.text), "\u{25B8} Notes\nDetails hidden")
+        // A visible sticker that is the whole summary: removing it must
+        // not empty the summary, or the details run stops being
+        // recognised and its body renders as literal text.
+        let summary = ModulaLocalSticker.extract(
+            "<details><summary>{{sticker:emoji:\u{1F984}}}</summary>bodySecret</details>")
+        XCTAssertEqual(summary.stickers.map(\.value), ["\u{1F984}"])
+        XCTAssertFalse(ModulaRichText.plainText(summary.text).contains("bodySecret"))
+        XCTAssertTrue(ModulaRichText.plainText(summary.text).contains("Details hidden"))
+    }
+
+    func testMalformedCrossingAndUnknownTokens() {
+        // A token crossing the hidden boundary is not extracted either.
+        let crossing = ModulaLocalSticker.extract("||a {{sticker:emoji:sec||ret}}")
+        XCTAssertTrue(crossing.stickers.isEmpty)
+        XCTAssertFalse(ModulaRichText.plainText(crossing.text).contains("sticker"))
+        // A malformed token inside a spoiler hides with its run.
+        let malformed = ModulaLocalSticker.extract("||{{sticker:emoji:}} secret||")
+        XCTAssertTrue(malformed.stickers.isEmpty)
+        XCTAssertEqual(ModulaRichText.plainText(malformed.text), "Spoiler hidden")
+        // An unclosed marker is not a recognised spoiler, exactly as the
+        // parser has always had it, so its token is an ordinary sticker.
+        XCTAssertEqual(
+            ModulaLocalSticker.extract("||{{sticker:emoji:\u{1F984}}}").stickers.map(\.value),
+            ["\u{1F984}"])
+        // Unknown or cut-off visible tokens are still stripped, never
+        // shown as raw tokens and never rendered.
+        let cutOff = ModulaLocalSticker.extract("{{sticker:sprout:02_18_space_explorer}} hi")
+        XCTAssertTrue(cutOff.stickers.isEmpty)
+        XCTAssertEqual(cutOff.text, "hi")
+        XCTAssertTrue(ModulaLocalSticker.extract("{{sticker:unknown:x}}").stickers.isEmpty)
+        // A spoiler inside code stays code; its token was visible text.
+        XCTAssertEqual(
+            ModulaLocalSticker.extract("`||{{sticker:emoji:\u{1F984}}}||`").stickers.map(\.value),
+            ["\u{1F984}"])
+    }
+
+    func testNeighbouringTokenExtractorsDoNotActOnHiddenContent() {
+        // Mini App cards: prefix-only, and no hidden payload in a card.
+        XCTAssertNil(MiniAppDeepLink.parse("||modula://miniapp/secret-app||"))
+        XCTAssertNil(MiniAppDeepLink.parse("modula://miniapp/app?payload=||payloadSecret||"))
+        XCTAssertEqual(MiniAppDeepLink.parse("modula://miniapp/app?payload=visible")?.payload, "visible")
+        // Screen effects must not announce a hidden phrase.
+        let key = "chat.screenEffects"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        UserDefaults.standard.set(true, forKey: key)
+        XCTAssertNil(ChatScreenEffect.match("||happy birthday||"))
+        XCTAssertEqual(ChatScreenEffect.match("happy birthday ||secret||"), .balloons)
+        // Jumbo emoji needs emoji alone, so markers already exclude it.
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: "||\u{1F389}||"))
+    }
 }
