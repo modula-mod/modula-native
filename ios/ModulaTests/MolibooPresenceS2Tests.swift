@@ -214,7 +214,8 @@ final class MolibooPresenceS2Tests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let midday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 14))!
-        let mood = MolibooDayMood.resolve(now: midday, kind: .pip, streak: 7, calendar: calendar)
+        let resident = MolibooGenesisCompanion(registryID: "MLB-GEN-S2", instanceId: nil, characterID: nil, characterNumber: nil, characterKey: nil, characterName: nil, familyID: nil, familyLabel: nil, name: "Luna", bornAt: nil, origin: nil, bond: nil, transferable: false, status: nil, dna: nil, embeddedCertificate: nil, revealIsNew: nil)
+        let mood = MolibooDayMood.resolve(now: midday, resident: resident, streak: 7, calendar: calendar)
         XCTAssertEqual(mood.tone, .celebrate)
         XCTAssertEqual(mood.emotion, .happy)
         XCTAssertEqual(mood.mascotMood, .celebrate, "The Board figure wears the same mood as a still pose — within its S1 motion ceiling.")
@@ -225,7 +226,7 @@ final class MolibooPresenceS2Tests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let midday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 14))!
-        let mood = MolibooDayMood.resolve(now: midday, kind: nil, streak: 0, calendar: calendar)
+        let mood = MolibooDayMood.resolve(now: midday, resident: nil, streak: 0, calendar: calendar)
         XCTAssertEqual(mood.tone, .calm)
         XCTAssertEqual(mood.mascotMood, .idle)
     }

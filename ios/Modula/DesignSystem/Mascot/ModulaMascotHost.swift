@@ -381,7 +381,7 @@ struct ModulaComposerMascotModifier: ViewModifier {
     var hidden: Bool = false
     /// Extra rise above the perch (e.g. while a formatting bar fills the card's top edge).
     var lift: CGFloat = 0
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotSettings.off
     @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage private var shown: Bool
@@ -403,7 +403,7 @@ struct ModulaComposerMascotModifier: ViewModifier {
     private var kind: ModulaMascotKind? {
         if custom != nil { return .pip }   // behaviour proxy for custom mascots
         guard let k = ModulaMascotKind(rawValue: kindRaw) else { return nil }
-        return MascotEntitlements.canUse(k) ? k : .pip
+        return MascotEntitlements.canUse(k) ? k : nil
     }
 
     private var feel: MolibooMotionFeelPolicy {
@@ -1283,7 +1283,7 @@ struct MascotChatView: View {
 
 /// Live preview, mascot grid, sounds and per-surface toggles (Settings → Chats → Composer).
 struct ComposerMascotSettingsSection: View {
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotSettings.off
     @AppStorage(ModulaMascotSettings.nodusKey) private var nodus = true
     @AppStorage(ModulaMascotSettings.commentsKey) private var comments = false
     @AppStorage(ModulaMascotSettings.otherKey) private var other = false
@@ -1477,7 +1477,7 @@ struct ComposerMascotSettingsSection: View {
 /// feed, naps when nothing is happening and can be dragged anywhere (drop it near the bottom
 /// to send it walking again). Off switch: Settings → Chats → Composer → "Home companion".
 struct HomeMascotCompanion: View {
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotSettings.off
     @AppStorage(ModulaMascotSettings.homeCompanionKey) private var enabled = true
     /// Parked position as fractions of the Home area; negative = walking the bottom edge.
     @AppStorage("home.companion.parkX") private var parkX = -1.0
@@ -1828,7 +1828,7 @@ private struct CelebrationMoment: View {
     var feel: MolibooMotionFeelPolicy
     var onDismiss: () -> Void
     private var calm: Bool { feel.isStill }
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotSettings.off
     @AppStorage(MolibooSettings.hapticsKey) private var haptics = true
     @Environment(AppEnvironment.self) private var app
     @State private var brain = MascotBrain()

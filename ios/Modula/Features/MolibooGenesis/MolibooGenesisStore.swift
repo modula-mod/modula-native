@@ -41,6 +41,11 @@ final class MolibooGenesisStore {
             || !genesis.isNamed
     }
 
+    /// The one resident input resident surfaces read (A0 fix).
+    var residentState: MolibooResidentState {
+        .resolve(accountID: accountID, phase: phase, companion: genesis)
+    }
+
     var persona: MolibooGenesisPersona? {
         genesis.flatMap(MolibooGenesisPersona.init(genesis:))
     }
@@ -163,5 +168,48 @@ struct MolibooGenesisCompletionStore: Sendable {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
             defaults.removeObject(forKey: key)
         }
+    }
+}
+
+// MARK: - Resident centre (A0 fix)
+//
+// The central, observable resident authority for surfaces that do not
+// own a Genesis store (Home, Board, Quick Access, Moliboo settings).
+// One server read per account, shared; `composer.mascot.kind` is never
+// read here, so a catalogue preview cannot become the resident, and an
+// absent record is signed-out / loading / not-born / failed, never Pip.
+// World keeps its own store (certificates, rename) and adopts its
+// result here so every surface agrees.
+@MainActor @Observable
+final class MolibooResidentCenter {
+    static let shared = MolibooResidentCenter()
+    private(set) var state: MolibooResidentState = .signedOut
+    private(set) var accountID: String?
+    private var store: MolibooGenesisStore?
+    private var inFlight = false
+
+    func load(client: GreenfieldClient, accountID: String?, force: Bool = false) async {
+        guard let accountID, !accountID.isEmpty else { resetForAccountChange(); return }
+        if self.accountID != accountID {
+            self.accountID = accountID; store = nil; state = .loading
+        }
+        if state.isResident, !force { return }
+        guard !inFlight else { return }
+        inFlight = true; defer { inFlight = false }
+        let store = self.store ?? MolibooGenesisStore(client: client, accountID: accountID)
+        self.store = store
+        if !state.isResident { state = .loading }
+        await store.load()
+        guard self.accountID == accountID else { return }
+        state = store.residentState
+    }
+
+    func adopt(_ state: MolibooResidentState, accountID: String) {
+        self.accountID = accountID
+        self.state = state
+    }
+
+    func resetForAccountChange() {
+        state = .signedOut; accountID = nil; store = nil; inFlight = false
     }
 }

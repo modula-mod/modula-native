@@ -249,7 +249,7 @@ struct Lab30MascotRefreshTrick: ViewModifier {
     @State private var trick: MascotMood = .idle
     @State private var spin = 0.0
     @State private var showing = false
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotSettings.off
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let tricks: [MascotMood] = [.excited, .celebrate, .dance, .laughing, .wave, .surprised]
 

@@ -16,13 +16,9 @@ import SwiftUI
 struct BoardMolibooCareFace: View {
     let size: BoardWidgetSize
 
-    /// The equipped Moliboo kind, or nil when none is equipped.
-    private var equippedKind: ModulaMascotKind? {
-        guard let raw = UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey),
-              raw != "off",
-              let kind = ModulaMascotKind(rawValue: raw) else { return nil }
-        return kind
-    }
+    @Environment(AppEnvironment.self) private var app
+    /// The Genesis resident only — never a kind key or a preview.
+    private var residentState: MolibooResidentState { MolibooResidentCenter.shared.state }
 
     private var progress: MascotProgressStore { MascotProgressStore.shared }
 
@@ -36,6 +32,10 @@ struct BoardMolibooCareFace: View {
     }
 
     var body: some View {
+        Group { face }
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
+    }
+    @ViewBuilder private var face: some View {
         switch BoardFamily(size) {
         case .square, .round, .inline:
             // Small (square) / circle / pill: face + streak flame + count.
@@ -71,12 +71,12 @@ struct BoardMolibooCareFace: View {
         HStack(spacing: 14) {
             molibooArt(size: 56)
             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                if let kind = equippedKind {
-                    Text(kind.name)
+                if let resident = residentState.companion {
+                    Text(resident.displayName)
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                         .lineLimit(1)
                 } else {
-                    Text("Choose your Moliboo")
+                    Text(residentState.unresolvedTitle ?? "Your Moliboo")
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                         .lineLimit(1)
                 }
@@ -168,15 +168,15 @@ struct BoardMolibooCareFace: View {
         // resolved from the same stores Home uses (local care state,
         // streak, clock). This changes the POSE only — the S1 motion
         // ceiling below (static render, at most the blink) is unchanged.
-        let dayMood = equippedKind.map { MolibooDayMood.resolve(now: Date(), kind: $0, streak: progress.streak) }
+        let dayMood = residentState.companion.map { MolibooDayMood.resolve(now: Date(), resident: $0, streak: progress.streak) }
         TimelineView(.periodic(from: .now, by: 4.5)) { context in
             let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.5)
             let blinking = boardScenePhase == .active && !boardReduceMotion && phase < 0.15
             Group {
-                if let kind = equippedKind {
-                    ModulaMascotFigure(kind: kind, pose: .still(dayMood?.mascotMood ?? .happy), size: size)
+                if let dna = residentState.companion?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: size, smiling: dayMood?.emotion != .sleepy)
                 } else {
-                    MolibooEmptyArt(mood: .happy, size: size * 1.6)
+                    Image(systemName: "pawprint.fill").font(.title).foregroundStyle(.secondary)
                 }
             }
             .scaleEffect(x: 1, y: blinking ? 0.94 : 1, anchor: .bottom)

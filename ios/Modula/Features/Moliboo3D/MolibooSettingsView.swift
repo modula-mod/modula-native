@@ -10,7 +10,9 @@ enum MolibooSettings {
 }
 
 struct MolibooSettingsView: View {
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @Environment(AppEnvironment.self) private var app
+    @State private var preview: MolibooCataloguePreview?
+    private var residentState: MolibooResidentState { MolibooResidentCenter.shared.state }
     private let native3D = MolibooFeatureFlags.native3DEnabled   // 2D-only: always false, no toggle
     @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @AppStorage(MolibooSettings.hapticsKey) private var haptics = true
@@ -38,10 +40,9 @@ struct MolibooSettingsView: View {
     @Namespace private var glassNS
     private var care = MolibooCareStore.shared
 
-    enum Route: Hashable { case studio3D(String), studio(MascotStudioView.StudioTab), collection, cards }
+    enum Route: Hashable { case studio3D(String), studio(MascotStudioView.StudioTab), collection, cards, preview(String), residentStudio }
     enum Sort: String, CaseIterable { case catalogue = "Catalogue", name = "Name", premium = "Premium first" }
 
-    private var kind: ModulaMascotKind? { ModulaMascotKind(rawValue: kindRaw) }
     private var feel: MolibooMotionFeelPolicy {
         .current(systemReduceMotion: reduceMotion, playfulAnimations: playful, hapticsEnabled: haptics)
     }
@@ -104,6 +105,10 @@ struct MolibooSettingsView: View {
             case .studio(let tab): MolibooStudioEntry(tab: tab)
             case .collection: MolibooCollectionView()
             case .cards: MolibooCardsHomeView()
+            case .preview(let id):
+                if let k = ModulaMascotKind(rawValue: id) { MolibooCharacterDetailView(kind: k) } else { ContentUnavailableView("Not yet available", systemImage: "sparkles") }
+            case .residentStudio:
+                if let r = residentState.companion { MolibooResidentStudioView(resident: r) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
             }
         }
         .modulaSensoryFeedback(.impact(flexibility: .soft), trigger: cheer) { _, _ in feel.shouldPlayHaptics }
@@ -125,9 +130,9 @@ struct MolibooSettingsView: View {
             }
             .modulaSheetStyle()
         }
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId); if let id = residentState.careID { care.refresh(id) } }
         .onAppear {
             if !onboarded { showOnboarding = true }
-            care.refresh(kindRaw)
             MascotProgressStore.shared.touchDay()
             _ = MascotWardrobeStore.shared.applyOutfitOfTheDayIfNeeded()
             _ = MascotWardrobeStore.shared.applyBirthdayOutfitIfNeeded(birthday: MascotAssistantStore.shared.context.birthday)
@@ -150,9 +155,10 @@ struct MolibooSettingsView: View {
     /// Labels sit below the art on the system surface — never on top of the colourful art — so they
     /// always read. Actions are a separate grouped glass capsule row, clearly apart from the art.
     private var selectedRow: some View {
-        let state = care.state(for: kindRaw)
-        let light = kind?.palette.light ?? Color(uiColor: .systemGray4)
-        let mid = kind?.palette.mid ?? Color(uiColor: .systemGray3)
+        let resident = residentState.companion
+        let state = care.state(for: resident?.registryID ?? "")
+        let light = resident?.dna?.palettePrimary.map { Color(genesisHex: $0) } ?? Color(uiColor: .systemGray4)
+        let mid = resident?.dna?.paletteSecondary.map { Color(genesisHex: $0) } ?? Color(uiColor: .systemGray3)
         return VStack(spacing: 18) {
             ZStack {
                 RoundedRectangle(cornerRadius: 30, style: .continuous)
@@ -163,35 +169,30 @@ struct MolibooSettingsView: View {
                     .frame(width: 120, height: 16)
                     .blur(radius: 6)
                     .offset(y: 78)
-                if let kind {
-                    MolibooHubArt(kind: kind, size: 160)
-                        .offset(y: hop && motionOn ? -14 : 0)
-                        .rotationEffect(.degrees(hop && motionOn ? -4 : 0))
-                        .id(kind)
-                        .transition(feel.transition(.opacity.combined(with: .scale(scale: 0.92))))
+                if let dna = resident?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 170).id(resident?.registryID ?? "")
                 } else {
-                    Image(systemName: "moon.zzz").font(.system(size: 44)).foregroundStyle(.secondary)
+                    Image(systemName: "pawprint.fill").font(.system(size: 44)).foregroundStyle(.secondary)
                 }
             }
             .frame(height: 216)
             .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
             .onTapGesture { boop() }
             .animation(motionOn ? .spring(response: 0.32, dampingFraction: 0.55) : nil, value: hop)
-            .animation(motionOn ? .snappy : nil, value: kindRaw)
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("moliboo.hub.stage")
-            .accessibilityLabel(kind.map { "\($0.name). Tap to say hi." } ?? "No Moliboo chosen")
+            .accessibilityLabel(resident.map { "\($0.displayName). The DNA figure is still for now." } ?? residentState.unresolvedTitle ?? "Your Moliboo")
 
             VStack(spacing: ModulaSpacing.xxs) {
-                Text(kind?.name ?? "No Moliboo")
+                Text(resident?.displayName ?? residentState.unresolvedTitle ?? "Your Moliboo")
                     .font(.title2.weight(.bold))
                     .foregroundStyle(.primary)
-                Text(kind.map { "\($0.family.name) · \($0.title)" } ?? "Choose one from the collection")
+                Text(resident.map { $0.isNamed ? "Yours · bonded" : "Not named yet · yours · bonded" } ?? residentState.unresolvedMessage ?? "")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                if kind != nil {
+                if resident != nil {
                     Text("Mood \(Int(state.mood.rounded()))%  ·  Energy \(Int(state.energy.rounded()))%  ·  Bond Lv \(state.bondLevel)")
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -201,10 +202,10 @@ struct MolibooSettingsView: View {
             }
             .frame(maxWidth: .infinity)
 
-            if kind != nil {
+            if resident != nil {
                 ModulaGlassGroup(spacing: 10) {
                     HStack(spacing: 10) {
-                        heroAction("tshirt.fill", "Studio", id: "moliboo.hub.studio") { route = .studio(.wardrobe) }
+                        heroAction("tshirt.fill", "Studio", id: "moliboo.hub.studio") { route = .residentStudio }
                         heroAction("bubble.left.and.text.bubble.right.fill", "Assistant", id: "moliboo.hub.assistant") { route = .studio(.assistant) }
                         if MolibooCardFlags.enabled {
                             heroAction("rectangle.portrait.on.rectangle.portrait.angled.fill", "Cards", id: "moliboo.hub.cards") { route = .cards }
@@ -213,7 +214,6 @@ struct MolibooSettingsView: View {
                 }
             }
         }
-        .onChange(of: kindRaw) { _, _ in boop(); care.refresh(kindRaw) }
     }
 
     private func heroAction(_ icon: String, _ title: String, id: String, _ action: @escaping () -> Void) -> some View {
@@ -257,7 +257,7 @@ struct MolibooSettingsView: View {
             segment = .collection
             withAnimation(feel.animation(.default)) { proxy.scrollTo("hub.originals", anchor: .top) }
         case .studio:
-            if native3D, let d = MolibooRegistry.descriptor(for: kindRaw) { route = .studio3D(d.id) } else { route = .studio(.wardrobe) }
+            route = .residentStudio
             segment = .collection
         }
     }
@@ -300,7 +300,7 @@ struct MolibooSettingsView: View {
 
     private var settingsSection: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if kind != nil {
+            if residentState.isResident {
                 settingsGroup("Show Moliboo on", footer: "Your Moliboo appears next to these inputs. On Home it walks along the bottom, peeks over posts and naps when idle.") {
                     toggleRow("bubble.left.and.text.bubble.right.fill", .purple, "Nodus", "Your AI companion", $nodus, "moliboo.hub.show.nodus")
                     rowDivider
@@ -376,7 +376,7 @@ struct MolibooSettingsView: View {
 
     private var collectionHeader: some View {
         HStack(spacing: ModulaSpacing.xs) {
-            Text("Your Moliboos").font(.title3.weight(.bold))
+            Text("Meet Moliboos").font(.title3.weight(.bold))
             Spacer()
             ModulaGlassIconButton(title: "Search", systemImage: "magnifyingglass", size: 36) { searching.toggle(); if !searching { search = "" } }
                 .accessibilityIdentifier("moliboo.hub.search")
@@ -394,12 +394,12 @@ struct MolibooSettingsView: View {
     }
 
     private func characterCard(_ k: ModulaMascotKind) -> some View {
-        let selected = kindRaw == k.rawValue
+        let selected = preview?.kindRaw == k.rawValue
         let locked = !MascotEntitlements.canUse(k)
         let has3D = MolibooRegistry.has3D(k.rawValue)
         return Button {
-            if locked { premiumKind = k; MolibooMotionFeelPolicy.playHaptic(.warning); return }
-            withAnimation(motionOn ? .spring(response: 0.4, dampingFraction: 0.72) : nil) { kindRaw = k.rawValue }
+            _ = locked
+            preview = MolibooCataloguePreview(kindRaw: k.rawValue); route = .preview(k.rawValue)
             MascotSound.shared.play(.pick)
             MolibooMotionFeelPolicy.playHaptic(.selection)
         } label: {
@@ -462,15 +462,15 @@ struct MolibooSettingsView: View {
     }
 
     private var offCard: some View {
-        let selected = kind == nil
+        let selected = false
         return Button {
-            withAnimation(feel.animation(.snappy)) { kindRaw = ModulaMascotSettings.off }
+            preview = nil
             MolibooMotionFeelPolicy.playHaptic(.selection)
         } label: {
             VStack(spacing: ModulaSpacing.xxs) {
                 Image(systemName: "eye.slash").font(.title2).foregroundStyle(.secondary)
                 Text("Off").font(.footnote.weight(.bold))
-                Text("No Moliboo").font(.system(size: 9)).foregroundStyle(.secondary)
+                Text("Clear preview").font(.system(size: 9)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.04)))
@@ -508,7 +508,7 @@ struct MolibooSettingsView: View {
             HStack(spacing: 10) {
                 ForEach(Array(MolibooCosmetics.originals.enumerated()), id: \.offset) { i, id in
                     let k = ModulaMascotKind(rawValue: id)
-                    Button { if k != nil { kindRaw = id } } label: {
+                    Button { preview = MolibooCataloguePreview(kindRaw: id); route = .preview(id) } label: {
                         VStack(spacing: 3) {
                             ZStack {
                                 RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(LinearGradient(colors: [k?.palette.light ?? .gray, (k?.palette.mid ?? .gray).opacity(0.8)], startPoint: .top, endPoint: .bottom))
@@ -556,7 +556,7 @@ struct MolibooWelcomeSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @AppStorage(MolibooSettings.hapticsKey) private var haptics = true
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @State private var chosenPreview: String?
     @State private var appear = false
     @State private var page = 0
     @State private var launching = false
@@ -656,7 +656,7 @@ struct MolibooWelcomeSheet: View {
                             .animation(motionOn ? .spring(response: 0.8, dampingFraction: 0.62).delay(0.15 + Double(i) * 0.12) : nil, value: appear)
                             .animation(motionOn ? .easeInOut(duration: 1.6 + Double(i) * 0.3).repeatForever(autoreverses: true) : nil, value: bob)
                             .animation(motionOn ? .spring(response: 0.5, dampingFraction: 0.8) : nil, value: page)
-                            .onTapGesture { kindRaw = id }
+                            .onTapGesture { chosenPreview = id }
                             .overlay(alignment: .bottom) {
                                 if id == hero { Circle().fill(.white).frame(width: 6, height: 6).offset(y: 10) }
                             }
@@ -668,7 +668,7 @@ struct MolibooWelcomeSheet: View {
         .accessibilityHidden(true)
     }
 
-    private var hero: String { trio.contains(kindRaw) ? kindRaw : (trio.dropFirst().first ?? trio.first ?? "pip") }
+    private var hero: String { chosenPreview.flatMap { trio.contains($0) ? $0 : nil } ?? (trio.dropFirst().first ?? trio.first ?? "pip") }
 
     @ViewBuilder private func art(_ id: String) -> some View {
         if let img = MolibooPortrait.image(for: id) {

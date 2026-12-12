@@ -157,15 +157,16 @@ struct MolibooPortraitCompanion: View {
 struct MolibooCollectionView: View {
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All"
-        case threeD = "In Studio"
-        case owned = "Meet"
-        case comingLater = "Coming Later"
+        case meet = "Meet"
+        case notYet = "Not yet available"
         var id: String { rawValue }
     }
 
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    /// Local preview only: a tap navigates to a read-only detail and
+    /// writes no kind key, care, memory or wardrobe (A0 fix).
+    @State private var preview: MolibooCataloguePreview?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var studioFor: String?
+    @State private var detailFor: String?
     @State private var searchText = ""
     @State private var filter: Filter = .all
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
@@ -176,12 +177,12 @@ struct MolibooCollectionView: View {
         return MolibooCosmetics.originals.enumerated().compactMap { idx, id in
             let has3D = MolibooRegistry.has3D(id)
             let kind = ModulaMascotKind(rawValue: id)
-            let unlocked = kind.map(MascotEntitlements.canUse) ?? false
+            _ = has3D
+            let state = MolibooCatalogueState.resolve(canPreview: kind != nil)
             switch filter {
             case .all: break
-            case .threeD: guard has3D else { return nil }
-            case .owned: guard unlocked else { return nil }
-            case .comingLater: guard !has3D else { return nil }
+            case .meet: guard state == .meet else { return nil }
+            case .notYet: guard state == .notYetAvailable else { return nil }
             }
             if !q.isEmpty {
                 let name = (MolibooRegistry.manifest?.character(id: id)?.displayName ?? id).lowercased()
@@ -211,7 +212,10 @@ struct MolibooCollectionView: View {
         .navigationTitle("Collection")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Search Originals by name or #")
-        .navigationDestination(item: $studioFor) { id in MolibooLivingStudioView(characterID: id) }
+        .navigationDestination(item: $detailFor) { id in
+            if let kind = ModulaMascotKind(rawValue: id) { MolibooCharacterDetailView(kind: kind) }
+            else { ContentUnavailableView("Not yet available", systemImage: "sparkles") }
+        }
         .toolbar(.hidden, for: .tabBar)
     }
 
@@ -243,14 +247,13 @@ struct MolibooCollectionView: View {
     @ViewBuilder private func tile(id: String, number: Int) -> some View {
         let has3D = MolibooRegistry.has3D(id)
         let kind = ModulaMascotKind(rawValue: id)
-        let selected = kindRaw == id
-        let unlocked = kind.map(MascotEntitlements.canUse) ?? false
+        let selected = preview?.kindRaw == id
         let name = MolibooRegistry.manifest?.character(id: id)?.displayName ?? id.capitalized
         let bio = kind?.shortPersonality ?? "Coming in a future update."
         let pal = kind?.palette
 
         Button {
-            if kind != nil { kindRaw = id } // A0: preview only; dresses nobody
+            preview = MolibooCataloguePreview(kindRaw: id); detailFor = id
         } label: {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 ZStack(alignment: .topTrailing) {
@@ -295,7 +298,7 @@ struct MolibooCollectionView: View {
                                 .background(Color.primary, in: Circle())
                                 .transition(.scale.combined(with: .opacity))
                         }
-                        statusBadge(has3D: has3D, kind: kind, unlocked: unlocked)
+                        statusBadge(kind: kind)
                     }
                     .padding(ModulaSpacing.xs)
                 }
@@ -333,11 +336,11 @@ struct MolibooCollectionView: View {
         }
         .buttonStyle(MolibooSpringPressStyle())
         .accessibilityIdentifier("collection.\(id)")
-        .accessibilityLabel("\(name), number \(number), \(has3D ? "in Studio" : "coming later")")
+        .accessibilityLabel("\(name), number \(number), \(MolibooCatalogueState.resolve(canPreview: kind != nil).label). Preview only, not your Moliboo")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder private func statusBadge(has3D: Bool, kind: ModulaMascotKind?, unlocked: Bool) -> some View {
+    @ViewBuilder private func statusBadge(kind: ModulaMascotKind?) -> some View {
         // A0 truthful states: no earn rule, Specialist bench or
         // collectible ownership record exists for these entries yet.
         let state = MolibooCatalogueState.resolve(canPreview: kind != nil)

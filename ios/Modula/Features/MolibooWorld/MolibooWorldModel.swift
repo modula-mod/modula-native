@@ -201,6 +201,9 @@ final class MolibooCareStore {
     static func key(_ id: String) -> String { "moliboo.care.v1.\(id)" }
 
     func state(for id: String) -> MolibooCareState {
+        // No resident: a plain default for layout only, never cached
+        // or persisted, and every action below refuses it.
+        guard !id.trimmingCharacters(in: .whitespaces).isEmpty else { return MolibooCareState() }
         if let s = states[id] { return s }
         var s = MolibooCareState()
         if let d = defaults.data(forKey: Self.key(id)), let decoded = try? JSONDecoder().decode(MolibooCareState.self, from: d) { s = decoded }
@@ -212,6 +215,7 @@ final class MolibooCareStore {
 
     @discardableResult
     func perform(_ a: MolibooActivity, for id: String) -> Bool {
+        guard !id.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         var s = state(for: id)
         let ok = s.apply(a, at: now())
         if ok { save(s, for: id) }
@@ -219,18 +223,20 @@ final class MolibooCareStore {
     }
 
     func interact(_ id: String, mood: Double, bond: Double) {
+        guard !id.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         var s = state(for: id); s.interact(mood: mood, bond: bond, at: now()); save(s, for: id)
     }
 
     /// Applies a state change and saves it only if it happened.
     func adjustState(_ id: String, _ change: (inout MolibooCareState) -> Bool) -> Bool {
+        guard !id.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         var s = state(for: id)
         guard change(&s) else { return false }
         save(s, for: id)
         return true
     }
 
-    func refresh(_ id: String) { var s = state(for: id); s.advance(to: now()); save(s, for: id) }
+    func refresh(_ id: String) { guard !id.trimmingCharacters(in: .whitespaces).isEmpty else { return }; var s = state(for: id); s.advance(to: now()); save(s, for: id) }
 
     private func save(_ s: MolibooCareState, for id: String) {
         guard !id.isEmpty else { return } // A0: no resident, no care record
@@ -383,6 +389,7 @@ extension MolibooCareStore {
     static func lifeKey(_ id: String) -> String { "moliboo.life.v1.\(id)" }
 
     func life(for id: String) -> MolibooLifeState {
+        guard !id.trimmingCharacters(in: .whitespaces).isEmpty else { return MolibooLifeState() }
         if let l = lives[id] { return l }
         let l = defaults.data(forKey: Self.lifeKey(id)).flatMap { try? JSONDecoder().decode(MolibooLifeState.self, from: $0) } ?? MolibooLifeState()
         lives[id] = l
@@ -397,6 +404,10 @@ extension MolibooCareStore {
 
     /// The one place every care action runs, from Home tiles or the Care sheet.
     func perform(_ a: MolibooCareAction, for id: String, name: String, now: Date = Date()) -> MolibooActionOutcome {
+        // Guard at the entry, not only at save: an unresolved resident
+        // records nothing AND reports no success, so no haptic, speech,
+        // streak or photo can celebrate a Moliboo who is not there.
+        guard !id.trimmingCharacters(in: .whitespaces).isEmpty else { return .blocked("Your Moliboo is not here yet.") }
         var life = life(for: id)
         let left = life.remaining(a, at: now)
         if left > 0 { return .blocked("\(a.title) again in \(Self.short(left))") }
@@ -423,6 +434,7 @@ extension MolibooCareStore {
     /// Daily check-in: once per day, extends the streak (a missed day restarts it) and adds a little bond.
     @discardableResult
     func checkIn(_ id: String, name: String, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        guard !id.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         var life = life(for: id)
         guard !life.checkedIn(on: now, calendar: calendar) else { return false }
         life.streak = life.currentStreak(at: now, calendar: calendar) + 1
@@ -628,6 +640,7 @@ extension MolibooCareStore {
     /// A finished mini-game: a small mood/bond lift scaled by score (max +10), and a moment in the log.
     @discardableResult
     func recordGame(_ id: String, name: String, game: String, score: Int, now: Date = Date()) -> Bool {
+        guard !id.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         let gain = Double(min(max(score, 0), 10))
         let ok = adjustState(id) { $0.adjust(mood: gain, energy: -3, bond: gain / 2, minEnergy: 5, at: now) }
         var life = life(for: id)

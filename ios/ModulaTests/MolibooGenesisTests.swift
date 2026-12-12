@@ -363,4 +363,40 @@ final class AliveMolibooA0Tests: XCTestCase {
         XCTAssertTrue(AccountScopedDefaultsPurge.accountKeys.contains("composer.mascot.progress"))
         XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains("moliboo.greeting.shown."))
     }
+
+    func testUnresolvedStatesNeverClaimBonded() {
+        for state in [MolibooResidentState.signedOut, .loading, .notBorn, .failed] {
+            XCTAssertFalse(state.isResident); XCTAssertNil(state.careID)
+            let copy = (state.unresolvedTitle ?? "") + " " + (state.unresolvedMessage ?? "")
+            XCTAssertFalse(copy.lowercased().contains("bonded"), copy)
+            XCTAssertFalse(copy.contains("Pip"), copy)
+        }
+        XCTAssertNotEqual(MolibooResidentState.notBorn.unresolvedTitle, MolibooResidentState.loading.unresolvedTitle)
+        XCTAssertNil(MolibooResidentState.resident(companion()).unresolvedTitle)
+    }
+    @MainActor func testEmptyCareReportsFailureNotSuccess() {
+        let d = UserDefaults(suiteName: "a0-\(UUID().uuidString)")!
+        let care = MolibooCareStore(defaults: d)
+        if case .done = care.perform(.feed, for: "", name: "Your Moliboo") { XCTFail("empty care must block") }
+        if case .done = care.perform(.photo, for: " ", name: "Your Moliboo") { XCTFail("empty photo must block") }
+        XCTAssertFalse(care.checkIn("", name: "x"))
+        XCTAssertFalse(care.recordGame("", name: "x", game: "g", score: 9))
+        XCTAssertFalse(care.perform(.play, for: ""))
+        XCTAssertTrue(d.dictionaryRepresentation().keys.filter { $0.hasPrefix("moliboo.") }.isEmpty)
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains("composer.mascot.ootd."))
+        XCTAssertEqual(MascotSelection.resolve(raw: "nope"), .off)
+        XCTAssertEqual(MascotSelection.resolve(raw: ""), .off)
+    }
+    func testAutomaticKindPersonaIsReplacedUserPersonaIsNot() {
+        let kind = NodusMolibooIdentity(kind: .pip).personaText
+        XCTAssertTrue(NodusChatViewModel.personaNeedsGenesis(kind))
+        XCTAssertTrue(NodusChatViewModel.personaNeedsGenesis(""))
+        XCTAssertTrue(NodusChatViewModel.personaNeedsGenesis(MolibooGenesisPersona(genesis: companion(name: "Old"))!.personaText), "rename refreshes")
+        XCTAssertFalse(NodusChatViewModel.personaNeedsGenesis("You are a terse pirate."))
+    }
+    @MainActor func testDayMoodWithoutResidentClaimsNoMoliboo() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        let night = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 2))!
+        XCTAssertFalse(MolibooDayMood.resolve(now: night, resident: nil, streak: 9, calendar: cal).line.contains("Moliboo"))
+    }
 }

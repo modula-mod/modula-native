@@ -634,6 +634,7 @@ final class AppEnvironment {
         actingActor.resetForAccountChange()
         companyPages.resetForAccountChange()
         molibooOwnership.resetForAccountChange()
+        MolibooResidentCenter.shared.resetForAccountChange()
         // P14 E2E: an account switch destroys E2E keys, sessions and trust
         // records, so nothing encrypted for the previous account survives.
         E2EEKeyStore.purgeAll()

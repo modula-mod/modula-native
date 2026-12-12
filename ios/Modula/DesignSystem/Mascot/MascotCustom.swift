@@ -145,12 +145,12 @@ enum MascotSelection: Equatable {
     static func resolve(raw: String) -> MascotSelection {
         if raw == ModulaMascotSettings.off || raw.isEmpty { return .off }
         if let kind = ModulaMascotKind(rawValue: raw) {
-            return MascotEntitlements.canUse(kind) ? .stock(kind) : .stock(.pip)
+            return MascotEntitlements.canUse(kind) ? .stock(kind) : .off // never a default Pip (A0)
         }
         if raw.hasPrefix("custom:"), let custom = CustomMascotStore.shared.mascot(id: raw) {
             return .custom(custom)
         }
-        return .stock(.pip)
+        return .off
     }
 
     var displayName: String {

@@ -390,7 +390,7 @@ struct ShellSidebarView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(ModulaMascotSettings.kindKey) private var mascotRaw = ModulaMascotSettings.off
     @AppStorage("shell.sidebar.developerExpanded") private var developerExpanded = false
     @State private var query = ""
     /// Bumped on this view's own recent-search writes only; the terms

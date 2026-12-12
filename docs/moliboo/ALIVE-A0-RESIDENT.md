@@ -67,3 +67,31 @@ records still do not prove Andrei's Genesis is mapped to #072.
    correction allowance and scroll source.
 6. DNA figure is the honest A0 drawing; A2 rig + human charm test decide
    the alive art. No phone check claimed.
+
+## Review fix (6315236991, main 41a277c7 merged in; #660/#674/#676/#683 merged)
+
+`MolibooResidentState` is now the actual input: World reads it alone, and
+`MolibooResidentCenter` shares one server read with Home, Board, Quick
+Access, Moliboo settings and empty art (reset on account change).
+Signed-out/loading/not-born/failed have distinct honest copy, a failed
+retry, no bonded claim, no care/composer/stats. Empty-id care blocks at
+entry (perform/photo/check-in/game/interact report failure, nothing
+written). Preview is local `@State` in World/Collection/Settings/Welcome:
+taps open a read-only catalogue detail, write no kind key, and no resident
+surface reads it; crowns/In Studio/canUse filters gone, state labels shown.
+Header, accent, mode, celebration, stickers, Studio and photo are DNA
+resident (wardrobe dressing said not-ready, never catalogue clothes).
+Nodus replaces automatic kind/stale Genesis personas, preserves user
+personas, and applies Genesis to new/duplicated/selected chats. Banner
+unnamed fixed; Home/Board care+names by registry id; `composer.mascot.ootd.`
+purged; Pip defaults removed from composer/wardrobe/shell/sidebar and
+unknown mascot selection is off.
+
+Still flagged, NOT claimed: Nebbi/existing accounts, legacy
+wardrobe/customs/coins, OD-007, canon 100 vs 215. A pre-existing legacy
+kind value can still show the old composer/Home-companion mascot and the
+classic kind wardrobe/assistant/profile showcase remain legacy surfaces
+pending that decision — previews can no longer create or change it, and a
+fresh account gets no Pip. **Named regression:** the DNA figure is static
+(no bounce/gaze/breath/care-profile motion); hints and Studio now say so.
+A2 owns the rig. Draft only.

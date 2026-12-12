@@ -430,6 +430,28 @@ enum MolibooResidentState: Equatable, Sendable {
     /// Care and Personal memory key only ever to the Genesis registry id.
     var careID: String? { companion?.registryID }
     var personalMemoryID: String? { companion?.registryID }
+    var isResident: Bool { companion != nil }
+    /// Honest unresolved copy, shared by every resident surface. Nil
+    /// only for a real resident: no surface may print a bonded claim,
+    /// a care stat or a name while this is non-nil.
+    var unresolvedTitle: String? {
+        switch self {
+        case .resident: nil
+        case .signedOut: "Sign in to meet your Moliboo"
+        case .loading: "Meeting your Moliboo…"
+        case .notBorn: "No Moliboo born yet"
+        case .failed: "Couldn’t reach your Moliboo"
+        }
+    }
+    var unresolvedMessage: String? {
+        switch self {
+        case .resident: nil
+        case .signedOut: "Your Moliboo belongs to your identity. Sign in and their real record loads here."
+        case .loading: "Loading their real record from Modula."
+        case .notBorn: "Modula has no Genesis companion for this identity yet. Nothing is invented in the meantime — the catalogue below is only to meet."
+        case .failed: "Modula could not be reached, so nothing about your Moliboo is shown or recorded. Try again."
+        }
+    }
     static func resolve(accountID: String?, phase: MolibooGenesisLoadPhase?,
                         companion: MolibooGenesisCompanion?) -> MolibooResidentState {
         guard let accountID, !accountID.isEmpty else { return .signedOut }

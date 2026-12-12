@@ -38,21 +38,20 @@ import SwiftUI
 struct QuickAccessMolibooRow: View {
     let closePanel: () -> Void
     @Environment(AppEnvironment.self) private var app
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
 
     var body: some View {
         // Signed out there is no "your Moliboo" to show, even though the
         // local mascot kind still has a default.
-        let kind = app.auth.isSignedIn ? ModulaMascotKind(rawValue: mascotKindRaw) : nil
-        let dayMood = MolibooDayMood.resolve(now: Date(), kind: kind, streak: MascotProgressStore.shared.streak)
+        let resident = app.auth.isSignedIn ? MolibooResidentCenter.shared.state.companion : nil
+        let dayMood = MolibooDayMood.resolve(now: Date(), resident: resident, streak: MascotProgressStore.shared.streak)
         Button {
             closePanel()
             app.navigation.open(MolibooWorldEntry.route)
             HapticEngine.shared.play(.navigation)
         } label: {
             HStack(spacing: ModulaSpacing.sm) {
-                if let kind {
-                    ModulaMascotFigure(kind: kind, pose: .still(dayMood.mascotMood), size: 24)
+                if let dna = resident?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 28, smiling: dayMood.emotion != .sleepy)
                         .frame(width: 28)
                         .accessibilityHidden(true)
                 } else {
@@ -76,7 +75,7 @@ struct QuickAccessMolibooRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.panelRow)
-        .accessibilityLabel(kind.map { "\(MolibooWorldEntry.title), \($0.name)" } ?? MolibooWorldEntry.title)
+        .accessibilityLabel(resident.map { "\(MolibooWorldEntry.title), \($0.displayName)" } ?? MolibooWorldEntry.title)
         .accessibilityHint(MolibooWorldEntry.blurb)
         .accessibilityIdentifier("quickaccess.moliboo")
     }
@@ -242,23 +241,22 @@ struct QuickAccessModulaGrid: View {
 struct QuickAccessMolibooTile: View {
     let closePanel: () -> Void
     @Environment(AppEnvironment.self) private var app
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
 
     var body: some View {
-        let kind = app.auth.isSignedIn ? ModulaMascotKind(rawValue: mascotKindRaw) : nil
-        let dayMood = MolibooDayMood.resolve(now: Date(), kind: kind, streak: MascotProgressStore.shared.streak)
+        let resident = app.auth.isSignedIn ? MolibooResidentCenter.shared.state.companion : nil
+        let dayMood = MolibooDayMood.resolve(now: Date(), resident: resident, streak: MascotProgressStore.shared.streak)
         ModulesDockDestinationTile(
             title: MolibooWorldEntry.title,
             identifier: "quickaccess.moliboo",
-            accessibilityLabel: kind.map { "\(MolibooWorldEntry.title), \($0.name)" } ?? MolibooWorldEntry.title,
+            accessibilityLabel: resident.map { "\(MolibooWorldEntry.title), \($0.displayName)" } ?? MolibooWorldEntry.title,
             hint: MolibooWorldEntry.blurb,
             action: {
                 closePanel()
                 app.navigation.open(MolibooWorldEntry.route)
                 HapticEngine.shared.play(.navigation)
             }) {
-            if let kind {
-                ModulaMascotFigure(kind: kind, pose: .still(dayMood.mascotMood), size: 44)
+            if let dna = resident?.dna {
+                MolibooGenesisDNAFigure(dna: dna, size: 48, smiling: dayMood.emotion != .sleepy)
                     .accessibilityHidden(true)
             } else {
                 Image(systemName: "sparkles")
