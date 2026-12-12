@@ -211,6 +211,6 @@ struct PostQuoteCard: View {
 
     private var accessibilityText: String {
         if quoted.unavailable { return "Quoted post unavailable" }
-        return "Quoting \(quoted.author?.displayName ?? "a post"): \(quoted.text ?? "")"
+        return "Quoting \(quoted.author?.displayName ?? "a post"): \(quoted.text.map(ModulaRichText.plainText) ?? "")"
     }
 }

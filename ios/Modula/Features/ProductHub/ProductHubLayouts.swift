@@ -43,12 +43,13 @@ enum ProductHubPlace: String, CaseIterable, Identifiable {
 /// Nameable sorts only. There is no ranking signal on the server, so there
 /// is no "best" or "trending" order to offer.
 enum ProductHubSort: String, CaseIterable, Identifiable {
-    case name, yoursFirst
+    case name, yoursFirst, publisher
     var id: String { rawValue }
     var title: String {
         switch self {
         case .name: "Name"
         case .yoursFirst: "Yours first"
+        case .publisher: "Publisher"
         }
     }
 }
@@ -369,7 +370,8 @@ struct ProductHubItem: Identifiable, Equatable, Sendable {
     /// Everything search may match beyond name/publisher/kind.
     var searchText: String {
         [summary, game?.genre ?? "", (game?.categories ?? []).joined(separator: " "),
-         ProductHubKinds.singular(kind), ProductHubKinds.plural(kind)]
+         ProductHubKinds.singular(kind), ProductHubKinds.plural(kind),
+         latestVersion ?? "", yourVersion ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " ")
     }
 
@@ -444,6 +446,17 @@ enum ProductHubCatalogue {
                 || product.description.localizedCaseInsensitiveContains(trimmed)
                 || product.publisherName.localizedCaseInsensitiveContains(trimmed)
         }
+    }
+
+    /// The publisher's other real records, each once, name order. This is
+    /// provenance, not a recommendation: no similarity is claimed, and a
+    /// not-available record keeps the labelled state its card derives.
+    static func moreFromPublisher(_ products: [CatalogueProduct], excluding id: String,
+                                  publisherID: String) -> [CatalogueProduct] {
+        var seen = Set<String>()
+        return products
+            .filter { $0.publisherId == publisherID && $0.id != id && seen.insert($0.id).inserted }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     static func comingSoon(_ products: [CatalogueProduct]) -> [CatalogueProduct] {
@@ -560,6 +573,104 @@ enum ProductHubCatalogue {
         case "region-restricted": "Not available in your region"
         default: "Not available yet"
         }
+    }
+}
+
+// MARK: The complete catalogue (server #442 cursors)
+
+/// The registry list, followed to the end. The old client read one
+/// unparameterised page, so everything past the server's default 50 was
+/// silently missing from shelves, search, counts and publisher pages.
+/// Server #442 made the cursor real (keyset over canonical id); older
+/// servers returned the limit itself as a fake numeric cursor and ignored
+/// it, so a numeric, repeated or empty cursor is never followed — the
+/// list is then exactly what that server sent, and truncation is said
+/// only when a full page suggests there really is more.
+enum ProductHubCataloguePaging {
+    static let pageSize = 100
+    /// A hard stop (2,000 products) so a misbehaving server cannot keep
+    /// the Hub loading for ever; hitting it is reported as truncation.
+    static let maxPages = 20
+
+    struct Page: Equatable, Sendable {
+        let products: [CatalogueProduct]
+        let nextCursor: String?
+    }
+
+    struct Result: Equatable, Sendable {
+        let products: [CatalogueProduct]
+        let truncated: Bool
+    }
+
+    /// Strict about the items (a malformed product fails the load, as the
+    /// single-page decode always did), lenient about the cursor (absent
+    /// on older servers simply means one page).
+    static func page(from value: JSONValue) -> Page? {
+        guard let items = value["items"], items.array != nil,
+              let data = try? JSONEncoder().encode(items),
+              let products = try? JSONDecoder().decode([CatalogueProduct].self, from: data)
+        else { return nil }
+        let cursor = value["nextCursor"]?.string
+        return Page(products: products, nextCursor: (cursor?.isEmpty ?? true) ? nil : cursor)
+    }
+
+    /// The cursor worth following, or nil. Numeric is the pre-#442 fake;
+    /// a repeat or a page that added nothing would loop; the cap is ours.
+    static func follow(_ cursor: String?, seen: Set<String>, added: Int, pages: Int) -> String? {
+        guard let cursor, !cursor.isEmpty, added > 0, pages < maxPages,
+              !seen.contains(cursor),
+              !cursor.allSatisfy({ $0.isNumber }) else { return nil }
+        return cursor
+    }
+
+    /// More may exist only when the server offered a cursor we could not
+    /// use and the page was full (or our own cap stopped us). A small
+    /// catalogue with an old server's fake cursor is complete, not
+    /// truncated.
+    static func isTruncated(cursor: String?, lastPageCount: Int, pages: Int) -> Bool {
+        cursor != nil && (lastPageCount >= pageSize || pages >= maxPages)
+    }
+}
+
+extension GreenfieldClient {
+    /// Every registry product, page by page, deduped by id in server
+    /// order. Panels and browser extensions arrive through this same
+    /// list once the server publishes them (#442 completed the kind set);
+    /// no kind is requested or invented here.
+    func completeCatalogue() async throws -> ProductHubCataloguePaging.Result {
+        var products: [CatalogueProduct] = []
+        var ids = Set<String>()
+        var seenCursors = Set<String>()
+        var cursor: String?
+        var pages = 0
+        var truncated = false
+        while true {
+            var path = "/v1/registry/products?limit=\(ProductHubCataloguePaging.pageSize)"
+            if let cursor {
+                let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+                guard let encoded = cursor.addingPercentEncoding(withAllowedCharacters: safe) else { break }
+                path += "&cursor=\(encoded)"
+                seenCursors.insert(cursor)
+            }
+            let value = try await publicJSON("GET", path: path)
+            guard let page = ProductHubCataloguePaging.page(from: value) else {
+                throw APIError.invalidResponse
+            }
+            pages += 1
+            var added = 0
+            for product in page.products where ids.insert(product.id).inserted {
+                products.append(product)
+                added += 1
+            }
+            guard let next = ProductHubCataloguePaging.follow(
+                page.nextCursor, seen: seenCursors, added: added, pages: pages) else {
+                truncated = ProductHubCataloguePaging.isTruncated(
+                    cursor: page.nextCursor, lastPageCount: page.products.count, pages: pages)
+                break
+            }
+            cursor = next
+        }
+        return ProductHubCataloguePaging.Result(products: products, truncated: truncated)
     }
 }
 
@@ -723,6 +834,10 @@ enum ProductHubSections {
     static func sorted(_ items: [ProductHubItem], by sort: ProductHubSort) -> [ProductHubItem] {
         items.sorted { lhs, rhs in
             if sort == .yoursFirst, lhs.state.isYours != rhs.state.isYours { return lhs.state.isYours }
+            if sort == .publisher {
+                let byPublisher = lhs.publisher.localizedStandardCompare(rhs.publisher)
+                if byPublisher != .orderedSame { return byPublisher == .orderedAscending }
+            }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
     }

@@ -61,13 +61,190 @@ final class SettingsServiceTests: XCTestCase {
         XCTAssertFalse(draft.isValid)
     }
 
-    func testDraftBodyOmitsDiagnosticsWhenOptedOut() {
-        var draft = SupportCaseDraft(category: .bug, subject: "Crash on open", message: "The app closes when I open Messages.", attachDiagnostics: true)
-        let diagnostics = [SupportDiagnostic(key: "osVersion", label: "iOS version", value: "26.0")]
-        XCTAssertEqual(draft.body(diagnostics: diagnostics)["diagnostics"]?["osVersion"], .string("26.0"))
-        XCTAssertEqual(draft.body(diagnostics: diagnostics)["category"], .string("bug"))
-        draft.attachDiagnostics = false
-        XCTAssertNil(draft.body(diagnostics: diagnostics)["diagnostics"])
+    // MARK: Find 258A — chosen, frozen diagnostics
+
+    private func supportInputs(
+        appVersion: String? = "1.0.0",
+        networkPath: String? = "Wi-Fi",
+        installedModules: Int = 3,
+        storageFreeBytes: Int64? = 1_000_000_000
+    ) -> SupportDiagnostics.Inputs {
+        SupportDiagnostics.Inputs(
+            appVersion: appVersion, appBuild: "42", debugBuild: false, osVersion: "26.0", deviceModel: "iPhone18,1",
+            locale: "en_GB", timeZone: "Europe/London", apiHost: "api.modula.digital", networkPath: networkPath,
+            lowPowerMode: false, reduceMotion: true, dynamicType: "Default", theme: "system",
+            installedModules: installedModules, storageFreeBytes: storageFreeBytes
+        )
+    }
+
+    func testDiagnosticsAreOffByDefaultAndOptingOutDiscardsTheCapture() {
+        let scope = SupportDiagnosticsScope(accountID: "account-a", actingIdentityID: nil)
+        var draft = SupportCaseDraft(category: .bug, subject: "Crash on open", message: "The app closes when I open Messages.")
+        XCTAssertFalse(draft.attachDiagnostics, "Diagnostics are a choice, never pre-selected")
+        XCTAssertNil(draft.diagnosticsCapture)
+        XCTAssertNil(draft.body(currentScope: scope)["diagnostics"])
+
+        var collections = 0
+        draft.setAttachDiagnostics(true, scope: scope) { scope in
+            collections += 1
+            return SupportDiagnostics.capture(self.supportInputs(), scope: scope)
+        }
+        XCTAssertTrue(draft.attachDiagnostics)
+        XCTAssertEqual(draft.body(currentScope: scope)["diagnostics"]?["osVersion"], .string("26.0"))
+        XCTAssertEqual(draft.body(currentScope: scope)["category"], .string("bug"))
+
+        draft.setAttachDiagnostics(false, scope: scope) { scope in
+            collections += 1
+            return SupportDiagnostics.capture(self.supportInputs(), scope: scope)
+        }
+        XCTAssertFalse(draft.attachDiagnostics)
+        XCTAssertNil(draft.diagnosticsCapture, "Off discards the capture, it does not park it")
+        XCTAssertNil(draft.body(currentScope: scope)["diagnostics"])
+        XCTAssertEqual(collections, 1, "Turning diagnostics off collects nothing")
+    }
+
+    func testCaptureHappensOnceAndTheExactCaptureIsSent() {
+        let scope = SupportDiagnosticsScope(accountID: "account-a", actingIdentityID: nil)
+        var draft = SupportCaseDraft(category: .bug, subject: "Crash on open", message: "The app closes when I open Messages.")
+        var collections = 0
+        var network: String? = "Wi-Fi"
+        var modules = 3
+        let collect = { (scope: SupportDiagnosticsScope) -> SupportDiagnosticsCapture in
+            collections += 1
+            return SupportDiagnostics.capture(
+                self.supportInputs(networkPath: network, installedModules: modules),
+                scope: scope,
+                capturedAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        }
+        draft.setAttachDiagnostics(true, scope: scope, collect: collect)
+        draft.setAttachDiagnostics(true, scope: scope, collect: collect)
+        XCTAssertEqual(collections, 1, "Already on for this identity: no second collection")
+
+        // The device moves on after review; the sent values must not.
+        network = "Mobile data"
+        modules = 9
+        let capture = draft.diagnosticsCapture
+        XCTAssertEqual(capture?.capturedAt, Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertEqual(
+            draft.body(currentScope: scope)["diagnostics"],
+            .object(Dictionary(uniqueKeysWithValues: (capture?.items ?? []).map { ($0.key, JSONValue.string($0.value)) })),
+            "The body is the reviewed capture verbatim, nothing recomputed"
+        )
+        XCTAssertEqual(draft.body(currentScope: scope)["diagnostics"]?["networkPath"], .string("Wi-Fi"))
+        XCTAssertEqual(draft.body(currentScope: scope)["diagnostics"]?["installedModules"], .string("3"))
+        XCTAssertEqual(collections, 1)
+    }
+
+    func testRefreshIsTheOnlyWayToRecapture() {
+        let scope = SupportDiagnosticsScope(accountID: "account-a", actingIdentityID: nil)
+        var draft = SupportCaseDraft(subject: "Crash on open", message: "The app closes when I open Messages.")
+        var collections = 0
+        var network: String? = "Wi-Fi"
+        let collect = { (scope: SupportDiagnosticsScope) -> SupportDiagnosticsCapture in
+            collections += 1
+            return SupportDiagnostics.capture(self.supportInputs(networkPath: network), scope: scope)
+        }
+        draft.refreshDiagnostics(scope: scope, collect: collect)
+        XCTAssertEqual(collections, 0, "No refresh while diagnostics are off")
+
+        draft.setAttachDiagnostics(true, scope: scope, collect: collect)
+        network = "Mobile data"
+        draft.refreshDiagnostics(scope: scope, collect: collect)
+        XCTAssertEqual(collections, 2)
+        XCTAssertEqual(draft.body(currentScope: scope)["diagnostics"]?["networkPath"], .string("Mobile data"))
+    }
+
+    func testMissingItemsAreDerivedFromTheRealCollectors() {
+        let scope = SupportDiagnosticsScope(accountID: "account-a", actingIdentityID: nil)
+        let full = SupportDiagnostics.capture(supportInputs(), scope: scope)
+        XCTAssertEqual(full.missing.map(\.key), ["runtimeState"], "Allowed by the server, but no collector exists")
+        XCTAssertEqual(full.missing.first?.label, "Runtime state")
+        XCTAssertEqual(full.missing.first?.reason, .notCollected)
+        XCTAssertFalse(full.items.contains { $0.key == "runtimeState" }, "Never invented")
+
+        let partial = SupportDiagnostics.capture(
+            supportInputs(appVersion: nil, networkPath: nil, storageFreeBytes: nil),
+            scope: scope
+        )
+        XCTAssertEqual(partial.missing.map(\.key), ["appVersion", "networkPath", "runtimeState", "storageFree"])
+        XCTAssertEqual(
+            partial.missing.filter { $0.key != "runtimeState" }.map(\.reason),
+            [.unavailableWhenCaptured, .unavailableWhenCaptured, .unavailableWhenCaptured]
+        )
+        XCTAssertTrue(Set(partial.items.map(\.key)).isDisjoint(with: partial.missing.map(\.key)))
+
+        // A key the server does not allow here is neither sent nor
+        // listed as missing; a key outside the catalogue is ignored.
+        let limited = SupportDiagnostics.capture(
+            supportInputs(appVersion: nil),
+            allowed: ["appVersion", "osVersion", "someFutureKey"],
+            scope: scope
+        )
+        XCTAssertEqual(limited.items.map(\.key), ["osVersion"])
+        XCTAssertEqual(limited.missing.map(\.key), ["appVersion"])
+    }
+
+    func testStaleCaptureNeverSurvivesAnAccountOrIdentitySwitch() {
+        let primary = SupportDiagnosticsScope(accountID: "account-a", actingIdentityID: nil)
+        let acting = SupportDiagnosticsScope(accountID: "account-a", actingIdentityID: "identity-1")
+        let other = SupportDiagnosticsScope(accountID: "account-b", actingIdentityID: nil)
+        var draft = SupportCaseDraft(subject: "Crash on open", message: "The app closes when I open Messages.")
+        var collections = 0
+        let collect = { (scope: SupportDiagnosticsScope) -> SupportDiagnosticsCapture in
+            collections += 1
+            return SupportDiagnostics.capture(self.supportInputs(), scope: scope)
+        }
+
+        draft.setAttachDiagnostics(true, scope: primary, collect: collect)
+        XCTAssertNil(draft.body(currentScope: other)["diagnostics"], "Fail-closed even before the switch is handled")
+        XCTAssertNil(draft.body(currentScope: acting)["diagnostics"])
+        XCTAssertFalse(draft.diagnosticsAreSendable(currentScope: other))
+        draft.diagnosticsScopeChanged(to: acting)
+        XCTAssertFalse(draft.attachDiagnostics, "Identity switch removes the capture and the choice")
+        XCTAssertNil(draft.diagnosticsCapture)
+
+        draft.setAttachDiagnostics(true, scope: acting, collect: collect)
+        draft.refreshDiagnostics(scope: other, collect: collect)
+        XCTAssertNil(draft.diagnosticsCapture, "A refresh never adopts a different account")
+        XCTAssertEqual(collections, 2, "The refused refresh collected nothing")
+
+        draft.setAttachDiagnostics(true, scope: primary, collect: collect)
+        draft.diagnosticsScopeChanged(to: nil)
+        XCTAssertNil(draft.diagnosticsCapture, "Signing out keeps nothing")
+
+        // The composer calls this on dismissal.
+        draft.setAttachDiagnostics(true, scope: primary, collect: collect)
+        draft.discardDiagnostics()
+        XCTAssertFalse(draft.attachDiagnostics)
+        XCTAssertNil(draft.body(currentScope: primary)["diagnostics"])
+    }
+
+    func testAttachedWithoutACaptureBlocksInsteadOfComputingUnseenValues() {
+        let scope = SupportDiagnosticsScope(accountID: "account-a", actingIdentityID: nil)
+        var draft = SupportCaseDraft(subject: "Crash on open", message: "The app closes when I open Messages.")
+        var collections = 0
+
+        draft.setAttachDiagnostics(true, scope: nil) { scope in
+            collections += 1
+            return SupportDiagnostics.capture(self.supportInputs(), scope: scope)
+        }
+        XCTAssertFalse(draft.attachDiagnostics, "No signed-in identity, no capture")
+        XCTAssertEqual(collections, 0)
+
+        // A collector answering for the wrong scope is refused.
+        draft.setAttachDiagnostics(true, scope: scope) { _ in
+            SupportDiagnostics.capture(
+                self.supportInputs(),
+                scope: SupportDiagnosticsScope(accountID: "account-b", actingIdentityID: nil)
+            )
+        }
+        XCTAssertFalse(draft.attachDiagnostics)
+        XCTAssertNil(draft.diagnosticsCapture)
+
+        draft.attachDiagnostics = true
+        XCTAssertFalse(draft.diagnosticsAreSendable(currentScope: scope), "The composer blocks and explains")
+        XCTAssertNil(draft.body(currentScope: scope)["diagnostics"], "And the body still invents nothing")
     }
 
     func testDiagnosticsRespectServerAllowList() {
