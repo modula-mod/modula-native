@@ -20,8 +20,11 @@ enum CommandMatcher {
 
         for command in commands {
             guard command.availability == .available || command.availability == .requiresSignIn else { continue }
-            let score = score(command: command, query: normalized) + (recentBoost[command.id] ?? 0)
-            if score > 0 {
+            // Recency only ranks a real match: adding the boost first made
+            // every recent command "match" every query.
+            let base = score(command: command, query: normalized)
+            let score = base + (recentBoost[command.id] ?? 0)
+            if base > 0 {
                 matches.append(CommandMatch(command: command, score: score))
             }
         }

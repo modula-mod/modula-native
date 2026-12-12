@@ -13,7 +13,24 @@ final class NavigationCoordinator {
     }
     private(set) var roots: [AppTab: AppRoute] = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, $0.defaultRoute) })
     private(set) var paths: [AppTab: [AppRoute]] = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, []) })
-    var presented: AppPresentation?
+    var presented: AppPresentation? {
+        didSet {
+            // A route queued from inside a sheet (Command Centre -> Search)
+            // opens exactly when that sheet's binding clears: deterministic,
+            // no timed sleep, and never underneath a still-presented sheet.
+            guard presented == nil, let pending = pendingRouteAfterPresentation else { return }
+            pendingRouteAfterPresentation = nil
+            open(pending)
+        }
+    }
+    @ObservationIgnored private var pendingRouteAfterPresentation: AppRoute?
+    /// The route the spatial Search panel must show. The layer used to be
+    /// payload-free, so every query/section hand-off opened blank Search.
+    private(set) var spatialSearchRoute: SearchRoute = .root(nil)
+    /// Bumped per Search request so the panel rebuilds from the requested
+    /// route even when the same query is asked for twice (the screen seeds
+    /// its query/scope state in init).
+    private(set) var spatialSearchRequest = 0
     /// Where the open composer was launched from. `.reels` = Reels → Create: the composer posts
     /// publicly (GET /v1/reels lists public posts with a ready video) and routes back to Reels.
     var composeOrigin: ComposeOrigin?
@@ -112,6 +129,13 @@ final class NavigationCoordinator {
     }
 
     func presentSidebar() { sidebarPresented = true }
+    /// Open now when no sheet is up; otherwise queue the one route to open
+    /// when the caller dismisses its sheet. A newer request replaces an
+    /// older queued one, so a sheet can never fire a stale destination.
+    func openWhenPresentationClears(_ route: AppRoute) {
+        guard presented != nil else { open(route); return }
+        pendingRouteAfterPresentation = route
+    }
     func dismissSidebar() { sidebarPresented = false }
     func open(path: String) -> Bool {
         guard let route = RouteParser.parse(path) else { return false }
@@ -264,7 +288,7 @@ final class NavigationCoordinator {
             spatial.openProfile(target)
             return true
         }
-        if case .search = route {
+        if case .search(let searchRoute) = route {
             // Nothing opens over a system sheet (the search icon is inert while one
             // is up — intended, same as the dock, not a bug).
             guard presented == nil else { return true }
@@ -272,6 +296,8 @@ final class NavigationCoordinator {
             // Discover's field has no destination to morph into — disarm it; the
             // island morph is the entrance now.
             ModulaHeroMorph.disarm()
+            spatialSearchRoute = searchRoute
+            spatialSearchRequest &+= 1
             spatial.openSearch()
             return true
         }
@@ -300,6 +326,11 @@ final class NavigationCoordinator {
     /// spatial layers (sidebar / profile sheet / dock), any presented sheet, and the
     /// pending auth-return route. Called from the shared `hadAccount` branch of `auth.onAccountChange` in AppEnvironment, so every exit route gets it.
     func resetAllForSignOut() {
+        // Before presented clears, or its didSet would open the departing
+        // account's queued route for the next one.
+        pendingRouteAfterPresentation = nil
+        spatialSearchRoute = .root(nil)
+        spatialSearchRequest &+= 1
         spatial.close()
         sidebarPresented = false
         presented = nil

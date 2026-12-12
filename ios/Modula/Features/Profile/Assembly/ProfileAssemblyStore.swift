@@ -16,7 +16,10 @@ final class ProfileAssemblyStore {
     private(set) var activeDetail: ProfileAssemblyDetail?
 
     @ObservationIgnored private let client: GreenfieldClient
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    /// Bumped on account change. loadTask was never assigned, so cancelling
+    /// it cancelled nothing and a departing account's in-flight load or
+    /// mutation could repopulate this store for the next account.
+    @ObservationIgnored private var accountGeneration = 0
 
     init(client: GreenfieldClient) {
         self.client = client
@@ -27,22 +30,29 @@ final class ProfileAssemblyStore {
     }
 
     func loadIfNeeded() async {
-        guard profiles.isEmpty, loadTask == nil else { return }
+        guard profiles.isEmpty, !isLoading else { return }
         await load()
     }
 
     func load() async {
+        let generation = accountGeneration
         isLoading = true
-        defer { isLoading = false }
+        defer { if generation == accountGeneration { isLoading = false } }
         do {
             let result = try await client.listAssemblyProfiles()
+            guard generation == accountGeneration else { return }
             profiles = result.profiles
             activeProfileId = result.activeProfileId
             lastError = nil
             if let activeProfileId {
-                activeDetail = try? await client.assemblyProfile(id: activeProfileId)
+                let detail = try? await client.assemblyProfile(id: activeProfileId)
+                guard generation == accountGeneration else { return }
+                activeDetail = detail
+            } else {
+                activeDetail = nil
             }
         } catch {
+            guard generation == accountGeneration else { return }
             lastError = Self.message(error, fallback: "Unable to load profiles.")
         }
     }
@@ -89,8 +99,10 @@ final class ProfileAssemblyStore {
     }
 
     func delete(id: String) async {
+        let generation = accountGeneration
         do {
             try await client.deleteAssemblyProfile(id: id)
+            guard generation == accountGeneration else { return }
             profiles.removeAll { $0.id == id }
             if activeProfileId == id {
                 activeProfileId = nil
@@ -106,13 +118,16 @@ final class ProfileAssemblyStore {
     /// profile happens inside the applier, before the switch.
     @discardableResult
     func activate(id: String, applier: ProfileAssemblyApplier) async -> ProfileAssemblyDetail? {
+        let generation = accountGeneration
         do {
             let outgoingId = activeProfileId
             let detail = try await client.activateAssemblyProfile(id: id)
+            guard generation == accountGeneration else { return nil }
             activeProfileId = detail.id
             activeDetail = detail
             lastError = nil
             await applier.apply(detail, capturingOutgoing: outgoingId, store: self)
+            guard generation == accountGeneration else { return nil }
             await load()
             return detail
         } catch {
@@ -155,11 +170,13 @@ final class ProfileAssemblyStore {
 
     /// Capture helper for the applier: replace a profile's stored sections.
     func capture(id: String, detail: ProfileAssemblyDetail) async {
+        let generation = accountGeneration
         do {
             let updated = try await client.patchAssemblyProfile(
                 id: id, identity: detail.identity, assembly: detail.assembly,
                 settings: detail.settings, expectedVersion: detail.summary.version
             )
+            guard generation == accountGeneration else { return }
             if let index = profiles.firstIndex(where: { $0.id == id }) {
                 profiles[index] = updated.summary
             }
@@ -184,8 +201,7 @@ final class ProfileAssemblyStore {
 
     /// Account-isolation funnel (DESIGN §4): everything in-memory goes.
     func resetForAccountChange() {
-        loadTask?.cancel()
-        loadTask = nil
+        accountGeneration &+= 1
         profiles = []
         activeProfileId = nil
         activeDetail = nil
@@ -194,8 +210,10 @@ final class ProfileAssemblyStore {
     }
 
     private func mutate(_ operation: () async throws -> ProfileAssemblyDetail) async -> ProfileAssemblyDetail? {
+        let generation = accountGeneration
         do {
             let detail = try await operation()
+            guard generation == accountGeneration else { return nil }
             if let index = profiles.firstIndex(where: { $0.id == detail.id }) {
                 profiles[index] = detail.summary
             } else {

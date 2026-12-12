@@ -44,7 +44,7 @@ enum CommandExecutor {
             present(.composer(route))
             return .executed
         case .searchStart(let query):
-            navigation.open(.search(.root(query)))
+            navigation.openWhenPresentationClears(.search(.root(query)))
             return .executed
         case .shareStart(let ref):
             present(.universalShare(SharePayload.from(ref)))
