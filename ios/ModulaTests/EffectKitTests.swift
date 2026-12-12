@@ -128,4 +128,41 @@ final class EffectKitTests: XCTestCase {
             ModulaHeroMorph.sourceID(scope: "profile", kind: "post", key: "abc"),
             "hero.profile.post.abc")
     }
+
+    // Finds 109/110: phases and celebrations obey the one policy.
+    func testReducedPhasesAreOneStillPose() {
+        for policy in [ModulaMotionPolicy(systemReduceMotion: true, extraMotionReduction: false),
+                       ModulaMotionPolicy(systemReduceMotion: false, extraMotionReduction: true)] {
+            XCTAssertEqual(policy.phases([0.22, 0.72], still: 0.47), [0.47])
+            XCTAssertFalse(policy.allowsCelebration)
+            XCTAssertFalse(policy.isActive(true), "no repeating symbol loop when reduced")
+        }
+        let full = ModulaMotionPolicy(systemReduceMotion: false, extraMotionReduction: false)
+        XCTAssertEqual(full.phases([0.22, 0.72], still: 0.47), [0.22, 0.72])
+        XCTAssertTrue(full.allowsCelebration)
+        XCTAssertTrue(full.isActive(true))
+        XCTAssertFalse(full.isActive(false), "a loop still needs its real state")
+    }
+
+    // Find 111: current never under "other"; a group keeps every session.
+    func testSessionGroupingExcludesCurrentAndKeepsAll() {
+        func session(_ id: String, current: Bool = false, platform: String? = "iPhone",
+                     agent: String? = "Modula/1", place: String? = "London") -> GreenfieldSessionInfo {
+            GreenfieldSessionInfo(id: id, current: current, platform: platform,
+                                  userAgent: agent, lastActive: nil, location: place)
+        }
+        XCTAssertTrue(GreenfieldSessionGrouping.others([session("me", current: true)]).isEmpty,
+                      "just this device")
+        let groups = GreenfieldSessionGrouping.others([
+            session("me", current: true), session("a"), session("b"),
+            session("c", platform: "Mac"), session("d")])
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0].sessions.map(\.id), ["a", "b", "d"],
+                       "sign out must be able to revoke all three, in server order")
+        XCTAssertEqual(groups[0].count, 3)
+        XCTAssertEqual(groups[1].sessions.map(\.id), ["c"])
+        // Same device in another place is its own row, never silently merged.
+        XCTAssertEqual(GreenfieldSessionGrouping.others(
+            [session("a"), session("b", place: "Paris")]).count, 2)
+    }
 }

@@ -20,7 +20,19 @@ struct PostLikeBurst: View {
     /// Fades in and out over the burst; zero at rest and at the end.
     nonisolated static func opacity(_ p: Double) -> Double { max(0, sin(Double.pi * p)) }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        // Find 110: KeyframeAnimator ignores Reduce Motion by itself, and
+        // the caller only checked the system switch. Gated here on the one
+        // policy, so Extra motion reduction stops the burst too. The like
+        // itself (fill, count, haptic) is the feedback either way.
+        if ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).allowsCelebration {
+            burst
+        }
+    }
+
+    private var burst: some View {
         KeyframeAnimator(initialValue: 0.0, trigger: trigger) { p in
             ZStack {
                 ForEach(0..<Self.count, id: \.self) { index in

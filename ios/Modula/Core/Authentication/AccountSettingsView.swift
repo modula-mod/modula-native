@@ -184,17 +184,9 @@ private struct AccountSessionsView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var sessions: [GreenfieldSessionInfo] = []
 
-    private struct SessionGroup { let key: String; let first: GreenfieldSessionInfo; var count: Int }
-
-    private var groupedSessions: [SessionGroup] {
-        var order: [String] = []
-        var map: [String: SessionGroup] = [:]
-        for s in sessions {
-            let key = s.current ? "current" : [s.platform ?? "", s.userAgent ?? "", s.location ?? ""].joined(separator: "|")
-            if map[key] == nil { order.append(key); map[key] = SessionGroup(key: key, first: s, count: 1) }
-            else { map[key]?.count += 1 }
-        }
-        return order.compactMap { map[$0] }
+    // Find 111: other sessions only, every session kept per group.
+    private var groupedSessions: [GreenfieldSessionGroup] {
+        GreenfieldSessionGrouping.others(sessions)
     }
 
     private func deviceName(_ s: GreenfieldSessionInfo) -> String {
@@ -234,7 +226,7 @@ private struct AccountSessionsView: View {
                         ModulaSkeletonCards(cards: 2)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
-                    } else if let error {
+                    } else if let error, groupedSessions.isEmpty {
                         ModulaNotice(
                             tone: .error,
                             message: error,
@@ -243,7 +235,7 @@ private struct AccountSessionsView: View {
                         )
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
-                    } else if sessions.isEmpty {
+                    } else if groupedSessions.isEmpty {
                         ModulaEmptyState(
                             title: "Just this device",
                             message: "No other signed-in devices are listed.",
@@ -254,6 +246,12 @@ private struct AccountSessionsView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     } else {
+                        // Find 111: a failed sign-out is shown beside the
+                        // sessions still signed in, never instead of them.
+                        if let error {
+                            ModulaNotice(tone: .error, message: error, actionTitle: "Try Again",
+                                         action: { Task { await load() } })
+                        }
                         // Client-side grouping: identical device/agent/location rows collapse into one
                         // with a count; missing platform reads as "Unknown device".
                         ForEach(groupedSessions, id: \.key) { group in
@@ -265,7 +263,7 @@ private struct AccountSessionsView: View {
                                     .frame(width: 28)
                                 VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                     HStack(spacing: 6) {
-                                        Text(session.current ? "This device" : deviceName(session))
+                                        Text(deviceName(session))
                                             .font(.headline)
                                         if group.count > 1 {
                                             Text("×\(group.count)")
@@ -274,17 +272,23 @@ private struct AccountSessionsView: View {
                                                 .background(Color.primary.opacity(0.08), in: Capsule())
                                         }
                                     }
-                                    if let last = session.lastActive { Text(last).font(.caption).foregroundStyle(.secondary) }
+                                    // Find 111: a readable date, not the raw
+                                    // server timestamp; unparseable stays as sent.
+                                    if let last = session.lastActive {
+                                        Text(GreenfieldTimestamp.parse(last).map { "Last active " + $0.formatted(date: .abbreviated, time: .shortened) } ?? last)
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
                                     if let location = session.location { Text(location).font(.caption).foregroundStyle(.secondary) }
                                 }
-                                if !session.current {
-                                    Spacer(minLength: 8)
-                                    Button("Sign out", role: .destructive) {
-                                        Task { await revoke(session) }
-                                    }
-                                    .font(.subheadline.weight(.semibold))
-                                    .accessibilityIdentifier("auth.sessions.revoke")
+                                Spacer(minLength: 8)
+                                Button("Sign out", role: .destructive) {
+                                    Task { await revoke(group) }
                                 }
+                                .font(.subheadline.weight(.semibold))
+                                .accessibilityIdentifier("auth.sessions.revoke")
+                                .accessibilityLabel(group.count > 1
+                                    ? "Sign out all \(group.count) sessions on this device"
+                                    : "Sign out this session")
                             }
                         }
                         Button("Sign Out All Other Sessions", role: .destructive) {
@@ -323,17 +327,24 @@ private struct AccountSessionsView: View {
         }
     }
 
-    /// 404 NOT_FOUND is already treated as success by the client; just drop the row.
-    private func revoke(_ session: GreenfieldSessionInfo) async {
-        do {
-            try await app.client.revokeSession(id: session.id)
-            sessions.removeAll { $0.id == session.id }
-            if sessions.isEmpty { error = nil }
-        } catch let api as APIError {
-            error = api.userFacingMessage
-        } catch {
-            self.error = "Could not sign that session out."
+    /// Find 111: sign out every session in the row, not just the first.
+    /// 404 NOT_FOUND is already success in the client. A failure part-way
+    /// keeps the sessions that are really still signed in on screen and
+    /// says so, instead of hiding the row. Revoking ends the server
+    /// session; it cannot recall anything already copied to that device.
+    private func revoke(_ group: GreenfieldSessionGroup) async {
+        var failure: String?
+        for session in group.sessions {
+            do {
+                try await app.client.revokeSession(id: session.id)
+                sessions.removeAll { $0.id == session.id }
+            } catch let api as APIError {
+                failure = api.userFacingMessage
+            } catch {
+                failure = "Could not sign that session out."
+            }
         }
+        error = failure
     }
 }
 

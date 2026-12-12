@@ -838,7 +838,7 @@ struct NodusChatView: View {
                             .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                             .contentShape(Rectangle())
                             .foregroundStyle(dictation.isListening ? accent : Color.primary)
-                            .symbolEffect(.variableColor.iterative, isActive: dictation.isListening)
+                            .symbolEffect(.variableColor.iterative, isActive: ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isActive(dictation.isListening))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
@@ -1691,11 +1691,15 @@ private struct NodusComposerPulse: View {
     var active: Bool
     var corner: CGFloat
     var color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
             if active {
-                PhaseAnimator([0.22, 0.72]) { phase in
+                // Find 110: PhaseAnimator does not honour Reduce Motion by
+                // itself. Reduced keeps one still border at the mid pose,
+                // so "generating" stays visible without pulsing.
+                PhaseAnimator(ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).phases([0.22, 0.72], still: 0.47)) { phase in
                     RoundedRectangle(cornerRadius: corner, style: .continuous)
                         .strokeBorder(color.opacity(phase), lineWidth: 1.2)
                 } animation: { _ in

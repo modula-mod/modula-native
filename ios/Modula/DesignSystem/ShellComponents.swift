@@ -225,10 +225,13 @@ struct Lab30OfflineBanner: View {
 
 struct Lab30OfflineState: View {
     var retry: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(spacing: ModulaSpacing.sm) {
             Image(systemName: "icloud.slash").font(.largeTitle).foregroundStyle(.secondary)
-                .symbolEffect(.pulse, options: .repeating)
+                // Find 109: offline is a real ongoing state, and the text
+                // below says so; the pulse still obeys the one policy.
+                .symbolEffect(.pulse, options: .repeating, isActive: ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isActive(true))
             Text("No connection").font(.headline)
             Text("We'll refresh as soon as you're back online.").font(.subheadline).foregroundStyle(.secondary)
             Button("Try again", action: retry)
