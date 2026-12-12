@@ -667,7 +667,9 @@ struct ProfileView: View {
                     }
                 }
 
-                if isOwnProfile, !ProfileAvatarOverlayStore.shared.buildingStatus.isEmpty {
+                // On-device only and only the owner can see it, so it must never
+                // appear in visitor preview, whose job is what others see.
+                if isOwnProfile, !app.profile.visitorPreviewActive, !ProfileAvatarOverlayStore.shared.buildingStatus.isEmpty {
                     ProfileBuildingStatusLine(text: ProfileAvatarOverlayStore.shared.buildingStatus) {
                         showsFrames = true
                     }

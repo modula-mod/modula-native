@@ -21,6 +21,45 @@ struct DownloadedMedia: Identifiable, Hashable, Sendable {
         default: "doc"
         }
     }
+
+    /// The one action list both Downloads menus render — the visible
+    /// ellipsis and the long-press context menu iterate this same order,
+    /// so they can never drift apart. Delete is destructive and last.
+    static let menuActions: [DownloadedMediaAction] = [.share, .delete]
+
+    var kindLabel: String {
+        switch kind {
+        case "image": "Photo"
+        case "video": "Video"
+        case "audio", "voice": "Audio"
+        case "pdf": "PDF"
+        default: "File"
+        }
+    }
+
+    /// Metadata only, for the long-press preview: never the file's
+    /// contents, its on-disk filename or its path. The file itself opens
+    /// only on an explicit tap (QuickLook).
+    var previewMetadata: DownloadedMediaPreviewMetadata {
+        DownloadedMediaPreviewMetadata(
+            title: title,
+            kind: kindLabel,
+            size: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file),
+            savedAt: savedAt
+        )
+    }
+}
+
+enum DownloadedMediaAction: Hashable, Sendable {
+    case share, delete
+    var isDestructive: Bool { self == .delete }
+}
+
+struct DownloadedMediaPreviewMetadata: Equatable, Sendable {
+    let title: String
+    let kind: String
+    let size: String
+    let savedAt: Date
 }
 
 /// Small JSON index beside the downloaded files so the Downloads page can show a
@@ -136,16 +175,31 @@ struct MediaDownloadsView: View {
                 }
                 Section("Files") {
                     ForEach(items) { item in
-                        Button { preview = item.url } label: { row(item) }
-                            .buttonStyle(.plain)
-                            .swipeActions {
-                                Button("Delete", role: .destructive) { Task { await delete(item) } }
+                        // The ellipsis is a sibling of the QuickLook button, not
+                        // inside it, so the two never fight for the same touch.
+                        HStack(spacing: 0) {
+                            Button { preview = item.url } label: { row(item) }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    downloadActions(item)
+                                } preview: {
+                                    metadataPreview(item)
+                                }
+                                .accessibilityAction(named: Text("Delete")) { Task { await delete(item) } }
+                            Menu {
+                                downloadActions(item)
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .contextMenu {
-                                ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
-                                Button("Delete", systemImage: "trash", role: .destructive) { Task { await delete(item) } }
-                            }
-                            .accessibilityAction(named: Text("Delete")) { Task { await delete(item) } }
+                            .accessibilityLabel("Actions for \(item.title)")
+                        }
+                        .swipeActions {
+                            Button("Delete", role: .destructive) { Task { await delete(item) } }
+                        }
                     }
                 }
                 Section {
@@ -169,6 +223,46 @@ struct MediaDownloadsView: View {
         } message: {
             Text("They’ll download again when you open them.")
         }
+    }
+
+    /// Identical in the visible menu and the long-press menu: both call
+    /// this, and it iterates `DownloadedMedia.menuActions` (Share first,
+    /// Delete destructive and last).
+    @ViewBuilder
+    private func downloadActions(_ item: DownloadedMedia) -> some View {
+        ForEach(DownloadedMedia.menuActions, id: \.self) { action in
+            switch action {
+            case .share:
+                ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
+            case .delete:
+                Button("Delete", systemImage: "trash", role: .destructive) { Task { await delete(item) } }
+            }
+        }
+    }
+
+    /// Long-press preview: what the file is, never what is in it. No
+    /// QuickLook, no thumbnail, no filename or path — a private download
+    /// is not shown to whoever is holding the phone by a long press.
+    private func metadataPreview(_ item: DownloadedMedia) -> some View {
+        let metadata = item.previewMetadata
+        return VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            Image(systemName: item.symbol)
+                .font(.title)
+                .foregroundStyle(.primary)
+                .frame(width: 52, height: 52)
+                .background(app.appearance.liveAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
+            Text(metadata.title)
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(metadata.kind) · \(metadata.size)")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Text("Saved \(metadata.savedAt.formatted(date: .abbreviated, time: .shortened))")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        .padding(ModulaSpacing.lg)
+        .frame(minWidth: 240, maxWidth: 320, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private func row(_ item: DownloadedMedia) -> some View {

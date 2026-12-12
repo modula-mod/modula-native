@@ -5890,3 +5890,50 @@ final class InMailRequestOwnershipTests: XCTestCase {
         }
     }
 }
+
+// MARK: - Screen pass B: Activity flow and In-Mail links
+
+final class ActivityRowOpenTargetTests: XCTestCase {
+    private func event(destination: ActivityDestination, kind: ActivityEventKind = .system) -> ActivityEvent {
+        ActivityEvent(
+            id: "n1", kind: kind, actor: nil, actors: [], createdAt: Date(), isRead: false,
+            subject: nil, preview: nil, destination: destination,
+            descriptionText: "update", groupHint: nil, requestID: nil
+        )
+    }
+
+    func testRealDestinationsAreKept() {
+        XCTAssertEqual(ActivityRowOpenTarget.resolve(event: event(destination: .post("p1")), mode: .all),
+                       .destination(.post("p1", .root)))
+        XCTAssertEqual(ActivityRowOpenTarget.resolve(event: event(destination: .module("m1")), mode: .all),
+                       .destination(.productHub(.module("m1", .overview))))
+        XCTAssertEqual(ActivityRowOpenTarget.resolve(event: event(destination: .activityRequests, kind: .followRequest), mode: .all),
+                       .destination(.activity(.requests)))
+    }
+
+    func testDestinationlessAndSelfRequestRowsOpenDetail() {
+        XCTAssertEqual(ActivityRowOpenTarget.resolve(event: event(destination: .none), mode: .all), .detail("n1"))
+        XCTAssertEqual(ActivityRowOpenTarget.resolve(event: event(destination: .activityRequests, kind: .followRequest), mode: .requests),
+                       .detail("n1"))
+    }
+}
+
+final class InMailPlainTextLinksTests: XCTestCase {
+    func testOnlyExplicitWebAddressesLink() {
+        let text = "See https://example.com/a?b=1, or www.example.com, mail a@example.com, modula://x, javascript:alert(1)"
+        XCTAssertEqual(InMailPlainTextLinks.urls(in: text).map(\.absoluteString), ["https://example.com/a?b=1"])
+    }
+
+    func testPunctuationAndBrackets() {
+        XCTAssertEqual(InMailPlainTextLinks.urls(in: "(https://example.com/x).").map(\.absoluteString),
+                       ["https://example.com/x"])
+        XCTAssertEqual(InMailPlainTextLinks.urls(in: "https://example.com/x_(y) end").map(\.absoluteString),
+                       ["https://example.com/x_(y)"])
+        XCTAssertTrue(InMailPlainTextLinks.urls(in: "https://nodot/x").isEmpty)
+    }
+
+    func testPlainTextIsUnchanged() {
+        let text = "*not markup* https://example.com/a.  Next line"
+        XCTAssertEqual(String(InMailPlainTextLinks.attributed(text).characters), text)
+    }
+}

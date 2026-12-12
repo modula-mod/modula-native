@@ -25,6 +25,14 @@ final class MessageVoicePlayedStore {
         if played.count > Self.capacity { played.removeFirst(played.count - Self.capacity) }
         defaults.set(played, forKey: Self.defaultsKey)
     }
+
+    /// Account change: the key is purged centrally, but the singleton
+    /// kept the previous account's attachment ids, so the next voice
+    /// note played wrote them all back.
+    func resetForAccountChange() {
+        played = []
+        defaults.removeObject(forKey: Self.defaultsKey)
+    }
 }
 
 /// "0:07" style label used by the voice-note player: elapsed while playing, total otherwise.

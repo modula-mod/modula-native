@@ -1,5 +1,4 @@
 import SwiftUI
-import UserNotifications
 import UIKit
 import UniformTypeIdentifiers
 
@@ -192,64 +191,6 @@ struct NotificationSettingsHost: View {
         case .quietHours:
             QuietHoursSettingsView()
         }
-    }
-}
-
-struct PushAuthorizationView: View {
-    @State private var status: UNAuthorizationStatus = .notDetermined
-    @State private var requesting = false
-
-    var body: some View {
-        SettingsScrollCanvas {
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    LabeledContent("Status", value: label)
-                    .accessibilityIdentifier("settings.push.status")
-                                if status == .denied {
-                                    Button("Open iOS Settings") {
-                                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                                            UIApplication.shared.open(url)
-                                        }
-                                    }
-                                } else if status == .notDetermined {
-                                    Text("Notifications haven’t been requested yet. iOS asks once; you can change it later in iOS Settings.")
-                                        .foregroundStyle(.secondary)
-                                    Button {
-                                        Task {
-                                            requesting = true
-                                            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
-                                            requesting = false
-                                            await refresh()
-                                            AccessibilityNotification.Announcement("Notifications \(label.lowercased())").post()
-                                        }
-                                    } label: {
-                                        if requesting { ProgressView() } else { Label("Allow Notifications", systemImage: "bell.badge") }
-                                    }
-                                    .disabled(requesting)
-                                }
-                }
-            }
-        }
-        .modulaSoftScrollEdge()
-        .navigationTitle("Push")
-        .task { await refresh() }
-        .accessibilityIdentifier("settings.notifications.push")
-    }
-
-    private var label: String {
-        switch status {
-        case .authorized: "Allowed"
-        case .denied: "Denied"
-        case .provisional: "Provisional"
-        case .ephemeral: "Ephemeral"
-        case .notDetermined: "Not requested"
-        @unknown default: "Unknown"
-        }
-    }
-
-    private func refresh() async {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        status = settings.authorizationStatus
     }
 }
 
