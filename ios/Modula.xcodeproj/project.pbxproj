@@ -1830,6 +1830,7 @@
 		F31000000000000000000008 /* FocusLiveActivityController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FocusLiveActivityController.swift; path = Features/Home/FocusLiveActivityController.swift; sourceTree = "<group>"; };
 		F31000000000000000000011 /* FocusLiveActivityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FocusLiveActivityTests.swift; path = FocusLiveActivityTests.swift; sourceTree = "<group>"; };
 		F31000000000000000000012 /* ModulaLiveActivities.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ModulaLiveActivities.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F31000000000000000000024 /* Base.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -2158,6 +2159,7 @@
 			children = (
 				B305577CCD34598919E97E55 /* Release.xcconfig */,
 				DC4EF43E9E96C1202C4F7E36 /* Debug.xcconfig */,
+				F31000000000000000000024 /* Base.xcconfig */,
 			);
 			path = Configuration;
 			sourceTree = "<group>";
@@ -4385,10 +4387,10 @@
 		};
 		F31000000000000000000021 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = F31000000000000000000024 /* Base.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = M29V4ZGUNK;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ModulaLiveActivities/Info.plist;
@@ -4398,7 +4400,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = digital.modula.app.native.liveactivities;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -4412,10 +4413,10 @@
 		};
 		F31000000000000000000022 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = F31000000000000000000024 /* Base.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = M29V4ZGUNK;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ModulaLiveActivities/Info.plist;
@@ -4425,7 +4426,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = digital.modula.app.native.liveactivities;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
