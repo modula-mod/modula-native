@@ -206,8 +206,28 @@ struct PasskeysSettingsHost: View {
 // MARK: - Translate
 
 struct TranslateSettingsHost: View {
-    static let targets = ["en", "fr", "de", "es", "it", "pt", "nl", "pl", "tr", "ru", "uk", "ar", "hi", "ja", "ko", "zh-Hans", "zh-Hant", "id", "th", "vi"]
     let route: TranslateSettingsRoute
+    /// Find 180: what Apple Translation can actually do on this iOS, asked
+    /// at runtime instead of a hand-kept list. The old list had no Romanian
+    /// and could offer pairs the OS cannot do; now a language appears the
+    /// day Apple supports it, and not before.
+    @State private var supported: [String] = []
+
+    /// Supported identifiers, plus a previously chosen target that is no
+    /// longer (or not yet, while the list loads) among them, so the picker
+    /// never shows a blank selection or silently changes the setting.
+    static func targets(supported: [String], current: String) -> [String] {
+        var seen = Set<String>()
+        var result = supported.filter { seen.insert($0).inserted }
+        if current != "system", current != "original", !seen.contains(current) {
+            result.append(current)
+        }
+        return result
+    }
+
+    static func targetName(_ code: String) -> String {
+        Locale.current.localizedString(forIdentifier: code) ?? code
+    }
     @AppStorage("settings.translate.autoDetect") private var autoDetect = true
     @AppStorage("settings.translate.showButton") private var showButton = true
     @AppStorage("settings.translate.target") private var target = "system"
@@ -224,8 +244,8 @@ struct TranslateSettingsHost: View {
                     LabeledContent("Target language") {
                         Picker("Target language", selection: $target) {
                             Text("System").tag("system")
-                            ForEach(TranslateSettingsHost.targets, id: \.self) { code in
-                                Text(Locale.current.localizedString(forLanguageCode: code) ?? code).tag(code)
+                            ForEach(TranslateSettingsHost.targets(supported: supported, current: target), id: \.self) { code in
+                                Text(TranslateSettingsHost.targetName(code)).tag(code)
                             }
                             Text("Keep original").tag("original")
                         }
@@ -237,6 +257,13 @@ struct TranslateSettingsHost: View {
             }
             .navigationTitle("Translate")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                // Nonisolated helper: LanguageAvailability is not Sendable
+                // and must not be created in this main-actor closure.
+                let identifiers = await PostTranslationPolicy.supportedLanguageIdentifiers()
+                supported = identifiers
+                    .sorted { TranslateSettingsHost.targetName($0).localizedCaseInsensitiveCompare(TranslateSettingsHost.targetName($1)) == .orderedAscending }
+            }
         }
     }
 }
