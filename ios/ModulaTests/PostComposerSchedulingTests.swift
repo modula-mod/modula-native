@@ -716,6 +716,73 @@ final class PostComposerSchedulingTests: XCTestCase {
         XCTAssertEqual(store.loadError, ScheduledPostsStore.versionConflictMessage)
     }
 
+    @MainActor
+    func testFind179DiscardOnAnOldServerSaysUnavailableNotVersionConflict() async {
+        // A server without the retry route cancels only pending posts and
+        // refuses a failed row with the same 409 CONFLICT as a stale
+        // version. The refetched row is still failed at the version sent,
+        // so nothing changed and the copy must not claim it did.
+        let repository = Find179ScheduledRepository()
+        var failed = fixtureScheduledPost()
+        failed.state = .failed
+        failed.failureReason = "attempts-exhausted"
+        repository.listed = [failed]
+        repository.fetched = failed
+        repository.cancelError = .rejected(409, "CONFLICT")
+        let store = ScheduledPostsStore(repository: repository)
+        store.filter = .failed
+        store.noteScheduled(failed)
+        let discarded = await store.cancel(id: "sched-1")
+        XCTAssertFalse(discarded)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.discardUnavailableMessage)
+        XCTAssertTrue(store.items.contains(where: { $0.id == "sched-1" && $0.state == .failed }))
+        // Trying again on that server stays honest instead of looping
+        // through review-and-try-again for a row that never changed.
+        let again = await store.cancel(id: "sched-1")
+        XCTAssertFalse(again)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.discardUnavailableMessage)
+        // If the row cannot be refetched, neither cause is claimed.
+        repository.fetched = nil
+        let unchecked = await store.cancel(id: "sched-1")
+        XCTAssertFalse(unchecked)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.discardUncheckedMessage)
+        XCTAssertTrue(store.items.contains(where: { $0.id == "sched-1" && $0.state == .failed }))
+    }
+
+    @MainActor
+    func testFind179DiscardKeepsTheRealVersionConflict() async {
+        let repository = Find179ScheduledRepository()
+        var failed = fixtureScheduledPost()
+        failed.state = .failed
+        failed.failureReason = "attempts-exhausted"
+        repository.cancelError = .rejected(409, "CONFLICT")
+        let store = ScheduledPostsStore(repository: repository)
+        store.filter = .failed
+        store.noteScheduled(failed)
+        // Still failed, but at a newer version than the one sent: the
+        // schedule really did change, and the reloaded row shows it.
+        var newer = failed
+        newer.version = failed.version + 1
+        repository.fetched = newer
+        repository.listed = [newer]
+        let stale = await store.cancel(id: "sched-1")
+        XCTAssertFalse(stale)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.versionConflictMessage)
+        XCTAssertEqual(store.items.first?.version, newer.version)
+        // Moved out of failed entirely (retried on another device): also a
+        // real change, and the row leaves the failed list.
+        var pending = newer
+        pending.state = .pending
+        pending.failureReason = nil
+        pending.version = newer.version + 1
+        repository.fetched = pending
+        repository.listed = [pending]
+        let moved = await store.cancel(id: "sched-1")
+        XCTAssertFalse(moved)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.versionConflictMessage)
+        XCTAssertTrue(store.items.isEmpty)
+    }
+
     // MARK: - Draft sync body
 
     func testDraftSyncBodyHasNoScheduledAt() {
@@ -878,6 +945,8 @@ private struct ConflictScheduledPostRepository: ScheduledPostRepository {
 /// answers the re-queued post or throws the server's refusal.
 private final class Find179ScheduledRepository: ScheduledPostRepository, @unchecked Sendable {
     var listed: [ScheduledPost] = []
+    var fetched: ScheduledPost?
+    var cancelError: APIError?
     var retryResult: ScheduledPost?
     var retryError: APIError?
     private(set) var retryCalls: [(String, Int, Date?)] = []
@@ -886,9 +955,15 @@ private final class Find179ScheduledRepository: ScheduledPostRepository, @unchec
         ScheduledPostPage(items: listed.filter { state == nil || $0.state == state }, nextCursor: nil)
     }
 
-    func fetch(id: String) async throws -> ScheduledPost { throw APIError.invalidResponse }
+    func fetch(id: String) async throws -> ScheduledPost {
+        guard let fetched else { throw APIError.invalidResponse }
+        return fetched
+    }
 
-    func cancel(id: String, version: Int) async throws -> ScheduledPost { throw APIError.invalidResponse }
+    func cancel(id: String, version: Int) async throws -> ScheduledPost {
+        if let cancelError { throw cancelError }
+        throw APIError.invalidResponse
+    }
 
     func update(id: String, expectedVersion: Int, publishAt: Date?, text: String?) async throws -> ScheduledPost {
         throw APIError.invalidResponse

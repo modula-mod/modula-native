@@ -18,7 +18,10 @@ import SwiftUI
 ///   accepts a failed post too, so a dead row can be discarded.
 /// Responses wrap the DTO as `{ scheduledPost: {...} }`. On a version conflict
 /// the server returns 409 CONFLICT: reload and surface it, never silently
-/// retry with a stale version.
+/// retry with a stale version. Cancel checks the state before the version
+/// and answers the same 409 CONFLICT for both, so a server without the
+/// retry route refuses a failed row with a code the wire cannot tell apart
+/// from a stale version; the store refetches the row to tell them apart.
 ///
 /// There is no `scheduledAt` anywhere on the wire: the server ignores it on
 /// POST /v1/posts (the post publishes immediately) and rejects it as an
@@ -231,6 +234,19 @@ final class ScheduledPostsStore {
     static let retryRefusedMessage =
         "Modula couldn’t queue this again. A photo or video may no longer be available, or you may already have 50 pending scheduled posts. You can copy the text to a new draft."
 
+    /// A failed row the server refused to discard while it was still
+    /// failed at the exact version sent: that server only cancels pending
+    /// posts. It is not a version conflict, and reviewing the unchanged
+    /// row will never make it one, so say what is actually unavailable.
+    /// Discard stays offered, so it simply works once the server updates.
+    static let discardUnavailableMessage =
+        "Discarding a failed post isn’t available on this server yet."
+
+    /// The discard was refused and the row could not be refetched, so
+    /// neither a change nor an old server can honestly be claimed.
+    static let discardUncheckedMessage =
+        "Modula couldn’t discard this failed post or check whether it changed. Try again."
+
     private let repository: any ScheduledPostRepository
 
     init(repository: any ScheduledPostRepository) {
@@ -306,7 +322,23 @@ final class ScheduledPostsStore {
             HapticEngine.shared.play(.success)
             return true
         } catch {
-            if Self.isVersionConflict(error) {
+            if Self.isConflict(error), post.state == .failed {
+                // Cancel checks state before version and uses 409 CONFLICT
+                // for both, so the code alone cannot separate a stale
+                // version from a server that only cancels pending posts.
+                // The row itself can: still failed at the exact version
+                // sent means the state was refused (a current server would
+                // have discarded it); a different version or state is the
+                // real change the conflict message describes.
+                if let fresh = try? await repository.fetch(id: id) {
+                    await load()
+                    loadError = fresh.state == .failed && fresh.version == post.version
+                        ? Self.discardUnavailableMessage
+                        : Self.versionConflictMessage
+                } else {
+                    loadError = Self.discardUncheckedMessage
+                }
+            } else if Self.isVersionConflict(error) {
                 await load()
                 loadError = Self.versionConflictMessage
             } else {
@@ -408,6 +440,8 @@ final class ScheduledPostsStore {
     /// The older mutations answer a stale `expectedVersion` with 409
     /// CONFLICT, so any 409 from them is read as a change. Retry must not
     /// use this: it has other 409s, and its stale version has its own code.
+    /// Cancelling a failed post must not use it alone either: an old server
+    /// refuses the state with the same code, so that path refetches first.
     nonisolated static func isVersionConflict(_ error: any Error) -> Bool {
         if case .rejected(409, _) = error as? APIError ?? .invalidResponse { return true }
         return false
