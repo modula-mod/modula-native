@@ -897,6 +897,12 @@
 		549752B532C38651ABF08131 /* NodusRelease.swift in Sources */ = {isa = PBXBuildFile; fileRef = 480D1FDD174D0F7422903F59 /* NodusRelease.swift */; };
 		253A359389594877DBDBA326 /* NodusModelSettingsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82C70BDE2136649342EC7569 /* NodusModelSettingsCard.swift */; };
 		7BAF35FDD6A2DF05EC5CC919 /* NodusReleaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F57B2A43C30D9E11DB0A81E8 /* NodusReleaseTests.swift */; };
+		F31000000000000000000001 /* FocusLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31000000000000000000007 /* FocusLiveActivityAttributes.swift */; };
+		F31000000000000000000002 /* FocusLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31000000000000000000008 /* FocusLiveActivityController.swift */; };
+		F31000000000000000000003 /* FocusLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31000000000000000000007 /* FocusLiveActivityAttributes.swift */; };
+		F31000000000000000000004 /* ModulaLiveActivities.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31000000000000000000009 /* ModulaLiveActivities.swift */; };
+		F31000000000000000000005 /* FocusLiveActivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31000000000000000000011 /* FocusLiveActivityTests.swift */; };
+		F31000000000000000000006 /* ModulaLiveActivities.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F31000000000000000000012 /* ModulaLiveActivities.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -913,6 +919,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 96CA5FDC02302F64CB91380C;
 			remoteInfo = Modula;
+		};
+		F31000000000000000000019 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EBDE83ED03DAF5CA2B5616B1 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F31000000000000000000014;
+			remoteInfo = ModulaLiveActivities;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -1795,7 +1808,27 @@
 		480D1FDD174D0F7422903F59 /* NodusRelease.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusRelease.swift; path = Core/Intelligence/Nodus/NodusRelease.swift; sourceTree = "<group>"; };
 		82C70BDE2136649342EC7569 /* NodusModelSettingsCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusModelSettingsCard.swift; path = Features/Settings/NodusModelSettingsCard.swift; sourceTree = "<group>"; };
 		F57B2A43C30D9E11DB0A81E8 /* NodusReleaseTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NodusReleaseTests.swift; sourceTree = "<group>"; };
+		F31000000000000000000007 /* FocusLiveActivityAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FocusLiveActivityAttributes.swift; sourceTree = "<group>"; };
+		F31000000000000000000009 /* ModulaLiveActivities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulaLiveActivities.swift; sourceTree = "<group>"; };
+		F31000000000000000000010 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F31000000000000000000008 /* FocusLiveActivityController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FocusLiveActivityController.swift; path = Features/Home/FocusLiveActivityController.swift; sourceTree = "<group>"; };
+		F31000000000000000000011 /* FocusLiveActivityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FocusLiveActivityTests.swift; path = FocusLiveActivityTests.swift; sourceTree = "<group>"; };
+		F31000000000000000000012 /* ModulaLiveActivities.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ModulaLiveActivities.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F31000000000000000000018 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F31000000000000000000006 /* ModulaLiveActivities.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		317741D4BE964F4452EFAB98 /* Frameworks */ = {
@@ -1834,6 +1867,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F31000000000000000000016 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -1845,6 +1885,7 @@
 				9BD2EB7E520E442D8B488FEA /* Modula */,
 				2ADAF6A38EF8AFA036ABB851 /* ModulaTests */,
 				2E8838EEE4D837D181A4729A /* ModulaUITests */,
+				F31000000000000000000013 /* ModulaLiveActivities */,
 				3E2597B4A7A2AD68617D46D6 /* Configuration */,
 				DE4DA79E345ADA269FBF5B6E /* Pods */,
 				9D1C095B8CB90D26A1DCC1AF /* Runtime resources */,
@@ -1854,6 +1895,7 @@
 		2ADAF6A38EF8AFA036ABB851 /* ModulaTests */ = {
 			isa = PBXGroup;
 			children = (
+				F31000000000000000000011 /* FocusLiveActivityTests.swift */,
 				A03100000000000000000007 /* POST03Tests.swift */,
 				L40100000000000000000003 /* OnboardingLandingTests.swift */,
 				B7E4A91C2D6F4A18B0C3E503 /* SproutIllustrationTests.swift */,
@@ -2085,6 +2127,7 @@
 				790594A395FC6962F78767AC /* Modula.app */,
 				9041733DFED31156EFEE81C2 /* ModulaTests.xctest */,
 				1105A971BF52022B31F2CB36 /* ModulaUITests.xctest */,
+				F31000000000000000000012 /* ModulaLiveActivities.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -2136,6 +2179,7 @@
 				E30100000000000000000005 /* HomeRepository.swift */,
 				E30100000000000000000006 /* HomeStore.swift */,
 				E30100000000000000000007 /* HomeTools.swift */,
+				F31000000000000000000008 /* FocusLiveActivityController.swift */,
 				9AF287175B7D4A36A9E97DA8 /* BoardDraftsWidget.swift */,
 				B4E5D3284A3C8809F022E498 /* BoardRound19Widgets.swift */,
 				7C523E843E7A49EB0BC95490 /* ModulaEdgeBlur.swift */,
@@ -2800,6 +2844,16 @@
 			path = Pods;
 			sourceTree = "<group>";
 		};
+		F31000000000000000000013 /* ModulaLiveActivities */ = {
+			isa = PBXGroup;
+			children = (
+				F31000000000000000000007 /* FocusLiveActivityAttributes.swift */,
+				F31000000000000000000009 /* ModulaLiveActivities.swift */,
+				F31000000000000000000010 /* Info.plist */,
+			);
+			path = ModulaLiveActivities;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -2832,10 +2886,12 @@
 				D6EDBC73E6841E5E98AA1FD3 /* [CP] Embed Pods Frameworks */,
 				A77EE5A93E5D00B1846E5458 /* [CP] Copy Pods Resources */,
 				90DA8DE1E37F832740F77A18 /* Bundle module runtime */,
+				F31000000000000000000018 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				F31000000000000000000020 /* PBXTargetDependency */,
 			);
 			name = Modula;
 			packageProductDependencies = (
@@ -2873,6 +2929,23 @@
 			productReference = 9041733DFED31156EFEE81C2 /* ModulaTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		F31000000000000000000014 /* ModulaLiveActivities */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F31000000000000000000023 /* Build configuration list for PBXNativeTarget "ModulaLiveActivities" */;
+			buildPhases = (
+				F31000000000000000000015 /* Sources */,
+				F31000000000000000000016 /* Frameworks */,
+				F31000000000000000000017 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ModulaLiveActivities;
+			productName = ModulaLiveActivities;
+			productReference = F31000000000000000000012 /* ModulaLiveActivities.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -2906,6 +2979,7 @@
 			projectRoot = "";
 			targets = (
 				96CA5FDC02302F64CB91380C /* Modula */,
+				F31000000000000000000014 /* ModulaLiveActivities */,
 				DAC306D43E32EB56E975125D /* ModulaTests */,
 				6123FAD15A8BE142791092D0 /* ModulaUITests */,
 			);
@@ -2945,6 +3019,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				C10D00000000000000000001 /* ModulaPremium.storekit in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F31000000000000000000017 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3107,6 +3188,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F31000000000000000000005 /* FocusLiveActivityTests.swift in Sources */,
 				A03200000000000000000007 /* POST03Tests.swift in Sources */,
 				L50100000000000000000003 /* OnboardingLandingTests.swift in Sources */,
 				B7E4A91C2D6F4A18B0C3E504 /* SproutIllustrationTests.swift in Sources */,
@@ -3289,6 +3371,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F31000000000000000000001 /* FocusLiveActivityAttributes.swift in Sources */,
+				F31000000000000000000002 /* FocusLiveActivityController.swift in Sources */,
 				A03200000000000000000008 /* ModulaAttachmentPicker.swift in Sources */,
 				A03200000000000000000001 /* ModulaAttachment.swift in Sources */,
 				5CFE38BC12575F45CCABA7B6 /* ModulaViewerPositions.swift in Sources */,
@@ -3936,6 +4020,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F31000000000000000000015 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F31000000000000000000003 /* FocusLiveActivityAttributes.swift in Sources */,
+				F31000000000000000000004 /* ModulaLiveActivities.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -3950,6 +4043,12 @@
 			name = Modula;
 			target = 96CA5FDC02302F64CB91380C /* Modula */;
 			targetProxy = 5F6307713D5249530E01D847 /* PBXContainerItemProxy */;
+		};
+		F31000000000000000000020 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = ModulaLiveActivities;
+			target = F31000000000000000000014 /* ModulaLiveActivities */;
+			targetProxy = F31000000000000000000019 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -4252,6 +4351,60 @@
 			};
 			name = Release;
 		};
+		F31000000000000000000021 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = M29V4ZGUNK;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ModulaLiveActivities/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = digital.modula.app.native.liveactivities;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F31000000000000000000022 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = M29V4ZGUNK;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ModulaLiveActivities/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = digital.modula.app.native.liveactivities;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -4287,6 +4440,15 @@
 			buildConfigurations = (
 				2ABBB0585B961F6508617688 /* Debug */,
 				F8765F04E42BF65EB4319C21 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F31000000000000000000023 /* Build configuration list for PBXNativeTarget "ModulaLiveActivities" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F31000000000000000000021 /* Debug */,
+				F31000000000000000000022 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

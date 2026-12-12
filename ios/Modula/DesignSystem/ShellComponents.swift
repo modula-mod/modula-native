@@ -3,9 +3,6 @@ import Combine
 import AudioToolbox
 import Network
 import LinkPresentation
-#if canImport(ActivityKit)
-import ActivityKit
-#endif
 #if canImport(WidgetKit)
 import WidgetKit
 #endif
@@ -1079,45 +1076,7 @@ struct Lab30GlassShareSheet: View {
     }
 }
 
-// MARK: 1) Dynamic Island / Live Activity (app side; widget UI lives in the extension target)
-#if canImport(ActivityKit)
-/// Must be byte-identical to the copy in the ModulaWidgets extension (ActivityKit matches by type).
-struct ModulaLiveActivityAttributes: ActivityAttributes {
-    enum Kind: String, Codable, Hashable { case upload, call }
-    struct ContentState: Codable, Hashable {
-        var progress: Double
-        var status: String
-        var startedAt: Date
-    }
-    var kind: Kind
-    var title: String
-}
-
-@MainActor
-enum Lab30LiveActivity {
-    private static var current: Activity<ModulaLiveActivityAttributes>?
-    static func start(_ kind: ModulaLiveActivityAttributes.Kind, title: String) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = ModulaLiveActivityAttributes.ContentState(progress: 0, status: kind == .upload ? "Uploading…" : "Connecting…", startedAt: .now)
-        current = try? Activity.request(attributes: .init(kind: kind, title: title), content: .init(state: state, staleDate: nil), pushType: nil)
-    }
-    static func update(progress: Double, status: String) {
-        guard let a = current else { return }
-        let state = ModulaLiveActivityAttributes.ContentState(progress: progress, status: status, startedAt: a.content.state.startedAt)
-        let id = a.id
-        Task.detached { for act in Activity<ModulaLiveActivityAttributes>.activities where act.id == id { await act.update(.init(state: state, staleDate: nil)) } }
-    }
-    static func end(status: String = "Done") {
-        guard let a = current else { return }
-        let state = ModulaLiveActivityAttributes.ContentState(progress: 1, status: status, startedAt: a.content.state.startedAt)
-        let id = a.id
-        Task.detached { for act in Activity<ModulaLiveActivityAttributes>.activities where act.id == id { await act.end(.init(state: state, staleDate: nil), dismissalPolicy: .after(.now + 4)) } }
-        current = nil
-    }
-}
-#endif
-
-// MARK: 2) Widgets: app side writes a snapshot to the App Group the extension reads.
+// MARK: Widgets: app side writes a snapshot to the App Group the extension reads.
 enum Lab30WidgetSnapshot {
     static let appGroup = "group.digital.modula.app.native"   // Mac step: enable this App Group on both targets.
     static func write(unread: Int, streak: Int, headline: String) {
