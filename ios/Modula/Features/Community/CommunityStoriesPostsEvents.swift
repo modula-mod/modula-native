@@ -523,7 +523,10 @@ struct CommunityEventDetailView: View {
         .disabled(
             event.status != "scheduled" || app.communities.actionInProgress
                 || !app.communities.capabilities.canVoteAndRSVP
+                || (response == .going && event.goingBlockedByCapacity)
         )
+        .accessibilityHint(response == .going && event.goingBlockedByCapacity
+            ? "This event is full. Interested is still available." : "")
         .accessibilityIdentifier("community.event.detail.\(response.rawValue).\(event.id)")
     }
 
@@ -539,7 +542,7 @@ struct CommunityEventDetailView: View {
                                  subtitle: event.location.type == "online" ? "Live on Modula" : "Event location")
                 Divider()
                 ModulaInfoRow(symbol: "person.2", tint: accent,
-                                 title: "\(event.goingCount) going · \(event.interestedCount) interested",
+                                 title: event.attendanceSummary,
                                  subtitle: communityName.map { "Hosted by \($0)" } ?? "Hosted by this community")
             }
         }
