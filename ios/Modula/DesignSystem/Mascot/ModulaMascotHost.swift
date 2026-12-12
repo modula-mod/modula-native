@@ -113,6 +113,7 @@ struct ModulaLiveMascot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @State private var visible = false
     @State private var motionOn = false
     @State private var frame: CGRect = .zero
@@ -122,7 +123,13 @@ struct ModulaLiveMascot: View {
     /// Whole view's size: figure canvas plus room for glow, bubbles and particles.
     static func container(_ s: CGFloat) -> CGSize { CGSize(width: s * 2.6, height: s * 2.4) }
 
-    private var paused: Bool { !animated || reduceMotion || !visible || scenePhase != .active }
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
+    /// Reduce Motion or "Playful animations" off: the figure itself is
+    /// still, wherever it stands, not only in the Settings hub.
+    private var still: Bool { feel.isStill }
+    private var paused: Bool { !animated || still || !visible || scenePhase != .active }
 
     var body: some View {
         let conditions = context.conditions(dark: colorScheme == .dark)
@@ -133,7 +140,7 @@ struct ModulaLiveMascot: View {
         let foot = kind.footFraction * size
         TimelineView(.animation(minimumInterval: 1.0 / fps, paused: paused)) { timeline in
             let now = timeline.date.timeIntervalSinceReferenceDate
-            let pose = brain.pose(at: now, touchLook: touchLook, tilt: ModulaMascotMotion.shared.tilt, busy: busy, reduceMotion: reduceMotion || !animated, conditions: conditions)
+            let pose = brain.pose(at: now, touchLook: touchLook, tilt: ModulaMascotMotion.shared.tilt, busy: busy, reduceMotion: still || !animated, conditions: conditions)
             ZStack {
                 ambientGlow(now: now, pose: pose)
                 if showsShadow {
@@ -144,8 +151,8 @@ struct ModulaLiveMascot: View {
                 }
                 ModulaMascotFigure(kind: kind, pose: pose, size: size, outfit: outfit)
                 if bubble && (pose.mood == .thinking || pose.mood == .typing) { thoughtBubble(now: now, typing: pose.mood == .typing) }
-                if pose.mood == .sleepy && !reduceMotion { sleepZs(now: now) }
-                if !reduceMotion && !brain.bursts.isEmpty { particles(now: now) }
+                if pose.mood == .sleepy && !still { sleepZs(now: now) }
+                if !still && !brain.bursts.isEmpty { particles(now: now) }
             }
             .frame(width: c.width, height: c.height)
         }
@@ -168,12 +175,12 @@ struct ModulaLiveMascot: View {
                   let event = ModulaMascotEvent(rawValue: raw) else { return }
             brain.handle(event)
         }
-        .onChange(of: reduceMotion) { _, _ in syncMotion() }
+        .onChange(of: still) { _, _ in syncMotion() }
         .onChange(of: animated) { _, _ in syncMotion() }
     }
 
     private func syncMotion() {
-        let want = visible && !reduceMotion && animated
+        let want = visible && !still && animated
         guard want != motionOn else { return }
         motionOn = want
         want ? ModulaMascotMotion.shared.start() : ModulaMascotMotion.shared.stop()
@@ -190,7 +197,7 @@ struct ModulaLiveMascot: View {
     /// Soft per-mascot ambient glow; stronger with an orbiting light while busy.
     private func ambientGlow(now: Double, pose: MascotPose) -> some View {
         let pal = kind.palette
-        let pulse = reduceMotion ? 0.8 : 0.65 + 0.35 * sin(now * 3.4)
+        let pulse = still ? 0.8 : 0.65 + 0.35 * sin(now * 3.4)
         let strength: Double = busy ? pulse : (pose.conditions.dark ? 0.45 : 0.28)
         return ZStack {
             Circle()
@@ -199,7 +206,7 @@ struct ModulaLiveMascot: View {
                 // No blur: the radial gradient already fades to clear, and a
                 // blur inside the 30 fps timeline re-rasterised it every tick.
                 .opacity(strength)
-            if busy && !reduceMotion {
+            if busy && !still {
                 ForEach(0..<2, id: \.self) { i in
                     let a = now * 2.6 + Double(i) * .pi
                     Circle().fill(.white).frame(width: 4, height: 4).blur(radius: 0.8)
@@ -217,7 +224,7 @@ struct ModulaLiveMascot: View {
                 ForEach(0..<3, id: \.self) { i in
                     Circle().fill(typing ? pal.dark : pal.outline.opacity(0.8))
                         .frame(width: 4.5, height: 4.5)
-                        .offset(y: reduceMotion ? 0 : -2.5 * max(0, sin(now * (typing ? 8 : 6) - Double(i) * 0.9)))
+                        .offset(y: still ? 0 : -2.5 * max(0, sin(now * (typing ? 8 : 6) - Double(i) * 0.9)))
                 }
             }
             .padding(.horizontal, 7).padding(.vertical, 5)
@@ -375,6 +382,8 @@ struct ModulaComposerMascotModifier: ViewModifier {
     /// Extra rise above the perch (e.g. while a formatting bar fills the card's top edge).
     var lift: CGFloat = 0
     @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage private var shown: Bool
     @State private var touch: CGPoint?
     private let size: CGFloat = 48
@@ -395,6 +404,10 @@ struct ModulaComposerMascotModifier: ViewModifier {
         if custom != nil { return .pip }   // behaviour proxy for custom mascots
         guard let k = ModulaMascotKind(rawValue: kindRaw) else { return nil }
         return MascotEntitlements.canUse(k) ? k : .pip
+    }
+
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
     }
 
     private var custom: CustomMascot? {
@@ -426,7 +439,7 @@ struct ModulaComposerMascotModifier: ViewModifier {
                             .opacity(hidden ? 0 : 1)
                             .allowsHitTesting(!hidden)
                             .accessibilityHidden(hidden)
-                            .animation(.easeOut(duration: 0.18), value: hidden)
+                            .animation(feel.animation(.easeOut(duration: 0.18)), value: hidden)
                     }
                 }
                 .zIndex(50)
@@ -469,6 +482,7 @@ struct ModulaComposerMascot: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @State private var brain = MascotBrain()
     @State private var picking = false
     @State private var chatting = false
@@ -486,6 +500,10 @@ struct ModulaComposerMascot: View {
     @State private var mascotTop: CGFloat = 800
     private let context = MascotContext.shared
     private var wardrobe = MascotWardrobeStore.shared
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
+    private var still: Bool { feel.isStill }
 
     var body: some View {
         mascotChrome
@@ -496,14 +514,14 @@ struct ModulaComposerMascot: View {
                     // Wait for the perch layout and any keyboard/scene settle (slower on device), then open; retry once.
                     for delay in [1200, 1500] {
                         try? await Task.sleep(for: .milliseconds(delay))
-                        if !picking { withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) { picking = true } }
+                        if !picking { withAnimation(feel.animation(.spring(response: 0.42, dampingFraction: 0.72))) { picking = true } }
                     }
                 }
                 #endif
             }
             .onChange(of: text) { old, new in textChanged(old: old, new: new) }
             .onChange(of: attachmentCount) { old, new in
-                if new > old { brain.react(.surprised); MascotSound.shared.play(.pop); HapticEngine.shared.play(.lightImpact) }
+                if new > old { brain.react(.surprised); MascotSound.shared.play(.pop); MolibooMotionFeelPolicy.playHaptic(.lightImpact) }
             }
             .onChange(of: busy) { old, new in
                 brain.poke()
@@ -533,16 +551,16 @@ struct ModulaComposerMascot: View {
     private var mascotChrome: some View {
         Group {
             if let custom {
-                CustomLiveMascot(mascot: custom, size: size, busy: busy, touch: picking ? nil : touch, brain: brain, outfit: wardrobe.outfit)
+                CustomLiveMascot(mascot: custom, size: size, busy: busy, touch: picking ? nil : touch, brain: brain, animated: !still, outfit: wardrobe.outfit)
             } else if MolibooPortrait.usesPortrait(kind.rawValue) {
-                MolibooPortraitCompanion(characterID: kind.rawValue, size: size, animated: !busy)   // MOL-03: lightweight 3D look
+                MolibooPortraitCompanion(characterID: kind.rawValue, size: size, animated: !busy && !still)   // MOL-03: lightweight 3D look
             } else {
                 ModulaLiveMascot(kind: kind, size: size, busy: busy, touch: picking ? nil : touch, brain: brain, outfit: wardrobe.outfit)
             }
         }
             .id(custom?.id ?? kind.rawValue)
-            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .scale(scale: 0.2, anchor: .bottom).combined(with: .opacity), removal: .scale(scale: 1.4).combined(with: .opacity)))
-            .scaleEffect(picking ? 1.1 : 1, anchor: .bottom)
+            .transition(feel.transition(.asymmetric(insertion: .scale(scale: 0.2, anchor: .bottom).combined(with: .opacity), removal: .scale(scale: 1.4).combined(with: .opacity))))
+            .scaleEffect(picking && !still ? 1.1 : 1, anchor: .bottom)
             .contentShape(Ellipse().scale(x: 0.42, y: 0.46))
             .gesture(pressGesture)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { mascotTop = $0 }
@@ -552,14 +570,14 @@ struct ModulaComposerMascot: View {
                     ModulaMascotPicker(selected: kind, hovered: hovered, availableHeight: mascotTop + size * 0.25 - 110, onFrames: { tileFrames = $0 }) { choice in
                         commit(choice)
                     } onClose: {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { picking = false }
+                        withAnimation(feel.animation(.spring(response: 0.34, dampingFraction: 0.82))) { picking = false }
                     } onDressUp: {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { picking = false }
+                        withAnimation(feel.animation(.spring(response: 0.34, dampingFraction: 0.82))) { picking = false }
                         dressing = true
                     }
                     .alignmentGuide(.bottom) { d in d[.bottom] + size * 0.75 }
                     .alignmentGuide(.trailing) { d in d[.trailing] - size * 0.55 }
-                    .transition(reduceMotion ? .opacity : .asymmetric(insertion: .scale(scale: 0.08, anchor: .bottomTrailing).combined(with: .opacity).combined(with: .offset(x: 10, y: 18)), removal: .scale(scale: 0.2, anchor: .bottomTrailing).combined(with: .opacity)))
+                    .transition(feel.transition(.asymmetric(insertion: .scale(scale: 0.08, anchor: .bottomTrailing).combined(with: .opacity).combined(with: .offset(x: 10, y: 18)), removal: .scale(scale: 0.2, anchor: .bottomTrailing).combined(with: .opacity))))
                 }
             }
             .popover(isPresented: $chatting, arrowEdge: .bottom) {
@@ -584,8 +602,10 @@ struct ModulaComposerMascot: View {
             .onReceive(NotificationCenter.default.publisher(for: .mascotOutfitDidChange)) { _ in
                 brain.outfitChanged()
             }
-            .animation(.spring(response: 0.42, dampingFraction: 0.68), value: kind)
-            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.72), value: picking)
+            .animation(feel.animation(.spring(response: 0.42, dampingFraction: 0.68)), value: kind)
+            // Still keeps only the short opacity fade the transitions
+            // above already reduced to; nothing scales or springs.
+            .animation(still ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.72), value: picking)
     }
 
     private func wake() {
@@ -595,7 +615,7 @@ struct ModulaComposerMascot: View {
     private func sent() {
         brain.react(.happy)
         MascotSound.shared.play(.send)
-        HapticEngine.shared.play(.success)
+        MolibooMotionFeelPolicy.playHaptic(.success)
         // Delight: first comment of the day gets confetti.
         if placement == .comments {
             let today = Date().formatted(.iso8601.year().month().day())
@@ -608,7 +628,7 @@ struct ModulaComposerMascot: View {
 
     private func textChanged(old: String, new: String) {
         if new.count - old.count > 6 {
-            brain.react(.surprised); MascotSound.shared.play(.pop); HapticEngine.shared.play(.lightImpact)
+            brain.react(.surprised); MascotSound.shared.play(.pop); MolibooMotionFeelPolicy.playHaptic(.lightImpact)
         } else if !old.isEmpty && new.isEmpty && !busy {
             sent()
         } else if !new.isEmpty {
@@ -655,7 +675,7 @@ struct ModulaComposerMascot: View {
                     holdTask = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(320))
                         guard !Task.isCancelled, !moved, !picking else { return }
-                        HapticEngine.shared.play(.contextOpen)
+                        MolibooMotionFeelPolicy.playHaptic(.contextOpen)
                         MascotSound.shared.play(.pop)
                         wake()
                         picking = true
@@ -666,7 +686,7 @@ struct ModulaComposerMascot: View {
                     let next = tileFrames.first(where: { $0.value.insetBy(dx: -3, dy: -3).contains(value.location) })?.key
                     if next != hovered {
                         hovered = next
-                        if next != nil { HapticEngine.shared.play(.selection) }
+                        if next != nil { MolibooMotionFeelPolicy.playHaptic(.selection) }
                     }
                 }
             }
@@ -681,27 +701,27 @@ struct ModulaComposerMascot: View {
                 if Date().timeIntervalSince(lastTap) < 0.3 {
                     lastTap = .distantPast
                     chatting = true
-                    HapticEngine.shared.play(.contextOpen)
+                    MolibooMotionFeelPolicy.playHaptic(.contextOpen)
                 } else {
                     lastTap = Date()
                     wake()
-                    brain.hop(burst: reduceMotion ? nil : .sparkle)
+                    brain.hop(burst: still ? nil : .sparkle)
                     MascotSound.shared.play(.hop)
-                    HapticEngine.shared.play(.lightImpact)
+                    MolibooMotionFeelPolicy.playHaptic(.lightImpact)
                 }
             }
     }
 
     private func commit(_ choice: ModulaMascotKind) {
         guard MascotEntitlements.canUse(choice) else {
-            HapticEngine.shared.play(.warning)
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { picking = false }
+            MolibooMotionFeelPolicy.playHaptic(.warning)
+            withAnimation(feel.animation(.spring(response: 0.34, dampingFraction: 0.82))) { picking = false }
             premiumKind = choice
             return
         }
-        HapticEngine.shared.play(.success)
+        MolibooMotionFeelPolicy.playHaptic(.success)
         MascotSound.shared.play(.pick)
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { picking = false }
+        withAnimation(feel.animation(.spring(response: 0.34, dampingFraction: 0.82))) { picking = false }
         if choice != kind {
             onSelect(choice)
             brain = MascotBrain()
@@ -736,7 +756,12 @@ struct ModulaMascotPicker: View {
     @State private var bob = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
     private let ambience = MolibooAmbience.resolved()
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
+    private var still: Bool { feel.isStill }
 
     private let tile: CGFloat = 60
     private let gap: CGFloat = 5
@@ -801,14 +826,14 @@ struct ModulaMascotPicker: View {
         .frame(width: 5 * tile + 4 * gap + 20)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous), interactive: false, specular: true)
         .background {
-            MolibooAmbientBackground(ambience: ambience, animated: appeared, fps: 12, density: 0.45)
+            MolibooAmbientBackground(ambience: ambience, animated: appeared && !still, fps: 12, density: 0.45)
                 .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
         }
         .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
         // The picker sits on its own scene sky, so its glass and ink follow the scene, not the system appearance.
         .environment(\.colorScheme, ambience.isDark ? .dark : .light)
-        .onAppear { appeared = true; if !reduceMotion { bob = true } }
-        .onChange(of: hovered) { _, kind in if let kind { brains[kind]?.hop(burst: nil, height: 6) } }
+        .onAppear { appeared = true; if !still { bob = true } }
+        .onChange(of: hovered) { _, kind in if let kind, !still { brains[kind]?.hop(burst: nil, height: 6) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("moliboo.picker")
     }
@@ -828,8 +853,8 @@ struct ModulaMascotPicker: View {
                         let on = f == currentFamily
                         let tint = (f == selected.family ? selected : (f.kinds.first ?? selected)).palette.dark
                         Button {
-                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { family = f }
-                            HapticEngine.shared.play(.selection)
+                            withAnimation(feel.animation(.snappy(duration: 0.22))) { family = f }
+                            MolibooMotionFeelPolicy.playHaptic(.selection)
                         } label: {
                             Text(f.label)
                                 .font(.system(size: 13, weight: .heavy, design: .rounded))
@@ -863,9 +888,9 @@ struct ModulaMascotPicker: View {
                 MolibooPickerArt(kind: focus, size: 58, brain: brains[focus] ?? MascotBrain())
                     .offset(y: bob ? -3 : 2)
                     .scaleEffect(x: bob ? 0.99 : 1.015, y: bob ? 1.015 : 0.99, anchor: .bottom)
-                    .animation(reduceMotion || scenePhase != .active ? nil : .easeInOut(duration: 1.3).repeatForever(autoreverses: true), value: bob)
+                    .animation(still || scenePhase != .active ? nil : .easeInOut(duration: 1.3).repeatForever(autoreverses: true), value: bob)
                     .id(focus)
-                .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                .transition(feel.transition(.scale(scale: 0.6).combined(with: .opacity)))
             }
             .frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 3) {
@@ -875,7 +900,7 @@ struct ModulaMascotPicker: View {
                 }
                 Text(focus.personality).font(.caption).foregroundStyle(subInk).lineLimit(2)
             }
-            .animation(.smooth(duration: 0.18), value: focus)
+            .animation(feel.animation(.smooth(duration: 0.18)), value: focus)
             Spacer(minLength: 4)
             Button(action: onClose) {
                 Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(ink)
@@ -887,7 +912,7 @@ struct ModulaMascotPicker: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .frame(height: 64)
-        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.7), value: focus)
+        .animation(feel.animation(.spring(response: 0.36, dampingFraction: 0.7)), value: focus)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("moliboo.picker.hero")
     }
@@ -920,8 +945,8 @@ struct ModulaMascotPicker: View {
             }
             .scaleEffect(appeared ? (isFocus ? 1.06 : 1) : 0.5)
             .opacity(appeared ? 1 : 0)
-            .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.7).delay(Double(index) * 0.015), value: appeared)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isFocus)
+            .animation(feel.animation(.spring(response: 0.42, dampingFraction: 0.7).delay(Double(index) * 0.015)), value: appeared)
+            .animation(feel.animation(.spring(response: 0.25, dampingFraction: 0.7)), value: isFocus)
         }
         .buttonStyle(.plain)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
@@ -981,6 +1006,11 @@ struct MascotPremiumBadge: View {
 struct MascotPremiumSheet: View {
     let kind: ModulaMascotKind
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
     @State private var brain = MascotBrain()
     @State private var tapped = false
 
@@ -1007,14 +1037,14 @@ struct MascotPremiumSheet: View {
             .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.05)))
             Button {
                 tapped = true
-                HapticEngine.shared.play(.selection)
+                MolibooMotionFeelPolicy.playHaptic(.selection)
             } label: {
                 Text(tapped ? "Premium is coming soon" : "Upgrade to Premium")
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
             }
             .buttonStyle(.modulaPrimary)
             .buttonBorderShape(.capsule)
-            .animation(.snappy, value: tapped)
+            .animation(feel.animation(.snappy), value: tapped)
             Button("Not now") { dismiss() }.font(.subheadline.weight(.semibold))
             Spacer(minLength: 0)
         }
@@ -1079,6 +1109,11 @@ struct MascotChatView: View {
     let kind: ModulaMascotKind
     let brain: MascotBrain
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
     @State private var messages: [MascotChatMessage] = []
     @State private var draft = ""
     @State private var replying = false
@@ -1113,7 +1148,7 @@ struct MascotChatView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(height: 150)
-                .onChange(of: messages) { _, m in withAnimation { proxy.scrollTo(m.last?.id, anchor: .bottom) } }
+                .onChange(of: messages) { _, m in withAnimation(feel.animation(.default)) { proxy.scrollTo(m.last?.id, anchor: .bottom) } }
             }
             ModulaGlassGroup(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -1147,7 +1182,7 @@ struct MascotChatView: View {
             DragGesture()
                 .onChanged { dragY = $0.translation.height }
                 .onEnded { v in
-                    if v.translation.height > 60 { dismiss() } else { withAnimation(.spring) { dragY = 0 } }
+                    if v.translation.height > 60 { dismiss() } else { withAnimation(feel.animation(.spring)) { dragY = 0 } }
                 }
         )
         .onAppear { faceBrain.react(.happy) }
@@ -1160,16 +1195,16 @@ struct MascotChatView: View {
             .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(m.fromUser ? Color.accentColor.opacity(0.85) : kind.palette.mid.opacity(0.35)))
             .foregroundStyle(m.fromUser ? .white : .primary)
             .frame(maxWidth: .infinity, alignment: m.fromUser ? .trailing : .leading)
-            .transition(.scale(scale: 0.8, anchor: m.fromUser ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
+            .transition(feel.transition(.scale(scale: 0.8, anchor: m.fromUser ? .bottomTrailing : .bottomLeading).combined(with: .opacity)))
     }
 
     private var typingBubble: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { t in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: feel.isStill)) { t in
             let now = t.date.timeIntervalSinceReferenceDate
             HStack(spacing: ModulaSpacing.xxs) {
                 ForEach(0..<3, id: \.self) { i in
                     Circle().fill(Color.secondary).frame(width: 6, height: 6)
-                        .offset(y: -3 * max(0, sin(now * 7 - Double(i) * 0.9)))
+                        .offset(y: feel.isStill ? 0 : -3 * max(0, sin(now * 7 - Double(i) * 0.9)))
                 }
             }
             .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 10)
@@ -1181,7 +1216,7 @@ struct MascotChatView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !replying else { return }
         draft = ""
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { messages.append(MascotChatMessage(fromUser: true, text: trimmed)) }
+        withAnimation(feel.animation(.spring(response: 0.3, dampingFraction: 0.8))) { messages.append(MascotChatMessage(fromUser: true, text: trimmed)) }
         replying = true
         brain.keystroke()
         Task {
@@ -1192,7 +1227,7 @@ struct MascotChatView: View {
             brain.speakingUntil = MascotBrain.now + speakFor
             faceBrain.speakingUntil = MascotBrain.now + speakFor
             MascotSound.shared.play(.pop)
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { messages.append(MascotChatMessage(fromUser: false, text: result.text)) }
+            withAnimation(feel.animation(.spring(response: 0.3, dampingFraction: 0.8))) { messages.append(MascotChatMessage(fromUser: false, text: result.text)) }
         }
     }
 }
@@ -1208,12 +1243,17 @@ struct ComposerMascotSettingsSection: View {
     @AppStorage(ModulaMascotSettings.homeCompanionKey) private var homeCompanion = true
     @AppStorage(ModulaMascotSettings.soundsKey) private var sounds = true
     @AppStorage(ModulaMascotSettings.debugPremiumKey) private var debugPremium = false
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var previewText = ""
     @State private var previewBusy = false
     @State private var premiumKind: ModulaMascotKind?
     @State private var tileBrains: [ModulaMascotKind: MascotBrain] = Dictionary(uniqueKeysWithValues: ModulaMascotKind.allCases.map { ($0, MascotBrain()) })
 
     private var kind: ModulaMascotKind? { ModulaMascotKind(rawValue: kindRaw) }
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     var body: some View {
@@ -1287,7 +1327,7 @@ struct ComposerMascotSettingsSection: View {
                 Text(kind?.name ?? "Moliboo off").font(.headline)
                 if let kind, kind.isPremium { MascotPremiumBadge(locked: !MascotEntitlements.isPremium) }
                 Spacer()
-                Button(previewBusy ? "Stop" : "Try thinking") { withAnimation(.snappy) { previewBusy.toggle() } }
+                Button(previewBusy ? "Stop" : "Try thinking") { withAnimation(feel.animation(.snappy)) { previewBusy.toggle() } }
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.modulaSecondary)
                     .controlSize(.small)
@@ -1320,7 +1360,7 @@ struct ComposerMascotSettingsSection: View {
             RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
                 .fill(LinearGradient(colors: [(kind?.palette.light ?? .gray).opacity(0.4), Color.primary.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing))
         )
-        .animation(.smooth, value: kindRaw)
+        .animation(feel.animation(.smooth), value: kindRaw)
     }
 
     private func tile(_ k: ModulaMascotKind) -> some View {
@@ -1330,12 +1370,12 @@ struct ComposerMascotSettingsSection: View {
             tileBrains[k]?.react(.happy)
             if locked {
                 premiumKind = k
-                HapticEngine.shared.play(.warning)
+                MolibooMotionFeelPolicy.playHaptic(.warning)
                 return
             }
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.72)) { kindRaw = k.rawValue }
+            withAnimation(feel.animation(.spring(response: 0.4, dampingFraction: 0.72))) { kindRaw = k.rawValue }
             MascotSound.shared.play(.pick)
-            HapticEngine.shared.play(.selection)
+            MolibooMotionFeelPolicy.playHaptic(.selection)
         } label: {
             VStack(spacing: ModulaSpacing.xxs) {
                 ModulaLiveMascot(kind: k, size: 40, brain: tileBrains[k] ?? MascotBrain(), animated: selected, bubble: false)
@@ -1365,8 +1405,8 @@ struct ComposerMascotSettingsSection: View {
     private var offTile: some View {
         let selected = kind == nil
         return Button {
-            withAnimation(.snappy) { kindRaw = ModulaMascotSettings.off }
-            HapticEngine.shared.play(.selection)
+            withAnimation(feel.animation(.snappy)) { kindRaw = ModulaMascotSettings.off }
+            MolibooMotionFeelPolicy.playHaptic(.selection)
         } label: {
             VStack(spacing: ModulaSpacing.xxs) {
                 Image(systemName: "eye.slash").font(.system(size: 26)).foregroundStyle(.secondary).frame(height: 66)
@@ -1397,6 +1437,7 @@ struct HomeMascotCompanion: View {
     @AppStorage("home.companion.parkY") private var parkY = -1.0
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @State private var brain = MascotBrain()
     @State private var x: CGFloat = 0.84
     @State private var keyboardUp = false
@@ -1421,7 +1462,12 @@ struct HomeMascotCompanion: View {
     @MainActor static var lastActivity = Date()
     @MainActor static func noteActivity() { lastActivity = Date() }
 
-    private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: systemReduceMotion, playfulAnimations: playful)
+    }
+    /// Reduce Motion or playful off: no stroll, peek or timeline. The
+    /// companion stays where it is and can still be dragged by hand.
+    private var calm: Bool { feel.isStill }
 
     var body: some View {
         let selection = MascotSelection.resolve(raw: kindRaw)
@@ -1436,11 +1482,11 @@ struct HomeMascotCompanion: View {
                               y: geo.size.height - box.height / 2 + 6 - lift)
                 Group {
                     if MolibooPortrait.usesPortrait(kindRaw) {
-                        MolibooPortraitCompanion(characterID: kindRaw, size: size, animated: !napping && !Self.concealed(hidden: hidden, keyboardUp: keyboardUp))   // MOL-03: lightweight 3D look
+                        MolibooPortraitCompanion(characterID: kindRaw, size: size, animated: !calm && !napping && !Self.concealed(hidden: hidden, keyboardUp: keyboardUp))   // MOL-03: lightweight 3D look
                     } else {
                         // Concealed (sheet / keyboard up) means opacity 0 below;
                         // the timeline must stop too, not draw at 30 fps unseen.
-                        MascotDressedLive(selection: selection, size: size, brain: brain, showsShadow: true, animated: !Self.concealed(hidden: hidden, keyboardUp: keyboardUp), outfit: wardrobe.outfit)
+                        MascotDressedLive(selection: selection, size: size, brain: brain, showsShadow: true, animated: !calm && !Self.concealed(hidden: hidden, keyboardUp: keyboardUp), outfit: wardrobe.outfit)
                     }
                 }
                     .scaleEffect(x: facesLeft ? -1 : 1, y: 1)
@@ -1453,7 +1499,7 @@ struct HomeMascotCompanion: View {
                         wake()
                         brain.hop(burst: .sparkle)
                         MascotSound.shared.play(.hop)
-                        HapticEngine.shared.play(.lightImpact)
+                        MolibooMotionFeelPolicy.playHaptic(.lightImpact)
                     }
                     .gesture(
                         DragGesture(minimumDistance: 6, coordinateSpace: .local)
@@ -1461,7 +1507,7 @@ struct HomeMascotCompanion: View {
                                 if !dragging {
                                     dragging = true
                                     brain.react(.surprised)
-                                    HapticEngine.shared.play(.dragThreshold)
+                                    MolibooMotionFeelPolicy.playHaptic(.dragThreshold)
                                 }
                                 drag = value.translation
                             }
@@ -1479,9 +1525,9 @@ struct HomeMascotCompanion: View {
                                         parkY = Double(max(0, min(1, end.y / max(geo.size.height, 1))))
                                     }
                                 }
-                                withAnimation(.spring(duration: 0.35, bounce: 0.4)) { dragging = false }
+                                withAnimation(feel.animation(.spring(duration: 0.35, bounce: 0.4))) { dragging = false }
                                 brain.hop(burst: .pop, height: 8)
-                                HapticEngine.shared.play(.drop)
+                                MolibooMotionFeelPolicy.playHaptic(.drop)
                                 Self.noteActivity()
                             }
                     )
@@ -1493,7 +1539,7 @@ struct HomeMascotCompanion: View {
                             }
                         }
                         Button("Hide Home companion", systemImage: "eye.slash") {
-                            withAnimation(.smooth) { enabled = false }
+                            withAnimation(feel.animation(.smooth)) { enabled = false }
                         }
                     }
                     .accessibilityElement()
@@ -1691,6 +1737,7 @@ struct CelebrationHost: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
     private var center: CelebrationCenter { CelebrationCenter.shared }
 
     private func syncBaseline() {
@@ -1700,7 +1747,10 @@ struct CelebrationHost: View {
     }
 
     var body: some View {
-        let calm = ModulaEffectGate.reduceMotion(systemReduceMotion)
+        // Playful off means no confetti or dance either: the card and
+        // its true milestone still arrive, calmly.
+        let calm = MolibooMotionFeelPolicy.current(systemReduceMotion: systemReduceMotion,
+                                                    playfulAnimations: playful).isStill
         ZStack {
             if let milestone = center.current {
                 CelebrationMoment(milestone: milestone, calm: calm) { center.dismiss() }
@@ -1730,6 +1780,7 @@ private struct CelebrationMoment: View {
     var calm: Bool
     var onDismiss: () -> Void
     @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(MolibooSettings.hapticsKey) private var haptics = true
     @Environment(AppEnvironment.self) private var app
     @State private var brain = MascotBrain()
     private var wardrobe = MascotWardrobeStore.shared
@@ -1755,7 +1806,7 @@ private struct CelebrationMoment: View {
             }
             VStack(spacing: 14) {
                 if selection != .off {
-                    MascotDressedLive(selection: selection, size: 56, brain: brain, outfit: wardrobe.outfit)
+                    MascotDressedLive(selection: selection, size: 56, brain: brain, animated: !calm, outfit: wardrobe.outfit)
                         .frame(height: 120)
                 } else {
                     Image(systemName: milestone.symbol)
@@ -1779,7 +1830,7 @@ private struct CelebrationMoment: View {
                         .background(Capsule().fill(accent.gradient))
                         .modulaGlass(in: Capsule(), interactive: true, tint: nil)
                 }
-                .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: .selection))
+                .buttonStyle(ModulaPressStyle(scale: calm ? 1 : 0.95, haptic: haptics ? .selection : nil))
                 .accessibilityIdentifier("celebration.dismiss")
             }
             .padding(ModulaSpacing.lg)
@@ -1793,7 +1844,7 @@ private struct CelebrationMoment: View {
         .accessibilityLabel("\(milestone.title). \(milestone.subtitle)")
         .accessibilityAction(.escape, onDismiss)
         .task {
-            HapticEngine.shared.play(.success)
+            MolibooMotionFeelPolicy.playHaptic(.success)
             if !calm {
                 brain.celebrate()
                 MascotSound.shared.play(.pop)

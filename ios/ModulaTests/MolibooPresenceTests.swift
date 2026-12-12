@@ -196,6 +196,70 @@ final class MolibooPresenceTests: XCTestCase {
         }
     }
 
+    // MARK: - Motion and feel policy (the Settings toggles tell the truth)
+
+    private func feel(system: Bool = false, extra: Bool = false,
+                      playful: Bool = true, haptics: Bool = true) -> MolibooMotionFeelPolicy {
+        MolibooMotionFeelPolicy(systemReduceMotion: system, extraMotionReduction: extra,
+                                playfulAnimations: playful, hapticsEnabled: haptics)
+    }
+
+    func testMotionFeelMatrix() {
+        // Motion is full only when nothing is reduced and playful is on. The
+        // haptics toggle never changes the motion answer.
+        for system in [false, true] {
+            for extra in [false, true] {
+                for playful in [false, true] {
+                    for haptics in [false, true] {
+                        let p = feel(system: system, extra: extra, playful: playful, haptics: haptics)
+                        let expected: MolibooMotionFeelPolicy.Motion =
+                            (system || extra) ? .stillReduceMotion : (playful ? .full : .stillPlayfulOff)
+                        XCTAssertEqual(p.motion, expected,
+                                       "system \(system) extra \(extra) playful \(playful) haptics \(haptics)")
+                        XCTAssertEqual(p.allowsPlayfulMotion, expected == .full)
+                        XCTAssertEqual(p.isStill, expected != .full)
+                    }
+                }
+            }
+        }
+    }
+
+    func testReduceMotionAlwaysWins() {
+        // Playful on cannot re-allow what iOS refused, and the reason
+        // stays Reduce Motion even when playful is off too, so the hub
+        // copy can say why the Moliboo is calm.
+        XCTAssertEqual(feel(system: true, playful: true).motion, .stillReduceMotion)
+        XCTAssertEqual(feel(system: true, playful: false).motion, .stillReduceMotion)
+        // Modula's own Extra motion reduction is the same refusal, never
+        // a second, weaker one this policy could override.
+        XCTAssertEqual(feel(extra: true, playful: true).motion, .stillReduceMotion)
+        XCTAssertNil(feel(system: true).animation(.snappy))
+        XCTAssertNil(feel(extra: true).animation(.spring))
+    }
+
+    func testPlayfulOffIsStillAndFullMotionKeepsItsAnimation() {
+        XCTAssertEqual(feel(playful: false).motion, .stillPlayfulOff)
+        XCTAssertTrue(feel(playful: false).isStill)
+        XCTAssertNil(feel(playful: false).animation(.snappy),
+                     "Playful off: the change lands still, it does not spring there.")
+        XCTAssertEqual(feel().motion, .full)
+        XCTAssertNotNil(feel().animation(.snappy))
+    }
+
+    func testHapticsOffMeansNoCallInEveryMotionState() {
+        // The pure decision behind playHaptic/playHapticTexture: off is
+        // off whether the Moliboo is moving, still by choice or still by
+        // Reduce Motion, and stillness alone never silences a tap the
+        // person left on.
+        for p in [feel(haptics: false), feel(playful: false, haptics: false),
+                  feel(system: true, haptics: false), feel(extra: true, haptics: false)] {
+            XCTAssertFalse(p.shouldPlayHaptics)
+        }
+        XCTAssertTrue(feel().shouldPlayHaptics)
+        XCTAssertTrue(feel(playful: false).shouldPlayHaptics)
+        XCTAssertTrue(feel(system: true).shouldPlayHaptics)
+    }
+
     func testBoardWidgetCeilingIsStatic() {
         XCTAssertEqual(MolibooPresenceMotionPolicy.boardMode(sceneActive: true), .still,
                        "The Board shows a static/near-static render — at most the blink, never stage animation.")

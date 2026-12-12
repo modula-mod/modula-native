@@ -427,7 +427,11 @@ struct MolibooCardBinderView: View {
     @State private var pack: [MolibooCard]?
     @State private var inspecting: MolibooCard?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @Namespace private var cardNS
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
     var body: some View {
@@ -501,7 +505,7 @@ struct MolibooCardBinderView: View {
                         }
                     }
             }
-            .buttonStyle(MolibooSpringPress(enabled: !reduceMotion))
+            .buttonStyle(MolibooSpringPress(enabled: feel.allowsPlayfulMotion))
             .matchedTransitionSource(id: c.id, in: cardNS) { $0.clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)) }
             .accessibilityIdentifier("cards.slot.\(c.characterID)")
         } else {
@@ -536,7 +540,11 @@ struct MolibooCardInspectView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    private var live: Bool { !reduceMotion && scenePhase == .active }
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
+    private var live: Bool { feel.allowsPlayfulMotion && scenePhase == .active }
     private var tilt: CGSize { drag == .zero ? tiltSource.tilt : drag }
 
     var body: some View {
@@ -548,15 +556,15 @@ struct MolibooCardInspectView: View {
                     .ignoresSafeArea()
                 VStack(spacing: 22) {
                     Spacer(minLength: 0)
-                    MolibooTradingCardView(card: card, width: w, tilt: reduceMotion ? .zero : tilt, animating: live)
+                    MolibooTradingCardView(card: card, width: w, tilt: feel.isStill ? .zero : tilt, animating: live)
                         .gesture(DragGesture(minimumDistance: 8)
                             .onChanged { v in drag = CGSize(width: max(-1, min(1, v.translation.width / 150)), height: max(-1, min(1, v.translation.height / 150))) }
-                            .onEnded { _ in withAnimation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.7)) { drag = .zero } })
+                            .onEnded { _ in withAnimation(feel.animation(.spring(response: 0.5, dampingFraction: 0.7))) { drag = .zero } })
                         .accessibilityIdentifier("cards.inspect.card")
                     VStack(spacing: ModulaSpacing.xxs) {
                         Text("\(card.rarity.title) · \(card.element.title)")
                             .font(.subheadline.weight(.semibold))
-                        Text(owned > 1 ? "You have \(owned)" : (reduceMotion ? "From the \(MolibooCardCatalogue.collectionName)" : (tiltSource.usingMotion ? "Tilt your phone to catch the shine" : "Drag the card to catch the shine")))
+                        Text(owned > 1 ? "You have \(owned)" : (feel.isStill ? "From the \(MolibooCardCatalogue.collectionName)" : (tiltSource.usingMotion ? "Tilt your phone to catch the shine" : "Drag the card to catch the shine")))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -592,7 +600,11 @@ struct MolibooPackOpeningView: View {
     @State private var flash = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    private var motionOn: Bool { !reduceMotion && scenePhase == .active }
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
+    private var motionOn: Bool { feel.allowsPlayfulMotion && scenePhase == .active }
 
     var body: some View {
         ZStack {
@@ -616,7 +628,7 @@ struct MolibooPackOpeningView: View {
                     .buttonStyle(.plain)
                     .modulaPrimaryCTA()
                     .accessibilityIdentifier("pack.done")
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(feel.transition(.move(edge: .bottom).combined(with: .opacity)))
                 }
             }
             .padding(20)
@@ -676,24 +688,24 @@ struct MolibooPackOpeningView: View {
                 let a = (Double(i) - mid) * 9
                 let shown = i < revealed
                 // Cards rise out of the opened pack as a stack, then fan out one by one.
-                MolibooFlipCard(card: c, faceUp: shown, animating: false, reduceMotion: reduceMotion)
+                MolibooFlipCard(card: c, faceUp: shown, animating: false, reduceMotion: feel.isStill)
                     .offset(x: fanOut ? CGFloat(Double(i) - mid) * 62 : 0,
                             y: fanOut ? CGFloat(abs(Double(i) - mid)) * 14 : 60)
                     .rotationEffect(.degrees(fanOut ? a : 0), anchor: .bottom)
                     .scaleEffect(fanOut ? 1 : 0.85)
-                    .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.78).delay(Double(i) * 0.07), value: fanOut)
+                    .animation(feel.animation(.spring(response: 0.55, dampingFraction: 0.78).delay(Double(i) * 0.07)), value: fanOut)
                     .zIndex(Double(i))
                     .accessibilityIdentifier("pack.card.\(i)")
             }
         }
         .offset(y: -30)
         .onAppear { fanOut = true }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .transition(feel.transition(.move(edge: .bottom).combined(with: .opacity)))
     }
 
     private func tear() {
         guard phase == .sealed else { return }
-        ModulaHapticTexture.play(.packTear)
+        MolibooMotionFeelPolicy.playHapticTexture(.packTear)
         Task { @MainActor in
             if motionOn {
                 withAnimation(.easeOut(duration: 0.55)) { phase = .tearing }
@@ -720,11 +732,11 @@ struct MolibooPackOpeningView: View {
             }
             try? await Task.sleep(for: .milliseconds(motionOn ? 420 : 80))
         }
-        withAnimation(.snappy) { phase = .done }
+        withAnimation(motionOn ? .snappy : nil) { phase = .done }
     }
 
     private func continueAfterLegendary() {
-        withAnimation(.easeOut(duration: 0.3)) { phase = .fanned }
+        withAnimation(motionOn ? .easeOut(duration: 0.3) : nil) { phase = .fanned }
         Task { @MainActor in await revealNext() }
     }
 }
@@ -816,7 +828,7 @@ struct MolibooLegendaryReveal: View {
             }
         }
         .onAppear {
-            HapticEngine.shared.play(.selection)
+            MolibooMotionFeelPolicy.playHaptic(.selection)
             withAnimation(animating ? .spring(response: 0.7, dampingFraction: 0.55) : nil) { crown = true }
         }
     }

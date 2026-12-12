@@ -105,10 +105,15 @@ struct MolibooWardrobeSheet: View {
     let controller: MolibooSceneController
     @Bindable var session: MolibooWardrobeSession
     @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = MolibooWardrobeQuery()
     @State private var saving = false
     @State private var outfitName = ""
     private let columns = [GridItem(.adaptive(minimum: 102), spacing: 10)]
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
 
     private var results: [MascotWardrobeItem] {
         query.filter(MascotWardrobeCatalog.all, owns: session.store.owns, supports3D: supports3D)
@@ -239,7 +244,7 @@ struct MolibooWardrobeSheet: View {
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .modulaGlass(in: Capsule(), interactive: true)
                     }
-                    .buttonStyle(MolibooSpringPressStyle())
+                    .buttonStyle(MolibooSpringPress(enabled: feel.allowsPlayfulMotion))
                     .contextMenu { Button("Delete", role: .destructive) { session.delete(p) } }
                     .accessibilityIdentifier("wardrobe.preset.\(p.name)")
                 }
@@ -375,10 +380,15 @@ struct MolibooPhotoPreview: View {
 struct MolibooWardrobeSheet2D: View {
     @Bindable var session: MolibooWardrobeSession
     @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(MolibooSettings.animationsKey) private var playful = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = MolibooWardrobeQuery()
     @State private var saving = false
     @State private var outfitName = ""
     private let columns = [GridItem(.adaptive(minimum: 108), spacing: 14)]
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
+    }
 
     private var results: [MascotWardrobeItem] {
         query.filter(MascotWardrobeCatalog.all, owns: session.store.owns, supports3D: { _ in false })
@@ -420,7 +430,7 @@ struct MolibooWardrobeSheet2D: View {
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(results, id: \.id) { item in
                         let on = session.preview.contains(item)
-                        Button { HapticEngine.shared.play(.selection); session.tryOn(item) } label: {
+                        Button { MolibooMotionFeelPolicy.playHaptic(.selection); session.tryOn(item) } label: {
                             VStack(spacing: ModulaSpacing.xs) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
@@ -444,12 +454,12 @@ struct MolibooWardrobeSheet2D: View {
                                     Image(systemName: "checkmark.circle.fill")
                                         .foregroundStyle(Color(uiColor: .systemBackground), Color.primary)
                                         .padding(6)
-                                        .transition(.scale.combined(with: .opacity))
+                                        .transition(feel.transition(.scale.combined(with: .opacity)))
                                 }
                             }
-                            .animation(.snappy(duration: 0.2), value: on)
+                            .animation(feel.animation(.snappy(duration: 0.2)), value: on)
                         }
-                        .buttonStyle(MolibooSpringPressStyle())
+                        .buttonStyle(MolibooSpringPress(enabled: feel.allowsPlayfulMotion))
                         .accessibilityIdentifier("wardrobe.item.\(item.id)")
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
