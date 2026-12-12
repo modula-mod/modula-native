@@ -18,7 +18,6 @@ final class ArticleReaderModel {
     private let store: ArticleReadingStore
 
     var chromeVisible = true
-    var textScale: CGFloat = 1.0
     var topBlock: Int?
     var searchQuery = ""
     var searchResults: [ArticleSearchMatch] = []
@@ -66,8 +65,6 @@ final class ArticleReaderModel {
         return "\(Int((progressFraction * 100).rounded()))% read · \(article.readingLabel)"
     }
 
-    var textScales: [CGFloat] { [0.9, 1.0, 1.15, 1.3] }
-
     func toggleChrome() { chromeVisible.toggle() }
 
     func savePosition() {
@@ -106,6 +103,46 @@ final class ArticleReaderModel {
     }
 }
 
+/// Find 226: what the reader header may claim, derived only from the post
+/// DTO the feed already carried — the same fields PostHeader and the post
+/// card render, so a calm surface is never a laundered one. Nothing here
+/// is fetched, guessed, or defaulted on: no author means no byline, an
+/// unshown note stays unshown, a page is a page only from its DTO block.
+struct ArticleReaderTrustContext: Equatable {
+    let displayName: String?
+    let handle: String?
+    let showsVerificationBadge: Bool
+    let affiliationCount: Int
+    let isPage: Bool
+    let isEdited: Bool
+    let showsCommunityNote: Bool
+
+    init(post: SocialPost) {
+        displayName = post.author?.displayName
+        handle = post.author.flatMap { $0.handle.isEmpty ? nil : $0.handle }
+        showsVerificationBadge = post.author.map {
+            $0.effectiveBadge.isVerified || $0.effectiveBadge.isTrustedVerifier
+        } ?? false
+        affiliationCount = post.author?.affiliations.count ?? 0
+        isPage = post.author?.page != nil
+        isEdited = post.isEdited
+        showsCommunityNote = post.communityNote?.isShown ?? false
+    }
+}
+
+/// Find 226: the in-reader text-size choice, remembered on device and
+/// applied as a multiplier on top of Dynamic Type. A stored value that is
+/// not one of the offered choices (older build, hand-edited defaults)
+/// falls back to 1 rather than rendering at an arbitrary size.
+enum ArticleReaderTextScale {
+    static let storageKey = "modula.article.reader.textScale"
+    static let choices: [CGFloat] = [0.9, 1.0, 1.15, 1.3]
+
+    static func validated(_ stored: Double) -> CGFloat {
+        choices.first { abs(Double($0) - stored) < 0.001 } ?? 1.0
+    }
+}
+
 struct ArticleReaderView: View {
     let post: SocialPost
     /// Starts as the feed summary when the post came from a feed; the full
@@ -119,6 +156,20 @@ struct ArticleReaderView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsShare = false
+    /// Device preference only — no account data, so it rightly survives an
+    /// account switch (unlike reading positions, which are purged).
+    @AppStorage(ArticleReaderTextScale.storageKey) private var storedTextScale: Double = 1.0
+    // Find 226: Dynamic Type bases; the remembered in-reader scale
+    // multiplies on top instead of replacing the system size.
+    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .title2) private var heading1Size: CGFloat = 24
+    @ScaledMetric(relativeTo: .title3) private var heading2Size: CGFloat = 20
+    @ScaledMetric(relativeTo: .headline) private var heading3Size: CGFloat = 17
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var codeSize: CGFloat = 14
+
+    private var textScale: CGFloat { ArticleReaderTextScale.validated(storedTextScale) }
+    private var trust: ArticleReaderTrustContext { ArticleReaderTrustContext(post: post) }
 
     init(post: SocialPost, article: SocialArticle, localImages: [String: UIImage] = [:]) {
         self.post = post
@@ -158,6 +209,10 @@ struct ArticleReaderView: View {
                     }
                     footer
                 }
+                // Find 226: a readable line length on wide screens,
+                // centred; phones are narrower than the cap already.
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
             }
             .scrollPosition(id: $model.topBlock)
             .scrollIndicators(.hidden)
@@ -194,6 +249,15 @@ struct ArticleReaderView: View {
             }
             .modulaSheetStyle()
         }
+    }
+
+    /// @handle · time · Edited, each part only when the DTO carries it.
+    private var bylineContext: String {
+        var parts: [String] = []
+        if let handle = trust.handle { parts.append("@\(handle)") }
+        parts.append(ActivityRelativeTime.string(from: post.createdAt))
+        if trust.isEdited { parts.append("Edited") }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: Header
@@ -235,12 +299,12 @@ struct ArticleReaderView: View {
                 .textCase(.uppercase)
                 .accessibilityIdentifier("article.reader.badge")
             Text(ModulaRichText.plainText(article.title))
-                .font(.system(size: 28 * model.textScale, weight: .bold, design: app.appearance.fontDesign))
+                .font(.system(size: titleSize * textScale, weight: .bold, design: app.appearance.fontDesign))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("article.reader.title")
             if let subtitle = article.subtitle, !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.system(size: 17 * model.textScale, design: app.appearance.fontDesign))
+                    .font(.system(size: bodySize * textScale, design: app.appearance.fontDesign))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -248,29 +312,65 @@ struct ArticleReaderView: View {
                 // Summary-only (full body still loading or unavailable):
                 // show the server excerpt rather than an empty page.
                 Text(article.excerpt)
-                    .font(.system(size: 17 * model.textScale, design: app.appearance.fontDesign))
+                    .font(.system(size: bodySize * textScale, design: app.appearance.fontDesign))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("article.reader.excerpt")
             }
-            HStack(spacing: ModulaSpacing.xs) {
-                if let author = post.author {
-                    Text(author.displayName)
-                        .font(.subheadline.weight(.semibold))
+            // Find 226: byline parity with PostHeader — avatar, name,
+            // verification badge, affiliation, Page marker, @handle,
+            // Edited — every element only from the post DTO (see
+            // ArticleReaderTrustContext).
+            if let author = post.author {
+                HStack(spacing: 10) {
+                    ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 40)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 4) {
+                            Text(author.displayName)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(2)
+                            if trust.showsVerificationBadge {
+                                VerificationBadgeView(badge: author.effectiveBadge, size: 14)
+                                    .accessibilityLabel(author.effectiveBadge.accessibilityLabel)
+                            }
+                            AffiliationBylineBadge(affiliations: author.affiliations, size: 15)
+                            if trust.isPage {
+                                Text("Page")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                                    .accessibilityLabel("Page")
+                            }
+                        }
+                        Text(bylineContext)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("article.reader.byline")
+                    }
+                    Spacer(minLength: 0)
                 }
-                Text("· \(ActivityRelativeTime.string(from: post.createdAt))")
+            } else {
+                Text(bylineContext)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Text("· \(article.readingLabel)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("article.reader.readingTime")
+                    .accessibilityIdentifier("article.reader.byline")
             }
+            Text(article.readingLabel)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("article.reader.readingTime")
             if model.hasSavedPosition {
                 Button("Continue reading") { model.jump(to: model.topBlock ?? 0) }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(app.appearance.liveAccent)
                     .accessibilityIdentifier("article.reader.continue")
+            }
+            if trust.showsCommunityNote, let note = post.communityNote {
+                // Find 226: a note the server marks shown appears in the
+                // reader too, above the body — never promoted locally.
+                CommunityNoteCard(post: post, note: note)
             }
         }
         .padding(.horizontal, ModulaSpacing.lg)
@@ -287,15 +387,15 @@ struct ArticleReaderView: View {
             switch block {
             case .paragraph(let spans):
                 Text(spans.attributedString)
-                    .font(.system(size: 17 * model.textScale, design: app.appearance.fontDesign))
-                    .lineSpacing(6 * model.textScale)
+                    .font(.system(size: bodySize * textScale, design: app.appearance.fontDesign))
+                    .lineSpacing(bodySize * 0.35 * textScale)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, ModulaSpacing.lg)
                     .padding(.vertical, 7)
             case .heading(let level, let spans):
-                let size: CGFloat = level == 1 ? 24 : level == 2 ? 20 : 17
+                let size: CGFloat = level == 1 ? heading1Size : level == 2 ? heading2Size : heading3Size
                 Text(spans.plainText)
-                    .font(.system(size: size * model.textScale, weight: .bold, design: app.appearance.fontDesign))
+                    .font(.system(size: size * textScale, weight: .bold, design: app.appearance.fontDesign))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, ModulaSpacing.lg)
                     .padding(.top, level == 1 ? 22 : 16)
@@ -304,7 +404,7 @@ struct ArticleReaderView: View {
                 HStack(spacing: ModulaSpacing.sm) {
                     Capsule().fill(app.appearance.liveAccent).frame(width: 3)
                     Text(spans.attributedString)
-                        .font(.system(size: 17 * model.textScale, design: app.appearance.fontDesign).italic())
+                        .font(.system(size: bodySize * textScale, design: app.appearance.fontDesign).italic())
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -318,9 +418,9 @@ struct ArticleReaderView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(items.enumerated()), id: \.offset) { itemIndex, item in
                         HStack(alignment: .top, spacing: 8) {
-                            Text(ordered ? "\(itemIndex + 1)." : "•").font(.system(size: 17 * model.textScale))
+                            Text(ordered ? "\(itemIndex + 1)." : "•").font(.system(size: bodySize * textScale))
                             Text(item.attributedString)
-                                .font(.system(size: 17 * model.textScale, design: app.appearance.fontDesign))
+                                .font(.system(size: bodySize * textScale, design: app.appearance.fontDesign))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -329,7 +429,7 @@ struct ArticleReaderView: View {
                 .padding(.vertical, 7)
             case .code(let text, _):
                 Text(text)
-                    .font(.system(size: 14 * model.textScale, design: .monospaced))
+                    .font(.system(size: codeSize * textScale, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(ModulaSpacing.sm)
                     .background(Color.primary.opacity(0.05))
@@ -363,11 +463,9 @@ struct ArticleReaderView: View {
                             }
                         }
                     } else {
-                        // The full-article DTO returns in-body image blocks
-                        // with an attachmentId but no resolved URL (only the
-                        // header image resolves). Show an honest placeholder
-                        // instead of a silent gap until the server resolves
-                        // block URLs.
+                        // No resolved URL: an older server without find
+                        // 226's imageUrls map, or an attachment the server
+                        // could not resolve. Honest placeholder, no gap.
                         ContentUnavailableView("Image unavailable", systemImage: "photo")
                             .frame(height: 120)
                     }
@@ -507,14 +605,14 @@ struct ArticleReaderView: View {
             if model.showsTextSize {
                 HStack(spacing: ModulaSpacing.sm) {
                     Text("Text size").font(.caption.weight(.semibold))
-                    ForEach(model.textScales, id: \.self) { scale in
+                    ForEach(ArticleReaderTextScale.choices, id: \.self) { scale in
                         Button(scale == 0.9 ? "Small" : scale == 1.0 ? "Default" : scale == 1.15 ? "Large" : "Largest") {
-                            model.textScale = scale
+                            storedTextScale = Double(scale)
                         }
-                        .font(.caption.weight(model.textScale == scale ? .bold : .regular))
-                        .foregroundStyle(model.textScale == scale ? app.appearance.liveAccent : .primary)
+                        .font(.caption.weight(textScale == scale ? .bold : .regular))
+                        .foregroundStyle(textScale == scale ? app.appearance.liveAccent : .primary)
                         .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(model.textScale == scale ? app.appearance.liveAccent.opacity(0.12) : Color.clear)
+                        .background(textScale == scale ? app.appearance.liveAccent.opacity(0.12) : Color.clear)
                         .clipShape(Capsule())
                     }
                 }
