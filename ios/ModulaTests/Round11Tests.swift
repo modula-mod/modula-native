@@ -304,22 +304,43 @@ final class Round11Tests: XCTestCase {
     }
 
     func testLiveTextOnlyOnTheSelectedUnzoomedPage() {
-        XCTAssertTrue(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 1, settledScale: 1))
-        XCTAssertTrue(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 1.05, settledScale: 1))
+        XCTAssertTrue(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 1, settledScale: 1))
+        XCTAssertTrue(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 1.05, settledScale: 1))
         // A neighbouring page is never analysed.
-        XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: false, scale: 1, settledScale: 1))
-        // Pinching past the viewer's zoomed threshold removes it mid-gesture,
+        XCTAssertFalse(ModulaLiveTextGate.shouldAnalyse(isSelected: false, scale: 1, settledScale: 1))
+        // Pinching past the viewer's zoomed threshold clears the analysis,
         // and a settled zoom (double-tap, accessibility zoom) keeps it off
         // until the page is back to unzoomed.
-        XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 1.06, settledScale: 1))
-        XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 2.2, settledScale: 2.2))
-        XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 1, settledScale: 2.2))
+        XCTAssertFalse(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 1.06, settledScale: 1))
+        XCTAssertFalse(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 2.2, settledScale: 2.2))
+        XCTAssertFalse(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 1, settledScale: 2.2))
     }
 
     func testLiveTextNoTextAnalysisIsNeverApplied() {
         XCTAssertTrue(ModulaLiveTextGate.shouldApplyAnalysis(hasTextResults: true))
         XCTAssertFalse(ModulaLiveTextGate.shouldApplyAnalysis(hasTextResults: false),
                        "a no-text photo must keep the viewer's own touches")
+    }
+
+    func testLiveTextTouchesOnlyInExplicitTextSelectionMode() {
+        // The one accepting combination: text found, selected unzoomed
+        // page, and the person explicitly entered the mode.
+        XCTAssertTrue(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: true, hasTextResults: true, isPageEligible: true))
+        // A text photo merely being viewed — letterboxed or full-bleed,
+        // controls shown or hidden — accepts nothing, so pinch, paging,
+        // tap and pull-to-dismiss are the viewer's exactly as on a
+        // no-text photo, and no system subview can be hit either.
+        XCTAssertFalse(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: false, hasTextResults: true, isPageEligible: true))
+        // No text means no door and no touches, mode or not.
+        XCTAssertFalse(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: true, hasTextResults: false, isPageEligible: true))
+        // Zoomed or paged away clears eligibility, and with it the touches.
+        XCTAssertFalse(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: true, hasTextResults: true, isPageEligible: false))
+        XCTAssertFalse(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: false, hasTextResults: false, isPageEligible: false))
     }
 
     func testLiveTextHitTestingIsThePhotoNeverTheLetterbox() {

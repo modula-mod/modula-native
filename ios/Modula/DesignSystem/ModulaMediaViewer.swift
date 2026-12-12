@@ -76,7 +76,10 @@ struct ModulaMediaViewerControls: View {
     var allowsShare: Bool
     var isVideo: Bool = false
     var caption: String? = nil
-    var onDismiss: () -> Void
+    /// True only once on-device analysis actually found text on this page:
+    /// no text, no door. Entering the mode is the person's explicit choice.
+    var showsSelectText: Bool = false
+    var onSelectText: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var captionExpanded = false
@@ -84,7 +87,11 @@ struct ModulaMediaViewerControls: View {
     var body: some View {
         VStack {
             HStack(spacing: ModulaSpacing.sm) {
-                ModulaCloseButton(title: "Close media", size: ModulaLayout.minimumTouch, action: onDismiss)
+                // The close button itself lives in the viewer's persistent
+                // top layer (never hidden with these controls); this keeps
+                // the title centred under it.
+                Color.clear.frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                    .accessibilityHidden(true)
                 Spacer()
                 VStack(spacing: 1) {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
@@ -128,6 +135,25 @@ struct ModulaMediaViewerControls: View {
             .padding(.horizontal, ModulaSpacing.md)
             .padding(.top, ModulaSpacing.xs)
             Spacer()
+            if showsSelectText {
+                HStack {
+                    Spacer()
+                    Button(action: onSelectText) {
+                        Label("Select text", systemImage: "text.viewfinder")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, ModulaSpacing.md)
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .modulaGlass(in: Capsule(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Select text in this photo")
+                    .accessibilityHint("Turns on text selection. Done turns it off again.")
+                    .accessibilityIdentifier("media.viewer.selectText")
+                }
+                .padding(.horizontal, ModulaSpacing.md)
+                .padding(.bottom, count > 1 || caption != nil ? ModulaSpacing.xs : ModulaSpacing.md)
+            }
             if count > 1 {
                 HStack(spacing: 6) {
                     ForEach(0..<count, id: \.self) { page in
@@ -192,6 +218,12 @@ struct ModulaMediaViewer: View {
     @State private var controlsVisible = true
     /// 0…1 while the current page is pulled down to close (finger-following dismiss).
     @State private var pullProgress: CGFloat = 0
+    /// Find 304A: the selected page whose on-device analysis found text, and
+    /// the page the person explicitly put into text-selection mode. The
+    /// VisionKit view accepts no touch at all outside that mode, so the
+    /// ordinary viewer gestures never compete with it on any photo.
+    @State private var liveTextAvailablePageID: String?
+    @State private var liveTextActivePageID: String?
 
     init(
         items: [ModulaMediaViewerItem],
@@ -236,15 +268,29 @@ struct ModulaMediaViewer: View {
                         onZoomChanged: { zoomed in zoomedPageID = zoomed ? item.id : nil },
                         onDismiss: dismiss,
                         onToggleControls: { controlsVisible.toggle() },
-                        onPullChanged: { pullProgress = $0 }
+                        onPullChanged: { pullProgress = $0 },
+                        isLiveTextActive: liveTextActivePageID == item.id,
+                        onLiveTextAvailabilityChanged: { available in
+                            if available {
+                                if selection == item.id { liveTextAvailablePageID = item.id }
+                            } else {
+                                if liveTextAvailablePageID == item.id { liveTextAvailablePageID = nil }
+                                // Fail safe: a page that stops being eligible
+                                // (zoom, re-decode, paging away) leaves the
+                                // mode too, never a mode with nothing in it.
+                                if liveTextActivePageID == item.id { liveTextActivePageID = nil }
+                            }
+                        }
                     )
                     .tag(item.id)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .scrollDisabled(zoomedPageID != nil)
+            // Paging is off in text-selection mode by design, not by
+            // gesture arbitration: Done (or Close) is the way out.
+            .scrollDisabled(zoomedPageID != nil || liveTextActivePageID != nil)
 
-            if controlsVisible, let currentItem {
+            if controlsVisible, liveTextActivePageID == nil, let currentItem {
                 ModulaMediaViewerControls(
                     title: currentItem.title,
                     index: currentIndex,
@@ -253,16 +299,64 @@ struct ModulaMediaViewer: View {
                     allowsShare: currentItem.allowsShare,
                     isVideo: currentItem.isVideo,
                     caption: currentItem.caption,
-                    onDismiss: dismiss
+                    showsSelectText: liveTextAvailablePageID == currentItem.id,
+                    onSelectText: {
+                        HapticEngine.shared.play(.selectionChanged)
+                        liveTextActivePageID = currentItem.id
+                        controlsVisible = false
+                    }
                 )
                 .opacity(1 - min(pullProgress * 3, 1))
                 .transition(.opacity)
+            }
+
+            // The safe exit, in the top layer of the ZStack: above the
+            // paging TabView, above every page and above the VisionKit
+            // view, and never hidden with the controls or faded by a pull.
+            // Whatever any system interaction does with touches below it,
+            // Close is always visible, tappable and in the accessibility
+            // tree; in text-selection mode Done sits beside it.
+            VStack {
+                HStack(spacing: ModulaSpacing.sm) {
+                    ModulaCloseButton(title: "Close media", size: ModulaLayout.minimumTouch, action: dismiss)
+                    Spacer()
+                    if liveTextActivePageID != nil {
+                        Button {
+                            HapticEngine.shared.play(.selectionChanged)
+                            liveTextActivePageID = nil
+                            controlsVisible = true
+                        } label: {
+                            Text("Done")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, ModulaSpacing.md)
+                                .frame(minHeight: ModulaLayout.minimumTouch)
+                                .modulaGlass(in: Capsule(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Done selecting text")
+                        .accessibilityIdentifier("media.viewer.liveTextDone")
+                    }
+                }
+                .padding(.horizontal, ModulaSpacing.md)
+                .padding(.top, ModulaSpacing.xs)
+                Spacer()
+            }
+        }
+        .accessibilityAction(.escape) {
+            if liveTextActivePageID != nil {
+                liveTextActivePageID = nil
+                controlsVisible = true
+            } else {
+                dismiss()
             }
         }
         .statusBarHidden(true)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: controlsVisible)
         .onChange(of: selection) { _, _ in
             zoomedPageID = nil
+            liveTextActivePageID = nil
+            liveTextAvailablePageID = nil
             HapticEngine.shared.play(.selectionChanged)
             prefetchNeighbours()
         }
@@ -307,6 +401,9 @@ struct ModulaMediaViewerPage: View {
     var onToggleControls: () -> Void
     /// Pull-down-to-close progress (0…1) so the viewer can fade its backdrop with the finger.
     var onPullChanged: (CGFloat) -> Void = { _ in }
+    /// Find 304A explicit text-selection mode for this page.
+    var isLiveTextActive: Bool = false
+    var onLiveTextAvailabilityChanged: (Bool) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scale: CGFloat = 1
@@ -335,11 +432,15 @@ struct ModulaMediaViewerPage: View {
             .offset(x: settledOffset.width + gestureOffset.width, y: settledOffset.height + gestureOffset.height)
             .contentShape(Rectangle())
             .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
-            .gesture(magnifyGesture, including: item.isVideo ? .subviews : .all)
-            .simultaneousGesture(panGesture)
+            // In text-selection mode the viewer's own pinch and drag are
+            // masked out (.subviews, as video pages already do, so the
+            // interaction below keeps its gestures) and its taps do
+            // nothing; Close/Done above are the exit.
+            .gesture(magnifyGesture, including: isLiveTextActive || item.isVideo ? .subviews : .all)
+            .simultaneousGesture(panGesture, including: isLiveTextActive ? .subviews : .all)
             // Enhancements-50: double-tap registered first so it isn't swallowed by the single tap.
-            .onTapGesture(count: 2) { location in if !item.isVideo { toggleZoom(at: location) } }
-            .onTapGesture { onToggleControls() }
+            .onTapGesture(count: 2) { location in if !item.isVideo, !isLiveTextActive { toggleZoom(at: location) } }
+            .onTapGesture { if !isLiveTextActive { onToggleControls() } }
             .onChange(of: isSelected) { _, selected in if !selected { reset() } }
             .onChange(of: pullProgress) { _, progress in onPullChanged(progress) }
             .accessibilityLabel(item.accessibilityDescription)
@@ -365,8 +466,10 @@ struct ModulaMediaViewerPage: View {
                     if ModulaLiveTextGate.isEligible(isSupported: ImageAnalyzer.isSupported, isStill: image.images == nil) {
                         ModulaLiveTextImageView(
                             image: image,
-                            isEnabled: ModulaLiveTextGate.shouldEnable(isSelected: isSelected, scale: scale, settledScale: settledScale),
-                            supplementaryBottomInset: item.caption == nil ? 56 : 148
+                            isPageEligible: ModulaLiveTextGate.shouldAnalyse(isSelected: isSelected, scale: scale, settledScale: settledScale),
+                            isTextSelectionActive: isLiveTextActive,
+                            supplementaryBottomInset: item.caption == nil ? 56 : 148,
+                            onAvailabilityChanged: onLiveTextAvailabilityChanged
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -594,10 +697,12 @@ enum ModulaImageActions {
 // MARK: - Find 304A: Live Text, text selection only
 
 /// Pure gate for 304A, factored so the contract is testable without VisionKit.
-/// Live Text exists only on a supported device, on a still, on the selected page,
-/// and only while that page is unzoomed — zooming, paging away or dismissing
-/// removes the interaction rather than letting it compete with the viewer's own
-/// pinch, pan, paging and pull-to-dismiss gestures.
+/// Analysis runs only on a supported device, on a still, on the selected page,
+/// and only while that page is unzoomed. Finding text only offers a "Select
+/// text" door: the VisionKit view accepts touches solely inside the explicit
+/// text-selection mode the person entered, so on every photo — text or not,
+/// letterboxed or full-bleed — the ordinary pinch, pan, paging, tap and
+/// pull-to-dismiss never compete with a system interaction at all.
 enum ModulaLiveTextGate {
     /// The viewer's own zoomed threshold (paging disables past it too).
     static let unzoomedLimit: CGFloat = 1.05
@@ -606,7 +711,7 @@ enum ModulaLiveTextGate {
         isSupported && isStill
     }
 
-    static func shouldEnable(isSelected: Bool, scale: CGFloat, settledScale: CGFloat) -> Bool {
+    static func shouldAnalyse(isSelected: Bool, scale: CGFloat, settledScale: CGFloat) -> Bool {
         isSelected && scale <= unzoomedLimit && settledScale <= unzoomedLimit
     }
 
@@ -616,6 +721,15 @@ enum ModulaLiveTextGate {
     /// read — never the transcript.
     static func shouldApplyAnalysis(hasTextResults: Bool) -> Bool {
         hasTextResults
+    }
+
+    /// The touch gate, and the whole safety argument: touches belong to
+    /// VisionKit only when text was actually found, the page is still the
+    /// selected unzoomed one, AND the person explicitly entered
+    /// text-selection mode. A text photo being merely viewed accepts
+    /// nothing, exactly like a no-text one.
+    static func shouldAcceptTouches(isTextSelectionActive: Bool, hasTextResults: Bool, isPageEligible: Bool) -> Bool {
+        isTextSelectionActive && hasTextResults && isPageEligible
     }
 
     /// Where an aspect-fit image actually sits inside its bounds.
@@ -637,11 +751,13 @@ enum ModulaLiveTextGate {
     }
 }
 
-/// The image view Live Text sits on. Even with an analysis applied it
-/// refuses touches in the letterbox, so tap-for-controls, paging and
-/// pull-to-dismiss there stay the viewer's. Views the system
-/// interaction itself adds (its Live Text button, selection handles)
-/// are subviews and keep their own hits wherever they sit.
+/// The image view Live Text sits on. It only ever receives touches in
+/// explicit text-selection mode (interaction is disabled otherwise, which
+/// also blocks any subview the system adds); even then the view itself
+/// refuses the letterbox. Views the system interaction adds (its Live Text
+/// button, selection handles) keep their own hits — in that mode paging and
+/// the viewer's gestures are deliberately off and Close/Done sit in a layer
+/// above this view, so no subview shape can trap the person.
 private final class ModulaLiveTextUIImageView: UIImageView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard let hit = super.hitTest(point, with: event) else { return nil }
@@ -665,20 +781,16 @@ private enum ModulaLiveTextAnalyzer {
 /// The loaded still in a `UIImageView`, so VisionKit calculates the contents rect
 /// itself, with an `ImageAnalysisInteraction` limited to text selection.
 ///
-/// Gesture contract: the image view does not accept touches at all until an
-/// analysis that actually found text (`hasResults(for: .text)` — the Boolean
-/// only, never the transcript) for the exact image on screen has been
-/// applied, and even then only inside the photo's aspect-fit rect, never
-/// the letterbox (the system interaction's own subviews keep their hits).
-/// It stops
-/// accepting them once zoom passes the viewer's own zoomed threshold, and
-/// when the page is paged away from or dismissed,
-/// so pinch, double-tap, paging, pull-to-dismiss and tap-for-controls keep the
-/// viewer's existing gesture stack. While unzoomed and selected, the system's
-/// text-selection interaction (long-press and the Live Text button) is the only
-/// addition. This still needs Andrei's phone QA: if zoom or paging regresses
-/// there, this slice stops rather than shipping a viewer that selects text but
-/// no longer zooms.
+/// Gesture contract: the image view does not accept touches while a photo
+/// is merely being viewed. An analysis that actually found text
+/// (`hasResults(for: .text)` — the Boolean only, never the transcript) for
+/// the exact image on screen only reports availability, which offers the
+/// "Select text" door; touches turn on solely in the explicit mode behind
+/// that door, where the viewer disables paging and its own pinch/drag/taps
+/// and keeps Close and Done in a layer above this view. Zooming, paging
+/// away, a re-decode or dismissal clears the analysis and the mode with it.
+/// Phone QA still checks how selection itself feels, but no gesture outcome
+/// can trap the viewer or regress ordinary viewing.
 ///
 /// No QR or machine-readable codes, no data detectors (long-press detectors are
 /// disabled too), no Quick Actions and no subject lifting: the configuration is
@@ -688,9 +800,11 @@ private enum ModulaLiveTextAnalyzer {
 /// dense screenshots.
 private struct ModulaLiveTextImageView: UIViewRepresentable {
     let image: UIImage
-    var isEnabled: Bool
+    var isPageEligible: Bool
+    var isTextSelectionActive: Bool
     /// Keeps the system's Live Text button clear of the page dots and caption panel.
     var supplementaryBottomInset: CGFloat
+    var onAvailabilityChanged: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -702,14 +816,17 @@ private struct ModulaLiveTextImageView: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.defaultLow, for: .vertical)
-        // Touches belong to the viewer until an analysis is actually applied.
+        // Touches belong to the viewer outside explicit text-selection mode.
         view.isUserInteractionEnabled = false
         view.addInteraction(context.coordinator.interaction)
         return view
     }
 
     func updateUIView(_ view: UIImageView, context: Context) {
-        context.coordinator.update(view, image: image, isEnabled: isEnabled, bottomInset: supplementaryBottomInset)
+        context.coordinator.update(view, image: image, isPageEligible: isPageEligible,
+                                   isTextSelectionActive: isTextSelectionActive,
+                                   bottomInset: supplementaryBottomInset,
+                                   onAvailabilityChanged: onAvailabilityChanged)
     }
 
     static func dismantleUIView(_ view: UIImageView, coordinator: Coordinator) {
@@ -721,16 +838,22 @@ private struct ModulaLiveTextImageView: UIViewRepresentable {
         let interaction = ImageAnalysisInteraction()
         private var task: Task<Void, Never>?
         private var generation = 0
-        private var isEnabled = false
+        private var isPageEligible = false
+        private var isTextSelectionActive = false
         private var attempted = false
         private var bottomInset: CGFloat?
+        private var onAvailabilityChanged: ((Bool) -> Void)?
+        private var reportedAvailable: Bool?
 
         init() {
             interaction.preferredInteractionTypes = []
             interaction.allowLongPressForDataDetectorsInTextMode = false
         }
 
-        func update(_ view: UIImageView, image: UIImage, isEnabled: Bool, bottomInset: CGFloat) {
+        func update(_ view: UIImageView, image: UIImage, isPageEligible: Bool,
+                    isTextSelectionActive: Bool, bottomInset: CGFloat,
+                    onAvailabilityChanged: @escaping (Bool) -> Void) {
+            self.onAvailabilityChanged = onAvailabilityChanged
             if self.bottomInset != bottomInset {
                 self.bottomInset = bottomInset
                 interaction.supplementaryInterfaceContentInsets = UIEdgeInsets(top: 72, left: 16, bottom: bottomInset, right: 16)
@@ -742,15 +865,17 @@ private struct ModulaLiveTextImageView: UIViewRepresentable {
                 view.image = image
                 attempted = false
             }
-            if self.isEnabled != isEnabled {
-                self.isEnabled = isEnabled
-                if !isEnabled {
+            if self.isPageEligible != isPageEligible {
+                self.isPageEligible = isPageEligible
+                if !isPageEligible {
                     clear(view)
                     attempted = false
                 }
             }
+            self.isTextSelectionActive = isTextSelectionActive
+            refreshInteraction(view)
             // State transitions only: no per-frame work while a gesture runs.
-            guard isEnabled, !attempted else { return }
+            guard isPageEligible, !attempted else { return }
             attempted = true
             analyse(view, image: image)
         }
@@ -762,6 +887,29 @@ private struct ModulaLiveTextImageView: UIViewRepresentable {
             interaction.preferredInteractionTypes = []
             interaction.analysis = nil
             view.isUserInteractionEnabled = false
+            report(false)
+        }
+
+        /// One place decides whether VisionKit may touch anything, from the
+        /// pure gate. The analysis is only ever stored when it found text.
+        private func refreshInteraction(_ view: UIImageView) {
+            let accepts = ModulaLiveTextGate.shouldAcceptTouches(
+                isTextSelectionActive: isTextSelectionActive,
+                hasTextResults: interaction.analysis != nil,
+                isPageEligible: isPageEligible)
+            // On change only, so a re-render never resets a live selection.
+            guard view.isUserInteractionEnabled != accepts else { return }
+            interaction.preferredInteractionTypes = accepts ? .textSelection : []
+            view.isUserInteractionEnabled = accepts
+        }
+
+        /// Availability is reported out of the view update that caused it,
+        /// in order, and only on change.
+        private func report(_ available: Bool) {
+            guard reportedAvailable != available else { return }
+            reportedAvailable = available
+            let callback = onAvailabilityChanged
+            DispatchQueue.main.async { callback?(available) }
         }
 
         private func analyse(_ view: UIImageView, image: UIImage) {
@@ -773,21 +921,26 @@ private struct ModulaLiveTextImageView: UIViewRepresentable {
                 // analysis begins.
                 try? await Task.sleep(for: .milliseconds(400))
                 guard let self, let view, !Task.isCancelled,
-                      self.generation == token, self.isEnabled, view.image === image else { return }
+                      self.generation == token, self.isPageEligible, view.image === image else { return }
                 guard let analysis = try? await ModulaLiveTextAnalyzer.shared.analyze(
                     image, configuration: ImageAnalyzer.Configuration([.text])
                 ) else { return }
                 // Analysis takes an indeterminate time: apply it only if the exact
                 // image is still on screen, still selected and still unzoomed.
                 guard !Task.isCancelled, self.generation == token,
-                      self.isEnabled, view.image === image else { return }
-                // Has-results gate: no text found means nothing is
-                // applied and the view never accepts a touch.
+                      self.isPageEligible, view.image === image else { return }
+                // Has-results gate: no text found means nothing is stored,
+                // no door is offered and the view never accepts a touch.
                 guard ModulaLiveTextGate.shouldApplyAnalysis(
-                    hasTextResults: analysis.hasResults(for: .text)) else { return }
+                    hasTextResults: analysis.hasResults(for: .text)) else {
+                    self.report(false)
+                    return
+                }
+                // Stored, not switched on: touches wait for the person's
+                // explicit "Select text".
                 self.interaction.analysis = analysis
-                self.interaction.preferredInteractionTypes = .textSelection
-                view.isUserInteractionEnabled = true
+                self.refreshInteraction(view)
+                self.report(true)
             }
         }
     }
