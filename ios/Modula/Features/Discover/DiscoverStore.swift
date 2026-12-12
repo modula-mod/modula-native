@@ -105,10 +105,13 @@ final class DiscoverStore {
     /// dropped whole, so a slow reply for an old query/scope/account can
     /// never overwrite, append to or fail fresher results.
     private var searchGeneration = 0
-    /// Bumped by every scope refresh. A page requested under an older
-    /// generation is dropped: pull-to-refresh while the next page was in
-    /// flight used to append the stale page to the fresh list and restore
-    /// its cursor, so paging walked backwards.
+    /// Bumped by every scope refresh and by account change. A page
+    /// requested under an older generation is dropped: pull-to-refresh
+    /// while the next page was in flight used to append the stale page
+    /// to the fresh list and restore its cursor, so paging walked
+    /// backwards. This guard covers loadMore pages only; the refresh
+    /// paths themselves still publish without a generation check
+    /// (pre-existing), so the store is not race-free as a whole.
     private var scopeGenerations: [DiscoverRoute: Int] = [:]
 
     convenience init(client: GreenfieldClient) {
@@ -690,6 +693,14 @@ final class DiscoverStore {
         // first search reuse a generation an in-flight request from the
         // previous account still held, so its late reply passed the guard.
         searchGeneration += 1
+        // The same rule for scope pages: a loadMore page in flight for
+        // the previous account must not pass its guard after the reset
+        // and append that account's items, cursor and loaded state into
+        // the next account's empty store. Increment every scope, never
+        // zero or clear, matching searchGeneration.
+        for scope in DiscoverRoute.allCases {
+            scopeGenerations[scope, default: 0] += 1
+        }
         UserDefaults.standard.removeObject(forKey: TopicPreferences.storageKey)
         // Drop the repository's cached pages (dashboard, search) so the next account is
         // never served the previous account's data. Unstructured Task matches the
