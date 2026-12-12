@@ -312,7 +312,7 @@ final class ModuleVersionSwitchStoreTests: XCTestCase {
 /// Find 96: the collapsed changelog never hides your version, and "since
 /// yours" is the registry's direction, not string comparison.
 final class ModuleVersionTimelineTests: XCTestCase {
-    private func list(_ rows: [(String, String, Bool)]) throws -> ModuleVersionList {
+    private func makeList(_ rows: [(String, String, Bool)]) throws -> ModuleVersionList {
         try XCTUnwrap(ModuleVersionList(json: .object([
             "moduleId": .string("digital.modula.example"),
             "installedVersion": .string("1.0.0"),
@@ -329,7 +329,7 @@ final class ModuleVersionTimelineTests: XCTestCase {
     }
 
     func testCollapsedTimelineAlwaysShowsYourVersion() throws {
-        let list = try list([
+        let list = try makeList([
             ("5.0.0", "upgrade", false), ("4.0.0", "upgrade", false),
             ("3.0.0", "upgrade", false), ("2.0.0", "upgrade", false),
             ("1.0.0", "none", true), ("0.9.0", "downgrade", false),
@@ -342,14 +342,14 @@ final class ModuleVersionTimelineTests: XCTestCase {
     }
 
     func testCurrentInsideCollapsedRowsIsNotDuplicated() throws {
-        let list = try list([
+        let list = try makeList([
             ("2.0.0", "upgrade", false), ("1.0.0", "none", true),
             ("0.9.0", "downgrade", false), ("0.8.0", "downgrade", false),
             ("0.7.0", "downgrade", false),
         ])
         XCTAssertEqual(list.visible(collapsedCount: 4, showAll: false).map(\.version),
                        ["2.0.0", "1.0.0", "0.9.0", "0.8.0"])
-        let short = try list([("1.0.0", "none", true)])
+        let short = try makeList([("1.0.0", "none", true)])
         XCTAssertEqual(short.visible(collapsedCount: 4, showAll: false).count, 1)
         XCTAssertTrue(short.newerThanInstalled.isEmpty)
     }
