@@ -811,3 +811,32 @@ private struct SpyPublishingRepository: PublishingRepository {
         throw error
     }
 }
+
+
+/// Find 91: media-description reminder scope and the shared wire limit.
+final class MediaDescriptionReminderTests: XCTestCase {
+    private func media(_ kind: CreationMedia.Kind, alt: String = "") -> CreationMedia {
+        CreationMedia(id: "m", kind: kind, filename: "f", altText: alt,
+                      pixelWidth: nil, pixelHeight: nil, byteCount: nil, duration: nil, sensitive: false)
+    }
+
+    func testReminderCoversPhotosAndVideosOnly() {
+        XCTAssertTrue(media(.image).needsDescriptionReminder)
+        XCTAssertTrue(media(.video).needsDescriptionReminder, "Video descriptions are sent and spoken too")
+        XCTAssertTrue(media(.image, alt: "  \n ").needsDescriptionReminder, "Whitespace is no description")
+        XCTAssertFalse(media(.image, alt: "A harbour at dawn").needsDescriptionReminder)
+        XCTAssertFalse(media(.video, alt: "Waves").needsDescriptionReminder)
+        XCTAssertFalse(media(.audio).needsDescriptionReminder)
+        XCTAssertFalse(media(.pdf).needsDescriptionReminder)
+        XCTAssertFalse(media(.document).needsDescriptionReminder)
+    }
+
+    func testDescriptionLimitMatchesTheWire() {
+        XCTAssertEqual(CreationMedia.descriptionLimit, 500)
+        XCTAssertTrue(CreationMedia.descriptionWithinLimit(String(repeating: "a", count: 500)))
+        XCTAssertFalse(CreationMedia.descriptionWithinLimit(String(repeating: "a", count: 501)))
+        // The wire trims before capping, so the editor counts trimmed too.
+        XCTAssertTrue(CreationMedia.descriptionWithinLimit("  " + String(repeating: "a", count: 500) + "\n"))
+        XCTAssertTrue(CreationMedia.descriptionWithinLimit(""))
+    }
+}

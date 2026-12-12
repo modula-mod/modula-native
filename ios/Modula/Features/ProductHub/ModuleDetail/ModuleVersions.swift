@@ -44,7 +44,10 @@ struct ModuleVersionOption: Equatable, Identifiable, Sendable {
         self.releaseId = releaseId
         releaseState = json["releaseState"]?.string ?? "unknown"
         publishedAt = ModuleListing.date(json["publishedAt"]?.string)
-        releaseNotes = json["releaseNotes"]?.string.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        releaseNotes = json["releaseNotes"]?.string.flatMap {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
         let trust = json["trust"]
         signatureState = trust?["signatureState"]?.string ?? "unsigned"
         verified = trust?["verified"]?.bool ?? false
@@ -98,6 +101,26 @@ struct ModuleVersionList: Equatable, Sendable {
         latestVersion = json["latestVersion"]?.string
         updateAvailable = json["updateAvailable"]?.bool ?? false
         versions = (json["versions"]?.array ?? []).prefix(100).compactMap(ModuleVersionOption.init(json:))
+    }
+
+    /// Find 96: releases the registry itself calls upgrades from the
+    /// installation, revoked/quarantined ones excluded. Direction is
+    /// the server's, never version-string
+    /// comparison on the device.
+    var newerThanInstalled: [ModuleVersionOption] {
+        versions.filter { $0.direction == .upgrade && !$0.revoked && !$0.quarantined }
+    }
+
+    /// The collapsed timeline never hides the version you are on: if it
+    /// falls past the first rows it is appended, which keeps server order
+    /// (it was after those rows already).
+    func visible(collapsedCount: Int, showAll: Bool) -> [ModuleVersionOption] {
+        guard !showAll, versions.count > collapsedCount else { return versions }
+        var rows = Array(versions.prefix(collapsedCount))
+        if let current = versions.first(where: \.isCurrent), !rows.contains(where: { $0.id == current.id }) {
+            rows.append(current)
+        }
+        return rows
     }
 }
 

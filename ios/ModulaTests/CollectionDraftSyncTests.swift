@@ -83,3 +83,17 @@ final class CollectionDraftSyncTests: XCTestCase {
         return defaults
     }
 }
+
+
+/// Find 92: only a server 404 for the post earns the unavailable tombstone.
+final class SavedPostLoadFailureTests: XCTestCase {
+    func testOnlyResourceNotFoundIsUnavailable() {
+        XCTAssertTrue(SavedPostLoadFailure.isUnavailable(APIError.rejected(404, "NOT_FOUND")))
+        XCTAssertFalse(SavedPostLoadFailure.isUnavailable(APIError.rejected(500, "INTERNAL")))
+        XCTAssertFalse(SavedPostLoadFailure.isUnavailable(APIError.rejected(401, "UNAUTHENTICATED")))
+        XCTAssertFalse(SavedPostLoadFailure.isUnavailable(APIError.routeNotFound),
+                       "A missing route is not a deleted post")
+        XCTAssertFalse(SavedPostLoadFailure.isUnavailable(APIError.invalidResponse))
+        XCTAssertFalse(SavedPostLoadFailure.isUnavailable(URLError(.notConnectedToInternet)))
+    }
+}

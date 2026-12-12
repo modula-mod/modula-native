@@ -38,7 +38,7 @@ struct CreationStudioView: View {
     @State private var publishTask: Task<Void, Never>?
     @State private var publishMorph = false
     @State private var showsAltPrompt = false
-    @AppStorage("compose.altTextPrompt.off") private var altPromptOff = false
+    @AppStorage(MediaDescriptionReminder.offStorageKey) private var altPromptOff = false
     @StateObject private var photoLibrary = ModulaPhotoLibraryModel(includeVideos: true)
     @State private var showsFullCamera = false
     @State private var cameraLibraryItems: [PhotosPickerItem] = []
@@ -131,15 +131,22 @@ struct CreationStudioView: View {
             }
             Button("Continue Editing", role: .cancel) {}
         }
-        .confirmationDialog("Add alt text?", isPresented: $showsAltPrompt, titleVisibility: .visible) {
-            Button("Add Alt Text") {
-                store.altTextMediaID = store.draft.media.first { $0.kind == .image && $0.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.id
+        .confirmationDialog("Add media descriptions?", isPresented: $showsAltPrompt, titleVisibility: .visible) {
+            Button("Add Description") {
+                store.altTextMediaID = store.draft.media.first(where: \.needsDescriptionReminder)?.id
             }
-            Button("Post Without") { startPublishing(store) }
+            Button("Post Anyway") { startPublishing(store) }
             Button("Don't Ask Again") { altPromptOff = true; startPublishing(store) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Some photos have no description. Alt text helps people who use VoiceOver.")
+            // Find 91: the real count, photos and videos both. No
+            // "decorative" choice — the server has no decorative state,
+            // so offering one would store nothing. "Don't Ask Again" can
+            // be undone in Settings, Accessibility.
+            let missing = store.draft.media.filter(\.needsDescriptionReminder).count
+            Text(missing == 1
+                 ? "1 photo or video has no description. Descriptions help people who use VoiceOver."
+                 : "\(missing) photos or videos have no description. Descriptions help people who use VoiceOver.")
         }
         .sheet(item: altTextBinding(store)) { media in
             Group {
@@ -288,7 +295,7 @@ struct CreationStudioView: View {
             }
 
             Button {
-                if !altPromptOff, store.draft.media.contains(where: { $0.kind == .image && $0.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                if !altPromptOff, store.draft.media.contains(where: \.needsDescriptionReminder) {
                     showsAltPrompt = true
                 } else {
                     startPublishing(store)
