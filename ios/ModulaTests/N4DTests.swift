@@ -793,6 +793,18 @@ final class CollectionsDraftsShareTests: XCTestCase {
         XCTAssertEqual(ModulaPullDestination.resolve(horizontal: 220), .ai)
         XCTAssertEqual(ModulaPullDestination.allCases.map(\.title), ["Command", "Refresh", "Search", "AI Mode"])
     }
+
+    func testPullToSearchOffRemovesOnlyTheSearchSlot() {
+        // The slide that would open Search refreshes instead; Command and
+        // AI Mode keep their thresholds, and the chooser shows no Search.
+        XCTAssertEqual(ModulaPullDestination.resolve(horizontal: 88, includeSearch: false), .refresh)
+        XCTAssertEqual(ModulaPullDestination.resolve(horizontal: 167, includeSearch: false), .refresh)
+        XCTAssertEqual(ModulaPullDestination.resolve(horizontal: 168, includeSearch: false), .ai)
+        XCTAssertEqual(ModulaPullDestination.resolve(horizontal: -88, includeSearch: false), .command)
+        XCTAssertEqual(ModulaPullDestination.shown(includeSearch: false).map(\.title),
+                       ["Command", "Refresh", "AI Mode"])
+        XCTAssertEqual(ModulaPullDestination.shown(includeSearch: true), ModulaPullDestination.allCases)
+    }
 }
 
 /// Audit 15: share retry idempotency. The server dedupes a plaintext send

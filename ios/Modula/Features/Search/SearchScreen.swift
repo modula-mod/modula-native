@@ -84,6 +84,7 @@ struct SearchScreen: View {
                 VStack(spacing: 0) {
                     SearchOverlayHeader(
                         query: $query,
+                        isPanelOpen: app.navigation.spatial.isSearchOpen,
                         focused: $fieldFocused,
                         isSaved: hasQuery ? isSaved(query) : false,
                         onBack: { overlay?.close() },

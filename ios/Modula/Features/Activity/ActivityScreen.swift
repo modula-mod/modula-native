@@ -173,6 +173,18 @@ struct ActivityScreen: View {
         }
         .modulaShellPullActions { await refreshAll() }
         .toolbar {
+            // Search is always one visible tap away; the pull-down slide is
+            // only an accelerator into the same full-body Search panel.
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    app.navigation.open(.search(.root(nil)))
+                    HapticEngine.shared.play(.navigation)
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .accessibilityLabel("Search")
+                .accessibilityIdentifier("activity.search")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Mark All as Read", systemImage: "checkmark.circle") {
