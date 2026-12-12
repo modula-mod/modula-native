@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "modula.moliboo.equipment.1",
+  "id": "umbrella-shield",
+  "name": "Umbrella Shield",
+  "plainSentence": "A little umbrella held like a shield.",
+  "slot": "offHand",
+  "kind": "umbrellaShield",
+  "rarity": "common",
+  "fits": [
+    "groundedBlob",
+    "cub"
+  ],
+  "art": {
+    "ref": "equipment/umbrella-shield",
+    "size": 0.7,
+    "pivot": {
+      "x": 0.5,
+      "y": 0.9
+    }
+  },
+  "expression": {
+    "material": "cloth"
+  },
+  "boundDefault": "bound"
+}

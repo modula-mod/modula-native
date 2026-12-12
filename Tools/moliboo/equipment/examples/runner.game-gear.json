@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "modula.gubic.gear.1",
+  "gameId": "runner",
+  "mode": "cosmetic",
+  "acceptedSlots": [
+    "head",
+    "back",
+    "feet"
+  ]
+}

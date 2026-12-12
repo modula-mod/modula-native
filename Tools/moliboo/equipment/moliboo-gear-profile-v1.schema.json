@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Server-defined gear profile v1 (E3). Provisional ceilings; normative validator equipment.mjs. Never client-declared, never shown without a live consuming game.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "itemId",
+    "slot",
+    "tier",
+    "stats",
+    "authority",
+    "source"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "modula.moliboo.gear-profile.1"
+    },
+    "itemId": {
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"
+    },
+    "slot": {
+      "enum": [
+        "mainHand",
+        "offHand",
+        "head",
+        "body",
+        "back",
+        "feet",
+        "amulet",
+        "charm"
+      ]
+    },
+    "tier": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "might": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "guard": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "agility": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "heart": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "spark": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        }
+      }
+    },
+    "set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "setId",
+        "piecesRequired",
+        "stats"
+      ],
+      "properties": {
+        "setId": {
+          "type": "string",
+          "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"
+        },
+        "piecesRequired": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 8
+        },
+        "stats": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "might": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "guard": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "agility": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "heart": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "spark": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            }
+          }
+        }
+      }
+    },
+    "enhancementAtPlus5": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "might": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "guard": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "agility": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "heart": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "spark": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        }
+      }
+    },
+    "authority": {
+      "const": "server"
+    },
+    "source": {
+      "enum": [
+        "earned",
+        "crafted",
+        "seasonal"
+      ]
+    }
+  }
+}

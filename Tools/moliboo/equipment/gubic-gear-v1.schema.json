@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Gubic gear opt-in v1 (E3, schema only; no live game). Normative validator: equipment.mjs (mode fences, caps, ranked rule).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "gameId",
+    "mode"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "modula.gubic.gear.1"
+    },
+    "gameId": {
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"
+    },
+    "mode": {
+      "enum": [
+        "none",
+        "cosmetic",
+        "gear"
+      ]
+    },
+    "acceptedSlots": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "mainHand",
+          "offHand",
+          "head",
+          "body",
+          "back",
+          "feet",
+          "amulet",
+          "charm"
+        ]
+      }
+    },
+    "gear": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gearSchemaVersion",
+        "stats",
+        "statCaps",
+        "scaling",
+        "explicitGearGame",
+        "modes"
+      ],
+      "properties": {
+        "gearSchemaVersion": {
+          "const": 1
+        },
+        "stats": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "might",
+              "guard",
+              "agility",
+              "heart",
+              "spark"
+            ]
+          }
+        },
+        "statCaps": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "might": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "guard": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "agility": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "heart": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "spark": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            }
+          }
+        },
+        "scaling": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "curve",
+            "floor"
+          ],
+          "properties": {
+            "curve": {
+              "enum": [
+                "flat",
+                "cappedLinear",
+                "diminishing"
+              ]
+            },
+            "floor": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1
+            }
+          }
+        },
+        "explicitGearGame": {
+          "type": "boolean"
+        },
+        "modes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "gear"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"
+              },
+              "kind": {
+                "enum": [
+                  "casual",
+                  "ranked",
+                  "leaderboard"
+                ]
+              },
+              "gear": {
+                "enum": [
+                  "full",
+                  "normalised",
+                  "cosmetic"
+                ]
+              },
+              "separateLadder": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

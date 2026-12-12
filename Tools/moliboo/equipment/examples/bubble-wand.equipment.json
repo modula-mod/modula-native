@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "modula.moliboo.equipment.1",
+  "id": "bubble-wand",
+  "name": "Bubble Wand",
+  "plainSentence": "A wand that leaves a trail of bubbles.",
+  "slot": "mainHand",
+  "kind": "bubbleWand",
+  "rarity": "common",
+  "fits": [
+    "groundedBlob",
+    "cub"
+  ],
+  "art": {
+    "ref": "equipment/bubble-wand",
+    "size": 0.55,
+    "pivot": {
+      "x": 0.2,
+      "y": 0.85
+    }
+  },
+  "expression": {
+    "material": "wood",
+    "trail": "bubbles",
+    "photoPose": "native:pose/wave"
+  },
+  "boundDefault": "bound"
+}

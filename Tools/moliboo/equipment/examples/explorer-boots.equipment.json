@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "modula.moliboo.equipment.1",
+  "id": "explorer-boots",
+  "name": "Explorer Boots",
+  "plainSentence": "Sturdy boots for Moliboos who have feet.",
+  "slot": "feet",
+  "kind": "boots",
+  "rarity": "common",
+  "fits": [
+    "groundedBlob",
+    "cub",
+    "objectRigid"
+  ],
+  "art": {
+    "ref": "equipment/explorer-boots",
+    "size": 0.4,
+    "pivot": {
+      "x": 0.5,
+      "y": 0.2
+    }
+  },
+  "expression": {
+    "material": "leather"
+  },
+  "boundDefault": "bound"
+}

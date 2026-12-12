@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "modula.moliboo.gear-profile.1",
+  "itemId": "umbrella-shield",
+  "slot": "offHand",
+  "tier": 1,
+  "stats": {
+    "guard": 3,
+    "heart": 1
+  },
+  "enhancementAtPlus5": {
+    "guard": 1
+  },
+  "authority": "server",
+  "source": "earned"
+}

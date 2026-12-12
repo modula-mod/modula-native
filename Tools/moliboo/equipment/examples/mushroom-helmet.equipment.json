@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "modula.moliboo.equipment.1",
+  "id": "mushroom-helmet",
+  "name": "Mushroom Helmet",
+  "plainSentence": "A soft mushroom helmet that bobs when your Moliboo hops.",
+  "slot": "head",
+  "kind": "helmet",
+  "rarity": "uncommon",
+  "fits": [
+    "groundedBlob",
+    "floatingBlob",
+    "wispDrop",
+    "cub",
+    "spriteWinged",
+    "objectRigid",
+    "longBody"
+  ],
+  "art": {
+    "ref": "equipment/mushroom-helmet",
+    "size": 0.62,
+    "pivot": {
+      "x": 0.5,
+      "y": 0.9
+    },
+    "drawOrder": 40
+  },
+  "expression": {
+    "material": "mushroom",
+    "glow": "soft",
+    "trail": "motes",
+    "idleFlourish": "native:flourish/bob"
+  },
+  "enhancementLadder": [
+    {
+      "level": 1,
+      "effect": "sheen",
+      "plainSentence": "A soft sheen on the cap."
+    },
+    {
+      "level": 2,
+      "effect": "richerMaterial",
+      "plainSentence": "Richer spots and stitching."
+    },
+    {
+      "level": 3,
+      "effect": "softGlow",
+      "plainSentence": "A gentle glow at dusk."
+    },
+    {
+      "level": 4,
+      "effect": "trail",
+      "plainSentence": "Tiny motes drift behind."
+    },
+    {
+      "level": 5,
+      "effect": "signatureFlourish",
+      "plainSentence": "The helmet tips itself when your Moliboo laughs."
+    }
+  ],
+  "boundDefault": "bound"
+}
