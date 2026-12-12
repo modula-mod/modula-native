@@ -304,7 +304,7 @@ struct CommunityEventView: View {
                     .accessibilityLabel("Share event")
                 }
                 HStack {
-                    Label("\(event.goingCount) going", systemImage: "person.2")
+                    Label(event.capacitySummary ?? "\(event.goingCount) going", systemImage: "person.2")
                     Spacer()
                     Text("\(event.interestedCount) interested")
                 }
@@ -331,7 +331,10 @@ struct CommunityEventView: View {
         .disabled(
             event.status != "scheduled" || app.communities.actionInProgress
                 || !app.communities.capabilities.canVoteAndRSVP
+                || (response == .going && event.goingBlockedByCapacity)
         )
+        .accessibilityHint(response == .going && event.goingBlockedByCapacity
+            ? "This event is full. Interested is still available." : "")
         .accessibilityIdentifier("community.event.\(response.rawValue).\(event.id)")
     }
 

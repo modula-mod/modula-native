@@ -839,6 +839,42 @@ struct MessagingPrivacy: Hashable, Sendable, Equatable {
     var version = 0
 }
 
+/// Find 168 (native half): a signal the user switched off is not
+/// sent, not sent-and-hidden.
+///
+/// `MessagingPrivacy` defaults to everything on, so the defaults are
+/// never evidence: where the server has privacy controls, nothing
+/// goes out until the real settings have loaded for this account.
+/// The plaintext conversation mark-read is deliberately not gated
+/// here — the server needs it for the reader's own unread state and
+/// already keeps receipts reciprocal; the E2EE read call has no such
+/// job, it is purely a receipt (plus the disappearing timer below).
+enum MessagingSignalPolicy {
+    /// Typing only becomes a capability after the server probe, so
+    /// `privacyControls == false` here means a server with no such
+    /// setting to switch off, not "not probed yet".
+    static func maySendTyping(privacyControls: Bool, privacyLoaded: Bool, privacy: MessagingPrivacy) -> Bool {
+        !privacyControls || (privacyLoaded && privacy.typingIndicators)
+    }
+
+    /// Ordinary encrypted envelopes: the read call is sent only when
+    /// receipts are known to be on. Unknown (not probed, not loaded,
+    /// load failed, or a server without privacy controls) fails
+    /// closed — a missed receipt, never a leaked one.
+    ///
+    /// Disappearing envelopes are the stated exception, in Settings
+    /// copy as well as here: the server timer starts on that read
+    /// call, so withholding it would quietly keep a message the
+    /// sender set to disappear. Opening one therefore sends the
+    /// signal even with receipts off, and its disappearance can
+    /// reveal roughly when it was opened. Suppressing the exact
+    /// peer-visible `readAt` is the server half of find 168.
+    static func maySendE2EERead(privacyControls: Bool, privacyLoaded: Bool, privacy: MessagingPrivacy, disappearingSeconds: Int?) -> Bool {
+        if let disappearingSeconds, disappearingSeconds > 0 { return true }
+        return privacyControls && privacyLoaded && privacy.readReceipts
+    }
+}
+
 enum PresenceStatus: String, Hashable, Sendable {
     case online, offline, hidden
     init(parsing raw: String?) {

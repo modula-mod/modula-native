@@ -35,6 +35,25 @@ struct ProfileBadge: Equatable, Hashable, Sendable, Identifiable {
     var icon: String
     /// granted | earned
     var kind: String
+    // Find 196 claim record, all optional: absent on older servers and
+    // never filled with invented values. `description` is the definition's
+    // current criteria, not an award-time snapshot; `expiresAt` is null
+    // from the server because no expiry is stored.
+    var description: String? = nil
+    var awardedAt: String? = nil
+    var issuerLabel: String? = nil
+    var status: String? = nil
+    var expiresAt: String? = nil
+
+    /// A badge is tappable only when the server sent real details to show:
+    /// non-empty current criteria and a readable award date.
+    var hasClaimDetails: Bool {
+        guard let description,
+              !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let awardedAt, ModulaISODate.parse(awardedAt) != nil
+        else { return false }
+        return true
+    }
 
     static func from(_ value: JSONValue) -> ProfileBadge? {
         guard let id = value["id"]?.string, let label = value["label"]?.string else { return nil }
@@ -42,7 +61,12 @@ struct ProfileBadge: Equatable, Hashable, Sendable, Identifiable {
             id: id,
             label: label,
             icon: value["icon"]?.string ?? "",
-            kind: value["kind"]?.string ?? "granted"
+            kind: value["kind"]?.string ?? "granted",
+            description: value["description"]?.string,
+            awardedAt: value["awardedAt"]?.string,
+            issuerLabel: value["issuerLabel"]?.string,
+            status: value["status"]?.string,
+            expiresAt: value["expiresAt"]?.string
         )
     }
 

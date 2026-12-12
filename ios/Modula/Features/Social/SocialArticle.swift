@@ -43,11 +43,13 @@ import UIKit
 //   time at 200 words per minute.
 // ── Notes ────────────────────────────────────────────────────────────────
 // N1. Article images are Greenfield attachments (POST /v1/attachments/uploads,
-//     same session flow as the composer) referenced by attachmentId. The
-//     full-article DTO returns image blocks with attachmentId only (no
-//     resolved URL), so the reader shows a placeholder for in-body images
-//     until the server resolves block URLs; the header image DOES resolve
-//     (headerImageUrl on both DTOs).
+//     same session flow as the composer) referenced by attachmentId. Blocks
+//     stay raw on the wire (attachmentId XOR url, so a patch round-trips);
+//     find 226 adds a side map on the full-article DTO, `imageUrls`
+//     (attachmentId -> resolved URL, the same URLs renderedHtml and headerImageUrl carry),
+//     which the decoder applies to image blocks. An older server without
+//     the map keeps the reader's honest placeholder; the header image
+//     resolves via headerImageUrl on both DTOs.
 // N2. The editor's subtitle is a local draft field only — the server
 //     contract has no subtitle, so it is never sent on publish.
 // N3. No Premium gate: FEATURES.md notes X gates Articles behind Premium /
@@ -221,7 +223,7 @@ enum SocialArticleBlock: Hashable, Sendable {
     /// Decodes one block in the server shape (spans-based). A legacy plain
     /// "text" string is still accepted and run through the markup parser,
     /// so older local previews keep rendering.
-    init?(json value: JSONValue) {
+    init?(json value: JSONValue, imageUrls: [String: String] = [:]) {
         let rawType = (value["type"]?.string ?? value["kind"]?.string ?? "").lowercased()
         func spans() -> [SocialArticleSpan]? {
             if let array = value["spans"]?.array {
@@ -269,8 +271,12 @@ enum SocialArticleBlock: Hashable, Sendable {
             let mediaValue = value["media"] ?? value["attachment"] ?? value
             let attachmentID = value["attachmentId"]?.string ?? value["attachment_id"]?.string
                 ?? mediaValue["id"]?.string ?? UUID().uuidString
+            // An explicit block URL (external image) always wins and is
+            // never replaced from the map; only attachment blocks, which
+            // carry no URL of their own, resolve through find 226's map.
             let urlString = value["url"]?.string ?? mediaValue["url"]?.string
                 ?? mediaValue["originalURL"]?.string ?? mediaValue["originalUrl"]?.string
+                ?? imageUrls[attachmentID]
             let media = SocialPostMedia(
                 id: attachmentID,
                 url: urlString.flatMap(URL.init(string:)),
@@ -443,7 +449,15 @@ struct SocialArticle: Hashable, Sendable {
         guard case .object = value else { return nil }
         let title = (value["title"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let rawBlocks = value["body"]?.array ?? value["blocks"]?.array ?? value["content"]?.array ?? []
-        let blocks = rawBlocks.compactMap(SocialArticleBlock.init(json:))
+        // Find 226 side map; absent (older server, feed summary, or no
+        // attachment images) decodes exactly as before.
+        var imageUrls: [String: String] = [:]
+        if case .object(let map)? = value["imageUrls"] {
+            for (id, url) in map {
+                if let url = url.string, !url.isEmpty { imageUrls[id] = url }
+            }
+        }
+        let blocks = rawBlocks.compactMap { SocialArticleBlock(json: $0, imageUrls: imageUrls) }
         let summaryExcerpt = value["excerpt"]?.string
         guard !title.isEmpty || !blocks.isEmpty || summaryExcerpt != nil else { return nil }
         var headerImage: SocialPostMedia? = nil
