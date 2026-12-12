@@ -37,6 +37,7 @@ struct MolibooWorldView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @AppStorage("moliboo.world.navCollapsed") private var navCollapsed = true
     @AppStorage("moliboo.studio.forceReduceMotion") private var forceReduceMotion = false
@@ -225,6 +226,7 @@ struct MolibooWorldView: View {
                         stageArea.padding(.top, ModulaSpacing.sm)
                     }
                     if shows("identity") || shows("stage") { heroDashboardCard }
+                    if shows("stage") { atHomeCard }
                     if let greetingLine = greetingStore?.line {
                         // Presence S4 (§3): the ONE proactive line for
                         // this arrival — rendered only when the pure
@@ -740,7 +742,12 @@ struct MolibooWorldView: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, ModulaSpacing.sm)
-                    HStack(spacing: ModulaSpacing.xs) {
+                    // Trait capsules stack at accessibility sizes instead
+                    // of squeezing three labels across the phone.
+                    let traitLayout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(spacing: ModulaSpacing.xs))
+                        : AnyLayout(HStackLayout(spacing: ModulaSpacing.xs))
+                    traitLayout {
                         ForEach(traits, id: \.1) { t in
                             HStack(spacing: 5) {
                                 Image(systemName: t.0)
@@ -749,7 +756,7 @@ struct MolibooWorldView: View {
                                 Text(t.1)
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             .padding(.horizontal, 11).padding(.vertical, 7)
                             .background(t.2.opacity(0.13), in: Capsule())
@@ -764,6 +771,84 @@ struct MolibooWorldView: View {
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, ModulaSpacing.xs)
+    }
+
+    /// The venue, in one card: where this Moliboo is, how it is present,
+    /// and the doors that matter. Every fact is live state this view
+    /// already holds — the chosen mode (a posture, switchable here as
+    /// well as on the stage rail), the identity's real Focus read-back,
+    /// the time of day the stage is lit for, and the companion's current
+    /// emotion. No other creatures are invented to make the World look
+    /// busy: it is this Moliboo's home, honestly sparse.
+    private var atHomeCard: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
+                Text("At home").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                Label(period.rawValue.capitalized,
+                      systemImage: period.isDark ? "moon.stars.fill" : "sun.max.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            // Two facts across where they fit, one where they do not —
+            // the grid decides from real width, not a device guess.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 260 : 148),
+                                          spacing: ModulaSpacing.sm, alignment: .topLeading)],
+                      alignment: .leading, spacing: ModulaSpacing.sm) {
+                Menu {
+                    ForEach(MolibooMode.allCases, id: \.self) { mode in
+                        Button { userSelectedMode(mode) } label: {
+                            Label(mode.title, systemImage: mode == currentMode ? "checkmark" : mode.symbol)
+                        }
+                    }
+                } label: {
+                    homeFact(symbol: currentMode.symbol, title: currentMode.title,
+                             detail: "Mode · tap to change posture")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("world.home.mode")
+                .accessibilityHint("Companion, Planner, Coach or Focus. The same Moliboo in every posture.")
+                homeFact(symbol: focusKind.symbol, title: focusKind.title,
+                         detail: "Your Focus, mirrored here")
+                    .accessibilityIdentifier("world.home.focus")
+                homeFact(symbol: emotion.symbol, title: emotion.label,
+                         detail: "How \(displayName) seems now")
+                    .accessibilityIdentifier("world.home.emotion")
+            }
+            Text("A mode is a posture, never a different Moliboo: name, face, colours and certificate stay exactly as they are.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            MolibooGenesisCertificateEntry(characterID: characterID)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ModulaSpacing.md)
+        .background(Color.primary.opacity(0.04),
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
+                .strokeBorder(stageAccent.opacity(0.16), lineWidth: 0.75)
+        }
+        .accessibilityIdentifier("world.home")
+    }
+
+    private func homeFact(symbol: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: ModulaSpacing.xs) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(modeAccent)
+                .frame(width: 34, height: 34)
+                .background(modeAccent.opacity(0.13), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     /// Presence S4 (§3.3): the greeting line itself. Tapping it opens

@@ -4,8 +4,10 @@ import UIKit
 
 // MARK: - Certificate of Origin (master doc §4.1, §9 Certificates)
 //
-// The birth certificate as the user sees it — in the Genesis reveal and in
-// Studio under Identity + Certificates. It renders ONLY what the server
+// The birth certificate as the user sees it — in the Genesis reveal, in
+// Studio under Identity + Certificates, and from Moliboo World. It is
+// designed as a keepsake (a double-ruled frame, this companion's own DNA
+// palette, a state medallion) but it renders ONLY what the server
 // returned: the companion's live name (from MolibooGenesisCompanion, so a
 // rename is reflected immediately), the registry ID, birth date, origin,
 // family, bond and transfer status. What it never does:
@@ -13,163 +15,394 @@ import UIKit
 //     use `MolibooGenesisCertificatePendingView` for that state instead.
 //   - It never shows "Verified" / "Signed" unless the server's verification
 //     state is literally signed (§5: signatures are the Registry's claim,
-//     not the client's).
+//     not the client's). The unsigned state is stated plainly, with no
+//     seal theatre: a recorded certificate awaiting countersignature.
 //   - It never shows a signature value, and never includes private memory.
+//   - A field the server omitted is omitted here too — no invented origin,
+//     bond, date or transfer status fills the gap.
 //   - The QR code comes from the server-provided verification URL only.
 //     No URL → no QR, and the UI says the verification link is not issued
 //     yet (it does not guess a URL).
-// 2D only; no 3D, no RealityKit.
+//   - A bonded Personal Moliboo is never goods: nothing here carries a
+//     price, an unlock, or a way to transfer the bond.
+// 2D only; no 3D, no RealityKit. No blur, shadow or repeating animation:
+// the frame is flat strokes and one static gradient, so the card is free
+// at rest and identical under Reduce Motion.
+
+/// The certificate's printable facts, resolved once from the server
+/// values so the view (and its tests) share one truth about which rows
+/// exist. Missing server fields produce no row at all.
+enum MolibooCertificatePresentation {
+    struct Field: Equatable, Identifiable {
+        let label: String
+        let value: String
+        /// Registry and certificate IDs can be copied; nothing else needs it.
+        let copyable: Bool
+        var id: String { label }
+        /// VoiceOver name for the copy button — the certificate ID button
+        /// used to announce itself as "Copy registry ID".
+        var copyLabel: String { "Copy \(label.lowercased())" }
+    }
+
+    static func fields(genesis: MolibooGenesisCompanion,
+                       certificate: MolibooGenesisCertificate?) -> [Field] {
+        var fields = [Field(label: "Registry ID", value: genesis.registryID, copyable: true)]
+        if let certificate {
+            fields.append(Field(label: "Certificate ID", value: certificate.id, copyable: true))
+        }
+        if let born = genesis.bornAt ?? certificate?.bornAt {
+            fields.append(Field(label: "Born", value: MolibooGenesisDate.display(born), copyable: false))
+        }
+        if let origin = nonEmpty(genesis.origin) ?? nonEmpty(certificate?.origin) {
+            fields.append(Field(label: "Origin", value: origin, copyable: false))
+        }
+        if let family = sourcedFamilyLabel(genesis: genesis, certificate: certificate) {
+            fields.append(Field(label: "Family", value: family, copyable: false))
+        }
+        if let character = genesis.displayCharacterName {
+            fields.append(Field(label: "Character", value: character, copyable: false))
+        }
+        if let bond = nonEmpty(genesis.bond) ?? nonEmpty(certificate?.bond) {
+            fields.append(Field(label: "Bond", value: bond, copyable: false))
+        }
+        if let transfer = sourcedTransferStatus(certificate: certificate) {
+            fields.append(Field(label: "Transfer status", value: transfer, copyable: false))
+        }
+        if let issued = certificate?.issuedAt {
+            fields.append(Field(label: "Issued", value: MolibooGenesisDate.display(issued), copyable: false))
+        }
+        return fields
+    }
+
+    /// Family only when a real source supplies it: the server companion
+    /// field, DNA lineage, a certificate family, or the canon label for a
+    /// server-sent character number. The display fallback in
+    /// `displayFamilyLabel` is never printed as a record fact; a
+    /// server-sent "Unique lineage" still is, because the server sent it.
+    static func sourcedFamilyLabel(genesis: MolibooGenesisCompanion,
+                                   certificate: MolibooGenesisCertificate?) -> String? {
+        nonEmpty(genesis.familyLabel)
+            ?? nonEmpty(genesis.dna?.lineageFamily)
+            ?? nonEmpty(certificate?.familyLabel)
+            ?? nonEmpty(genesis.embeddedCertificate?.familyLabel)
+            ?? genesis.characterNumber.flatMap { MolibooGenesisCanon.familyLabel(for: $0) }
+    }
+
+    /// Transfer status only from a certificate the server issued.
+    /// `genesis.transferable` cannot supply it: that flag also reads false
+    /// when the payload omits transferable and transferStatus entirely,
+    /// so printing "Non-transferable" from it would present an omitted
+    /// field as a server fact. No certificate status, no row.
+    static func sourcedTransferStatus(certificate: MolibooGenesisCertificate?) -> String? {
+        nonEmpty(certificate?.transferStatus).map(humanised)
+    }
+
+    /// Plain words for the Registry's verification state. Only the signed
+    /// case may say signed or verified.
+    static func verificationTitle(_ state: MolibooCertificateVerificationState) -> String {
+        switch state {
+        case .signed: "Signed · Verified by the Moliboo Registry"
+        case .pending: "Recorded · awaiting countersignature"
+        case .invalid: "Signature invalid"
+        case .unknown: "Verification state not provided"
+        }
+    }
+
+    static func verificationDetail(_ state: MolibooCertificateVerificationState) -> String {
+        switch state {
+        case .signed:
+            "The Registry has countersigned this certificate."
+        case .pending:
+            "This certificate is real and recorded by the Registry. It has not been countersigned yet, so it does not claim to be."
+        case .invalid:
+            "The Registry's verification did not confirm this certificate's signature."
+        case .unknown:
+            "The Registry has not provided a verification state for this certificate yet."
+        }
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        let trimmed = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Server enums arrive as "non-transferable"; a certificate should not
+    /// print a wire value. Unknown values are shown as sent, capitalised.
+    private static func humanised(_ value: String) -> String {
+        switch value.lowercased() {
+        case "non-transferable", "non_transferable": "Non-transferable"
+        case "transferable": "Transferable"
+        default: value.prefix(1).uppercased() + value.dropFirst()
+        }
+    }
+}
+
 struct MolibooGenesisCertificateView: View {
     let genesis: MolibooGenesisCompanion
     let certificate: MolibooGenesisCertificate?
 
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+    /// Label of the field copied most recently, for the quiet "Copied" tick.
+    @State private var copiedLabel: String?
+
+    private var state: MolibooCertificateVerificationState { certificate?.verificationState ?? .unknown }
+    /// This companion's own DNA accent when the server sent a palette;
+    /// the brand lavender otherwise. Decoration only — never body text,
+    /// so a bright DNA colour can never hurt legibility.
+    private var accent: Color {
+        genesis.dna?.paletteAccent.flatMap { Color(molibooHex: $0) }
+            ?? genesis.dna?.palettePrimary.flatMap { Color(molibooHex: $0) }
+            ?? ModulaBrandPalette.lavenderDeep
+    }
+    private var companionKind: ModulaMascotKind? {
+        genesis.characterKey.flatMap(ModulaMascotKind.init(rawValue:))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+        VStack(spacing: ModulaSpacing.md) {
             header
-            Divider()
-            Text("This certifies the birth of")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(genesis.displayName)
-                .font(.title.bold())
-            Text("Unique Genesis Companion")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Divider()
-            certificateRows
-            Divider()
+            rule
+            subject
+            rule
+            fieldsGrid
             verificationSection
-            Text("One identity. One origin. One bond.")
-                .font(.footnote.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: .center)
-            Text("Issued by the Moliboo Registry")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-            Text("Changing this Moliboo's name, clothing or appearance never invalidates this certificate.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .multilineTextAlignment(.center)
+            footer
         }
         .padding(ModulaSpacing.lg)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background {
+            // One static wash in the companion's colour over the system
+            // surface: a keepsake, not a glass card, and free to draw.
+            ZStack {
+                Color(uiColor: .secondarySystemGroupedBackground)
+                LinearGradient(colors: [accent.opacity(colorScheme == .dark ? 0.22 : 0.14), .clear],
+                               startPoint: .top, endPoint: .center)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            // Double rule: the engraved-frame cue, drawn as two strokes.
+            ZStack {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(accent.opacity(0.55), lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(accent.opacity(0.28), lineWidth: 0.75)
+                    .padding(6)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .accessibilityIdentifier("genesis.certificate.card")
     }
 
+    private var rule: some View {
+        HStack(spacing: ModulaSpacing.xs) {
+            Rectangle().fill(accent.opacity(0.35)).frame(height: 0.75)
+            Image(systemName: "sparkle").font(.caption2).foregroundStyle(accent)
+            Rectangle().fill(accent.opacity(0.35)).frame(height: 0.75)
+        }
+        .accessibilityHidden(true)
+    }
+
     private var header: some View {
         VStack(spacing: 4) {
-            Text("T H E   M O L I V E R S E")
+            Text("THE MOLIVERSE")
                 .font(.caption.weight(.bold))
-                .tracking(2)
+                .tracking(3)
                 .foregroundStyle(.secondary)
             Text(certificate?.title ?? "Certificate of Origin")
-                .font(.title3.bold())
+                .font(.system(.title3, design: .serif).weight(.bold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Text("GENESIS COLLECTION")
-                .font(.caption.weight(.semibold))
+                .font(.caption2.weight(.semibold))
+                .tracking(2)
                 .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Who this certificate is about. The figure appears only when the
+    /// server named a character this build can draw; otherwise a palette
+    /// medallion stands in — never a different creature.
+    private var subject: some View {
+        VStack(spacing: ModulaSpacing.xs) {
+            ZStack {
+                Circle().fill(accent.opacity(colorScheme == .dark ? 0.26 : 0.16))
+                Circle().strokeBorder(accent.opacity(0.45), lineWidth: 1)
+                if let companionKind {
+                    ModulaMascotFigure(kind: companionKind, pose: .still(.happy), size: 44)
+                        .frame(width: 88, height: 84)
+                } else {
+                    Image(systemName: "sparkles")
+                        .font(.title2)
+                        .foregroundStyle(.primary)
+                }
+            }
+            .frame(width: 96, height: 96)
+            .accessibilityHidden(true)
+            Text(certificate?.isOriginCertificate == false ? "Issued for" : "This certifies the birth of")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(genesis.displayName)
+                .font(.system(.title, design: .rounded).weight(.bold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("genesis.certificate.name")
+            Text("Your bonded Personal Moliboo — never sold, never transferred")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
     }
 
-    private var certificateRows: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            certificateRow(label: "REGISTRY ID", value: genesis.registryID, copyable: true)
-            if let certificate {
-                certificateRow(label: "CERTIFICATE ID", value: certificate.id, copyable: true)
+    /// Two columns at ordinary sizes, one at accessibility sizes. The old
+    /// fixed 128 pt label column crushed values the moment text grew.
+    private var fieldsGrid: some View {
+        let fields = MolibooCertificatePresentation.fields(genesis: genesis, certificate: certificate)
+        let columns = dynamicTypeSize.isAccessibilitySize
+            ? [GridItem(.flexible(), alignment: .topLeading)]
+            : [GridItem(.flexible(), spacing: ModulaSpacing.md, alignment: .topLeading),
+               GridItem(.flexible(), spacing: ModulaSpacing.md, alignment: .topLeading)]
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: ModulaSpacing.sm) {
+            ForEach(fields) { field in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(field.label.uppercased())
+                        .font(.caption2.weight(.bold))
+                        .tracking(0.6)
+                        .foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(field.value)
+                            .font(field.copyable ? .footnote.weight(.semibold).monospaced() : .subheadline.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        if field.copyable {
+                            Button {
+                                UIPasteboard.general.string = field.value
+                                copiedLabel = field.label
+                                HapticEngine.shared.play(.selection)
+                            } label: {
+                                Image(systemName: copiedLabel == field.label ? "checkmark" : "doc.on.doc")
+                                    .font(.footnote.weight(.semibold))
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(copiedLabel == field.label ? "\(field.label) copied" : field.copyLabel)
+                            .accessibilityIdentifier(field.label == "Registry ID"
+                                ? "genesis.certificate.copy-id" : "genesis.certificate.copy-certificate-id")
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: field.copyable ? .contain : .combine)
             }
-            certificateRow(label: "BORN", value: MolibooGenesisDate.display(genesis.bornAt ?? certificate?.bornAt))
-            certificateRow(label: "ORIGIN", value: genesis.origin ?? certificate?.origin ?? "Modula Genesis")
-            certificateRow(label: "FAMILY", value: genesis.displayFamilyLabel)
-            certificateRow(label: "BOND", value: genesis.bond ?? certificate?.bond ?? "Original")
-            certificateRow(label: "TRANSFER STATUS", value: certificate?.transferStatus ?? "Non-transferable")
-            if let characterName = genesis.displayCharacterName {
-                certificateRow(label: "CHARACTER", value: characterName)
-            }
-            if let issued = certificate?.issuedAt {
-                certificateRow(label: "ISSUED", value: MolibooGenesisDate.display(issued))
-            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var stateSymbol: String {
+        switch state {
+        case .signed: "seal.fill"
+        case .pending: "clock"
+        case .invalid: "exclamationmark.seal"
+        case .unknown: "questionmark.circle"
         }
     }
 
-    private func certificateRow(label: String, value: String, copyable: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
-                .frame(width: 128, alignment: .leading)
-            Text(value)
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if copyable {
-                Button {
-                    UIPasteboard.general.string = value
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Copy registry ID")
-                .accessibilityIdentifier("genesis.certificate.copy-id")
-            }
+    private var stateTint: Color {
+        switch state {
+        case .signed: .green
+        case .pending: .orange
+        case .invalid: .red
+        case .unknown: .secondary
+        }
+    }
+
+    private var stateIdentifier: String {
+        switch state {
+        case .signed: "genesis.certificate.verified"
+        case .pending: "genesis.certificate.pending"
+        case .invalid: "genesis.certificate.invalid"
+        case .unknown: "genesis.certificate.unknown"
         }
     }
 
     @ViewBuilder
     private var verificationSection: some View {
-        switch certificate?.verificationState ?? .unknown {
-        case .signed:
-            Label("Signed · Verified by the Moliboo Registry", systemImage: "seal.fill")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.green)
-                .accessibilityIdentifier("genesis.certificate.verified")
-        case .pending:
-            Label("Awaiting signature — recorded by the Registry, signature pending. This certificate is real; it is not yet countersigned.", systemImage: "clock")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.orange)
-                .accessibilityIdentifier("genesis.certificate.pending")
-        case .invalid:
-            Label("Signature invalid — the Registry's verification did not confirm this certificate's signature.", systemImage: "exclamationmark.seal")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.red)
-                .accessibilityIdentifier("genesis.certificate.invalid")
-        case .unknown:
-            Label("Verification state not provided by the Registry yet.", systemImage: "questionmark.circle")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("genesis.certificate.unknown")
-        }
-        if let url = certificate?.verificationURL {
-            HStack(alignment: .top, spacing: 14) {
-                MolibooCertificateQRCodeView(url: url)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Verify this certificate")
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                Image(systemName: stateSymbol)
+                    .font(.title3)
+                    .foregroundStyle(stateTint)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(MolibooCertificatePresentation.verificationTitle(state))
                         .font(.subheadline.weight(.semibold))
-                    Text("Scan the code, or open the Registry verification page. The page confirms the Registry issued this certificate and that its contents have not changed.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(MolibooCertificatePresentation.verificationDetail(state))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    if #available(iOS 16.0, *) {
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(stateIdentifier)
+            if let url = certificate?.verificationURL {
+                // Stacks at accessibility sizes instead of squeezing the
+                // words beside a fixed QR square.
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+                    : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+                layout {
+                    MolibooCertificateQRCodeView(url: url)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Verify this certificate")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Scan the code, or open the Registry verification page. The page confirms the Registry issued this certificate and that its contents have not changed.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         ShareLink(item: url) {
                             Label("Share verification link", systemImage: "square.and.arrow.up")
                                 .font(.footnote.weight(.semibold))
+                                .frame(minHeight: 44)
                         }
                         .accessibilityIdentifier("genesis.certificate.share")
                     }
                 }
+            } else {
+                Label("The Registry has not issued a verification link for this certificate yet.",
+                      systemImage: "link.badge.plus")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        } else {
-            Text("The Registry has not issued a verification link for this certificate yet.")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ModulaSpacing.sm)
+        .background(Color.primary.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+    }
+
+    private var footer: some View {
+        VStack(spacing: 3) {
+            Text("One identity. One origin. One bond.")
+                .font(.footnote.weight(.semibold))
+            Text("Issued by the Moliboo Registry")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            Text("Changing this Moliboo's name, clothing or appearance never invalidates this certificate.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -179,14 +412,26 @@ struct MolibooGenesisCertificateView: View {
 struct MolibooGenesisCertificatePendingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            Label("Birth certificate not issued yet", systemImage: "doc.badge.clock")
+            Image(systemName: "doc.badge.clock")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("Birth certificate not issued yet")
                 .font(.headline)
-            Text("Your Moliboo is born and its registry ID is recorded. The Moliboo Registry issues the Certificate of Origin next — check back here, or pull to refresh.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Your Moliboo is born and its registry ID is recorded. The Moliboo Registry issues the Certificate of Origin next — check back here, or use Refresh certificates below. Nothing is shown in its place until the real certificate exists.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(ModulaSpacing.lg)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(Color.primary.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.1), style: StrokeStyle(lineWidth: 1, dash: [6, 5]))
+        }
         .accessibilityIdentifier("genesis.certificate.pending-card")
     }
 }
@@ -195,10 +440,13 @@ struct MolibooGenesisCertificatePendingView: View {
 
 struct MolibooCertificateQRCodeView: View {
     let url: URL
+    /// Generated once per URL. The old view ran CoreImage inside `body`,
+    /// so every scroll or state change re-rendered the code.
+    @State private var image: UIImage?
 
     var body: some View {
         Group {
-            if let image = MolibooCertificateQRCode.image(for: url.absoluteString, size: 96) {
+            if let image {
                 Image(uiImage: image)
                     .interpolation(.none)
                     .resizable()
@@ -213,6 +461,7 @@ struct MolibooCertificateQRCodeView: View {
                     .accessibilityLabel("Verification QR code unavailable")
             }
         }
+        .task(id: url) { image = MolibooCertificateQRCode.image(for: url.absoluteString, size: 96) }
         .accessibilityIdentifier("genesis.certificate.qr")
     }
 }

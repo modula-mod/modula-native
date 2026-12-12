@@ -841,6 +841,11 @@ struct GeneralBehaviourSettingsPage: View {
     @AppStorage("settings.focus.hideBadges") private var hideBadges = false
     @AppStorage("settings.focus.dimActivity") private var dimActivity = true
     @AppStorage("settings.focus.allowMentions") private var allowMentions = true
+    /// Find 241: only these two choices are stored, locally. Elapsed
+    /// time is in memory only and never becomes usage history.
+    @AppStorage(BreakReminderSettings.enabledKey) private var breakReminderEnabled = false
+    @AppStorage(BreakReminderSettings.intervalMinutesKey)
+    private var breakReminderMinutes = BreakReminderSettings.defaultIntervalMinutes
     /// The Product Hub District Spine, the same stored values the Hub reads.
     @AppStorage(ProductHubSpinePreferences.sideKey) private var hubSpineSide = ProductHubSpineSide.right.rawValue
     @AppStorage(ProductHubSpinePreferences.hapticsKey) private var hubSpineHaptics = true
@@ -944,6 +949,7 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsDivider()
                 SettingsTileToggle(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps).settingsAnchor("settings.keyboard.capsLock")
             }
+            shortcutList
             SettingsGroup(title: "Search", anchor: "behaviour.search") {
                 SettingsTileToggle(title: "Include modules in results", symbol: "magnifyingglass", isOn: $includeModules).settingsAnchor("settings.finder.includeModules")
                 SettingsDivider()
@@ -961,6 +967,32 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsDivider()
                 SettingsTileToggle(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint).settingsAnchor("settings.photos.limitedLibraryHint")
             }
+            SettingsGroup(title: "Break Reminder",
+                          subtitle: "Off unless you turn it on. Time counts only while Modula is active in the foreground and unlocked; leaving for 5 minutes or more resets the stretch, and shorter absences pause it without counting. Elapsed time stays in memory on this device — there is no daily total, history, notification, or server record.",
+                          anchor: "behaviour.breakReminder") {
+                SettingsTileToggle(title: "Remind me to take a break", symbol: "cup.and.saucer.fill", isOn: $breakReminderEnabled)
+                    .accessibilityIdentifier("settings.breakReminder.enabled")
+                if breakReminderEnabled {
+                    SettingsDivider()
+                    HStack(spacing: 12) {
+                        SettingsIconTile(symbol: "clock.fill")
+                        Text("After continuous use")
+                        Spacer()
+                        Picker("After continuous use", selection: Binding(
+                            get: { BreakReminderSettings.validatedIntervalMinutes(breakReminderMinutes) },
+                            set: { breakReminderMinutes = $0 }
+                        )) {
+                            ForEach(BreakReminderSettings.intervalChoices, id: \.self) {
+                                Text("\($0) minutes").tag($0)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                    }
+                    .frame(minHeight: 52)
+                    .accessibilityIdentifier("settings.breakReminder.interval")
+                }
+            }
             SettingsGroup(title: "During iOS Focus", anchor: "behaviour.focus") {
                 SettingsTileToggle(title: "Hide tab badges", symbol: "moon.fill", isOn: $hideBadges).settingsAnchor("settings.focus.hideBadges")
                 SettingsDivider()
@@ -972,6 +1004,52 @@ struct GeneralBehaviourSettingsPage: View {
         .navigationTitle("Gestures, Typing & Sharing")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.general-behaviour")
+    }
+}
+
+extension GeneralBehaviourSettingsPage {
+    /// Find 247, on the reachable page: SettingsDestinationHost
+    /// routes .keyboard (with .gestures/.finder/.sharing/.photos/
+    /// .focus) to GeneralBehaviourSettingsPage, and the Keyboard
+    /// registry item anchors to behaviour.typing, the Typing group
+    /// this list follows. KeyboardSettingsHost is unreachable and
+    /// holds no copy of it. Read-only, rendered from the same
+    /// registry the shortcuts are registered from — there is no
+    /// second list to drift, and only what the code selects for
+    /// the reported idiom is shown (tab and Go chords take the
+    /// .pad Commands route). Remapping is not offered; Gestures
+    /// remapping is a separate thing.
+    @ViewBuilder
+    private var shortcutList: some View {
+        let listed = ModulaShortcutRegistry.listedEntries(
+            tabTitles: app.navigation.visibleTabs.map(\.title),
+            filterTitles: ConversationListView.InboxFilter.allCases.prefix(4).map(\.title),
+            isPad: ModulaShortcutRegistry.isPad)
+        ForEach(ModulaShortcutScope.allCases, id: \.self) { scope in
+            let scoped = listed.filter { $0.scope == scope }
+            if !scoped.isEmpty {
+                SettingsGroup(title: "Shortcuts — \(scope.title)",
+                              subtitle: scope == .global
+                                  ? "With a hardware keyboard. Where a screen below uses the same keys — ⌘F in the browser or a chat, ⌘N in Chats — that screen wins while it is open, and the shortcut here applies everywhere else. Standard text editing (⌘C, ⌘V, ⌘X, ⌘Z, ⌘A) is iOS's and is never taken over. In video, reels and stories, Space and the arrow keys control playback; Escape closes panels."
+                                  : nil) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(scoped.enumerated()), id: \.element.id) { index, entry in
+                            if index > 0 { SettingsDivider() }
+                            HStack(spacing: 12) {
+                                Text(entry.title)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(entry.chord.display)
+                                    .font(.body.monospaced().weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

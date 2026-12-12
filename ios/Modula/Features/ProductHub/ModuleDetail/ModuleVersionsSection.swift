@@ -30,7 +30,9 @@ struct ModuleVersionsSection: View {
             }
             // Andrei's version doctrine, as the surface's own words: change
             // is offered, never imposed, and going back is always real.
-            Text("Your version stays yours. Update if you want, stay if you don't — and you can always go back to a version you liked.")
+            Text(installedVersion == nil
+                 ? "The published history, before you decide. Once it is yours, you can update, stay, or go back to a version you liked."
+                 : "Your version stays yours. Update if you want, stay if you don't — and you can always go back to a version you liked.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             // Find 96: what changed since yours, counted from the
@@ -49,6 +51,15 @@ struct ModuleVersionsSection: View {
         .accessibilityIdentifier("module.versions")
     }
 
+    /// Before installing, history is read-only: no per-row "install
+    /// first" nag, but a version needing a newer app still says so.
+    private func rowAction(_ option: ModuleVersionOption) -> ModuleVersionAction {
+        guard installedVersion != nil else {
+            return option.requiresNewerHost ? .needsNewerApp : .unavailable("")
+        }
+        return ModuleVersionAction.resolve(option, installed: true, busy: busy)
+    }
+
     @ViewBuilder
     private var content: some View {
         if let list, !list.versions.isEmpty {
@@ -59,7 +70,7 @@ struct ModuleVersionsSection: View {
                         if index > 0 { Divider().padding(.vertical, 12) }
                         ModuleVersionRow(
                             option: option,
-                            action: ModuleVersionAction.resolve(option, installed: installedVersion != nil, busy: busy),
+                            action: rowAction(option),
                             onSelect: { onSelect(option) }
                         )
                     }
@@ -82,9 +93,7 @@ struct ModuleVersionsSection: View {
             }
             .accessibilityElement(children: .combine)
         } else if list != nil {
-            Text("No other versions of this product are published.").foregroundStyle(.secondary)
-        } else if installedVersion == nil {
-            Text("Install it to switch between its versions.").foregroundStyle(.secondary)
+            Text("No published versions of this product were sent.").foregroundStyle(.secondary)
         } else {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
@@ -142,7 +151,7 @@ private struct ModuleVersionRow: View {
             } else {
                 Text("No release notes were published for this version.").font(.subheadline).foregroundStyle(.secondary)
             }
-            if case .unavailable(let reason) = action, !option.isCurrent {
+            if case .unavailable(let reason) = action, !reason.isEmpty, !option.isCurrent {
                 Label(reason, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
             } else if action == .needsNewerApp {
                 Label("This version needs a newer Modula app.", systemImage: "arrow.down.app").font(.caption).foregroundStyle(.secondary)
