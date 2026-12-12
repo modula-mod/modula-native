@@ -185,6 +185,18 @@ final class CompanyPagesStore {
     /// The affiliation inbox: invites awaiting the caller's decision,
     /// both directions.
     private(set) var invites: [PageAffiliation] = []
+    /// The caller's own person-side rows in every state (My
+    /// Affiliations). Hidden and closed rows stay listed here — this
+    /// private list is the one place they can be found again.
+    private(set) var myAffiliations: [PageAffiliation] = []
+    /// False until a load has succeeded, so an empty list is never
+    /// confused with "not loaded yet" or "load failed".
+    private(set) var myAffiliationsLoaded = false
+    private(set) var isLoadingMyAffiliations = false
+    private(set) var myAffiliationsError: String?
+    /// Bumped on account change so a load started for the previous
+    /// account can never repopulate this list after the reset.
+    @ObservationIgnored private var myAffiliationsGeneration = 0
     /// Page blocks resolved per identity (create/update responses and
     /// profile DTO reads), keyed by actor id. A missing key after a load
     /// means the identity has no page — that is how "no page" is known,
@@ -336,6 +348,45 @@ final class CompanyPagesStore {
 
     // MARK: Affiliations
 
+    func loadMyAffiliations() async {
+        let generation = myAffiliationsGeneration
+        isLoadingMyAffiliations = true
+        defer { if generation == myAffiliationsGeneration { isLoadingMyAffiliations = false } }
+        do {
+            let rows = try await client.listMyAffiliations()
+            guard generation == myAffiliationsGeneration else { return }
+            myAffiliations = rows
+            myAffiliationsLoaded = true
+            myAffiliationsError = nil
+        } catch {
+            guard generation == myAffiliationsGeneration else { return }
+            // Rows already on screen stay; the error is shown beside
+            // them rather than blanking a list the person was reading.
+            myAffiliationsError = IdentityStore.message(error, fallback: "Unable to load your affiliations.")
+        }
+    }
+
+    /// Replaces a row already in the list with the server's mutation
+    /// response, in place and whatever its new state — a hidden or
+    /// revoked row stays listed to its owner. A row that was never in
+    /// the list is NOT inserted: accepting a request to a page you
+    /// manage returns somebody else's person-side row.
+    static func replacing(_ updated: PageAffiliation, in rows: [PageAffiliation]) -> [PageAffiliation] {
+        rows.map { $0.affiliationId == updated.affiliationId ? updated : $0 }
+    }
+
+    /// A newly requested affiliation is the caller's own row, newest
+    /// first like the server list, without duplicating an existing id.
+    static func insertingOwn(_ created: PageAffiliation, in rows: [PageAffiliation]) -> [PageAffiliation] {
+        rows.contains { $0.affiliationId == created.affiliationId }
+            ? replacing(created, in: rows)
+            : [created] + rows
+    }
+
+    private func applyToMyAffiliations(_ updated: PageAffiliation) {
+        myAffiliations = Self.replacing(updated, in: myAffiliations)
+    }
+
     func loadInvites() async {
         isLoading = true
         defer { isLoading = false }
@@ -363,7 +414,10 @@ final class CompanyPagesStore {
     @discardableResult
     func requestAffiliation(pageHandle: String, title: String) async -> Bool {
         do {
-            _ = try await client.requestAffiliation(pageHandle: pageHandle, title: title)
+            let created = try await client.requestAffiliation(pageHandle: pageHandle, title: title)
+            if myAffiliationsLoaded {
+                myAffiliations = Self.insertingOwn(created, in: myAffiliations)
+            }
             actionError = nil
             return true
         } catch {
@@ -374,7 +428,7 @@ final class CompanyPagesStore {
 
     func acceptInvite(affiliationId: String) async {
         do {
-            _ = try await client.acceptAffiliation(affiliationId: affiliationId)
+            applyToMyAffiliations(try await client.acceptAffiliation(affiliationId: affiliationId))
             actionError = nil
             await loadInvites()
         } catch {
@@ -384,7 +438,7 @@ final class CompanyPagesStore {
 
     func declineInvite(affiliationId: String) async {
         do {
-            _ = try await client.declineAffiliation(affiliationId: affiliationId)
+            applyToMyAffiliations(try await client.declineAffiliation(affiliationId: affiliationId))
             actionError = nil
             await loadInvites()
         } catch {
@@ -395,14 +449,17 @@ final class CompanyPagesStore {
     /// Revokes an affiliation from whichever side the caller stands on
     /// (the server authorises per side), then refreshes the surfaces
     /// that showed it.
-    func revokeAffiliation(affiliationId: String, pageActorId: String?) async {
+    @discardableResult
+    func revokeAffiliation(affiliationId: String, pageActorId: String?) async -> Bool {
         do {
-            _ = try await client.revokeAffiliation(affiliationId: affiliationId)
+            applyToMyAffiliations(try await client.revokeAffiliation(affiliationId: affiliationId))
             actionError = nil
             if let pageActorId { await loadTeam(pageActorId: pageActorId) }
             await loadInvites()
+            return true
         } catch {
             actionError = IdentityStore.message(error, fallback: "Unable to revoke that affiliation.")
+            return false
         }
     }
 
@@ -419,12 +476,15 @@ final class CompanyPagesStore {
 
     /// Person-side hide/unhide of an affiliation on the person's own
     /// identity.
-    func setPersonHidden(affiliationId: String, hidden: Bool) async {
+    @discardableResult
+    func setPersonHidden(affiliationId: String, hidden: Bool) async -> Bool {
         do {
-            _ = try await client.patchAffiliation(affiliationId: affiliationId, personHidden: hidden, pageHidden: nil)
+            applyToMyAffiliations(try await client.patchAffiliation(affiliationId: affiliationId, personHidden: hidden, pageHidden: nil))
             actionError = nil
+            return true
         } catch {
             actionError = IdentityStore.message(error, fallback: "Unable to change that visibility.")
+            return false
         }
     }
 
@@ -451,6 +511,11 @@ final class CompanyPagesStore {
     func resetForAccountChange() {
         teams = [:]
         invites = []
+        myAffiliations = []
+        myAffiliationsLoaded = false
+        isLoadingMyAffiliations = false
+        myAffiliationsError = nil
+        myAffiliationsGeneration += 1
         pageBlocks = [:]
         pageBlockLoaded = []
         ownedSections = [:]

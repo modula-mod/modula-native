@@ -271,3 +271,132 @@ final class Phone1211IdentityCorrectnessTests: XCTestCase {
         XCTAssertEqual(summary.doesNotMove, ["personal_moliboo"])
     }
 }
+
+/// I6 My Affiliations (SCREEN-IDENTITY.md): the person-side list in
+/// every state, against `GET /v1/me/affiliations` as registered on
+/// server main (`listMyAffiliations`, `{affiliations: [...]}`).
+@MainActor
+final class MyAffiliationsTests: XCTestCase {
+
+    private func row(
+        id: String = "aff-1", state: String = "active", invitedBy: String = "page",
+        personHidden: Bool = false, pageHidden: Bool = false
+    ) -> PageAffiliation {
+        PageAffiliation(
+            affiliationId: id, pageActorId: "actor-1", pageHandle: "acme",
+            pageDisplayName: "Acme", personActorId: "actor-2",
+            personHandle: "alex", personDisplayName: "Alex", title: "Designer",
+            state: state, invitedBy: invitedBy,
+            personHidden: personHidden, pageHidden: pageHidden,
+            createdAt: "2026-12-09T00:00:00.000Z", acceptedAt: nil
+        )
+    }
+
+    func testMyAffiliationsPayloadDecodesEveryStateIncludingHidden() {
+        let data = try! JSONSerialization.data(withJSONObject: [
+            "affiliations": [
+                ["affiliationId": "a1", "pageActorId": "p1", "pageHandle": "acme", "pageDisplayName": "Acme",
+                 "personActorId": "me", "title": "Designer", "state": "active", "invitedBy": "page",
+                 "personHidden": true, "pageHidden": false, "createdAt": "2026-12-09T00:00:00.000Z",
+                 "updatedAt": "2026-12-09T00:00:00.000Z", "acceptedAt": "2026-12-09T01:00:00.000Z"],
+                ["affiliationId": "a2", "pageActorId": "p2", "pageHandle": "beta", "pageDisplayName": "Beta",
+                 "personActorId": "me", "title": "Advisor", "state": "revoked", "invitedBy": "person",
+                 "personHidden": false, "pageHidden": false],
+                ["affiliationId": "a3", "pageActorId": "p3", "pageHandle": "gamma", "pageDisplayName": "Gamma",
+                 "personActorId": "me", "title": "Founder", "state": "invited", "invitedBy": "person",
+                 "personHidden": false, "pageHidden": false],
+            ],
+        ])
+        let payload = try! JSONDecoder().decode(JSONValue.self, from: data)
+        let rows = PageAffiliation.decodeList(payload["affiliations"] ?? payload)
+        XCTAssertEqual(rows.map(\.affiliationId), ["a1", "a2", "a3"], "Server order and closed rows are kept")
+        XCTAssertEqual(rows.first?.personHidden, true, "A hidden row is listed to its owner")
+    }
+
+    func testControlsFollowWhatTheServerAccepts() {
+        // patchAffiliation: active only. revokeAffiliation: invited/active.
+        XCTAssertTrue(row(state: "active").canChangePersonVisibility)
+        XCTAssertFalse(row(state: "invited").canChangePersonVisibility)
+        XCTAssertFalse(row(state: "declined").canChangePersonVisibility)
+        XCTAssertFalse(row(state: "revoked").canChangePersonVisibility)
+        XCTAssertTrue(row(state: "invited").canRevoke)
+        XCTAssertTrue(row(state: "active").canRevoke)
+        XCTAssertFalse(row(state: "declined").canRevoke)
+        XCTAssertFalse(row(state: "revoked").canRevoke)
+        XCTAssertFalse(row(state: "something-new").canRevoke, "Unknown states offer no action")
+        XCTAssertFalse(row(state: "something-new").canChangePersonVisibility)
+    }
+
+    func testStateLabelsNameDirectionAndBothHideFlags() {
+        XCTAssertEqual(row(state: "invited", invitedBy: "page").personStateLabel, "Invited — waiting for you")
+        XCTAssertEqual(row(state: "invited", invitedBy: "person").personStateLabel, "Requested — waiting for the page")
+        XCTAssertEqual(row().personStateLabel, "Active")
+        XCTAssertEqual(row(personHidden: true).personStateLabel, "Active — hidden by you")
+        XCTAssertEqual(row(pageHidden: true).personStateLabel, "Active — hidden by the page")
+        XCTAssertEqual(row(personHidden: true, pageHidden: true).personStateLabel, "Active — hidden by you and by the page")
+        XCTAssertEqual(row(state: "declined").personStateLabel, "Declined")
+        XCTAssertEqual(row(state: "revoked").personStateLabel, "Revoked")
+    }
+
+    func testWithdrawingOwnRequestIsNotLabelledRevoke() {
+        XCTAssertEqual(row(state: "invited", invitedBy: "person").revokeActionLabel, "Withdraw request")
+        XCTAssertEqual(row(state: "invited", invitedBy: "page").revokeActionLabel, "Revoke")
+        XCTAssertEqual(row(state: "active", invitedBy: "person").revokeActionLabel, "Revoke")
+    }
+
+    func testHiddenAndRevokedRowsStayListedInPlace() {
+        let rows = [row(id: "a1"), row(id: "a2")]
+        let hidden = CompanyPagesStore.replacing(row(id: "a1", personHidden: true), in: rows)
+        XCTAssertEqual(hidden.map(\.affiliationId), ["a1", "a2"])
+        XCTAssertEqual(hidden.first?.personHidden, true)
+        let revoked = CompanyPagesStore.replacing(row(id: "a1", state: "revoked"), in: hidden)
+        XCTAssertEqual(revoked.map(\.affiliationId), ["a1", "a2"], "Revoking does not drop the row")
+        XCTAssertEqual(revoked.first?.state, "revoked")
+    }
+
+    func testSomebodyElsesRowIsNeverInserted() {
+        // Accepting a request to a page you manage returns that
+        // person's row; it must not appear in your own list.
+        let rows = [row(id: "a1")]
+        XCTAssertEqual(CompanyPagesStore.replacing(row(id: "other"), in: rows), rows)
+    }
+
+    func testOwnRequestInsertsNewestFirstWithoutDuplicates() {
+        let rows = [row(id: "a1")]
+        let created = row(id: "a2", state: "invited", invitedBy: "person")
+        XCTAssertEqual(CompanyPagesStore.insertingOwn(created, in: rows).map(\.affiliationId), ["a2", "a1"])
+        XCTAssertEqual(
+            CompanyPagesStore.insertingOwn(created, in: [created] + rows).map(\.affiliationId),
+            ["a2", "a1"]
+        )
+    }
+
+    func testLoadFailureIsAnErrorNotAnEmptyList() async {
+        let store = CompanyPagesStore(client: GreenfieldClient(baseURL: nil))
+        await store.loadMyAffiliations()
+        XCTAssertFalse(store.myAffiliationsLoaded, "A failed load never reads as no affiliations")
+        XCTAssertNotNil(store.myAffiliationsError)
+        XCTAssertTrue(store.myAffiliations.isEmpty)
+        XCTAssertFalse(store.isLoadingMyAffiliations)
+    }
+
+    func testConflictCopyTellsThePersonToReload() {
+        // The server's CONFLICT for an already-closed row, through the
+        // same mapper the store's hide/revoke errors use.
+        XCTAssertEqual(
+            IdentityStore.message(APIError.rejected(409, "CONFLICT"), fallback: "Unable to revoke that affiliation."),
+            "That changed elsewhere. Reload and try again."
+        )
+    }
+
+    func testResetClearsMyAffiliations() async {
+        let store = CompanyPagesStore(client: GreenfieldClient(baseURL: nil))
+        await store.loadMyAffiliations()
+        XCTAssertNotNil(store.myAffiliationsError)
+        store.resetForAccountChange()
+        XCTAssertTrue(store.myAffiliations.isEmpty)
+        XCTAssertFalse(store.myAffiliationsLoaded)
+        XCTAssertNil(store.myAffiliationsError)
+        XCTAssertFalse(store.isLoadingMyAffiliations)
+    }
+}
