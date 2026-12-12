@@ -1114,7 +1114,9 @@ final class InMailStore {
             return .failed
         case .rejected(let status, _) where (400..<500).contains(status) && status != 408 && status != 409:
             return .failed
-        case .invalidResponse, .routeNotFound, .rejected:
+        case .reasonRejected(let status, _, _) where (400..<500).contains(status) && status != 408 && status != 409:
+            return .failed
+        case .invalidResponse, .routeNotFound, .rejected, .reasonRejected:
             return .unknown(checked: false)
         }
     }
