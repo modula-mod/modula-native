@@ -69,7 +69,7 @@ final class MascotAssistantStore {
 
     private init() {
         enabled = UserDefaults.standard.bool(forKey: MascotAssistantSettings.enabledKey)
-        kindRaw = UserDefaults.standard.string(forKey: MascotAssistantSettings.kindKey) ?? ModulaMascotKind.pip.rawValue
+        kindRaw = UserDefaults.standard.string(forKey: MascotAssistantSettings.kindKey) ?? ModulaMascotSettings.off
         autoSend = UserDefaults.standard.bool(forKey: MascotAssistantSettings.autoSendKey)
         if let data = UserDefaults.standard.data(forKey: MascotAssistantSettings.rulesKey),
            let decoded = try? JSONDecoder().decode([MascotKeywordRule].self, from: data) {
@@ -85,7 +85,9 @@ final class MascotAssistantStore {
         }
     }
 
-    var selection: MascotSelection { MascotSelection.resolve(raw: kindRaw) }
+    /// Legacy assistant kind, kept only so the account purge has a key
+    /// to clear. The assistant is the Genesis resident (A0 fix 2).
+    var resident: MolibooGenesisCompanion? { MolibooResidentCenter.shared.state.companion }
 
     private static func defaultRules() -> [MascotKeywordRule] {
         [
@@ -104,7 +106,7 @@ final class MascotAssistantStore {
     func resetForAccountChange() {
         enabled = false
         autoSend = false
-        kindRaw = ModulaMascotKind.pip.rawValue
+        kindRaw = ModulaMascotSettings.off
         rules = Self.defaultRules()
         context = MascotUserContext()
         for key in [MascotAssistantSettings.enabledKey, MascotAssistantSettings.kindKey,
@@ -148,19 +150,21 @@ struct MascotAssistantDraft: Identifiable, Equatable {
     let keyword: String
     let originalText: String
     var draftText: String
-    let mascotRaw: String
+    let residentName: String
 }
 
 enum MascotAssistantVoice {
     static func draftReply(
-        selection: MascotSelection,
+        resident: MolibooGenesisCompanion,
         keyword: String,
         commentText: String,
         context: MascotUserContext
     ) async -> String {
-        let name = selection.displayName
-        let personality = selection.personality
-        let tic = selection.tic
+        // A0 fix 2: your own Moliboo drafts, in no catalogue character's
+        // personality or tic.
+        let name = resident.displayName
+        let personality = "warm, curious and loyal; the user's own bonded Moliboo"
+        let tic = ""
         let contextBlock: String = {
             var parts: [String] = []
             if !context.name.isEmpty { parts.append("User's name: \(context.name)") }
@@ -213,7 +217,6 @@ struct MascotAssistantDraftSheet: View {
     @State private var brain = MascotBrain()
     @Environment(\.dismiss) private var dismiss
 
-    private var selection: MascotSelection { MascotSelection.resolve(raw: draft.mascotRaw) }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -223,7 +226,7 @@ struct MascotAssistantDraftSheet: View {
                     .frame(width: 64, height: 56)
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("Draft reply").font(.headline)
-                    Text("Matched “\(draft.keyword)” · \(selection.displayName)")
+                    Text("Matched “\(draft.keyword)” · \(draft.residentName)")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -284,12 +287,9 @@ struct MascotAssistantDraftSheet: View {
     }
 
     @ViewBuilder private var mascotFace: some View {
-        switch selection {
-        case .stock(let kind):
-            ModulaLiveMascot(kind: kind, size: 36, brain: brain, showsShadow: false, bubble: false, outfit: MascotWardrobeStore.shared.outfit)
-        case .custom(let custom):
-            CustomLiveMascot(mascot: custom, size: 36, brain: brain, showsShadow: false, outfit: MascotWardrobeStore.shared.outfit)
-        case .off:
+        if let dna = MolibooResidentCenter.shared.state.companion?.dna {
+            MolibooGenesisDNAFigure(dna: dna, size: 48)
+        } else {
             Image(systemName: "pawprint.fill").font(.title2)
         }
     }

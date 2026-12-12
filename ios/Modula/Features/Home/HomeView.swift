@@ -55,9 +55,7 @@ struct HomeView: View {
     /// Header bottom edge in global space: the scroll view's top + its top safe-area inset (the
     /// nav bar with search/bell/chat). Passed to post cards so their action rail stays below it.
     @State private var topChromeBottom: CGFloat = 0
-    /// The equipped Moliboo's kind (same UserDefaults key the Home companion
-    /// reads). Nil when the mascot is off or the value is unknown.
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
+    private var residentCenter: MolibooResidentCenter { .shared }
 
     /// The social timeline behind this feed, if it is one of the three Home
     /// modes. Nil for server feeds (Video, Discover, …), whose items come
@@ -545,6 +543,7 @@ struct HomeView: View {
         TimelineView(.everyMinute) { context in
             greetingHeroContent(now: context.date)
         }
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
     }
 
     private func greetingHeroContent(now: Date) -> some View {
@@ -554,9 +553,8 @@ struct HomeView: View {
         )
         let hour = Calendar.current.component(.hour, from: now)
         let scene = (hour >= 20 || hour < 6) ? "SceneMoonLake" : "SceneMountainLake"
-        let kind = ModulaMascotKind(rawValue: mascotKindRaw)
         let streak = MascotProgressStore.shared.streak
-        let dayMood = MolibooDayMood.resolve(now: now, kind: kind, streak: streak)
+        let dayMood = MolibooDayMood.resolve(now: now, resident: residentCenter.state.companion, streak: streak)
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center) {
@@ -3260,7 +3258,6 @@ struct HomeBriefingCard: View {
     @AppStorage("home.briefing.expanded") private var expanded = false
     @AppStorage("board.habit.v1") private var habitRaw = ""
     @AppStorage("board.water.v1") private var waterRaw = ""
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
 
     private struct Item: Identifiable { let id: String; let symbol: String; let text: String; var action: (() -> Void)? = nil }
 
@@ -3301,13 +3298,14 @@ struct HomeBriefingCard: View {
             }.first ?? 0
             out.append(Item(id: "water", symbol: "drop", text: n >= goal ? "Water goal met (\(n))" : "\(n) of \(goal) glasses of water"))
         }
-        // Moliboo check-in.
-        let name = MolibooRegistry.descriptor(for: kindRaw)?.displayName ?? "Moliboo"
-        let life = MolibooCareStore.shared.life(for: kindRaw)
-        let streak = life.currentStreak(at: now)
-        out.append(Item(id: "moliboo", symbol: life.checkedIn(on: now) ? "flame.fill" : "flame",
-                        text: life.checkedIn(on: now) ? "Checked in with \(name) · \(streak)-day streak" : (streak > 0 ? "Check in with \(name) to keep your \(streak)-day streak" : "Say hi to \(name) today"),
-                        action: { app.navigation.push(.settings(.moliboo)) }))
+        // Resident check-in only: unresolved adds no invented row.
+        if let resident = MolibooResidentCenter.shared.state.companion {
+            let life = MolibooCareStore.shared.life(for: resident.registryID)
+            let streak = life.currentStreak(at: now)
+            out.append(Item(id: "moliboo", symbol: life.checkedIn(on: now) ? "flame.fill" : "flame",
+                            text: life.checkedIn(on: now) ? "Checked in with \(resident.displayName) · \(streak)-day streak" : (streak > 0 ? "Check in with \(resident.displayName) to keep your \(streak)-day streak" : "Say hi to \(resident.displayName) today"),
+                            action: { app.navigation.push(.settings(.moliboo)) }))
+        }
         return out
     }
 
@@ -3410,14 +3408,16 @@ struct MolibooDayMood {
     }
 
     @MainActor
-    static func resolve(now: Date, kind: ModulaMascotKind?, streak: Int, calendar: Calendar = .current) -> MolibooDayMood {
+    static func resolve(now: Date, resident: MolibooGenesisCompanion?, streak: Int, calendar: Calendar = .current) -> MolibooDayMood {
         let hour = calendar.component(.hour, from: now)
-        guard let kind else {
-            return MolibooDayMood(tone: .calm, line: HomeMolibooGreeting.mood(hour: hour, streak: streak), emotion: .calm)
+        guard let resident else {
+            // No resident claim at all — a plain day line, no sleepy Moliboo.
+            let line = (5..<12).contains(hour) ? "Fresh start. What will you build today?" : (12..<17).contains(hour) ? "Build. Create. Explore." : (17..<21).contains(hour) ? "Golden hour. Catch up with your people." : "Winding down."
+            return MolibooDayMood(tone: .calm, line: line, emotion: .calm)
         }
-        let name = kind.name
-        let care = MolibooCareStore.shared.state(for: kind.rawValue)
-        let life = MolibooCareStore.shared.life(for: kind.rawValue)
+        let name = resident.displayName
+        let care = MolibooCareStore.shared.state(for: resident.registryID)
+        let life = MolibooCareStore.shared.life(for: resident.registryID)
         if care.asleep {
             return MolibooDayMood(tone: .sleepy, line: "Zzz…", emotion: .sleepy)
         }
@@ -3469,14 +3469,14 @@ struct MolibooBriefing {
     var missedCount: Int { unreadChats + unreadAlerts + unseenStories }
 
     @MainActor
-    static func snapshot(app: AppEnvironment, kind: ModulaMascotKind?, now: Date = Date()) -> MolibooBriefing {
+    static func snapshot(app: AppEnvironment, resident: MolibooGenesisCompanion?, now: Date = Date()) -> MolibooBriefing {
         let chats = app.messaging.accountUnreadCount ?? 0
         let alerts = app.activity.state(for: .all).unreadCount ?? 0
         let stories = app.stories.trayGroups.reduce(0) { $0 + ((!$1.isOwn && $1.hasStories && $1.ring == .unseen) ? 1 : 0) }
         var careEmotion: MolibooEmotion = .calm
         var needsCare = false
-        if let kind {
-            let care = MolibooCareStore.shared.state(for: kind.rawValue)
+        if let resident {
+            let care = MolibooCareStore.shared.state(for: resident.registryID)
             careEmotion = care.emotion
             needsCare = care.emotion == .sad || care.emotion == .tired
         }
@@ -3490,13 +3490,13 @@ struct MolibooBriefing {
 
     /// One composed line, or nil when there is nothing real to report (the mood
     /// line already covers the quiet case, so the hero stays uncluttered).
-    static func line(for briefing: MolibooBriefing, kind: ModulaMascotKind?) -> String? {
+    static func line(for briefing: MolibooBriefing, resident: MolibooGenesisCompanion?) -> String? {
         var missed: [String] = []
         if briefing.unreadChats > 0 { missed.append("\(briefing.unreadChats) chat\(briefing.unreadChats == 1 ? "" : "s")") }
         if briefing.unreadAlerts > 0 { missed.append("\(briefing.unreadAlerts) alert\(briefing.unreadAlerts == 1 ? "" : "s")") }
         if briefing.unseenStories > 0 { missed.append("\(briefing.unseenStories) new stor\(briefing.unseenStories == 1 ? "y" : "ies")") }
         let missedText = missed.isEmpty ? nil : "\(missed.joined(separator: " and ")) waiting."
-        let name = kind?.name
+        let name = resident?.displayName
         let focus: String?
         if briefing.careNeedsAttention, let name {
             focus = "\(name) could use a little care today."
@@ -3534,25 +3534,26 @@ enum MolibooSaysFlags {
 
 struct MolibooSaysCard: View {
     @Environment(AppEnvironment.self) private var app
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
 
     var body: some View {
-        let kind = ModulaMascotKind(rawValue: mascotKindRaw)
+        let residentState = MolibooResidentCenter.shared.state
+        let resident = residentState.companion
         let now = Date()
-        let dayMood = MolibooDayMood.resolve(now: now, kind: kind, streak: MascotProgressStore.shared.streak)
-        let note = MolibooSaysNote.today(kind: kind, dayMood: dayMood, now: now)
+        let dayMood = MolibooDayMood.resolve(now: now, resident: resident, streak: MascotProgressStore.shared.streak)
+        let note = resident.map { MolibooSaysNote.today(resident: $0, dayMood: dayMood, now: now) } ?? (residentState.unresolvedMessage ?? "")
         Button {
             HapticEngine.shared.play(.navigation)
             app.navigation.open(.settings(.moliboo))
         } label: {
             HStack(alignment: .top, spacing: 12) {
-                if let kind {
-                    ModulaMascotFigure(kind: kind, pose: .still(dayMood.mascotMood), size: 40)
-                        .accessibilityHidden(true)
+                if let dna = resident?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 52).accessibilityHidden(true)
+                } else {
+                    Image(systemName: "pawprint.fill").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(kind.map { "\($0.name) says" } ?? "Your Moliboo says")
+                        Text(resident.map { "\($0.displayName) says" } ?? residentState.unresolvedTitle ?? "Your Moliboo")
                             .font(.headline)
                         Spacer()
                         Image(systemName: dayMood.emotion.symbol)
@@ -3570,6 +3571,7 @@ struct MolibooSaysCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("home.molibooSays")
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
     }
 }
 
@@ -3579,10 +3581,9 @@ enum MolibooSaysNote {
     /// day's mood first, then the latest care moment, then the streak and
     /// bond, then a small daily rotation of warm lines.
     @MainActor
-    static func today(kind: ModulaMascotKind?, dayMood: MolibooDayMood, now: Date = Date()) -> String {
-        guard let kind else { return "Your Moliboo is waiting to meet you." }
-        let care = MolibooCareStore.shared.state(for: kind.rawValue)
-        let life = MolibooCareStore.shared.life(for: kind.rawValue)
+    static func today(resident: MolibooGenesisCompanion, dayMood: MolibooDayMood, now: Date = Date()) -> String {
+        let care = MolibooCareStore.shared.state(for: resident.registryID)
+        let life = MolibooCareStore.shared.life(for: resident.registryID)
         let streak = MascotProgressStore.shared.streak
         // Never the hero's own line: the mood line is already on screen
         // a few cards up, and this card repeated it word for word
@@ -3591,19 +3592,19 @@ enum MolibooSaysNote {
         if let moment = life.moments.first {
             return moment.text
         }
-        if streak >= 3 { return "Day \(streak) together — \(kind.name) is proud of the streak." }
-        if care.bondLevel > 1 { return "\(kind.name) is growing with you — bond level \(care.bondLevel)." }
+        if streak >= 3 { return "Day \(streak) together — \(resident.displayName) is proud of the streak." }
+        if care.bondLevel > 1 { return "\(resident.displayName) is growing with you — bond level \(care.bondLevel)." }
         let lines = [
-            "\(kind.name) is here whenever you need a hand.",
+            "\(resident.displayName) is here whenever you need a hand.",
             "A quiet day is a good day for building something small.",
-            "\(kind.name) saved you a sunny spot for later.",
+            "\(resident.displayName) saved you a sunny spot for later.",
         ]
-        return lines[Self.dayIndex(for: now, kind: kind, count: lines.count)]
+        return lines[Self.dayIndex(for: now, resident: resident, count: lines.count)]
     }
 
     /// Stable day index: the same (day, Moliboo) always picks the same line.
-    private static func dayIndex(for now: Date, kind: ModulaMascotKind, count: Int) -> Int {
-        let key = Self.dayKey(now) + kind.rawValue
+    private static func dayIndex(for now: Date, resident: MolibooGenesisCompanion, count: Int) -> Int {
+        let key = Self.dayKey(now) + resident.registryID
         var hash = 0
         for scalar in key.unicodeScalars { hash = (hash &* 31) &+ Int(scalar.value) }
         return abs(hash) % max(count, 1)

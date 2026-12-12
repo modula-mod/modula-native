@@ -275,6 +275,19 @@ final class AppEnvironment {
                 }
                 await MainActor.run { self?.refreshLaunchState() }
             }
+            // A0 fix 2: the resident loads with the account, so surfaces
+            // with no client of their own (empty art, composer host) read
+            // a real state instead of waiting for Home to appear.
+            if let self, let accountID = account?.accountId {
+                // Synchronous bind first: every Genesis store result is
+                // checked against this account and generation, so a
+                // departed identity's late load/rename/reveal never lands.
+                MolibooResidentCenter.shared.activate(accountID: accountID)
+                let client = self.client
+                Task { await MolibooResidentCenter.shared.load(client: client, accountID: accountID) }
+            } else if account == nil {
+                MolibooResidentCenter.shared.resetForAccountChange()
+            }
         }
         ModulaBridge.shared.client = client
         let sessionClient = client
@@ -638,6 +651,7 @@ final class AppEnvironment {
         actingActor.resetForAccountChange()
         companyPages.resetForAccountChange()
         molibooOwnership.resetForAccountChange()
+        MolibooResidentCenter.shared.resetForAccountChange()
         // P14 E2E: an account switch destroys E2E keys, sessions and trust
         // records, so nothing encrypted for the previous account survives.
         E2EEKeyStore.purgeAll()
@@ -664,6 +678,10 @@ final class AppEnvironment {
         // account's enabled/kind/autoSend/rules/context in memory first, then
         // the purge below removes the keys its didSets wrote.
         MascotAssistantStore.shared.resetForAccountChange()
+        MolibooCareStore.shared.resetForAccountChange()
+        MascotWardrobeStore.shared.resetForAccountChange()
+        MascotProgressStore.shared.resetForAccountChange()
+        CustomMascotStore.shared.resetForAccountChange()
         // Find 76: the VoiceTranscripts directory was purged below, but the
         // shared singleton kept the words in memory (and an in-flight
         // recognition could re-cache them after the purge).

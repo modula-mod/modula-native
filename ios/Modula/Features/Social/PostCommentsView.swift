@@ -1457,7 +1457,7 @@ struct PostCommentsView: View {
     @MainActor
     private func scanAssistantDrafts(in store: PostCommentsStore) async {
         let assistant = MascotAssistantStore.shared
-        guard assistant.enabled else { return }
+        guard assistant.enabled, let resident = assistant.resident else { return } // A0: no resident, no draft
         let me = app.auth.account?.primaryHandle ?? ""
         guard !me.isEmpty,
               let author = store.postAuthorHandle,
@@ -1476,7 +1476,7 @@ struct PostCommentsView: View {
             HapticEngine.shared.play(.selection)
 
             let draftText = await MascotAssistantVoice.draftReply(
-                selection: assistant.selection,
+                resident: resident,
                 keyword: match.keyword,
                 commentText: comment.text,
                 context: assistant.context
@@ -1486,7 +1486,7 @@ struct PostCommentsView: View {
                 keyword: match.keyword,
                 originalText: comment.text,
                 draftText: draftText,
-                mascotRaw: assistant.kindRaw
+                residentName: resident.displayName
             )
             if assistant.autoSend {
                 // Explicit opt-in path — still surfaces briefly then sends,

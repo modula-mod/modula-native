@@ -593,7 +593,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .calculator: "A quick calculator"
         case .converter: "Length, weight, temperature, volume"
         case .photoFrame: "A photo from your library"
-        case .molibooCare: "Streak, coins and your next achievement"
+        case .molibooCare: "Streak and your next achievement"
         case .drafts: "Unfinished posts — pick up where you left off"
         case .trending: "Top tags people are posting right now"
         case .mood: "Log how today feels, see your week"

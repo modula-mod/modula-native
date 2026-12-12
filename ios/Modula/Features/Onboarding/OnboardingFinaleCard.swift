@@ -11,7 +11,8 @@ enum OnboardingFinaleCopy {
     /// Recap rows, skipping anything you left blank.
     static func recap(answers: OnboardingAnswers, molibooName: String?) -> [(symbol: String, text: String)] {
         var rows: [(symbol: String, text: String)] = []
-        if let molibooName, !molibooName.isEmpty { rows.append(("sparkles", "\(molibooName) is your Moliboo")) }
+        _ = molibooName // A0: nobody is your Moliboo before the server birth.
+        rows.append(("sparkles", "Your Moliboo will be born with your account"))
         return rows
     }
 }
@@ -19,23 +20,14 @@ enum OnboardingFinaleCopy {
 struct OnboardingFinaleCard: View {
     var name: String
     var answers: OnboardingAnswers
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var celebrate = 0
     @State private var shown = false
 
     var body: some View {
-        let kind = ModulaMascotKind(rawValue: kindRaw)
-        let rows = OnboardingFinaleCopy.recap(answers: answers, molibooName: kind?.name)
+        let rows = OnboardingFinaleCopy.recap(answers: answers, molibooName: nil)
         VStack(spacing: ModulaSpacing.md) {
-            if let kind {
-                MolibooEmptyArt(kind: kind, mood: .celebrate, size: 44, animated: true)
-                    .frame(height: 100)
-                    .scaleEffect(shown || reduceMotion ? 1 : 0.6)
-                    .opacity(shown ? 1 : 0)
-                    .modulaBurst(trigger: celebrate, style: .confetti)
-                    .accessibilityHidden(true)
-            }
+            Image(systemName: "sparkles").font(.system(size: 44)).frame(height: 100).accessibilityHidden(true)
             Text(verbatim: OnboardingFinaleCopy.greeting(name: name))
                 .font(.title2.weight(.bold))
                 .multilineTextAlignment(.center)

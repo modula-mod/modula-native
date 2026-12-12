@@ -83,6 +83,8 @@ final class MascotProgressStore {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
+    func resetForAccountChange() { state = MascotProgressState(); lastUnlocked = nil }
+
     func isUnlocked(_ a: MascotAchievement) -> Bool { state.achievements.contains(a.id) }
 
     func progress(for a: MascotAchievement) -> (value: Int, goal: Int) {
@@ -111,11 +113,9 @@ final class MascotProgressStore {
         switch event {
         case .comment:
             state.comments += 1
-            state.coins += 5
             unlock("first_comment")
         case .reaction:
             state.reactions += 1
-            state.coins += 1
             if state.reactions >= 10 { unlock("reactions_10") }
         case .birthday:
             unlock("birthday")
@@ -125,39 +125,20 @@ final class MascotProgressStore {
         save()
     }
 
-    var canOpenChest: Bool { state.lastChestDay != Self.dayKey() }
+    // Accepted 2026-12-12 (decisions 2, 16, 17): device coins are
+    // retired. The legacy balance field still decodes and is inventoried
+    // read-only, but nothing mints, spends, converts or displays it as
+    // money, and there is no random chest. Any future coins are an
+    // earned-only server ledger, or none.
+    var canOpenChest: Bool { false }
 
-    /// Daily reward chest: coins, and sometimes a free-to-earn item you don't own yet.
-    func openChest() -> MascotChestReward? {
-        guard canOpenChest else { return nil }
-        state.lastChestDay = Self.dayKey()
-        var coins = Int.random(in: 15...40) + min(state.streak, 7) * 5
-        var itemID: String?
-        if Int.random(in: 0..<4) == 0,
-           let pick = MascotWardrobeCatalog.all.filter({ $0.coinPrice != nil && !state.owned.contains($0.id) }).randomElement() {
-            state.owned.insert(pick.id)
-            itemID = pick.id
-        } else {
-            coins += 10
-        }
-        state.coins += coins
-        save()
-        return MascotChestReward(coins: coins, itemID: itemID)
-    }
+    func openChest() -> MascotChestReward? { nil }
 
     enum BuyResult { case bought, owned, insufficient, notForSale }
 
-    /// Coin shop stub. No real payments; premium items stay behind the entitlement flag.
+    /// Retired with device coins: wardrobe returns as server inventory.
     @discardableResult
-    func buy(_ item: MascotWardrobeItem) -> BuyResult {
-        guard let price = item.coinPrice else { return .notForSale }
-        if state.owned.contains(item.id) { return .owned }
-        guard state.coins >= price else { return .insufficient }
-        state.coins -= price
-        state.owned.insert(item.id)
-        save()
-        return .bought
-    }
+    func buy(_ item: MascotWardrobeItem) -> BuyResult { .notForSale }
 
     // Collection
 
@@ -171,14 +152,13 @@ final class MascotProgressStore {
     }
 
     #if DEBUG
-    func debugAddCoins(_ n: Int) { state.coins += n; save() }
+    func debugAddCoins(_ n: Int) {}
     func debugReset() { state = MascotProgressState(); save() }
     #endif
 
     private func unlock(_ id: String) {
         guard !state.achievements.contains(id), let a = MascotAchievement.with(id: id) else { return }
         state.achievements.insert(id)
-        state.coins += a.rewardCoins
         if let item = a.rewardItemID { state.owned.insert(item) }
         lastUnlocked = a
     }

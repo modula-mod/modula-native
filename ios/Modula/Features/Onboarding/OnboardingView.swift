@@ -165,7 +165,7 @@ struct OnboardingView: View {
             }
             .onAppear { if name.isEmpty { nameFocused = true } }
         case .moliboo:
-            OnboardingMolibooPicker()
+            OnboardingMolibooBirthPromise()
         case .notifications:
             OnboardingLockScreenPreview()
                 .frame(maxWidth: .infinity)

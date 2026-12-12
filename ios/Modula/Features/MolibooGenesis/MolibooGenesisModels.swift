@@ -82,12 +82,17 @@ struct MolibooGenesisCompanion: Codable, Equatable, Sendable, Identifiable {
     /// Display name: the chosen name when set, else the canonical character
     /// name, else a neutral fallback. The fallback is UI text only — it is
     /// never written back to the server as a name.
-    var displayName: String {
+    /// Only a name the person gave their own Moliboo. A form/catalogue
+    /// name (Nebbi, Pip, ...) is never copied into a Personal (A0).
+    var personalName: String? {
         let chosen = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !chosen.isEmpty { return chosen }
-        if let characterName, !characterName.isEmpty { return characterName }
-        return "Your Moliboo"
+        return chosen.isEmpty ? nil : chosen
     }
+    var displayName: String { personalName ?? "Your Moliboo" }
+    var nameStateLabel: String { personalName ?? "Not named yet" }
+    /// First naming is a free state on the companion, not an item: it
+    /// stays available, skippable, until first used.
+    var firstNamingAvailable: Bool { personalName == nil }
 
     /// True once the user has chosen a name.
     var isNamed: Bool { !(name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -405,5 +410,124 @@ enum MolibooGenesisDate {
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter.string(from: date)
+    }
+}
+
+// MARK: - A0 resident authority (Alive Moliboo P0)
+//
+// Exactly one resident: the server Genesis Personal. The device-local
+// `composer.mascot.kind` is a catalogue-preview selection at most. A
+// preview has no care id, no Personal-memory id and cannot be dressed
+// as the resident. Signed-out / not-born / failed are honest states,
+// never a local Pip. Nothing here rewrites a certificate or DNA, maps
+// an existing account to a catalogue character, or renumbers canon.
+enum MolibooResidentState: Equatable, Sendable {
+    case signedOut, loading, notBorn, failed
+    case resident(MolibooGenesisCompanion)
+    var companion: MolibooGenesisCompanion? {
+        if case .resident(let c) = self { return c }; return nil
+    }
+    /// Care and Personal memory key only ever to the Genesis registry id.
+    var careID: String? { companion?.registryID }
+    var personalMemoryID: String? { companion?.registryID }
+    var isResident: Bool { companion != nil }
+    /// Honest unresolved copy, shared by every resident surface. Nil
+    /// only for a real resident: no surface may print a bonded claim,
+    /// a care stat or a name while this is non-nil.
+    var unresolvedTitle: String? {
+        switch self {
+        case .resident: nil
+        case .signedOut: "Sign in to meet your Moliboo"
+        case .loading: "Meeting your Moliboo…"
+        case .notBorn: "No Moliboo born yet"
+        case .failed: "Couldn’t reach your Moliboo"
+        }
+    }
+    var unresolvedMessage: String? {
+        switch self {
+        case .resident: nil
+        case .signedOut: "Your Moliboo belongs to your identity. Sign in and their real record loads here."
+        case .loading: "Loading their real record from Modula."
+        case .notBorn: "Modula has no Genesis companion for this identity yet. Nothing is invented in the meantime — the catalogue below is only to meet."
+        case .failed: "Modula could not be reached, so nothing about your Moliboo is shown or recorded. Try again."
+        }
+    }
+    static func resolve(accountID: String?, phase: MolibooGenesisLoadPhase?,
+                        companion: MolibooGenesisCompanion?) -> MolibooResidentState {
+        guard let accountID, !accountID.isEmpty else { return .signedOut }
+        if let companion { return .resident(companion) }
+        switch phase {
+        case .notBorn: return .notBorn
+        case .failed: return .failed
+        default: return .loading
+        }
+    }
+}
+
+/// A catalogue preview selection. Deliberately incapable of carrying
+/// care, Personal memory or resident wardrobe authority.
+struct MolibooCataloguePreview: Equatable, Sendable {
+    var kindRaw: String
+    var careID: String? { nil }
+    var personalMemoryID: String? { nil }
+    var canDressResident: Bool { false }
+}
+
+enum MolibooCatalogueState: String, Equatable, Sendable {
+    case yoursBonded, meet, earnable, unlockableSpecialist, collectible, notYetAvailable
+    var label: String {
+        switch self {
+        case .yoursBonded: "Yours · bonded"
+        case .meet: "Meet"
+        case .earnable: "Earnable"
+        case .unlockableSpecialist: "Unlockable Specialist"
+        case .collectible: "Collectible"
+        case .notYetAvailable: "Not yet available"
+        }
+    }
+    /// Truthful by construction: bonded is the Personal only; earnable
+    /// needs a real rule/record; a Specialist needs a real bench AND an
+    /// entitlement path (neither exists yet, so Ember/Sprout are not
+    /// consultable); collectible needs ownership; drafts are draft.
+    static func resolve(isDraft: Bool = false, isPersonal: Bool = false,
+                        hasEarnRule: Bool = false, specialistBenchReal: Bool = false,
+                        hasSpecialistEntitlement: Bool = false,
+                        ownsCollectible: Bool = false,
+                        canPreview: Bool = true) -> MolibooCatalogueState {
+        if isPersonal { return .yoursBonded }
+        if isDraft { return .notYetAvailable }
+        if ownsCollectible { return .collectible }
+        if specialistBenchReal && hasSpecialistEntitlement { return .unlockableSpecialist }
+        if hasEarnRule { return .earnable }
+        return canPreview ? .meet : .notYetAvailable
+    }
+}
+
+/// Read-only inventory of legacy device state for Andrei's migration
+/// decision. Reading it migrates, grants and deletes nothing: local
+/// kind is at most a last-viewed preview unless he grants a one-time
+/// form/collectible; wardrobe/customs/coins need his explicit call.
+struct MolibooLegacyMigrationInventory: Equatable, Sendable {
+    var previewKindRaw: String?
+    var hasLocalOutfit: Bool
+    var hasOutfitPresets: Bool
+    var hasProgressOrCoins: Bool
+    var hasCustoms: Bool
+    var legacyCareKindIDs: [String]
+    var needsDecision: Bool {
+        previewKindRaw != nil || hasLocalOutfit || hasOutfitPresets
+            || hasProgressOrCoins || hasCustoms || !legacyCareKindIDs.isEmpty
+    }
+    static func read(_ defaults: UserDefaults = .standard) -> MolibooLegacyMigrationInventory {
+        let keys = defaults.dictionaryRepresentation().keys
+        return .init(
+            previewKindRaw: defaults.string(forKey: "composer.mascot.kind"),
+            hasLocalOutfit: defaults.data(forKey: "composer.mascot.outfit") != nil,
+            hasOutfitPresets: defaults.data(forKey: "composer.mascot.outfitPresets") != nil,
+            hasProgressOrCoins: defaults.data(forKey: "composer.mascot.progress") != nil,
+            hasCustoms: defaults.data(forKey: "composer.mascot.customs") != nil,
+            legacyCareKindIDs: keys.filter { $0.hasPrefix("moliboo.care.v1.") }
+                .map { String($0.dropFirst("moliboo.care.v1.".count)) }
+                .filter { !$0.hasPrefix("MLB-GEN-") }.sorted())
     }
 }

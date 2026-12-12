@@ -381,11 +381,9 @@ struct ModulaComposerMascotModifier: ViewModifier {
     var hidden: Bool = false
     /// Extra rise above the perch (e.g. while a formatting bar fills the card's top edge).
     var lift: CGFloat = 0
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage private var shown: Bool
-    @State private var touch: CGPoint?
     private let size: CGFloat = 48
 
     init(placement: ModulaMascotPlacement, busy: Bool, text: String, attachmentCount: Int, trailingInset: CGFloat, slotted: Bool = false, hidden: Bool = false, lift: CGFloat = 0) {
@@ -400,45 +398,30 @@ struct ModulaComposerMascotModifier: ViewModifier {
         _shown = AppStorage(wrappedValue: ModulaMascotSettings.defaultShown(placement), ModulaMascotSettings.key(for: placement))
     }
 
-    private var kind: ModulaMascotKind? {
-        if custom != nil { return .pip }   // behaviour proxy for custom mascots
-        guard let k = ModulaMascotKind(rawValue: kindRaw) else { return nil }
-        return MascotEntitlements.canUse(k) ? k : .pip
-    }
-
     private var feel: MolibooMotionFeelPolicy {
         .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
     }
 
-    private var custom: CustomMascot? {
-        guard kindRaw.hasPrefix("custom:") else { return nil }
-        return CustomMascotStore.shared.mascot(id: kindRaw)
-    }
-
+    // A0 fix 2: the composer host reads the Genesis resident only. The
+    // legacy kind key is neither read nor written here — no hold-to-swap
+    // picker, no catalogue or custom resident, nothing unresolved. The
+    // DNA figure is still for now (A2 rig), so no gaze/hop is promised.
     func body(content: Content) -> some View {
-        if shown, let kind {
+        if shown, let resident = MolibooResidentCenter.shared.state.companion, let dna = resident.dna {
             content
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                        // Coarse updates only: a re-render per pixel of finger travel was wasted work.
-                        .onChanged { value in
-                            if let t = touch, abs(t.x - value.location.x) + abs(t.y - value.location.y) < 12 { return }
-                            touch = value.location
-                        }
-                        .onEnded { _ in touch = nil }
-                )
                 .overlayPreferenceValue(MascotPerchKey.self) { anchor in
                     GeometryReader { proxy in
                         let bar = anchor.map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
-                        let s: CGFloat = slotted ? min(bar.height, bar.width) * 0.95 : size
-                        let x = slotted ? bar.midX : bar.maxX - trailingInset - size * kind.bodySize.width / 2
-                        // Slotted: feet rest on the slot floor. Perched: feet sink ~6pt into the bar's top edge.
-                        let y = slotted ? bar.maxY - 2 - kind.footFraction * s : bar.minY + 6 - lift - kind.footFraction * size
-                        ModulaComposerMascot(kind: kind, busy: busy, touch: touch, text: text, attachmentCount: attachmentCount, placement: placement, size: s, custom: custom) { kindRaw = $0.rawValue }
+                        let s: CGFloat = slotted ? min(bar.height, bar.width) * 0.8 : size
+                        let x = slotted ? bar.midX : bar.maxX - trailingInset - s * 0.625
+                        let y = slotted ? bar.midY : bar.minY + 6 - lift - s * 0.5
+                        MolibooGenesisDNAFigure(dna: dna, size: s, smiling: !busy)
                             .position(x: x, y: y)
                             .opacity(hidden ? 0 : 1)
-                            .allowsHitTesting(!hidden)
+                            .allowsHitTesting(false)
                             .accessibilityHidden(hidden)
+                            .accessibilityLabel("\(resident.displayName), composer Moliboo. The DNA figure is still for now.")
+                            .accessibilityIdentifier("composer.mascot")
                             .animation(feel.animation(.easeOut(duration: 0.18)), value: hidden)
                     }
                 }
@@ -449,7 +432,8 @@ struct ModulaComposerMascotModifier: ViewModifier {
     }
 }
 
-/// Mascot + its gestures: tap to hop, double-tap to chat, hold to open the glass picker,
+/// Legacy catalogue mascot (DEBUG harness only since A0 fix 2 — no
+/// production host calls this). Mascot + its gestures: tap to hop, double-tap to chat, hold to open the glass picker,
 /// slide to preview, release to pick.
 struct ModulaComposerMascot: View {
     let kind: ModulaMascotKind
@@ -1283,191 +1267,77 @@ struct MascotChatView: View {
 
 /// Live preview, mascot grid, sounds and per-surface toggles (Settings → Chats → Composer).
 struct ComposerMascotSettingsSection: View {
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @Environment(AppEnvironment.self) private var app
     @AppStorage(ModulaMascotSettings.nodusKey) private var nodus = true
     @AppStorage(ModulaMascotSettings.commentsKey) private var comments = false
     @AppStorage(ModulaMascotSettings.otherKey) private var other = false
     @AppStorage(ModulaMascotSettings.homeCompanionKey) private var homeCompanion = true
     @AppStorage(ModulaMascotSettings.soundsKey) private var sounds = true
-    @AppStorage(ModulaMascotSettings.debugPremiumKey) private var debugPremium = false
-    @AppStorage(MolibooSettings.animationsKey) private var playful = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var previewText = ""
-    @State private var previewBusy = false
-    @State private var premiumKind: ModulaMascotKind?
-    @State private var tileBrains: [ModulaMascotKind: MascotBrain] = Dictionary(uniqueKeysWithValues: ModulaMascotKind.allCases.map { ($0, MascotBrain()) })
+    private var residentState: MolibooResidentState { MolibooResidentCenter.shared.state }
 
-    private var kind: ModulaMascotKind? { ModulaMascotKind(rawValue: kindRaw) }
-    private var feel: MolibooMotionFeelPolicy {
-        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful)
-    }
-    private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-
+    // A0 fix 2: no catalogue grid, no hold-to-swap, no kind-key write.
+    // The one Moliboo here is the Genesis resident; the catalogue lives
+    // in Settings -> Moliboo as Meet / preview only. The toggles below
+    // gate exactly the resident hosts that read the centre.
     var body: some View {
         Section {
-            previewCard
-                .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+            HStack(spacing: ModulaSpacing.sm) {
+                if let dna = residentState.companion?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 56)
+                } else {
+                    Image(systemName: "pawprint.fill").font(.title).foregroundStyle(.secondary)
+                        .frame(width: 70, height: 70)
+                }
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                    Text(residentState.companion?.displayName ?? residentState.unresolvedTitle ?? "Your Moliboo")
+                        .font(.headline)
+                    Text(residentState.companion.map { $0.isNamed ? "Yours · bonded. The DNA figure is still for now." : "Not named yet · yours · bonded. The DNA figure is still for now." }
+                         ?? residentState.unresolvedMessage ?? "")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if residentState == .failed {
+                        Button("Try again") {
+                            Task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId, force: true) }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                }
+                Spacer(minLength: 0)
+            }
         } header: {
             Text("Moliboo")
         } footer: {
-            Text("Tap to hop, double-tap to chat, hold to swap. It watches you type, cheers when you send, glows while generating and picks up on your battery, the time of day and your connection.")
+            Text("Your own Moliboo, born to your identity. Other Moliboos are in Settings, Moliboo, to meet — preview only, never a swap.")
         }
-        Section("Choose") {
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(ModulaMascotKind.roster) { k in tile(k) }
-                offTile
-            }
-            .padding(.vertical, 6)
-            .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
-        }
-        if kind != nil {
+        if residentState.isResident {
             Section("Show Moliboo on") {
                 Toggle("Nodus", isOn: $nodus)
                 Toggle("Comment inputs", isOn: $comments)
                 Toggle("Other composers", isOn: $other)
                 Toggle("Home companion", isOn: $homeCompanion)
-                    .accessibilityHint("Your Moliboo walks along the bottom of Home, peeks over posts and naps when idle.")
+                    .accessibilityHint("Your Moliboo moves along the bottom of Home and can be dragged. The DNA figure itself is still for now.")
             }
+            Section {
+                NavigationLink {
+                    MolibooStudioEntry(tab: .wardrobe)
+                } label: {
+                    Label("Moliboo Studio", systemImage: "tshirt.fill")
+                }
+                NavigationLink {
+                    MolibooStudioEntry(tab: .assistant)
+                } label: {
+                    Label("Assistant & keywords", systemImage: "bubble.left.and.text.bubble.right")
+                }
+            } footer: {
+                Text("Your Moliboo's identity and certificate, and keyword draft-replies for comments on your posts. DNA wardrobe dressing is not ready yet.")
+            }
+            MascotProfileSettingsSection()
         }
-        Section {
-            NavigationLink {
-                MolibooStudioEntry(tab: .wardrobe)
-            } label: {
-                Label("Moliboo Studio", systemImage: "tshirt.fill")
-            }
-            NavigationLink {
-                MolibooStudioEntry(tab: .assistant)
-            } label: {
-                Label("Assistant & keywords", systemImage: "bubble.left.and.text.bubble.right")
-            }
-        } footer: {
-            Text("Dress up, create custom Moliboos, and set keyword draft-replies for comments on your posts.")
-        }
-        MascotProfileSettingsSection()
         Section {
             Toggle("Moliboo sounds", isOn: $sounds)
-            #if DEBUG
-            Toggle("Unlock Premium Moliboos (Debug)", isOn: $debugPremium)
-            #endif
         } footer: {
             Text("Short, quiet sounds that follow your silent switch.")
         }
-        .sheet(item: $premiumKind) { item in 
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .content()) {
-                    MascotPremiumSheet(kind: item)
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .onAppear {
-            MascotProgressStore.shared.touchDay()
-            _ = MascotWardrobeStore.shared.applyOutfitOfTheDayIfNeeded()
-            _ = MascotWardrobeStore.shared.applyBirthdayOutfitIfNeeded(birthday: MascotAssistantStore.shared.context.birthday)
-        }
-    }
-
-    private var previewCard: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            HStack(spacing: 6) {
-                Text(kind?.name ?? "Moliboo off").font(.headline)
-                if let kind, kind.isPremium { MascotPremiumBadge(locked: !MascotEntitlements.isPremium) }
-                Spacer()
-                Button(previewBusy ? "Stop" : "Try thinking") { withAnimation(feel.animation(.snappy)) { previewBusy.toggle() } }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.modulaSecondary)
-                    .controlSize(.small)
-                    .disabled(kind == nil)
-            }
-            Text(kind?.personality ?? "Pick a Moliboo below to bring the composer to life.")
-                .font(.subheadline).foregroundStyle(.secondary)
-            HStack(spacing: ModulaSpacing.xs) {
-                TextField("Chat with your Moliboo…", text: $previewText)
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, 14)
-                    .frame(height: 44)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
-                    .modulaMascotPerch()
-                ModulaGlassSendButton(title: "Send preview", ready: !previewText.isEmpty) { previewText = "" }
-            }
-            .padding(.top, 62)
-            .overlayPreferenceValue(MascotPerchKey.self) { anchor in
-                GeometryReader { proxy in
-                    if let kind, let anchor {
-                        let bar = proxy[anchor]
-                        ModulaComposerMascot(kind: kind, busy: previewBusy, touch: nil, text: previewText, size: 48) { kindRaw = $0.rawValue }
-                            .position(x: bar.maxX - 26 - 24 * kind.bodySize.width, y: bar.minY + 6 - kind.footFraction * 48)
-                    }
-                }
-            }
-        }
-        .padding(ModulaSpacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
-                .fill(LinearGradient(colors: [(kind?.palette.light ?? .gray).opacity(0.4), Color.primary.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing))
-        )
-        .animation(feel.animation(.smooth), value: kindRaw)
-    }
-
-    private func tile(_ k: ModulaMascotKind) -> some View {
-        let selected = kindRaw == k.rawValue
-        let locked = !MascotEntitlements.canUse(k)
-        return Button {
-            tileBrains[k]?.react(.happy)
-            if locked {
-                premiumKind = k
-                MolibooMotionFeelPolicy.playHaptic(.warning)
-                return
-            }
-            withAnimation(feel.animation(.spring(response: 0.4, dampingFraction: 0.72))) { kindRaw = k.rawValue }
-            MascotSound.shared.play(.pick)
-            MolibooMotionFeelPolicy.playHaptic(.selection)
-        } label: {
-            VStack(spacing: ModulaSpacing.xxs) {
-                ModulaLiveMascot(kind: k, size: 40, brain: tileBrains[k] ?? MascotBrain(), animated: selected, bubble: false)
-                    .frame(height: 66)
-                Text(k.name).font(.subheadline.weight(.semibold))
-                Text(k.personality).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(2)
-                    .frame(minHeight: 26, alignment: .top)
-            }
-            .padding(.vertical, ModulaSpacing.xs).padding(.horizontal, ModulaSpacing.xxs)
-            .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(selected ? 0.07 : 0.025)))
-            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
-            .overlay(alignment: .topTrailing) {
-                if k.isPremium {
-                    Image(systemName: locked ? "lock.fill" : "crown.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 18, height: 18).background(Circle().fill(LinearGradient(colors: [.orange, .pink], startPoint: .top, endPoint: .bottom)))
-                        .padding(6)
-                }
-            }
-            .scaleEffect(selected ? 1 : 0.97)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(k.name)\(MolibooPremiumDoor.accessibilitySuffix(isPremium: k.isPremium, hasEntitlement: MascotEntitlements.isPremium)). \(k.personality)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var offTile: some View {
-        let selected = kind == nil
-        return Button {
-            withAnimation(feel.animation(.snappy)) { kindRaw = ModulaMascotSettings.off }
-            MolibooMotionFeelPolicy.playHaptic(.selection)
-        } label: {
-            VStack(spacing: ModulaSpacing.xxs) {
-                Image(systemName: "eye.slash").font(.system(size: 26)).foregroundStyle(.secondary).frame(height: 66)
-                Text("Off").font(.subheadline.weight(.semibold))
-                Text("No Moliboo").font(.caption2).foregroundStyle(.secondary).frame(minHeight: 26, alignment: .top)
-            }
-            .padding(.vertical, ModulaSpacing.xs)
-            .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(selected ? 0.07 : 0.025)))
-            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Moliboo off")
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
     }
 }
 
@@ -1477,7 +1347,6 @@ struct ComposerMascotSettingsSection: View {
 /// feed, naps when nothing is happening and can be dragged anywhere (drop it near the bottom
 /// to send it walking again). Off switch: Settings → Chats → Composer → "Home companion".
 struct HomeMascotCompanion: View {
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @AppStorage(ModulaMascotSettings.homeCompanionKey) private var enabled = true
     /// Parked position as fractions of the Home area; negative = walking the bottom edge.
     @AppStorage("home.companion.parkX") private var parkX = -1.0
@@ -1493,7 +1362,6 @@ struct HomeMascotCompanion: View {
     @State private var drag: CGSize = .zero
     @State private var dragging = false
     @State private var napping = false
-    private var wardrobe = MascotWardrobeStore.shared
     private let size: CGFloat = 28
     /// True while Home shows a sheet (comments, editor); the companion is hidden, not moved.
     private let hidden: Bool
@@ -1517,8 +1385,9 @@ struct HomeMascotCompanion: View {
     private var calm: Bool { feel.isStill }
 
     var body: some View {
-        let selection = MascotSelection.resolve(raw: kindRaw)
-        if enabled, selection != .off {
+        // A0 fix 2: the Genesis resident only; the legacy kind is never
+        // read. The container still strolls/drags; the DNA figure is still.
+        if enabled, let resident = MolibooResidentCenter.shared.state.companion, let dna = resident.dna {
             GeometryReader { geo in
                 let box = CGSize(width: size * 2.6, height: size * 2.4)
                 let parked = parkX >= 0 && parkY >= 0
@@ -1527,15 +1396,7 @@ struct HomeMascotCompanion: View {
                               y: min(max(parkY * geo.size.height, box.height / 2), geo.size.height - box.height / 2))
                     : CGPoint(x: min(max(x * geo.size.width, box.width / 2), geo.size.width - box.width / 2),
                               y: geo.size.height - box.height / 2 + 6 - lift)
-                Group {
-                    if MolibooPortrait.usesPortrait(kindRaw) {
-                        MolibooPortraitCompanion(characterID: kindRaw, size: size, animated: !calm && !napping && !Self.concealed(hidden: hidden, keyboardUp: keyboardUp))   // MOL-03: lightweight 3D look
-                    } else {
-                        // Concealed (sheet / keyboard up) means opacity 0 below;
-                        // the timeline must stop too, not draw at 30 fps unseen.
-                        MascotDressedLive(selection: selection, size: size, brain: brain, showsShadow: true, animated: !calm && !Self.concealed(hidden: hidden, keyboardUp: keyboardUp), outfit: wardrobe.outfit)
-                    }
-                }
+                MolibooGenesisDNAFigure(dna: dna, size: size * 1.8, smiling: !napping)
                     .scaleEffect(x: facesLeft ? -1 : 1, y: 1)
                     .frame(width: box.width, height: box.height)
                     .scaleEffect(dragging ? 1.14 : 1)
@@ -1590,9 +1451,9 @@ struct HomeMascotCompanion: View {
                         }
                     }
                     .accessibilityElement()
-                    .accessibilityLabel("Moliboo companion")
+                    .accessibilityLabel("\(resident.displayName), Home companion. The DNA figure is still for now.")
                     .accessibilityValue(napping ? "Napping" : "Awake")
-                    .accessibilityHint("Double-tap to make it hop. Drag to move it.")
+                    .accessibilityHint("Drag to move it.")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(named: "Hide Home companion") { enabled = false }
             }
@@ -1828,11 +1689,9 @@ private struct CelebrationMoment: View {
     var feel: MolibooMotionFeelPolicy
     var onDismiss: () -> Void
     private var calm: Bool { feel.isStill }
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @AppStorage(MolibooSettings.hapticsKey) private var haptics = true
     @Environment(AppEnvironment.self) private var app
     @State private var brain = MascotBrain()
-    private var wardrobe = MascotWardrobeStore.shared
 
     init(milestone: ModulaMilestone, feel: MolibooMotionFeelPolicy, onDismiss: @escaping () -> Void) {
         self.milestone = milestone
@@ -1856,7 +1715,6 @@ private struct CelebrationMoment: View {
 
     var body: some View {
         let accent = app.appearance.liveAccent
-        let selection = MascotSelection.resolve(raw: kindRaw)
         ZStack {
             Color.black.opacity(0.28)
                 .ignoresSafeArea()
@@ -1868,8 +1726,8 @@ private struct CelebrationMoment: View {
                     .allowsHitTesting(false)
             }
             VStack(spacing: 14) {
-                if selection != .off {
-                    MascotDressedLive(selection: selection, size: 56, brain: brain, animated: !calm, outfit: wardrobe.outfit)
+                if let dna = MolibooResidentCenter.shared.state.companion?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 96)
                         .frame(height: 120)
                 } else {
                     milestoneSymbol(accent: accent)

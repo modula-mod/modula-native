@@ -19,8 +19,6 @@ import SwiftUI
 // companion itself, never a mascot swapped in for the occasion (§6).
 struct MolibooCelebrationView: View {
     let milestone: MolibooMilestone
-    /// The World's stage character id — the figure the user sees at home.
-    let characterID: String
     /// The companion's DNA sky (S1), when the companion carries DNA.
     let sky: MolibooStageSky?
     /// The Genesis companion + its origin certificate: the anniversary
@@ -128,11 +126,10 @@ struct MolibooCelebrationView: View {
     /// presence over a still card (§5.3). No celebration-only motion
     /// is added — no pulsing, no morphing, in any mode.
     private var figure: some View {
-        MolibooStageCharacter(characterID: characterID,
-                              emotion: .happy,
-                              stage: stage,
-                              animating: !calm,
-                              gaze: 0)
+        Group {
+            if let dna = genesis?.dna { MolibooGenesisDNAFigure(dna: dna, size: 200) }
+            else { Image(systemName: "pawprint.fill").font(.system(size: 64)).foregroundStyle(.secondary) }
+        }
             .frame(width: 248, height: 248)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(companionName)

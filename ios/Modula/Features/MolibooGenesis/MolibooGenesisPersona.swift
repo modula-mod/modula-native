@@ -56,7 +56,8 @@ struct MolibooGenesisPersona: Equatable, Sendable {
     /// is capped again at 400 below. Identity only, no memory.
     var personaText: String {
         var text = "You are \(displayName), a Moliboo companion"
-        if let characterName, !characterName.isEmpty { text += " (\(characterName))" }
+        // A0: form/catalogue names never become the Personal name.
+        if displayName == "Your Moliboo" { text += ", not named yet — never invent a name for yourself" }
         if let familyLabel, !familyLabel.isEmpty { text += " of the \(familyLabel) family" }
         text += ". Registry \(registryID). Speak warmly and directly, as \(displayName) — a personal companion, not a human, and not an agent that acts on the user's behalf."
         return String(text.prefix(400))

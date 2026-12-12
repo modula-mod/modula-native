@@ -390,7 +390,6 @@ struct ShellSidebarView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotRaw = ModulaMascotKind.pip.rawValue
     @AppStorage("shell.sidebar.developerExpanded") private var developerExpanded = false
     @State private var query = ""
     /// Bumped on this view's own recent-search writes only; the terms
@@ -483,9 +482,7 @@ struct ShellSidebarView: View {
 
     // MARK: Header
 
-    private var mascot: ModulaMascotKind? {
-        mascotRaw == ModulaMascotSettings.off ? nil : ModulaMascotKind(rawValue: mascotRaw)
-    }
+    private var mascotName: String? { MolibooResidentCenter.shared.state.companion?.personalName }
 
     private var greeting: String {
         switch Calendar.current.component(.hour, from: Date()) {
@@ -508,8 +505,8 @@ struct ShellSidebarView: View {
                 .frame(maxWidth: max(width - 176, 80), alignment: .leading)
                 .padding(.vertical, ModulaSpacing.xxs)
                 .accessibilityAddTraits(.isHeader)
-                if let mascot, app.auth.isSignedIn {
-                    Text("\(greeting) from \(mascot.name)")
+                if let mascotName, app.auth.isSignedIn {
+                    Text("\(greeting) from \(mascotName)")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

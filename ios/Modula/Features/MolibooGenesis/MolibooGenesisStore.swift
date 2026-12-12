@@ -41,12 +41,18 @@ final class MolibooGenesisStore {
             || !genesis.isNamed
     }
 
+    /// The one resident input resident surfaces read (A0 fix).
+    var residentState: MolibooResidentState {
+        .resolve(accountID: accountID, phase: phase, companion: genesis)
+    }
+
     var persona: MolibooGenesisPersona? {
         genesis.flatMap(MolibooGenesisPersona.init(genesis:))
     }
 
     func load() async {
         guard phase != .loading else { return }
+        let token = MolibooResidentCenter.shared.adoptionToken(accountID: accountID)
         phase = .loading
         errorMessage = nil
         do {
@@ -56,6 +62,7 @@ final class MolibooGenesisStore {
             phase = .failed
             errorMessage = (error as? APIError)?.userFacingMessage ?? "Couldn’t reach Modula to meet your Moliboo."
         }
+        MolibooResidentCenter.shared.adoptFromStore(residentState, accountID: accountID, token: token)
     }
 
     /// Names (or renames) the companion. Returns true on success; on
@@ -71,11 +78,15 @@ final class MolibooGenesisStore {
             return false
         }
         guard !busy else { return false }
+        let token = MolibooResidentCenter.shared.adoptionToken(accountID: accountID)
         busy = true
         defer { busy = false }
         do {
             genesis = try await api.name(trimmed)
             errorMessage = nil
+            // A0 fix 2: every rename door (reveal, Genesis studio, World)
+            // lands in the centre at once, so no surface keeps the old name.
+            MolibooResidentCenter.shared.adoptFromStore(residentState, accountID: accountID, token: token)
             return true
         } catch {
             errorMessage = (error as? APIError)?.userFacingMessage ?? "Couldn’t save that name. Try again."
@@ -93,10 +104,12 @@ final class MolibooGenesisStore {
 
     func recordReveal() async {
         guard !revealRecorded, genesis != nil else { return }
+        let token = MolibooResidentCenter.shared.adoptionToken(accountID: accountID)
         revealRecorded = true
         do {
             if let updated = try await api.reveal() {
                 genesis = updated
+                MolibooResidentCenter.shared.adoptFromStore(residentState, accountID: accountID, token: token)
             }
         } catch {
             revealRecorded = false
@@ -163,5 +176,106 @@ struct MolibooGenesisCompletionStore: Sendable {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
             defaults.removeObject(forKey: key)
         }
+    }
+}
+
+// MARK: - Resident centre (A0 fix)
+//
+// The central, observable resident authority for surfaces that do not
+// own a Genesis store (Home, Board, Quick Access, Moliboo settings).
+// One server read per account, shared; `composer.mascot.kind` is never
+// read here, so a catalogue preview cannot become the resident, and an
+// absent record is signed-out / loading / not-born / failed, never Pip.
+// World keeps its own store (certificates, rename) and adopts its
+// result here so every surface agrees.
+@MainActor @Observable
+final class MolibooResidentCenter {
+    static let shared = MolibooResidentCenter()
+    private(set) var state: MolibooResidentState = .signedOut
+    private(set) var accountID: String?
+    private var store: MolibooGenesisStore?
+    /// Bumped on every account activation and reset. An adoption or
+    /// load only lands for the generation it started in, so a departed
+    /// identity's late completion can never re-adopt its resident
+    /// after sign-out (or into a later sign-in, even of itself).
+    private var generation = 0
+    private var inFlightGeneration: Int?
+    private(set) var lastLoadedAt: Date?
+    static let refreshInterval: TimeInterval = 60
+
+    /// A resident is re-read, never pinned for the session: fresh inside
+    /// the interval, stale after it. Failed always retries; force wins.
+    static func shouldReload(state: MolibooResidentState, lastLoadedAt: Date?,
+                             now: Date = Date(), force: Bool = false) -> Bool {
+        if force { return true }
+        switch state {
+        case .signedOut, .loading, .failed: return true
+        case .resident, .notBorn:
+            guard let lastLoadedAt else { return true }
+            return now.timeIntervalSince(lastLoadedAt) >= refreshInterval
+        }
+    }
+
+    /// Binds the centre to an account synchronously (called from the
+    /// account-change funnel before any load), so store results have a
+    /// generation to be checked against from the first moment. A
+    /// same-account revalidation changes nothing.
+    func activate(accountID: String) {
+        guard !accountID.isEmpty, self.accountID != accountID else { return }
+        generation += 1
+        self.accountID = accountID; store = nil; state = .loading
+        lastLoadedAt = nil; inFlightGeneration = nil
+    }
+
+    /// The generation a store operation for this account may adopt
+    /// into, captured BEFORE its await. Nil when the centre belongs to
+    /// nobody or to someone else: such a result never lands.
+    func adoptionToken(accountID: String) -> Int? {
+        self.accountID == accountID ? generation : nil
+    }
+
+    /// Claims the one load slot for the current generation. A load for
+    /// a new account is never blocked by the departed account's load
+    /// still being in flight: activation moved the generation on.
+    func beginLoad(accountID: String, force: Bool = false) -> Int? {
+        activate(accountID: accountID)
+        guard self.accountID == accountID,
+              Self.shouldReload(state: state, lastLoadedAt: lastLoadedAt, force: force),
+              inFlightGeneration != generation else { return nil }
+        inFlightGeneration = generation
+        return generation
+    }
+
+    func endLoad(token: Int) {
+        if inFlightGeneration == token { inFlightGeneration = nil }
+    }
+
+    func load(client: GreenfieldClient, accountID: String?, force: Bool = false) async {
+        guard let accountID, !accountID.isEmpty else { resetForAccountChange(); return }
+        guard let token = beginLoad(accountID: accountID, force: force) else { return }
+        defer { endLoad(token: token) }
+        let store = self.store ?? MolibooGenesisStore(client: client, accountID: accountID)
+        self.store = store
+        if !state.isResident { state = .loading }
+        await store.load()
+        guard generation == token, self.accountID == accountID else { return }
+        state = store.residentState
+        lastLoadedAt = state == .failed ? nil : Date()
+    }
+
+    /// A Genesis store reporting its own result. Lands only for the
+    /// account and generation the operation started in — never when
+    /// the centre is signed out, never for a departed identity. There
+    /// is no unguarded adoption door.
+    func adoptFromStore(_ state: MolibooResidentState, accountID: String, token: Int?) {
+        guard let token, token == generation, self.accountID == accountID else { return }
+        self.state = state
+        lastLoadedAt = state == .failed ? nil : Date()
+    }
+
+    func resetForAccountChange() {
+        generation += 1
+        state = .signedOut; accountID = nil; store = nil
+        inFlightGeneration = nil; lastLoadedAt = nil
     }
 }

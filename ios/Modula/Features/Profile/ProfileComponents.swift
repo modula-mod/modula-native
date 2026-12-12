@@ -1859,7 +1859,6 @@ struct ProfileAvatarContent: View {
     let size: CGFloat
     @Environment(AppEnvironment.self) private var app
     @AppStorage(MascotProfileSettings.useAsAvatarKey) private var useMascot = false
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
 
     /// The mascot is a local, signed-in-user setting: it may stand in for *your* missing photo,
     /// never for another account's (they get the shared initials monogram instead).
@@ -1871,9 +1870,9 @@ struct ProfileAvatarContent: View {
     }
 
     var body: some View {
-        let selection = MascotSelection.resolve(raw: kindRaw)
         // The real photo wins wherever one exists, so the profile matches posts/Settings.
-        if isOwnProfile, useMascot, selection != .off, profile.avatarURL == nil {
+        // A0 fix 2: the Genesis resident only, never a kind or a Pip default.
+        if isOwnProfile, useMascot, MolibooResidentCenter.shared.state.companion?.dna != nil, profile.avatarURL == nil {
             MascotAvatarView(size: size)
         } else {
             ModulaAvatar(initials: profile.initials, url: profile.avatarURL, size: size, name: profile.displayName)

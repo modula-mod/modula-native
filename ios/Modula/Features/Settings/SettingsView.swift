@@ -126,11 +126,10 @@ struct SettingsCompanionCardPresentation: Equatable {
     var eyebrow: String
     var title: String
     var subtitle: String
-    /// The companion's own character, only when the server record names
-    /// one this build can draw. A Genesis Personal is not a canon
-    /// character (the live record carries DNA, no character key), so this
-    /// is usually nil and no other character's face may stand in.
-    var kind: ModulaMascotKind?
+    /// The companion's own DNA, the only face this card may draw. A
+    /// Genesis Personal is not a canon character: even if a record
+    /// ever carried a character key, no canon face may stand in (A0).
+    var dna: MolibooGenesisDNA?
     /// The companion's DNA palette, in server order, malformed values
     /// dropped. Empty when the record carries no palette: no colour is
     /// invented for it.
@@ -163,7 +162,7 @@ enum SettingsCompanionCard {
             -> SettingsCompanionCardPresentation {
             SettingsCompanionCardPresentation(
                 eyebrow: "MOLIBOO", title: "Your Moliboo", subtitle: subtitle,
-                kind: nil, dnaPalette: [], action: action)
+                dna: nil, dnaPalette: [], action: action)
         }
         guard let accountID, !accountID.isEmpty else {
             return plain("Sign in to meet your companion", .signIn)
@@ -177,13 +176,12 @@ enum SettingsCompanionCard {
                 eyebrow: "MOLIBOO · YOUR COMPANION",
                 title: companion.displayName,
                 subtitle: companion.isNamed
-                    ? "\(companion.displayFamilyLabel) · Studio, wardrobe and sounds"
+                    ? "\(companion.displayFamilyLabel) · Studio and sounds"
                     : "Not named yet · Meet them in Moliboo",
-                // The server key alone decides the face. The DNA body word
-                // is never mapped to a kind: a body called "puff" is a form,
-                // not the canon Puff. Entitlement is not consulted either,
-                // because a bonded Moliboo is not a premium mascot to unlock.
-                kind: companion.characterKey.flatMap { ModulaMascotKind(rawValue: $0) },
+                // DNA alone decides the face; a character key, if one
+                // ever appears, is never drawn, and the DNA body word is
+                // a form, not the canon character of that name.
+                dna: dna,
                 dnaPalette: [dna?.palettePrimary, dna?.paletteSecondary, dna?.paletteAccent]
                     .compactMap { MolibooRGB(hex: $0) },
                 action: .openMoliboo)
@@ -1032,16 +1030,13 @@ struct SettingsView: View {
         .accessibilityIdentifier("settings.moliboo.hero")
     }
 
-    /// The companion's own face when the server record names a character
-    /// this build can draw, drawn directly so premium entitlement can never
-    /// swap a bonded Moliboo for Pip, and with no wardrobe, so the face and
-    /// colours are the record's own. A Genesis Personal has no canon face
-    /// in this build, so it shows its DNA colours, the same identity the
-    /// reveal shows, rather than another character. No record, no art.
+    /// The companion's own DNA figure, still until A2, with no wardrobe
+    /// (DNA dressing is not ready) and never a canon face. No DNA, its
+    /// colours; no record, no art.
     @ViewBuilder
     private func companionArt(_ card: SettingsCompanionCardPresentation) -> some View {
-        if let kind = card.kind {
-            ModulaMascotFigure(kind: kind, pose: .still(.happy), size: 32)
+        if let dna = card.dna {
+            MolibooGenesisDNAFigure(dna: dna, size: 56)
         } else if !card.dnaPalette.isEmpty {
             HStack(spacing: 4) {
                 ForEach(Array(card.dnaPalette.enumerated()), id: \.offset) { _, colour in
