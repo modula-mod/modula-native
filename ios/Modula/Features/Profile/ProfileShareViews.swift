@@ -25,6 +25,17 @@ struct ProfileShareSheet: View {
 
 // MARK: - Modula Code (branded QR)
 
+/// Per-share field choice for an identity card (find 34). Privacy defaults:
+/// every optional field starts off, and the choice is made fresh for each
+/// share rather than remembered.
+struct IdentityShareSelection: Equatable {
+    var identityImage = false
+    var bio = false
+    var counts = false
+    var location = false
+    var links = false
+}
+
 /// What a Modula Code points at: a profile, post, module or link. Only the canonical public
 /// URL is ever encoded — never session or auth material.
 struct ModulaCodeSubject: Equatable {
@@ -45,6 +56,27 @@ struct ModulaCodeSubject: Equatable {
     /// Round 11: profile card extras on the exported image — short bio and public counts.
     var detail: String? = nil
     var stats: String? = nil
+    /// Find 34: optional identity-card fields. Only fields the server already
+    /// marks public are ever populated for location and links; a private or
+    /// followers-only field cannot be switched on here.
+    var location: String? = nil
+    var links: [String] = []
+    var isIdentityCard = false
+
+    /// The card as chosen for this share. Name, handle and the code itself
+    /// are the card; everything else is off until switched on. This controls
+    /// what is printed on the card only — the code still opens the identity
+    /// exactly as it is normally visible, and the screen says so.
+    func applying(_ selection: IdentityShareSelection) -> ModulaCodeSubject {
+        guard isIdentityCard else { return self }
+        var copy = self
+        if !selection.identityImage { copy.avatarURL = nil }
+        if !selection.bio { copy.detail = nil }
+        if !selection.counts { copy.stats = nil }
+        if !selection.location { copy.location = nil }
+        if !selection.links { copy.links = [] }
+        return copy
+    }
 
     init(title: String, subtitle: String?, url: URL, avatarURL: URL? = nil, initials: String, isVerified: Bool = false, verification: VerificationBadge = .unverified, kind: String = "Profile") {
         self.title = title
@@ -66,11 +98,19 @@ struct ModulaCodeSubject: Equatable {
             initials: profile.initials,
             isVerified: profile.isVerified,
             verification: profile.verification,
-            kind: "Profile"
+            kind: "Identity"
         )
+        isIdentityCard = true
         let bio = (profile.headline ?? profile.bio).trimmingCharacters(in: .whitespacesAndNewlines)
         detail = Self.cardDetail(bio)
         stats = Self.cardStats(followers: profile.followerCount, posts: profile.postCount)
+        location = ProfileFieldPrivacy.isPublic(profile.location?.visibility)
+            ? profile.location?.label : nil
+        links = profile.publicLinks.prefix(3).compactMap { link in
+            guard let url = link.url else { return nil }
+            let label = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            return label.isEmpty ? url.absoluteString : "\(label) · \(url.absoluteString)"
+        }
     }
 
     /// Up to ~140 characters, cut at a word boundary (the card is a fixed-size image).
@@ -96,7 +136,7 @@ struct ModulaCodeSubject: Equatable {
         var subtitle: String?
         switch payload {
         case .profile(_, _, let handle, let avatarURL):
-            kind = "Profile"; avatar = avatarURL; subtitle = handle.map { "@\($0)" }
+            kind = "Identity"; avatar = avatarURL; subtitle = handle.map { "@\($0)" }
         case .post(_, let author, _, _):
             kind = "Post"; subtitle = author.map { "Post by \($0)" }
         case .module(_, _, let publisher):
@@ -368,6 +408,7 @@ struct ModulaCodeView: View {
     @AppStorage(ModulaCodeStyle.storageKey) private var styleRaw = ModulaCodeStyle.theme.rawValue
     @State private var mode: ModulaCodeMode = .myCode
     @State private var copied = false
+    @State private var shareSelection = IdentityShareSelection()
     @State private var appeared = false
     @State private var exportImage: UIImage?
     @State private var avatarImage: UIImage?
@@ -430,7 +471,7 @@ struct ModulaCodeView: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { syncBrightness() } else { ModulaBrightnessBoost.restore() } }
         .onDisappear { ModulaBrightnessBoost.restore() }
         .task(id: subject?.avatarURL) { await loadAvatar() }
-        .task(id: "\(styleRaw)-\(subject?.url.absoluteString ?? "")-\(avatarImage != nil)-\(scheme == .dark)") { renderExport() }
+        .task(id: "\(styleRaw)-\(subject?.url.absoluteString ?? "")-\(avatarImage != nil)-\(scheme == .dark)-\(shareSelection)") { renderExport() }
         .accessibilityIdentifier("modulaCode")
     }
 
@@ -462,15 +503,17 @@ struct ModulaCodeView: View {
     @ViewBuilder
     private var myCode: some View {
         if let subject, let matrix {
+            let shown = subject.applying(shareSelection)
             ScrollView {
                 VStack(spacing: 20) {
-                    card(subject, matrix)
+                    card(shown, matrix)
                         .scaleEffect(appeared || reduceMotion ? 1 : 0.94)
                         .opacity(appeared ? 1 : 0)
+                    if subject.isIdentityCard { shareFieldControls(subject) }
                     stylePicker
-                    actions(subject)
-                    Text(subject.kind == "Profile"
-                         ? "Anyone who scans this opens your public Modula profile."
+                    actions(shown)
+                    Text(subject.isIdentityCard
+                         ? "The code and link open this identity exactly as it is normally visible. Your choices above control what is printed on this card; they do not change who can see the identity in Modula, and there is no expiring link yet."
                          : "Anyone who scans this opens this \(subject.kind.lowercased()) on Modula.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -485,6 +528,44 @@ struct ModulaCodeView: View {
         } else {
             ContentUnavailableView("No code yet", systemImage: "qrcode", description: Text("Sign in to get your Modula Code."))
         }
+    }
+
+    /// Find 34: choose what this share prints. A row appears only when the
+    /// real field exists; non-public location and links never reach here.
+    @ViewBuilder
+    private func shareFieldControls(_ subject: ModulaCodeSubject) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("On this card")
+                .font(.subheadline.weight(.semibold))
+            Text("Name, handle and code are always on it. Everything else starts off, every time.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if subject.avatarURL != nil {
+                Toggle("Identity image", isOn: $shareSelection.identityImage)
+                    .accessibilityIdentifier("identityCard.field.image")
+            }
+            if subject.detail != nil {
+                Toggle("Bio", isOn: $shareSelection.bio)
+                    .accessibilityIdentifier("identityCard.field.bio")
+            }
+            if subject.stats != nil {
+                Toggle("Follower and post counts", isOn: $shareSelection.counts)
+                    .accessibilityIdentifier("identityCard.field.counts")
+            }
+            if subject.location != nil {
+                Toggle("Public location", isOn: $shareSelection.location)
+                    .accessibilityIdentifier("identityCard.field.location")
+            }
+            if !subject.links.isEmpty {
+                Toggle("Public links", isOn: $shareSelection.links)
+                    .accessibilityIdentifier("identityCard.field.links")
+            }
+        }
+        .frame(minHeight: 44)
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        .accessibilityIdentifier("identityCard.fields")
     }
 
     private func card(_ subject: ModulaCodeSubject, _ matrix: ModulaQRMatrix) -> some View {
@@ -528,6 +609,21 @@ struct ModulaCodeView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                }
+                if let detail = subject.detail {
+                    Text(detail).font(.subheadline).multilineTextAlignment(.center)
+                }
+                if let stats = subject.stats {
+                    Text(stats).font(.footnote.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                if let location = subject.location {
+                    Label(location, systemImage: "mappin.and.ellipse")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(subject.links, id: \.self) { link in
+                    Text(link).font(.footnote).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
                 }
             }
 
@@ -696,7 +792,9 @@ struct ModulaCodeView: View {
     @MainActor
     private func renderExport() {
         guard let subject, let matrix else { exportImage = nil; return }
-        let card = ModulaCodeExportCard(subject: subject, matrix: matrix, style: style, accent: accent, centerImage: avatarImage)
+        let shown = subject.applying(shareSelection)
+        let card = ModulaCodeExportCard(subject: shown, matrix: matrix, style: style, accent: accent,
+                                        centerImage: shown.avatarURL == nil ? nil : avatarImage)
         let renderer = ImageRenderer(content: card)
         renderer.scale = 3
         exportImage = renderer.uiImage
@@ -745,6 +843,18 @@ struct ModulaCodeExportCard: View {
                         .font(.footnote.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.75))
                         .padding(.top, 2)
+                }
+                if let location = subject.location {
+                    Text(location)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+                ForEach(subject.links, id: \.self) { link in
+                    Text(link)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
             }
             Text("Scan with your camera to open on Modula")
