@@ -584,4 +584,97 @@ final class ChatPendingStickersTests: XCTestCase {
         store.markReadLocally("m-stale-in-turn", in: conversation, generation: current)
         XCTAssertNotEqual(store.lastReadIDs[conversation], "m-stale-in-turn")
     }
+
+    /// PR 636 review blocker, at the seams patchPrivacy lands through:
+    /// the reset clears chat privacy to idle, but a patch begun under
+    /// the previous account is still in flight. Its success must not
+    /// mark that account's receipt/typing settings loaded on the next
+    /// account (loadPrivacyIfNeeded trusts loaded all session), the
+    /// fresh copy a 409 fetches must not land either, and neither may
+    /// its error banner. No network stub exists, so the request itself
+    /// is not driven here; these are the only writes it can land by.
+    @MainActor
+    func testStaleAccountGenerationPrivacyPatchLandingsAreRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let previous = store.accountGeneration
+        var old = MessagingPrivacy()
+        old.readReceipts = false
+        old.typingIndicators = false
+        old.version = 7
+        XCTAssertTrue(store.landPrivacyResponse(old, markLoaded: true, generation: previous))
+        XCTAssertEqual(store.privacy, old)
+        XCTAssertEqual(store.privacyState, .loaded)
+
+        store.resetForAccountChange()
+        XCTAssertFalse(store.isCurrentAccountGeneration(previous))
+        XCTAssertEqual(store.privacy, MessagingPrivacy())
+        XCTAssertEqual(store.privacyState, .idle)
+        // The in-flight patch's success, its 409 re-fetch, and its error.
+        XCTAssertFalse(store.landPrivacyResponse(old, markLoaded: true, generation: previous))
+        XCTAssertFalse(store.landPrivacyResponse(old, markLoaded: false, generation: previous))
+        XCTAssertFalse(store.landPrivacyError("Couldn't update chat privacy.", generation: previous))
+        XCTAssertEqual(store.privacy, MessagingPrivacy())
+        XCTAssertEqual(store.privacyState, .idle)
+        XCTAssertNil(store.actionError)
+
+        // The next account's own patch lands normally, error included.
+        let current = store.accountGeneration
+        XCTAssertTrue(store.isCurrentAccountGeneration(current))
+        XCTAssertTrue(store.landPrivacyError("Couldn't update chat privacy.", generation: current))
+        XCTAssertEqual(store.actionError, "Couldn't update chat privacy.")
+        var own = MessagingPrivacy()
+        own.readReceipts = false
+        own.version = 1
+        XCTAssertTrue(store.landPrivacyResponse(own, markLoaded: true, generation: current))
+        XCTAssertEqual(store.privacy, own)
+        XCTAssertEqual(store.privacyState, .loaded)
+        // And a stale landing still cannot overwrite it.
+        XCTAssertFalse(store.landPrivacyResponse(old, markLoaded: true, generation: previous))
+        XCTAssertEqual(store.privacy, own)
+        store.resetForAccountChange()
+    }
+
+    /// PR 636 review blocker, at the seam mergeEncryptedEnvelopes writes
+    /// through: a batch received or voice-fetched across an account
+    /// switch must not resurrect the previous account's thread (or its
+    /// applied-control record, which the same refusal covers) after the
+    /// reset cleared it. The read loop's own re-checks use
+    /// isCurrentAccountGeneration, pinned here and above; with no
+    /// network stub the markRead wire call itself is not driven.
+    @MainActor
+    func testStaleAccountGenerationEncryptedMergeIsRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let conversation = "c-encrypted-" + UUID().uuidString
+        let previous = store.accountGeneration
+        let sam = ConversationParticipant(id: "a-sam", handle: "sam", displayName: "Sam Lee", avatarURL: nil)
+        func item(_ id: String, _ text: String) -> Message {
+            Message(id: id, conversationID: conversation, sender: sam, body: .text(text),
+                    sentAt: Date(timeIntervalSince1970: 1_784_000_000),
+                    delivery: .sent, isOwn: false, localDraft: nil)
+        }
+        let oldBatch = E2EEEnvelopeMerger.Result(
+            items: [item("e2ee-old", "Previous account words")],
+            added: 1, changed: true, readableEnvelopeIDs: ["old"],
+            newlyAppliedControlEnvelopeIDs: ["old-control"])
+
+        store.resetForAccountChange()
+        XCTAssertFalse(store.isCurrentAccountGeneration(previous))
+        XCTAssertFalse(store.landEncryptedMerge(oldBatch, into: conversation, generation: previous))
+        XCTAssertNil(store.threads[conversation])
+
+        let current = store.accountGeneration
+        let ownBatch = E2EEEnvelopeMerger.Result(
+            items: [item("e2ee-own", "Next account words")],
+            added: 1, changed: true, readableEnvelopeIDs: ["own"])
+        XCTAssertTrue(store.landEncryptedMerge(ownBatch, into: conversation, generation: current))
+        XCTAssertEqual(store.threads[conversation]?.map(\.id), ["e2ee-own"])
+        // A late old batch cannot overwrite the next account's thread.
+        XCTAssertFalse(store.landEncryptedMerge(oldBatch, into: conversation, generation: previous))
+        XCTAssertEqual(store.threads[conversation]?.map(\.id), ["e2ee-own"])
+
+        store.resetForAccountChange()
+        XCTAssertFalse(store.isCurrentAccountGeneration(current))
+        XCTAssertFalse(store.landEncryptedMerge(ownBatch, into: conversation, generation: current))
+        XCTAssertNil(store.threads[conversation])
+    }
 }

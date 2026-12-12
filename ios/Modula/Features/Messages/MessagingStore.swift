@@ -110,6 +110,53 @@ final class MessagingStore {
         if drafts[id] ?? "" != value { drafts[id] = value }
         return true
     }
+
+    /// Whether work begun under `generation` may still land. The reset
+    /// clears the store, but it cannot cancel a request already in
+    /// flight, so every landing after an await re-asks this (PR 636
+    /// review blocker).
+    func isCurrentAccountGeneration(_ generation: Int) -> Bool {
+        generation == accountGeneration
+    }
+
+    /// The one privacy-response write for a patch begun under
+    /// `generation` (its success, or the fresh copy a 409 fetches).
+    /// Refused once the account has changed: landing it would mark the
+    /// previous account's receipt/typing settings loaded on the next
+    /// account, which `loadPrivacyIfNeeded` then trusts all session.
+    @discardableResult
+    func landPrivacyResponse(_ response: MessagingPrivacy, markLoaded: Bool, generation: Int) -> Bool {
+        guard isCurrentAccountGeneration(generation) else { return false }
+        privacy = response
+        if markLoaded { privacyState = .loaded }
+        return true
+    }
+
+    /// A privacy patch's error banner, refused on the same terms: the
+    /// next account is not shown the previous account's failure.
+    @discardableResult
+    func landPrivacyError(_ message: String, generation: Int) -> Bool {
+        guard isCurrentAccountGeneration(generation) else { return false }
+        actionError = message
+        return true
+    }
+
+    /// The one write of a merged encrypted batch begun under
+    /// `generation`: the applied-control record and the thread itself,
+    /// together or not at all. Refused once the account has changed, so
+    /// a batch received (or voice-fetched) across a switch cannot
+    /// resurrect the previous account's thread after the reset cleared
+    /// it, nor persist its control envelopes.
+    @discardableResult
+    func landEncryptedMerge(_ result: E2EEEnvelopeMerger.Result, into id: ConversationID, generation: Int) -> Bool {
+        guard isCurrentAccountGeneration(generation) else { return false }
+        if !result.newlyAppliedControlEnvelopeIDs.isEmpty {
+            E2EEAppliedControlStore.recordApplied(result.newlyAppliedControlEnvelopeIDs, conversationID: id)
+        }
+        if result.changed { threads[id] = MessagingOrdering.messagesChronological(result.items) }
+        return true
+    }
+
     /// Chats pinned to the top of the inbox. Device-only: Greenfield has no conversation pin route.
     private(set) var pinnedIDs: [ConversationID] = MessagingPinStore.load()
     /// Device-only archive list. The mute/archive route already exists; the client previously dropped
@@ -768,11 +815,17 @@ final class MessagingStore {
     /// added.
     @discardableResult
     private func mergeEncryptedEnvelopes(into id: ConversationID) async -> Int {
+        // Captured at entry (PR 636 review blocker): receive, the voice
+        // fetches and the privacy resolve below are all awaits an account
+        // switch can land inside, and nothing begun for the previous
+        // account may write a thread or send a read call for the next.
+        let generation = accountGeneration
         guard isTreatedAsEncrypted(id),
               let conversation = conversation(id: id), conversation.kind == .direct,
               let remote = conversation.participants.first else { return 0 }
         let service = E2EEService(client: client)
         guard let batch = try? await service.receive(conversationID: id, remoteActorID: remote.id) else { return 0 }
+        guard isCurrentAccountGeneration(generation) else { return 0 }
         var inputs: [E2EEEnvelopeMerger.Input] = []
         for envelope in batch.envelopes {
             var input = E2EEEnvelopeMerger.Input(
@@ -794,6 +847,9 @@ final class MessagingStore {
             }
             inputs.append(input)
         }
+        // The voice fetches above await too: re-check before the batch is
+        // merged against, or written into, whatever account is current now.
+        guard isCurrentAccountGeneration(generation) else { return 0 }
         let result = E2EEEnvelopeMerger.apply(
             envelopes: inputs,
             tombstonedEnvelopeIDs: batch.tombstonedEnvelopeIDs,
@@ -802,10 +858,7 @@ final class MessagingStore {
             remote: remote,
             alreadyAppliedControlEnvelopeIDs: E2EEAppliedControlStore.appliedEnvelopeIDs(conversationID: id)
         )
-        if !result.newlyAppliedControlEnvelopeIDs.isEmpty {
-            E2EEAppliedControlStore.recordApplied(result.newlyAppliedControlEnvelopeIDs, conversationID: id)
-        }
-        if result.changed { threads[id] = MessagingOrdering.messagesChronological(result.items) }
+        guard landEncryptedMerge(result, into: id, generation: generation) else { return 0 }
         // Find 168: no read call at all for an ordinary envelope
         // unless receipts are known to be on (see
         // MessagingSignalPolicy, including the disappearing
@@ -813,6 +866,10 @@ final class MessagingStore {
         // chat opened before the probe finished is not needlessly
         // receipt-less; still unknown fails closed.
         if !result.readableEnvelopeIDs.isEmpty { await loadPrivacyIfNeeded() }
+        // A switch during that resolve must not let the read loop decide
+        // the previous account's envelopes under the next account's
+        // settings and credentials.
+        guard isCurrentAccountGeneration(generation) else { return 0 }
         let disappearingByEnvelope = Dictionary(
             batch.envelopes.map { ($0.envelopeID, $0.disappearingSeconds) },
             uniquingKeysWith: { first, _ in first }
@@ -823,6 +880,9 @@ final class MessagingStore {
             privacy: privacy,
             disappearingSeconds: disappearingByEnvelope[envelopeID] ?? nil
         ) {
+            // Each read call awaits, so a switch mid-loop stops the rest
+            // rather than sending them under the next account.
+            guard isCurrentAccountGeneration(generation) else { return 0 }
             await service.markRead(envelopeID: envelopeID)
         }
         return result.added
@@ -2705,17 +2765,29 @@ extension MessagingStore {
 
     private func patchPrivacy(_ fields: [String: JSONValue]) async {
         guard capabilities.privacyControls else { return }
+        // Captured before the patch (PR 636 review blocker): the reset
+        // clears privacy to idle, but a patch already in flight under the
+        // previous account could otherwise land its response afterwards
+        // and mark those settings loaded on the next account. Success,
+        // the 409 re-fetch and the error banner all land through the
+        // guarded seams.
+        let generation = accountGeneration
         var body = fields
         if privacy.version > 0 { body["version"] = .number(Double(privacy.version)) }
         do {
-            privacy = try await repository.updatePrivacy(body)
-            privacyState = .loaded
+            let updated = try await repository.updatePrivacy(body)
+            guard landPrivacyResponse(updated, markLoaded: true, generation: generation) else { return }
             HapticEngine.shared.play(.confirmation)
         } catch APIError.rejected(409, _) {
-            if let fresh = try? await repository.privacy() { privacy = fresh }
-            actionError = "Chat privacy was updated on another device. Try again."
+            // Already switched: do not even re-fetch, that would read the
+            // next account's settings to settle the previous account's patch.
+            guard isCurrentAccountGeneration(generation) else { return }
+            if let fresh = try? await repository.privacy() {
+                landPrivacyResponse(fresh, markLoaded: false, generation: generation)
+            }
+            landPrivacyError("Chat privacy was updated on another device. Try again.", generation: generation)
         } catch {
-            actionError = "Couldn't update chat privacy."
+            landPrivacyError("Couldn't update chat privacy.", generation: generation)
         }
     }
 
