@@ -377,6 +377,20 @@ actor GreenfieldPostRepository: PostRepository {
         )
     }
 
+    /// Find 210a: GET /v1/posts/:postId/quotes. Authenticated only on the
+    /// server (social:read), so this goes through authenticatedJSON, never
+    /// the anonymous path. A server without the route throws
+    /// APIError.routeNotFound; a live route 404s identically for a missing,
+    /// private, blocked or hidden original. Callers keep those apart.
+    func quotes(postID: SocialPostID, cursor: String?) async throws -> PostQuotePage {
+        var path = "/v1/posts/\(Self.pathEscaped(postID))/quotes?limit=20"
+        if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            path += "&cursor=\(encoded)"
+        }
+        let value: JSONValue = try await client.authenticatedJSON("GET", path: path)
+        return PostQuotePage.decode(from: value)
+    }
+
     nonisolated private static func pathEscaped(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
     }

@@ -34,6 +34,8 @@ struct PostDetailView: View {
             case .reactions:
                 // Bug fix: the summary was never passed, so the breakdown never showed.
                 ReactionPeopleView(postID: postID, summary: app.postActions.cachedPost(id: postID)?.engagement.reactionSummary)
+            case .quotes:
+                PostQuotesView(postID: postID)
             case .edit:
                 editDestination
             case .root:
@@ -208,13 +210,15 @@ struct PostDetailView: View {
     @ViewBuilder
     private func engagementSummary(_ post: SocialPost) -> some View {
         let reactions = max(post.reactionCount, post.likeCount)
-        // Only the reactions breakdown is a real destination: the server returns
+        // Reactions and (find 210a) Quotes are the real destinations: the server returns
         // reaction counts by type (`reactionsSummary`), but no likes or shares
         // people list (`likesList` / `sharesList` are false), so a "See who liked
         // this" / "See who reposted this" link has no destination at all
         // (F-D3: the placeholder people-list screen was removed, along with
         // the .likes / .shares sections). Mirrors the gating in PostMenuExecutor /
         // ImmersivePostCard.openReactors.
+        if reactions > 0 || post.quoteCount > 0 {
+        HStack(spacing: ModulaSpacing.md) {
         if reactions > 0 {
             Button {
                 app.navigation.open(.post(postID, .reactions))
@@ -229,8 +233,31 @@ struct PostDetailView: View {
                 .frame(minHeight: 32)
             }
             .buttonStyle(.plain)
-            .padding(.top, ModulaSpacing.hairline)
             .accessibilityLabel(post.voiceOverSummary)
+        }
+        // Find 210a: the quote count is a real destination now. The count is
+        // the stored counter; the list itself may honestly show fewer
+        // (quotes this viewer cannot read) and says so there.
+        if post.quoteCount > 0 {
+            Button {
+                app.navigation.open(.post(postID, .quotes))
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                HStack(spacing: ModulaSpacing.xxs) {
+                    Image(systemName: "quote.bubble").font(.caption2.weight(.bold))
+                    Text(PostQuotesLogic.countLabel(post.quoteCount))
+                    Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(minHeight: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("post.quotes.count")
+            .accessibilityHint("Opens the posts that quoted this one")
+        }
+        }
+        .padding(.top, ModulaSpacing.hairline)
         }
     }
 

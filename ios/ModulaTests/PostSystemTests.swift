@@ -825,6 +825,180 @@ final class ArticlePublishIdentityTests: XCTestCase {
         XCTAssertEqual(all.count, 10)
         XCTAssertEqual(Set(all.map(\.id)), Set(stored.map(\.id)))
     }
+    // MARK: - Find 210a Quotes list (written, not run)
+
+    func testQuotesPageDecodesCountAboveVisibleItems() {
+        let page = PostQuotePage.decode(from: .object([
+            "items": .array([.object([
+                "id": .string("q1"), "createdAt": .string("2026-12-12T09:00:00.000Z"),
+                "kind": .string("text"), "text": .string("Quoting this"), "quoteCount": .number(0)
+            ])]),
+            "hasMore": .bool(true), "nextCursor": .string("2026-12-12T09:00:00.000Z|q1"),
+            "quoteCount": .number(6)
+        ]))
+        XCTAssertEqual(page.items.map(\.id), ["q1"])
+        XCTAssertEqual(page.quoteCount, 6)
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.nextCursor, "2026-12-12T09:00:00.000Z|q1")
+        // Missing fields never invent a count or another page.
+        let bare = PostQuotePage.decode(from: .object([:]))
+        XCTAssertTrue(bare.items.isEmpty)
+        XCTAssertEqual(bare.quoteCount, 0)
+        XCTAssertFalse(bare.hasMore)
+    }
+
+    func testQuotesFailureKeepsOldServerApartFromUnavailablePost() {
+        XCTAssertEqual(PostQuotesLogic.failure(for: .routeNotFound), .notOnThisServer)
+        XCTAssertEqual(PostQuotesLogic.failure(for: .rejected(404, "NOT_FOUND")), .postUnavailable)
+        if case .failed = PostQuotesLogic.failure(for: .rejected(500, "SERVER_ERROR")) {} else {
+            XCTFail("a server error is a retryable failure, not an empty list")
+        }
+    }
+
+    func testQuotesHiddenNoteAndMerging() {
+        XCTAssertTrue(PostQuotesLogic.showsHiddenQuotesNote(loaded: 2, quoteCount: 6, hasMore: false))
+        XCTAssertFalse(PostQuotesLogic.showsHiddenQuotesNote(loaded: 2, quoteCount: 6, hasMore: true))
+        XCTAssertFalse(PostQuotesLogic.showsHiddenQuotesNote(loaded: 6, quoteCount: 6, hasMore: false))
+        XCTAssertFalse(PostQuotesLogic.showsHiddenQuotesNote(loaded: 0, quoteCount: 0, hasMore: false))
+        XCTAssertEqual(PostQuotesLogic.countLabel(1), "1 quote")
+        XCTAssertEqual(PostQuotesLogic.countLabel(6), "6 quotes")
+        func post(_ id: String) -> SocialPost {
+            SocialPayloadDecoder.post(.object([
+                "id": .string(id), "createdAt": .string("2026-12-12T09:00:00.000Z"),
+                "kind": .string("text"), "text": .string(id)
+            ]))!
+        }
+        let merged = PostQuotesLogic.merging([post("a"), post("b")], page: [post("b"), post("c")])
+        XCTAssertEqual(merged.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(RouteParser.parse("/post/post-abc/quotes"), .post("post-abc", .quotes))
+    }
+
+    func testQuotesEmptyPageWithMoreIsNeverNoneVisible() {
+        // The server's bounded scan can return empty + hasMore + frontier
+        // cursor: older quotes are unchecked, so "no quotes you can see"
+        // would be false, whatever the stored count says.
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 323, hasMore: true, nextCursor: "c1"),
+            .moreToCheck
+        )
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 0, hasMore: true, nextCursor: "c1"),
+            .moreToCheck
+        )
+        // More remain but no usable way onward is incomplete, not empty.
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 323, hasMore: true, nextCursor: nil),
+            .couldNotContinue
+        )
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 323, hasMore: true, nextCursor: ""),
+            .couldNotContinue
+        )
+        // None-visible and no-quotes only once nothing remains unchecked.
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 3, hasMore: false, nextCursor: nil),
+            .noneVisible
+        )
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 0, hasMore: false, nextCursor: nil),
+            .noQuotes
+        )
+        XCTAssertTrue(PostQuotesLogic.canContinue(hasMore: true, nextCursor: "c1"))
+        XCTAssertFalse(PostQuotesLogic.canContinue(hasMore: true, nextCursor: nil))
+        XCTAssertFalse(PostQuotesLogic.canContinue(hasMore: true, nextCursor: ""))
+        XCTAssertFalse(PostQuotesLogic.canContinue(hasMore: false, nextCursor: "c1"))
+    }
+
+    @MainActor
+    func testQuotesContinuationFollowsEmptyPagesToVisibleQuotes() async throws {
+        func post(_ id: String) -> SocialPost {
+            SocialPayloadDecoder.post(.object([
+                "id": .string(id), "createdAt": .string("2026-12-12T09:00:00.000Z"),
+                "kind": .string("text"), "text": .string(id)
+            ]))!
+        }
+        var requested: [String?] = []
+        let page = try await PostQuotesLogic.followingEmptyPages(startingAt: nil) { cursor in
+            requested.append(cursor)
+            switch cursor {
+            case nil:
+                return PostQuotePage(items: [], nextCursor: "c1", hasMore: true, quoteCount: 323)
+            case "c1":
+                return PostQuotePage(items: [], nextCursor: "c2", hasMore: true, quoteCount: 323)
+            default:
+                return PostQuotePage(items: [post("q1")], nextCursor: nil, hasMore: false, quoteCount: 323)
+            }
+        }
+        XCTAssertEqual(requested, [nil, "c1", "c2"])
+        XCTAssertEqual(page.items.map(\.id), ["q1"])
+        XCTAssertFalse(page.hasMore)
+
+        // A short visible page is a real page: never prefetched past.
+        var shortRequests = 0
+        let short = try await PostQuotesLogic.followingEmptyPages(startingAt: nil) { _ in
+            shortRequests += 1
+            return PostQuotePage(items: [post("q2")], nextCursor: "c9", hasMore: true, quoteCount: 9)
+        }
+        XCTAssertEqual(shortRequests, 1)
+        XCTAssertEqual(short.nextCursor, "c9")
+        XCTAssertTrue(short.hasMore)
+    }
+
+    @MainActor
+    func testQuotesContinuationIsBoundedAndKeepsTheCursor() async throws {
+        var requested: [String?] = []
+        let page = try await PostQuotesLogic.followingEmptyPages(startingAt: nil) { cursor in
+            requested.append(cursor)
+            return PostQuotePage(
+                items: [], nextCursor: "c\(requested.count)", hasMore: true, quoteCount: 5000
+            )
+        }
+        XCTAssertEqual(requested.count, PostQuotesLogic.maxPagesPerSearch)
+        XCTAssertTrue(page.items.isEmpty)
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.nextCursor, "c\(PostQuotesLogic.maxPagesPerSearch)")
+        // The bound leaves an honest, continuable state for the person.
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(
+                quoteCount: page.quoteCount, hasMore: page.hasMore, nextCursor: page.nextCursor
+            ),
+            .moreToCheck
+        )
+    }
+
+    @MainActor
+    func testQuotesContinuationDropsStalledCursorAndPropagatesErrors() async throws {
+        // A repeated cursor makes no progress: stop, keep hasMore true,
+        // drop the cursor so the list reads incomplete, not finished.
+        var requests = 0
+        let stalled = try await PostQuotesLogic.followingEmptyPages(startingAt: "c1") { _ in
+            requests += 1
+            return PostQuotePage(items: [], nextCursor: "c1", hasMore: true, quoteCount: 40)
+        }
+        XCTAssertEqual(requests, 1)
+        XCTAssertTrue(stalled.hasMore)
+        XCTAssertNil(stalled.nextCursor)
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(
+                quoteCount: stalled.quoteCount, hasMore: stalled.hasMore, nextCursor: stalled.nextCursor
+            ),
+            .couldNotContinue
+        )
+
+        // A continuation failure, account change included, is never
+        // swallowed into an empty list.
+        do {
+            _ = try await PostQuotesLogic.followingEmptyPages(startingAt: nil) { cursor in
+                if cursor == nil {
+                    return PostQuotePage(items: [], nextCursor: "c1", hasMore: true, quoteCount: 40)
+                }
+                throw APIError.accountChanged
+            }
+            XCTFail("a continuation error must propagate")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .accountChanged)
+        }
+    }
 }
 
 /// Find 164A: no menu may offer feed feedback the server cannot
