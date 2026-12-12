@@ -698,6 +698,10 @@ struct InMailThreadView: View {
             .animation(listAnimationsEnabled && !ModulaEffectGate.reduceMotion(reduceMotion) ? .snappy(duration: 0.3) : nil, value: threadMessages.count + app.inMail.replyAttempts(for: threadID).count)
         }
         .modulaSoftScrollEdge()
+        // Find 41: the reply bar is a bottom safeAreaInset, so iOS already moves it
+        // in lockstep with the keyboard; interactive dismissal lets a drag on the
+        // thread pull keyboard and composer down together instead of snapping.
+        .scrollDismissesKeyboard(.interactively)
         // Plain refreshable, not the shared effect: that one announces
         // "Updated" to VoiceOver whatever happened, and this load can fail.
         .refreshable { await app.inMail.loadThread(threadID) }
@@ -1773,6 +1777,7 @@ struct InMailComposer: View {
             .modulaReadableWidth()
         }
         .modulaSoftScrollEdge()
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("New In-Mail")
         .accessibilityIdentifier("inmail.compose")
         .onChange(of: mail.draft) { _, draft in

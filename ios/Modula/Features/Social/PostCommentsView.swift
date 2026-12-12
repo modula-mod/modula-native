@@ -37,6 +37,35 @@ struct CommentSendOwnership: Equatable {
     }
 }
 
+
+/// Find 42 (comments): which tray actions can really run right now.
+/// Media-consuming actions stop being offered as live taps once the
+/// four-attachment limit is reached — previously only Photos/Camera
+/// checked up front, so a person could fill in a poll, sketch, scan or
+/// pick a file and be refused only at the end. Text actions (link, code,
+/// quote, contact, event) never consume a slot and stay live. Location
+/// replaces an existing location, so it stays live at the limit when one
+/// is already staged. Pure, so the matrix is unit-tested.
+enum CommentAttachmentAvailability {
+    static let mediaConsuming: Set<String> = [
+        "photos", "camera", "gif", "sticker", "mascot", "poll", "file",
+        "voice", "scan", "sketch", "audio", "paste",
+    ]
+
+    static func unavailableReason(id: String, remainingCapacity: Int, hasPoll: Bool, hasLocation: Bool, locating: Bool) -> String? {
+        if id == "location" {
+            if locating { return "Still finding your location." }
+            if remainingCapacity <= 0 && !hasLocation { return full }
+            return nil
+        }
+        if id == "poll" && hasPoll { return "One poll per comment." }
+        if mediaConsuming.contains(id) && remainingCapacity <= 0 { return full }
+        return nil
+    }
+
+    static var full: String { "A comment can have up to \(PostCommentsStore.mediaLimit) attachments." }
+}
+
 /// I04: the reply/quote half of a comment draft, persisted next to the text
 /// so a restored draft never silently reads as a new top-level comment.
 /// Only what the composer shows and the send needs (target id, its parent,
@@ -211,7 +240,7 @@ final class PostCommentsStore {
         return await client.isCurrent(binding)
     }
 
-    static let mediaLimit = 4
+    nonisolated static let mediaLimit = 4
     var remainingMediaCapacity: Int { max(0, Self.mediaLimit - pendingMedia.count) }
     /// What a picker may offer: nil at zero capacity, so no picker is
     /// presented offering one item that reservation would only refuse.
@@ -2116,7 +2145,17 @@ struct PostCommentsView: View {
         if UIPasteboard.general.hasImages {
             options.append(O(id: "paste", title: "Paste", systemImage: "doc.on.clipboard.fill", tint: .pink))
         }
-        return options
+        // Find 42: mark what cannot run now, with the reason, before any tap.
+        let remaining = store?.remainingMediaCapacity ?? 0
+        let kinds = store?.pendingMedia.map(\.kind) ?? []
+        return options.map { option in
+            var option = option
+            option.unavailableReason = CommentAttachmentAvailability.unavailableReason(
+                id: option.id, remainingCapacity: remaining,
+                hasPoll: kinds.contains(.poll), hasLocation: kinds.contains(.location),
+                locating: locating)
+            return option
+        }
     }
 
     /// Quote post, Contact, Event and the link and code snippets, at

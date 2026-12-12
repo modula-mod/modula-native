@@ -501,6 +501,7 @@ private struct LiveBroadcasterRoomView: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .frame(maxWidth: 280, maxHeight: 260)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)], startPoint: .top, endPoint: .bottom))
             .onChange(of: comments.count) { _, _ in

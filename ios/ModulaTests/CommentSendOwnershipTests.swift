@@ -589,3 +589,28 @@ final class CommentAttachmentReservationTests: XCTestCase {
         XCTAssertEqual(store.composerError, "A comment can have up to 4 attachments.")
     }
 }
+
+
+/// Find 42: the comment tray only offers live taps that can really run.
+final class CommentAttachmentAvailabilityTests: XCTestCase {
+    private func reason(_ id: String, remaining: Int = 4, poll: Bool = false, location: Bool = false, locating: Bool = false) -> String? {
+        CommentAttachmentAvailability.unavailableReason(id: id, remainingCapacity: remaining, hasPoll: poll, hasLocation: location, locating: locating)
+    }
+    func testEverythingLiveWithCapacity() {
+        for id in ["photos","camera","gif","sticker","mascot","poll","file","voice","scan","sketch","audio","paste","location","link","code","quote","contact","event"] {
+            XCTAssertNil(reason(id), id)
+        }
+    }
+    func testAtLimitMediaStopsButTextStays() {
+        for id in CommentAttachmentAvailability.mediaConsuming {
+            XCTAssertEqual(reason(id, remaining: 0), CommentAttachmentAvailability.full, id)
+        }
+        for id in ["link","code","quote","contact","event"] { XCTAssertNil(reason(id, remaining: 0), id) }
+        XCTAssertNotNil(reason("location", remaining: 0))
+    }
+    func testLocationReplacementAndPollAndLocating() {
+        XCTAssertNil(reason("location", remaining: 0, location: true))
+        XCTAssertEqual(reason("poll", poll: true), "One poll per comment.")
+        XCTAssertNotNil(reason("location", locating: true))
+    }
+}

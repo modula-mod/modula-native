@@ -246,6 +246,9 @@ struct MolibooWorldView: View {
                 .padding(.horizontal, ModulaSpacing.lg).padding(.bottom, 72)
             }
             .scrollIndicators(.hidden)
+            // Find 41: sticky chat bar rides the keyboard safe area; a drag here
+            // dismisses keyboard and bar together, interactively.
+            .scrollDismissesKeyboard(.interactively)
             .scrollPosition($scrollPosition)
             // Clear the floating tab bar so Activities / Choose your Moliboo never clip under it.
             .contentMargins(.bottom, 36, for: .scrollContent)

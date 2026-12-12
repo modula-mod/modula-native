@@ -89,6 +89,12 @@ struct ModulaComposerAttachmentOption: Identifiable, Hashable, Sendable {
     var title: String
     var systemImage: String
     var tint: Color = .accentColor
+    /// Find 42: why this action cannot run in the current context (for
+    /// example the attachment limit is already reached). Nil means the
+    /// action really works now. The tray keeps the tile visible but
+    /// disabled and states the reason, instead of offering a tap that
+    /// can only fail after a picker or sheet has been gone through.
+    var unavailableReason: String? = nil
 }
 
 struct ModulaComposerMention: Identifiable, Hashable, Sendable {
@@ -996,6 +1002,8 @@ struct ModulaComposer: View {
 
     /// Options the composer handles itself (no host round-trip).
     private func handleOption(_ option: ModulaComposerAttachmentOption) {
+        // A disabled tile must not record usage or run, however it was reached.
+        guard option.unavailableReason == nil else { return }
         ComposerAttachUsage.shared.record(option.id)
         attachMenuOpen = false
         HapticEngine.shared.play(.selection)
@@ -1025,10 +1033,28 @@ struct ModulaComposer: View {
         return stride(from: 0, to: options.count, by: 8).map { Array(options[$0..<min($0 + 8, options.count)]) }
     }
 
+    private var unavailableNotes: [String] {
+        var seen: [String] = []
+        for reason in attachmentOptions.compactMap(\.unavailableReason) where !seen.contains(reason) {
+            seen.append(reason)
+        }
+        return seen
+    }
+
     private var attachMenu: some View {
         // Round 26 speed: the pages are built once per render (they were rebuilt 3 times).
         let pages = attachPages
         return VStack(spacing: 8) {
+            // Find 42: one plain line per distinct reason a tile is dimmed,
+            // so a disabled action is never a mystery (and never colour alone).
+            ForEach(unavailableNotes, id: \.self) { note in
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .accessibilityIdentifier("composer.attach.unavailable")
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 0) {
                     ForEach(Array(pages.enumerated()), id: \.offset) { pageIndex, page in
@@ -1167,6 +1193,9 @@ struct ModulaComposer: View {
         .scaleEffect(attachAppeared || reduceMotion ? 1 : 0.85)
         .opacity(attachAppeared || reduceMotion ? 1 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18).delay(Double(order % 8) * 0.018), value: attachAppeared)
+        .disabled(option.unavailableReason != nil)
+        .opacity(option.unavailableReason == nil ? 1 : 0.4)
+        .accessibilityHint(option.unavailableReason ?? "")
         .accessibilityIdentifier("composer.attach.\(option.id)")
     }
 
