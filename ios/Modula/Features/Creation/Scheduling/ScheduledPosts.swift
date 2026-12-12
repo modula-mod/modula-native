@@ -13,9 +13,15 @@ import SwiftUI
 ///   carries `expectedVersion`.
 /// - `DELETE /v1/me/scheduled-posts/:id?expectedVersion=N` — cancel.
 /// - `POST /v1/me/scheduled-posts/:id/send-now` — publish immediately.
+/// - `POST /v1/me/scheduled-posts/:id/retry` — queue a failed post again
+///   (find 179); `expectedVersion` plus an optional `publishAt`. Cancel
+///   accepts a failed post too, so a dead row can be discarded.
 /// Responses wrap the DTO as `{ scheduledPost: {...} }`. On a version conflict
 /// the server returns 409 CONFLICT: reload and surface it, never silently
-/// retry with a stale version.
+/// retry with a stale version. Cancel checks the state before the version
+/// and answers the same 409 CONFLICT for both, so a server without the
+/// retry route refuses a failed row with a code the wire cannot tell apart
+/// from a stale version; the store refetches the row to tell them apart.
 ///
 /// There is no `scheduledAt` anywhere on the wire: the server ignores it on
 /// POST /v1/posts (the post publishes immediately) and rejects it as an
@@ -56,6 +62,44 @@ struct ScheduledPost: Identifiable, Codable, Equatable, Hashable, Sendable {
 
     var isPending: Bool { state == .pending }
 
+    /// Find 179: the server's failure code in plain language. The raw code
+    /// ("attempts-exhausted") used to be shown as-is; an unknown or missing
+    /// code says only what is known, never a guessed cause.
+    static func plainFailureReason(forCode code: String?) -> String {
+        switch code {
+        case "attachment-unavailable":
+            "A photo or video is no longer available."
+        case "attempts-exhausted":
+            "Modula couldn’t publish this after several tries."
+        case "author-unavailable":
+            "The account that scheduled this wasn’t available when it was due."
+        default:
+            "Modula couldn’t publish this post."
+        }
+    }
+
+    var plainFailureReason: String { Self.plainFailureReason(forCode: failureReason) }
+
+    /// The honest rescue when the media is gone: the text, audience, feed
+    /// and reply permission as a brand-new draft. No media comes with it
+    /// (this DTO never carried the attachments), no schedule, and no server
+    /// binding, so it cannot be mistaken for the scheduled post itself.
+    /// A missing audience stays empty, which the draft model reads as
+    /// Only Me rather than guessing Everyone. Nil when there is no text.
+    func textOnlyDraft(id: String = UUID().uuidString, now: Date = Date()) -> PostDraft? {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return PostDraft(
+            id: id,
+            text: text,
+            mediaReferences: [],
+            audience: audience ?? "",
+            lastEdited: now,
+            feed: feed ?? "following",
+            replyPermission: replyPermission ?? "everyone",
+            publishToATProto: publishToAtproto
+        )
+    }
+
     /// Tolerates the `{ scheduledPost: {...} }` wrapper as well as a bare DTO.
     /// (`authenticatedJSON` already unwraps the `{ ok, data }` envelope.)
     static func decode(_ value: JSONValue) -> ScheduledPost? {
@@ -81,6 +125,20 @@ struct ScheduledPost: Identifiable, Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Find 179: the zone a scheduled time is being shown in, named. The
+/// instant was always correct (ISO 8601 to TIMESTAMPTZ), but nothing said
+/// which zone rendered it, so travel silently re-rendered the same instant
+/// unexplained. This is display truth only: no chosen zone is stored, and
+/// the label never claims the post was scheduled in this zone.
+enum ScheduledPostTimeZone {
+    static func label(_ timeZone: TimeZone = .current) -> String { timeZone.identifier }
+
+    static func line(for date: Date, timeZone: TimeZone = .current) -> String {
+        let style = Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: timeZone)
+        return "\(date.formatted(style)) · \(label(timeZone))"
+    }
+}
+
 struct ScheduledPostPage: Sendable {
     var items: [ScheduledPost]
     var nextCursor: String?
@@ -94,6 +152,7 @@ protocol ScheduledPostRepository: Sendable {
     func cancel(id: String, version: Int) async throws -> ScheduledPost
     func update(id: String, expectedVersion: Int, publishAt: Date?, text: String?) async throws -> ScheduledPost
     func sendNow(id: String) async throws -> ScheduledPost
+    func retry(id: String, expectedVersion: Int, publishAt: Date?) async throws -> ScheduledPost
 }
 
 struct GreenfieldScheduledPostRepository: ScheduledPostRepository {
@@ -141,6 +200,14 @@ struct GreenfieldScheduledPostRepository: ScheduledPostRepository {
         return post
     }
 
+    func retry(id: String, expectedVersion: Int, publishAt: Date?) async throws -> ScheduledPost {
+        var body: [String: JSONValue] = ["expectedVersion": .number(Double(expectedVersion))]
+        if let publishAt { body["publishAt"] = .string(ModulaISODate.string(publishAt)) }
+        let value = try await client.authenticatedJSON("POST", path: "\(Self.path(id))/retry", body: .object(body))
+        guard let post = ScheduledPost.decode(value) else { throw APIError.invalidResponse }
+        return post
+    }
+
     nonisolated private static func path(_ id: String) -> String {
         let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         return "/v1/me/scheduled-posts/\(escaped)"
@@ -160,6 +227,25 @@ final class ScheduledPostsStore {
     /// Shown when a cancel/reschedule/send-now hits a version conflict: the
     /// schedule changed on the server (another device, or the worker moved it).
     static let versionConflictMessage = "This schedule changed — review and try again."
+
+    /// A retry the server refused while the post is still failed: its media
+    /// is gone, or the pending cap is full. The wire message names which,
+    /// but `APIError` keeps only the code, so this names both.
+    static let retryRefusedMessage =
+        "Modula couldn’t queue this again. A photo or video may no longer be available, or you may already have 50 pending scheduled posts. You can copy the text to a new draft."
+
+    /// A failed row the server refused to discard while it was still
+    /// failed at the exact version sent: that server only cancels pending
+    /// posts. It is not a version conflict, and reviewing the unchanged
+    /// row will never make it one, so say what is actually unavailable.
+    /// Discard stays offered, so it simply works once the server updates.
+    static let discardUnavailableMessage =
+        "Discarding a failed post isn’t available on this server yet."
+
+    /// The discard was refused and the row could not be refetched, so
+    /// neither a change nor an old server can honestly be claimed.
+    static let discardUncheckedMessage =
+        "Modula couldn’t discard this failed post or check whether it changed. Try again."
 
     private let repository: any ScheduledPostRepository
 
@@ -236,7 +322,23 @@ final class ScheduledPostsStore {
             HapticEngine.shared.play(.success)
             return true
         } catch {
-            if Self.isVersionConflict(error) {
+            if Self.isConflict(error), post.state == .failed {
+                // Cancel checks state before version and uses 409 CONFLICT
+                // for both, so the code alone cannot separate a stale
+                // version from a server that only cancels pending posts.
+                // The row itself can: still failed at the exact version
+                // sent means the state was refused (a current server would
+                // have discarded it); a different version or state is the
+                // real change the conflict message describes.
+                if let fresh = try? await repository.fetch(id: id) {
+                    await load()
+                    loadError = fresh.state == .failed && fresh.version == post.version
+                        ? Self.discardUnavailableMessage
+                        : Self.versionConflictMessage
+                } else {
+                    loadError = Self.discardUncheckedMessage
+                }
+            } else if Self.isVersionConflict(error) {
                 await load()
                 loadError = Self.versionConflictMessage
             } else {
@@ -289,6 +391,37 @@ final class ScheduledPostsStore {
         }
     }
 
+    /// Queue a failed post again, now or at a chosen time. The server
+    /// re-validates the attachments and the pending cap before queueing, so
+    /// a refusal here is real information, not a version conflict in
+    /// disguise: a stale version answers REVISION_CONFLICT, the rest are
+    /// CONFLICT, and this client keeps only the code, so the copy names
+    /// both remaining causes instead of picking one.
+    func retry(id: String, publishAt: Date? = nil) async -> Bool {
+        guard let post = items.first(where: { $0.id == id }), post.state == .failed else { return false }
+        do {
+            let updated = try await repository.retry(id: id, expectedVersion: post.version, publishAt: publishAt)
+            replace(updated)
+            loadError = nil
+            HapticEngine.shared.play(.success)
+            return true
+        } catch {
+            if Self.isRevisionConflict(error) {
+                await load()
+                loadError = Self.versionConflictMessage
+            } else if Self.isConflict(error) {
+                await load()
+                loadError = items.contains(where: { $0.id == id && $0.state == .failed })
+                    ? Self.retryRefusedMessage
+                    : Self.versionConflictMessage
+            } else {
+                loadError = (error as? APIError)?.userFacingMessage ?? "Couldn’t try that post again."
+            }
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
     private func replace(_ post: ScheduledPost) {
         if let index = items.firstIndex(where: { $0.id == post.id }) {
             // A post that left the current filter (e.g. sent while viewing
@@ -304,8 +437,21 @@ final class ScheduledPostsStore {
         }
     }
 
-    /// The server answers a stale `expectedVersion` with 409 CONFLICT.
+    /// The older mutations answer a stale `expectedVersion` with 409
+    /// CONFLICT, so any 409 from them is read as a change. Retry must not
+    /// use this: it has other 409s, and its stale version has its own code.
+    /// Cancelling a failed post must not use it alone either: an old server
+    /// refuses the state with the same code, so that path refetches first.
     nonisolated static func isVersionConflict(_ error: any Error) -> Bool {
+        if case .rejected(409, _) = error as? APIError ?? .invalidResponse { return true }
+        return false
+    }
+
+    nonisolated static func isRevisionConflict(_ error: any Error) -> Bool {
+        (error as? APIError)?.code == "REVISION_CONFLICT"
+    }
+
+    nonisolated static func isConflict(_ error: any Error) -> Bool {
         if case .rejected(409, _) = error as? APIError ?? .invalidResponse { return true }
         return false
     }
@@ -387,6 +533,12 @@ struct PostScheduleSheet: View {
                 Text("Your post publishes automatically at the scheduled time. You can cancel it from Drafts until then.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                // Find 179: name the zone these times are in. It is this
+                // iPhone's zone; no chosen zone is stored with the post.
+                Text("Times use this iPhone’s time zone: \(ScheduledPostTimeZone.label()).")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("compose.schedule.timeZone")
             }
         }
         .navigationTitle("Schedule post")
