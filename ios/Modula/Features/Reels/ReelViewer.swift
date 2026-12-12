@@ -1034,7 +1034,7 @@ struct ReelOverlay: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(caption)
+        .accessibilityLabel(ModulaRichText.plainText(caption))
         .accessibilityHint(captionExpanded ? "Collapses the caption" : "Expands the caption")
     }
 

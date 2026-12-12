@@ -4457,7 +4457,10 @@ struct MessageBubble: View {
         let parsed = ModulaLocalSticker.extract(split.body)
         var parts = [who, time]
         if message.replyTo == nil, let quote = split.quote, !quote.isEmpty { parts.append("Quoting: \(MessagePreviewText.plain(quote))") }
-        if !parsed.text.isEmpty { parts.append(parsed.text) }
+        // Find 253a B2: the remaining source still holds a hidden token
+        // or spoiler, so VoiceOver gets the visible text, never the raw.
+        let visible = ModulaRichText.plainText(parsed.text)
+        if !visible.isEmpty { parts.append(visible) }
         if !parsed.stickers.isEmpty { parts.append(parsed.stickers.map(\.label).joined(separator: ", ")) }
         if message.isDeleted { parts.append("Unsent") }
         if message.replyTo != nil { parts.append("Reply") }
@@ -8509,7 +8512,10 @@ enum ChatScreenEffect: String, CaseIterable, Sendable {
     /// Words and emoji that trigger each effect (checked on send).
     static func match(_ text: String) -> ChatScreenEffect? {
         guard ModulaPreferencesChatEffects.enabled else { return nil }
-        let t = text.lowercased()
+        // Find 253a B2 neighbour: balloons for a hidden "happy birthday"
+        // would announce the spoiler's contents, so effects read only
+        // the visible source.
+        let t = ModulaRichText.redactingHiddenContent(in: text).lowercased()
         if t.contains("happy birthday") || t.contains("🎂") || t.contains("🎈") { return .balloons }
         if t.contains("congrat") || t.contains("well done") || t.contains("🎉") || t.contains("🥳") { return .confetti }
         if t.contains("love you") || t.contains("❤️") || t.contains("😍") || t.contains("🥰") { return .hearts }
