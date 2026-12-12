@@ -420,4 +420,36 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertEqual(HomeView.storyFirstName(""), "Story")
         XCTAssertEqual(HomeView.storyFirstName("   "), "Story")
     }
+
+    /// The folded tray's "+n" counts the real tray, not the three-avatar
+    /// stack: many unseen people are not "+1", and one unseen person
+    /// among many seen still leaves a route to the rest.
+    func testFoldedStoryRemainderCountsTheWholeTray() {
+        func group(_ id: String, _ ring: StoryRingState) -> StoryGroup {
+            StoryGroup(id: id,
+                       author: ConversationParticipant(id: id, handle: id, displayName: id, avatarURL: nil),
+                       items: [], isOwn: false, reportedRing: ring, itemCount: 1)
+        }
+        let placeholder = group("add:me", .own)
+
+        let many = HomeView.foldedStorySelection(
+            from: [placeholder] + (1...10).map { group("u\($0)", .unseen) })
+        XCTAssertEqual(many.stack.count, 3)
+        XCTAssertEqual(many.pills.map(\.id), ["u1", "u2"])
+        XCTAssertEqual(many.remainder, 8)
+
+        let oneUnseen = HomeView.foldedStorySelection(
+            from: [placeholder, group("u1", .unseen)] + (1...5).map { group("s\($0)", .seen) })
+        XCTAssertEqual(oneUnseen.pills.map(\.id), ["u1"])
+        XCTAssertEqual(oneUnseen.remainder, 5)
+
+        let allSeen = HomeView.foldedStorySelection(from: (1...4).map { group("s\($0)", .seen) })
+        XCTAssertEqual(allSeen.pills.count, 2)
+        XCTAssertEqual(allSeen.remainder, 2)
+
+        let everyoneFits = HomeView.foldedStorySelection(
+            from: [placeholder, group("u1", .unseen), group("u2", .unseen)])
+        XCTAssertEqual(everyoneFits.remainder, 0)
+        XCTAssertEqual(HomeView.foldedStorySelection(from: [placeholder]).remainder, 0)
+    }
 }

@@ -1263,11 +1263,30 @@ struct HomeView: View {
         app.auth.isSignedIn || !app.stories.trayGroups.isEmpty
     }
 
-    /// Up to three people with stories (unseen first) for the folded tray.
-    private var foldedStoryGroups: [StoryGroup] {
-        let real = app.stories.trayGroups.filter { !$0.isComposerPlaceholder }
+    /// What the folded tray shows, and how many people it does not.
+    struct FoldedStorySelection {
+        /// Up to three avatars for the collapsed stack (unseen first).
+        let stack: [StoryGroup]
+        /// The named pills the expanded toolbar has room for.
+        let pills: [StoryGroup]
+        /// Everyone else with a story: every real (non-placeholder) tray
+        /// group beyond the pills, never just the capped stack. One
+        /// unseen person among many seen still leaves the seen people
+        /// in this count, so the "+n" into Stories is honest and the
+        /// route to the rest always exists.
+        let remainder: Int
+    }
+
+    static func foldedStorySelection(from tray: [StoryGroup]) -> FoldedStorySelection {
+        let real = tray.filter { !$0.isComposerPlaceholder }
         let unseen = real.filter { $0.ring == .unseen }
-        return Array((unseen.isEmpty ? real : unseen).prefix(3))
+        let stack = Array((unseen.isEmpty ? real : unseen).prefix(3))
+        let pills = Array(stack.prefix(2))
+        return FoldedStorySelection(stack: stack, pills: pills, remainder: real.count - pills.count)
+    }
+
+    private var foldedStoryGroups: [StoryGroup] {
+        Self.foldedStorySelection(from: app.stories.trayGroups).stack
     }
 
     /// Find 32: the folded tray is anonymous circles until asked. One
@@ -1278,14 +1297,15 @@ struct HomeView: View {
     /// shrunk, with the full name in the accessibility label.
     @ViewBuilder
     private var foldedStoryTray: some View {
-        let groups = foldedStoryGroups
+        let selection = Self.foldedStorySelection(from: app.stories.trayGroups)
+        let groups = selection.stack
         let unseenCount = app.stories.trayGroups.filter { !$0.isComposerPlaceholder && $0.ring == .unseen }.count
         if foldedStoriesExpanded {
             HStack(spacing: 4) {
                 // Two named pills fit a toolbar beside the header capsule;
                 // a third would only truncate every name to a letter. The
                 // rest are one honest "+n" into Stories.
-                ForEach(Array(groups.prefix(2))) { group in
+                ForEach(selection.pills) { group in
                     Button {
                         Task { await openStory(group) }
                     } label: {
@@ -1313,12 +1333,12 @@ struct HomeView: View {
                     .accessibilityLabel("\(group.author.displayName), \(group.ring == .unseen ? "unseen story" : "story")")
                     .accessibilityIdentifier("home.stories.folded.\(group.id)")
                 }
-                if groups.count > 2 {
+                if selection.remainder > 0 {
                     Button {
                         app.navigation.open(.stories(.root))
                         HapticEngine.shared.play(.navigation)
                     } label: {
-                        Text("+\(groups.count - 2)")
+                        Text("+\(selection.remainder)")
                             .font(.caption.weight(.bold))
                             .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
                             .contentShape(Rectangle())
