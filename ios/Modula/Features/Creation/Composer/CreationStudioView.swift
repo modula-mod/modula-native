@@ -38,6 +38,10 @@ struct CreationStudioView: View {
     @State private var publishTask: Task<Void, Never>?
     @State private var publishMorph = false
     @State private var showsAltPrompt = false
+    /// Find 167: the still being redacted, snapshotted so the swap to a
+    /// new media id on success cannot pull the editor away mid-apply.
+    @State private var redactionItem: CreationMedia?
+    @State private var redactionRefusal: String?
     @AppStorage(MediaDescriptionReminder.offStorageKey) private var altPromptOff = false
     @StateObject private var photoLibrary = ModulaPhotoLibraryModel(includeVideos: true)
     @State private var showsFullCamera = false
@@ -160,6 +164,19 @@ struct CreationStudioView: View {
                 }
             }
             .modulaSheetStyle()
+        }
+        .fullScreenCover(item: $redactionItem) { media in
+            ImageRedactionEditor(fileURL: app.draftMedia.fileURL(media)) { boxes in
+                await store.redactMedia(media.id, boxes: boxes) { app.auth.account?.accountId }
+            }
+        }
+        .alert("Already uploading", isPresented: Binding(
+            get: { redactionRefusal != nil },
+            set: { if !$0 { redactionRefusal = nil } }
+        )) {
+            Button("OK", role: .cancel) { redactionRefusal = nil }
+        } message: {
+            Text(redactionRefusal ?? "")
         }
         .sheet(isPresented: $showMoreOptions) {
             Group {
@@ -387,6 +404,15 @@ struct CreationStudioView: View {
                             onRemove: store.removeMedia,
                             onAltText: { store.altTextMediaID = $0 },
                             onRotate: { id in Task { await store.rotateMedia(id) } },
+                            redactionAvailable: ImageRedaction.supports(draftKind: store.draft.kind),
+                            onRedact: { id in
+                                guard let item = store.draft.media.first(where: { $0.id == id }) else { return }
+                                if ImageRedaction.refusal(media: item, draftKind: store.draft.kind) == .alreadyUploaded {
+                                    redactionRefusal = "This photo has already started uploading, so the original may have reached the server. Remove it and add it again to redact it first."
+                                } else if ImageRedaction.refusal(media: item, draftKind: store.draft.kind) == nil {
+                                    redactionItem = item
+                                }
+                            },
                             reduceMotion: reduceMotion
                         )
                         .accessibilitySortPriority(70)

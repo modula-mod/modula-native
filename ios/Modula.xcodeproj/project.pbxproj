@@ -481,6 +481,8 @@
 		C50100000000000000000007 /* PollEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000007 /* PollEditor.swift */; };
 		C50100000000000000000008 /* DraftMediaStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000008 /* DraftMediaStore.swift */; };
 		C50100000000000000000009 /* MediaPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000009 /* MediaPreparation.swift */; };
+		F16700000000000000000003 /* ImageRedactionEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16700000000000000000004 /* ImageRedactionEditor.swift */; };
+		F16700000000000000000001 /* ImageRedaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16700000000000000000002 /* ImageRedaction.swift */; };
 		C5010000000000000000000A /* PublishingRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4010000000000000000000A /* PublishingRepository.swift */; };
 		C5010000000000000000000B /* MediaUploading.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4010000000000000000000B /* MediaUploading.swift */; };
 		P13100000000000000000002 /* ScheduledPosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = P13100000000000000000001 /* ScheduledPosts.swift */; };
@@ -806,6 +808,7 @@
 		01D8C218C30C420EAA8E97A7 /* Round62Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */; };
 		C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */; };
 		D51C00010000000000000001 /* DraftFamilySyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51C00010000000000000002 /* DraftFamilySyncTests.swift */; };
+		F16700000000000000000005 /* Find167RedactionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16700000000000000000006 /* Find167RedactionTests.swift */; };
 		C0MM00010000000000000063 /* PostComposerSchedulingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000064 /* PostComposerSchedulingTests.swift */; };
 		F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */; };
 		N5010000000000000000000E /* ReelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000E /* ReelModels.swift */; };
@@ -1363,6 +1366,8 @@
 		C40100000000000000000007 /* PollEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PollEditor.swift; path = Features/Creation/Poll/PollEditor.swift; sourceTree = "<group>"; };
 		C40100000000000000000008 /* DraftMediaStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DraftMediaStore.swift; path = Features/Creation/Media/DraftMediaStore.swift; sourceTree = "<group>"; };
 		C40100000000000000000009 /* MediaPreparation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaPreparation.swift; path = Features/Creation/Media/MediaPreparation.swift; sourceTree = "<group>"; };
+		F16700000000000000000004 /* ImageRedactionEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ImageRedactionEditor.swift; path = Features/Creation/Composer/ImageRedactionEditor.swift; sourceTree = "<group>"; };
+		F16700000000000000000002 /* ImageRedaction.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ImageRedaction.swift; path = Features/Creation/Media/ImageRedaction.swift; sourceTree = "<group>"; };
 		C4010000000000000000000A /* PublishingRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PublishingRepository.swift; path = Features/Creation/Publishing/PublishingRepository.swift; sourceTree = "<group>"; };
 		C4010000000000000000000B /* MediaUploading.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaUploading.swift; path = Core/MediaUpload/MediaUploading.swift; sourceTree = "<group>"; };
 		P13100000000000000000001 /* ScheduledPosts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ScheduledPosts.swift; path = Features/Creation/Scheduling/ScheduledPosts.swift; sourceTree = "<group>"; };
@@ -1703,6 +1708,7 @@
 		2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round62Tests.swift; path = Round62Tests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionDraftSyncTests.swift; sourceTree = "<group>"; };
 		D51C00010000000000000002 /* DraftFamilySyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DraftFamilySyncTests.swift; sourceTree = "<group>"; };
+		F16700000000000000000006 /* Find167RedactionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Find167RedactionTests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000064 /* PostComposerSchedulingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PostComposerSchedulingTests.swift; sourceTree = "<group>"; };
 		97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round28Tests.swift; path = Round28Tests.swift; sourceTree = "<group>"; };
 		N4010000000000000000000E /* ReelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelModels.swift; path = Features/Reels/ReelModels.swift; sourceTree = "<group>"; };
@@ -1907,6 +1913,7 @@
 				2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */,
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
 				D51C00010000000000000002 /* DraftFamilySyncTests.swift */,
+				F16700000000000000000006 /* Find167RedactionTests.swift */,
 				C0MM00010000000000000064 /* PostComposerSchedulingTests.swift */,
 				97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */,
 				775DC34FE761435741076D26 /* MOL01Tests.swift */,
@@ -2297,6 +2304,8 @@
 				C40100000000000000000007 /* PollEditor.swift */,
 				C40100000000000000000008 /* DraftMediaStore.swift */,
 				C40100000000000000000009 /* MediaPreparation.swift */,
+				F16700000000000000000004 /* ImageRedactionEditor.swift */,
+				F16700000000000000000002 /* ImageRedaction.swift */,
 				C4010000000000000000000A /* PublishingRepository.swift */,
 				C4010000000000000000000B /* MediaUploading.swift */,
 				P13100000000000000000001 /* ScheduledPosts.swift */,
@@ -3160,6 +3169,7 @@
 				01D8C218C30C420EAA8E97A7 /* Round62Tests.swift in Sources */,
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
 				D51C00010000000000000001 /* DraftFamilySyncTests.swift in Sources */,
+				F16700000000000000000005 /* Find167RedactionTests.swift in Sources */,
 				C0MM00010000000000000063 /* PostComposerSchedulingTests.swift in Sources */,
 				F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */,
 				17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */,
@@ -3866,6 +3876,8 @@
 				C50100000000000000000007 /* PollEditor.swift in Sources */,
 				C50100000000000000000008 /* DraftMediaStore.swift in Sources */,
 				C50100000000000000000009 /* MediaPreparation.swift in Sources */,
+				F16700000000000000000003 /* ImageRedactionEditor.swift in Sources */,
+				F16700000000000000000001 /* ImageRedaction.swift in Sources */,
 				C5010000000000000000000A /* PublishingRepository.swift in Sources */,
 				C5010000000000000000000B /* MediaUploading.swift in Sources */,
 				P13100000000000000000002 /* ScheduledPosts.swift in Sources */,
