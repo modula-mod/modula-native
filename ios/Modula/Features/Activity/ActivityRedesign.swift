@@ -105,6 +105,19 @@ struct ActivityCluster: Identifiable, Hashable {
     /// A grouped follow cluster opens inline into the individual followers.
     var expandsInline: Bool { isStack && [.follow, .followAccepted].contains(lead.kind) }
 
+    /// Second layer for the other real stacks `build` can make. Follows keep
+    /// their established inline list (each person has a Follow back); a single
+    /// event, a request, or any kind that never clusters offers nothing, so the
+    /// disclosure can never promise updates that are not already loaded.
+    var offersSecondLayer: Bool {
+        isStack && [.like, .reaction, .repost, .share, .comment].contains(lead.kind)
+    }
+    /// Same cap as the follower list: a huge stack stays a scannable layer,
+    /// and the remainder is stated, never silently dropped.
+    static let secondLayerCap = 20
+    var secondLayerEvents: [ActivityEvent] { Array(events.prefix(Self.secondLayerCap)) }
+    var secondLayerHiddenCount: Int { max(0, events.count - Self.secondLayerCap) }
+
     private static func groupKey(_ e: ActivityEvent) -> String? {
         let s = e.subject?.id ?? "\(e.destination)"
         switch e.kind {
@@ -850,6 +863,7 @@ struct ActivityClusterFeed: View {
         let lead = cluster.lead; let busy = busyEventID == lead.id
         let isOpen = expanded.contains(cluster.id)
         let hasActor = !cluster.actors.isEmpty
+        VStack(alignment: .leading, spacing: 0) {
         ActivitySwipeRow(
             isRead: cluster.isRead,
             onMarkRead: { onMarkRead(cluster.events) },
@@ -877,6 +891,97 @@ struct ActivityClusterFeed: View {
             .accessibilityHint(cluster.expandsInline ? (isOpen ? "Collapses the list" : "Shows all \(cluster.actors.count) people") : "")
         }
         .contextMenu { contextMenu(cluster) }
+        // Sibling of the row Button, never nested in it: the row still opens
+        // the lead event exactly as before, and this visible 44pt control is
+        // the only route the second layer needs (no pull, no hidden gesture —
+        // vertical is scroll and horizontal is the swipe row).
+        if cluster.offersSecondLayer {
+            Button { toggle(cluster) } label: {
+                HStack(spacing: 6) {
+                    Text(isOpen ? "Hide updates" : "Show \(cluster.events.count) updates")
+                        .font(.footnote.weight(.semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: GeneratedDesignContract.Layout.minimumTouchTarget)
+                .contentShape(Capsule())
+                .modulaGlass(in: Capsule(), interactive: true)
+            }
+            .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+            .padding(.leading, 58)
+            .padding(.bottom, 6)
+            .accessibilityLabel(isOpen ? "Hide updates" : "Show \(cluster.events.count) updates")
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("activity.cluster-toggle.\(cluster.id)")
+            if isOpen { secondLayer(cluster) }
+        }
+        }
+    }
+
+    /// The loaded events behind a stack, in place: who, when, and the comment
+    /// preview where the server sent one. Person and event are separate real
+    /// buttons; nothing here is fetched, invented, or gesture-only.
+    private func secondLayer(_ cluster: ActivityCluster) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(cluster.secondLayerEvents.enumerated()), id: \.element.id) { index, event in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 10) {
+                        if let a = event.primaryActors.first {
+                            Button { app.navigation.push(.profile(a.id, .overview)) } label: {
+                                HStack(spacing: 10) {
+                                    ModulaAvatar(initials: a.initials, url: a.avatarURL, size: 36, name: a.displayName)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(a.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                        Text(ActivityRelativeTime.string(from: event.createdAt))
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("View \(a.displayName)")
+                        } else {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(event.descriptionText).font(.subheadline).lineLimit(2)
+                                Text(ActivityRelativeTime.string(from: event.createdAt))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        if event.destination.route != nil {
+                            Button { open(event, cluster: cluster) } label: {
+                                HStack(spacing: 3) {
+                                    Text("Open").font(.footnote.weight(.semibold))
+                                    Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: GeneratedDesignContract.Layout.minimumTouchTarget)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Open update from \(event.primaryActors.first?.displayName ?? "this notification")")
+                            .accessibilityIdentifier("activity.cluster-event.\(event.id)")
+                        }
+                    }
+                    if let text = event.preview?.text, !text.isEmpty {
+                        Text(text).font(.footnote).foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .padding(.leading, event.primaryActors.isEmpty ? 0 : 46)
+                    }
+                }
+                .padding(.vertical, 7)
+                .transition(calm ? .opacity : .offset(y: -CGFloat(index + 1) * 12).combined(with: .opacity))
+            }
+            if cluster.secondLayerHiddenCount > 0 {
+                Text("+\(cluster.secondLayerHiddenCount) more")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.vertical, 7)
+            }
+        }
+        .padding(.leading, 58)
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder private func contextMenu(_ cluster: ActivityCluster) -> some View {

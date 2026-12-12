@@ -177,6 +177,36 @@ final class Round11Tests: XCTestCase {
         XCTAssertEqual(clusters[1].descriptionText, "commented: nice")
     }
 
+    func testSecondLayerOnlyForRealNonFollowStacks() {
+        for kind in [ActivityEventKind.like, .reaction, .repost, .share, .comment] {
+            let cluster = ActivityCluster(events: [event("1", kind: kind, actor: "alex"),
+                                                   event("2", kind: kind, actor: "sam")])
+            XCTAssertTrue(cluster.offersSecondLayer, "\(kind)")
+        }
+        // Follows keep their own inline list; singles and kinds that never
+        // cluster must not promise a layer.
+        let follows = ActivityCluster(events: [event("1", kind: .follow, actor: "alex"),
+                                               event("2", kind: .follow, actor: "sam")])
+        XCTAssertTrue(follows.expandsInline)
+        XCTAssertFalse(follows.offersSecondLayer)
+        XCTAssertFalse(ActivityCluster(events: [event("1", kind: .like, actor: "alex")]).offersSecondLayer)
+        for kind in [ActivityEventKind.mention, .followRequest, .moduleUpdate, .system, .unknown] {
+            let cluster = ActivityCluster(events: [event("1", kind: kind, actor: "alex"),
+                                                   event("2", kind: kind, actor: "sam")])
+            XCTAssertFalse(cluster.offersSecondLayer, "\(kind)")
+        }
+    }
+
+    func testSecondLayerCapsAtTwentyAndStatesTheRemainder() {
+        let many = ActivityCluster(events: (0..<27).map { event("\($0)", kind: .like, actor: "a\($0)") })
+        XCTAssertEqual(many.secondLayerEvents.count, 20)
+        XCTAssertEqual(many.secondLayerEvents.first?.id, "0")
+        XCTAssertEqual(many.secondLayerHiddenCount, 7)
+        let few = ActivityCluster(events: (0..<3).map { event("\($0)", kind: .comment, actor: "a\($0)") })
+        XCTAssertEqual(few.secondLayerEvents.count, 3)
+        XCTAssertEqual(few.secondLayerHiddenCount, 0)
+    }
+
     func testOthersIsSingularForOne() {
         XCTAssertEqual(ActivityCluster.others(1), "1 other")
         XCTAssertEqual(ActivityCluster.others(3), "3 others")
