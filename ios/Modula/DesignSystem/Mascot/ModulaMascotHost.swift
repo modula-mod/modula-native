@@ -928,7 +928,7 @@ struct ModulaMascotPicker: View {
             frames[kind] = frame
             publishFrames()
         }
-        .accessibilityLabel("\(kind.name)\(kind.isPremium ? ", Premium" : ""). \(kind.personality)")
+        .accessibilityLabel("\(kind.name)\(MolibooPremiumDoor.accessibilitySuffix(isPremium: kind.isPremium, hasEntitlement: MascotEntitlements.isPremium)). \(kind.personality)")
         .accessibilityIdentifier("moliboo.picker.tile.\(kind.rawValue)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -972,17 +972,67 @@ struct MascotPremiumBadge: View {
             }
         }
         .foregroundStyle(Color.modulaOnPrimary)
-        .accessibilityLabel(locked ? "Premium, locked" : "Premium")
+        .accessibilityLabel(locked ? "Locked, Premium not available yet" : "Premium")
     }
 }
 
-// MARK: - Premium sheet (placeholder upgrade)
+// MARK: - Premium door (honest locked state)
+
+/// Copy for a character the entitlement switch locks. There is no Premium
+/// entitlement, plan, price or benefits contract in the app today — the
+/// release switch is always off — so this door must never look like a shop:
+/// no upgrade action, no character counts, no promised benefits, and no
+/// claim about what class of Moliboo the locked character is. A bonded
+/// Moliboo is never sold, and opening this sheet changes nothing.
+enum MolibooPremiumDoor {
+    struct Copy: Equatable, Sendable {
+        let status: String
+        let title: String
+        let explanation: String
+        let bondedNote: String
+        let closeLabel: String
+        /// Always false until a real entitlement exists to act on. Kept in
+        /// the pure copy so a test, not just this view, holds the line.
+        let showsUpgradeAction: Bool
+    }
+
+    static func copy(name: String, hasEntitlement: Bool) -> Copy {
+        let bondedNote = "Your bonded Moliboo is never sold, and this does not change them."
+        if hasEntitlement {
+            // Not a state the picker routes here (a usable character is
+            // simply picked); if it is ever presented in that state, say
+            // only what is true rather than showing a stale lock.
+            return Copy(status: "Available",
+                        title: "\(name) is available",
+                        explanation: "This build already allows you to use this character. There is nothing to upgrade here.",
+                        bondedNote: bondedNote,
+                        closeLabel: "Close",
+                        showsUpgradeAction: false)
+        }
+        return Copy(status: "Not available yet",
+                    title: "\(name) is not available yet",
+                    explanation: "Premium is not available yet, so there is nothing to buy or upgrade here, and no plan or benefits to show. You can keep using the Moliboos already available to you.",
+                    bondedNote: bondedNote,
+                    closeLabel: "Close",
+                    showsUpgradeAction: false)
+    }
+
+    /// Picker and Settings tiles say the lock out loud instead of naming a
+    /// plan nobody can join.
+    static func accessibilitySuffix(isPremium: Bool, hasEntitlement: Bool) -> String {
+        guard isPremium else { return "" }
+        return hasEntitlement ? ", Premium" : ", locked, Premium not available yet"
+    }
+}
 
 struct MascotPremiumSheet: View {
     let kind: ModulaMascotKind
     @Environment(\.dismiss) private var dismiss
     @State private var brain = MascotBrain()
-    @State private var tapped = false
+
+    private var copy: MolibooPremiumDoor.Copy {
+        MolibooPremiumDoor.copy(name: kind.name, hasEntitlement: MascotEntitlements.isPremium)
+    }
 
     var body: some View {
         VStack(spacing: 18) {
@@ -992,30 +1042,32 @@ struct MascotPremiumSheet: View {
                 .onAppear { brain.react(.happy) }
                 .onTapGesture { brain.hop(); MascotSound.shared.play(.hop) }
             VStack(spacing: 6) {
-                MascotPremiumBadge(locked: true)
-                Text("\(kind.name) is a Premium Moliboo").font(.title3.weight(.bold))
+                Label(copy.status, systemImage: MascotEntitlements.isPremium ? "checkmark" : "lock.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                Text(copy.title).font(.title3.weight(.bold)).multilineTextAlignment(.center)
                 Text(kind.personality).font(.subheadline).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
             VStack(alignment: .leading, spacing: 10) {
-                Label("All 15 Moliboos, with new friends over time", systemImage: "sparkles")
-                Label("Exclusive reactions and seasonal looks", systemImage: "wand.and.stars")
-                Label("Supports the people building Modula", systemImage: "heart")
+                Text(copy.explanation)
+                Text(copy.bondedNote)
             }
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(ModulaSpacing.md)
             .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.05)))
+            .accessibilityIdentifier("moliboo.premium.unavailable")
+            // Close is the only action, because it is the only real one.
             Button {
-                tapped = true
-                HapticEngine.shared.play(.selection)
+                dismiss()
             } label: {
-                Text(tapped ? "Premium is coming soon" : "Upgrade to Premium")
+                Text(copy.closeLabel)
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
             }
             .buttonStyle(.modulaPrimary)
             .buttonBorderShape(.capsule)
-            .animation(.snappy, value: tapped)
-            Button("Not now") { dismiss() }.font(.subheadline.weight(.semibold))
+            .accessibilityIdentifier("moliboo.premium.close")
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 22)
@@ -1358,7 +1410,7 @@ struct ComposerMascotSettingsSection: View {
             .scaleEffect(selected ? 1 : 0.97)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(k.name)\(k.isPremium ? ", Premium" : ""). \(k.personality)")
+        .accessibilityLabel("\(k.name)\(MolibooPremiumDoor.accessibilitySuffix(isPremium: k.isPremium, hasEntitlement: MascotEntitlements.isPremium)). \(k.personality)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
