@@ -577,5 +577,44 @@ final class ProductHubOverhaulBTests: XCTestCase {
         XCTAssertTrue(GubicReferenceContent.resumesOnClose(wasPausedBeforeDrawer: false, processFailed: false))
         XCTAssertFalse(GubicReferenceContent.resumesOnClose(wasPausedBeforeDrawer: true, processFailed: false))
         XCTAssertFalse(GubicReferenceContent.resumesOnClose(wasPausedBeforeDrawer: false, processFailed: true))
+        XCTAssertFalse(GubicReferenceContent.resumesOnClose(wasPausedBeforeDrawer: true, processFailed: true))
+    }
+
+    func testReferenceReadsRetryFailureButKeepLoadedEmpty() throws {
+        // Detail and achievements are separate reads: a loaded detail
+        // leaves a failed achievements read failed, with no rows invented
+        // for it, and the next open or retry reads it again.
+        let game = GubicGame(json: .object(["gameId": .string("g"), "title": .string("Game")]))!
+        let detail = GubicReferenceRead<GubicGame>.loaded(game)
+        var achievements = GubicReferenceRead<[GubicAchievement]>.failed
+        XCTAssertFalse(detail.needsRead)
+        XCTAssertTrue(achievements.needsRead)
+        XCTAssertTrue(achievements.hasFailed)
+        XCTAssertNil(achievements.value)
+        // An in-flight read is not started twice.
+        achievements = .loading
+        XCTAssertFalse(achievements.needsRead)
+        XCTAssertTrue(achievements.isLoading)
+        // A loaded empty list is a real answer, distinct from failure,
+        // and is not read again on reopen.
+        achievements = .loaded([])
+        XCTAssertFalse(achievements.needsRead)
+        XCTAssertFalse(achievements.hasFailed)
+        XCTAssertEqual(achievements.value, [])
+        XCTAssertTrue(GubicReferenceRead<GubicGame>.notLoaded.needsRead)
+        XCTAssertTrue(GubicReferenceRead<GubicGame>.failed.needsRead)
+
+        // The wire read fails closed the same way: only a real empty
+        // items array means no achievements.
+        XCTAssertEqual(try GubicAchievement.list(from: .object(["items": .array([])])), [])
+        XCTAssertThrowsError(try GubicAchievement.list(from: .object([:])))
+        XCTAssertThrowsError(try GubicAchievement.list(from: .object(["items": .string("none")])))
+        XCTAssertThrowsError(try GubicAchievement.list(from: .object([
+            "items": .array([.object(["title": .string("No key")])]),
+        ])))
+        let rows = try GubicAchievement.list(from: .object([
+            "items": .array([.object(["key": .string("first"), "title": .string("First")])]),
+        ]))
+        XCTAssertEqual(rows.map(\.key), ["first"])
     }
 }
