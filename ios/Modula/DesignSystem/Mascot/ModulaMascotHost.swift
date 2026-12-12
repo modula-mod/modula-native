@@ -1749,11 +1749,12 @@ struct CelebrationHost: View {
     var body: some View {
         // Playful off means no confetti or dance either: the card and
         // its true milestone still arrive, calmly.
-        let calm = MolibooMotionFeelPolicy.current(systemReduceMotion: systemReduceMotion,
-                                                    playfulAnimations: playful).isStill
+        let feel = MolibooMotionFeelPolicy.current(systemReduceMotion: systemReduceMotion,
+                                                    playfulAnimations: playful)
+        let calm = feel.isStill
         ZStack {
             if let milestone = center.current {
-                CelebrationMoment(milestone: milestone, calm: calm) { center.dismiss() }
+                CelebrationMoment(milestone: milestone, feel: feel) { center.dismiss() }
                     .id(milestone.id)
                     .transition(calm ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
             }
@@ -1777,18 +1778,33 @@ struct CelebrationHost: View {
 
 private struct CelebrationMoment: View {
     let milestone: ModulaMilestone
-    var calm: Bool
+    var feel: MolibooMotionFeelPolicy
     var onDismiss: () -> Void
+    private var calm: Bool { feel.isStill }
     @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @AppStorage(MolibooSettings.hapticsKey) private var haptics = true
     @Environment(AppEnvironment.self) private var app
     @State private var brain = MascotBrain()
     private var wardrobe = MascotWardrobeStore.shared
 
-    init(milestone: ModulaMilestone, calm: Bool, onDismiss: @escaping () -> Void) {
+    init(milestone: ModulaMilestone, feel: MolibooMotionFeelPolicy, onDismiss: @escaping () -> Void) {
         self.milestone = milestone
-        self.calm = calm
+        self.feel = feel
         self.onDismiss = onDismiss
+    }
+
+    /// The Moliboo-off milestone symbol. Full motion keeps the bounded
+    /// bounce; still shows exactly the same symbol with no effect, while
+    /// the card itself keeps only its existing short opacity fade.
+    @ViewBuilder private func milestoneSymbol(accent: Color) -> some View {
+        let symbol = Image(systemName: milestone.symbol)
+            .font(.system(size: 44, weight: .bold))
+            .foregroundStyle(accent.gradient)
+        if feel.allowsCelebrationSymbolBounce {
+            symbol.symbolEffect(.bounce, options: .repeat(2))
+        } else {
+            symbol
+        }
     }
 
     var body: some View {
@@ -1809,10 +1825,7 @@ private struct CelebrationMoment: View {
                     MascotDressedLive(selection: selection, size: 56, brain: brain, animated: !calm, outfit: wardrobe.outfit)
                         .frame(height: 120)
                 } else {
-                    Image(systemName: milestone.symbol)
-                        .font(.system(size: 44, weight: .bold))
-                        .foregroundStyle(accent.gradient)
-                        .symbolEffect(.bounce, options: .repeat(2))
+                    milestoneSymbol(accent: accent)
                         .frame(height: 90)
                 }
                 Text(milestone.title)

@@ -260,6 +260,45 @@ final class MolibooPresenceTests: XCTestCase {
         XCTAssertTrue(feel(system: true).shouldPlayHaptics)
     }
 
+    func testCelebrationSymbolAndCardInspectAreStillWheneverMotionIs() {
+        // The Moliboo-off celebration symbol and the binder inspect
+        // zoom follow the same precedence as everything else: iOS
+        // Reduce Motion, Extra motion reduction and Playful off each
+        // refuse both, whatever the other toggles say, and only full
+        // motion may bounce or zoom. Haptics never change the answer.
+        for p in [feel(system: true), feel(system: true, playful: false),
+                  feel(extra: true), feel(extra: true, playful: false),
+                  feel(system: true, extra: true), feel(playful: false),
+                  feel(extra: true, haptics: false), feel(playful: false, haptics: false)] {
+            XCTAssertFalse(p.allowsCelebrationSymbolBounce)
+            XCTAssertEqual(p.cardInspectPresentation, .still)
+        }
+        XCTAssertTrue(feel().allowsCelebrationSymbolBounce)
+        XCTAssertEqual(feel().cardInspectPresentation, .zoom)
+        XCTAssertTrue(feel(haptics: false).allowsCelebrationSymbolBounce,
+                      "Haptics off silences taps, it does not still the Moliboo.")
+        XCTAssertEqual(feel(haptics: false).cardInspectPresentation, .zoom)
+    }
+
+    func testCalmFooterNamesTheSettingThatActuallyWon() {
+        XCTAssertNil(feel().calmFooter)
+        XCTAssertEqual(feel(system: true).calmFooter,
+                       "Reduce Motion is on, so Moliboos stay calm.")
+        XCTAssertEqual(feel(extra: true).calmFooter,
+                       "Extra motion reduction is on, so Moliboos stay calm.",
+                       "Extra alone is never reported as iOS Reduce Motion.")
+        XCTAssertEqual(feel(system: true, extra: true).calmFooter,
+                       "Reduce Motion and Extra motion reduction are on, so Moliboos stay calm.")
+        XCTAssertEqual(feel(playful: false).calmFooter,
+                       "Playful animations are off, so Moliboos stay calm.")
+        // Precedence in the copy too: reduced motion is the reason
+        // even when Playful animations are also off.
+        XCTAssertEqual(feel(extra: true, playful: false).calmFooter,
+                       "Extra motion reduction is on, so Moliboos stay calm.")
+        XCTAssertEqual(feel(system: true, playful: false).calmFooter,
+                       "Reduce Motion is on, so Moliboos stay calm.")
+    }
+
     func testBoardWidgetCeilingIsStatic() {
         XCTAssertEqual(MolibooPresenceMotionPolicy.boardMode(sceneActive: true), .still,
                        "The Board shows a static/near-static render — at most the blink, never stage animation.")

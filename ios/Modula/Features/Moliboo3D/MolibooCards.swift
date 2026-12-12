@@ -454,11 +454,12 @@ struct MolibooCardBinderView: View {
         .toolbar(.hidden, for: .tabBar)
         .accessibilityIdentifier("cards.binder")
         .fullScreenCover(item: Binding(get: { pack.map(MolibooPackBox.init) }, set: { pack = $0?.cards })) { box in
-            MolibooPackOpeningView(cards: box.cards) { pack = nil }
+            MolibooPackOpeningView(cards: box.cards) { feel.withPresentationMotion { pack = nil } }
         }
         .fullScreenCover(item: $inspecting) { c in
             MolibooCardInspectView(card: c, owned: store.count(c.id))
-                .navigationTransition(.zoom(sourceID: c.id, in: cardNS))
+                .modifier(MolibooCardInspectTransition(presentation: feel.cardInspectPresentation,
+                                                        sourceID: c.id, namespace: cardNS))
         }
     }
 
@@ -472,7 +473,7 @@ struct MolibooCardBinderView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("cards.progress")
-            Button { pack = store.openFoundingPack() } label: {
+            Button { feel.withPresentationMotion { pack = store.openFoundingPack() } } label: {
                 Label("Open free pack", systemImage: "gift.fill")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 48)
@@ -491,7 +492,7 @@ struct MolibooCardBinderView: View {
     @ViewBuilder private func slot(_ c: MolibooCard) -> some View {
         let n = store.count(c.id)
         if n > 0 {
-            Button { inspecting = c } label: {
+            Button { feel.withPresentationMotion { inspecting = c } } label: {
                 Color.clear
                     .aspectRatio(240.0 / 336.0, contentMode: .fit)
                     .overlay { GeometryReader { g in MolibooTradingCardView(card: c, width: g.size.width) } }
@@ -506,7 +507,8 @@ struct MolibooCardBinderView: View {
                     }
             }
             .buttonStyle(MolibooSpringPress(enabled: feel.allowsPlayfulMotion))
-            .matchedTransitionSource(id: c.id, in: cardNS) { $0.clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)) }
+            .modifier(MolibooCardZoomSource(presentation: feel.cardInspectPresentation,
+                                             sourceID: c.id, namespace: cardNS))
             .accessibilityIdentifier("cards.slot.\(c.characterID)")
         } else {
             RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
@@ -530,7 +532,46 @@ struct MolibooCardBinderView: View {
 
 struct MolibooPackBox: Identifiable { let cards: [MolibooCard]; var id: String { cards.map(\.id).joined() } }
 
-/// Full-screen card viewer (zoom transition from the binder). Tilt with CoreMotion (drag fallback);
+/// The binder half of the inspect zoom, installed only in full motion.
+/// When still the slot is the same button with the same identifier and
+/// label, simply with no matched transition source to zoom from.
+private struct MolibooCardZoomSource: ViewModifier {
+    let presentation: MolibooMotionFeelPolicy.InspectPresentation
+    let sourceID: String
+    let namespace: Namespace.ID
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if presentation == .zoom {
+            content.matchedTransitionSource(id: sourceID, in: namespace) {
+                $0.clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// The inspect half. Still installs no navigation transition at all;
+/// the binder and the close button run their presentation and dismissal
+/// changes in an animations-disabled transaction, requesting no cover
+/// travel either (to be phone-verified); navigation, focus and
+/// VoiceOver keep the same destination and controls.
+private struct MolibooCardInspectTransition: ViewModifier {
+    let presentation: MolibooMotionFeelPolicy.InspectPresentation
+    let sourceID: String
+    let namespace: Namespace.ID
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if presentation == .zoom {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            content.transaction { $0.disablesAnimations = true }
+        }
+    }
+}
+
+/// Full-screen card viewer (zoom from the binder in full motion, still otherwise).
+/// Tilt with CoreMotion (drag fallback);
 /// the sheen only runs while the scene is active and Reduce Motion is off.
 struct MolibooCardInspectView: View {
     let card: MolibooCard
@@ -574,7 +615,9 @@ struct MolibooCardInspectView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            ModulaCloseButton(identifier: "cards.inspect.close")
+            ModulaCloseButton(identifier: "cards.inspect.close") {
+                feel.withPresentationMotion { dismiss() }
+            }
                 .padding(.trailing, 20)
                 .padding(.top, ModulaSpacing.xs)
         }

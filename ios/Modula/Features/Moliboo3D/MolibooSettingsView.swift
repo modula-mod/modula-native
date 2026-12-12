@@ -168,7 +168,7 @@ struct MolibooSettingsView: View {
                         .offset(y: hop && motionOn ? -14 : 0)
                         .rotationEffect(.degrees(hop && motionOn ? -4 : 0))
                         .id(kind)
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .transition(feel.transition(.opacity.combined(with: .scale(scale: 0.92))))
                 } else {
                     Image(systemName: "moon.zzz").font(.system(size: 44)).foregroundStyle(.secondary)
                 }
@@ -321,7 +321,7 @@ struct MolibooSettingsView: View {
                 toggleRow("person.crop.square.fill", .pink, "Use as avatar", "Long-press for wardrobe", $asAvatar, "moliboo.hub.profile.avatar")
             }
 
-            settingsGroup("Motion & feel", footer: feel.motion == .stillReduceMotion ? "Reduce Motion is on, so Moliboos stay calm." : nil) {
+            settingsGroup("Motion & feel", footer: feel.calmFooter) {
                 toggleRow("figure.dance", .orange, "Playful animations", "Hops & celebrations", $playful, "moliboo.hub.playful")
                 rowDivider
                 toggleRow("hand.tap.fill", .purple, "Haptics", "Little taps", $haptics, "moliboo.hub.haptics")

@@ -337,6 +337,51 @@ struct MolibooMotionFeelPolicy: Equatable, Sendable {
     /// all, in every motion state. Tested without a Taptic Engine.
     var shouldPlayHaptics: Bool { hapticsEnabled }
 
+    /// The Moliboo-off celebration symbol may bounce only in full motion.
+    /// When still, the same symbol, title and subtitle are shown with no
+    /// symbol effect at all: no bounce, travel, scale, spin or loop.
+    var allowsCelebrationSymbolBounce: Bool { allowsPlayfulMotion }
+
+    /// How a card opens from the binder. Still is not a slower or smaller
+    /// zoom: neither a matched transition source nor a zoom destination
+    /// is installed, and the presentation change disables animations.
+    enum InspectPresentation: Equatable, Sendable {
+        case zoom
+        case still
+    }
+
+    var cardInspectPresentation: InspectPresentation {
+        allowsPlayfulMotion ? .zoom : .still
+    }
+
+    /// Why Moliboos are calm, naming the setting that actually won.
+    /// Extra motion reduction alone is never reported as iOS Reduce
+    /// Motion, and reduced motion outranks Playful animations off.
+    var calmFooter: String? {
+        switch (systemReduceMotion, extraMotionReduction) {
+        case (true, true):
+            return "Reduce Motion and Extra motion reduction are on, so Moliboos stay calm."
+        case (true, false):
+            return "Reduce Motion is on, so Moliboos stay calm."
+        case (false, true):
+            return "Extra motion reduction is on, so Moliboos stay calm."
+        case (false, false):
+            return playfulAnimations ? nil : "Playful animations are off, so Moliboos stay calm."
+        }
+    }
+
+    /// Runs a presentation or dismissal change in an animations-disabled
+    /// transaction when still, requesting that removing a zoom does not
+    /// replace it with system cover travel. Whether SwiftUI honours that
+    /// for a full-screen cover is a phone check, not assumed here. The
+    /// destination, its controls and its accessibility tree are unchanged.
+    func withPresentationMotion(_ change: () -> Void) {
+        guard isStill else { change(); return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
+    }
+
     /// A playful state-change animation: none at all when still, so the
     /// change lands in its final place rather than springing there.
     func animation(_ full: Animation) -> Animation? { allowsPlayfulMotion ? full : nil }
