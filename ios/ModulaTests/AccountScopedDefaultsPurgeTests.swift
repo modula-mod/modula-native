@@ -167,7 +167,8 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
             defaults: defaults,
             widgetDefaults: widgetDefaults,
             diskDirectories: [],
-            temporaryDirectory: tempRoot
+            temporaryDirectory: tempRoot,
+            spotlightPurge: {}
         )
 
         XCTAssertNil(defaults.object(forKey: ShellSidebarRecentSearches.key))
