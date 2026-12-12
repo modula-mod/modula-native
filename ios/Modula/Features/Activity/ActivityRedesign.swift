@@ -1022,7 +1022,9 @@ struct ActivityClusterFeed: View {
         }
         // Corrections stay single-row: a stack shows its lead explanation
         // above, but one rule should not be derived from a grouped row.
-        if cluster.lead.priority != nil, !cluster.isStack {
+        // Never an announcement mirror either: its push is sent
+        // separately, so a priority rule on the mirror would do nothing.
+        if cluster.lead.priority != nil, !cluster.isStack, !cluster.lead.isAnnouncement {
             Divider()
             Button("Snooze Like This for a Day", systemImage: "moon.zzz") { correct(cluster.lead, action: "snooze") }
             Button("Less Like This", systemImage: "tray.full") { correct(cluster.lead, action: "less_like_this") }

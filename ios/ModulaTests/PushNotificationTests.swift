@@ -38,6 +38,47 @@ final class PushNotificationTests: XCTestCase {
         XCTAssertTrue(capped.shouldOffer(moment: .settings, status: .notDetermined, signedIn: true, flagEnabled: true, now: now))
     }
 
+    func test_primerOffersNothingWhenFlagOffDecidedOrBackedOff() {
+        // Find 214: First Run (like onboarding) may offer the one-time iOS
+        // prompt only on the policy's terms. Flag off offers nothing, ever.
+        let now = Date()
+        let fresh = PushPrePromptPolicy(launches: 1, dismissals: 0, lastDismissedAt: nil)
+        XCTAssertFalse(fresh.allowsPrimer(status: .notDetermined, flagEnabled: false, now: now))
+        XCTAssertTrue(fresh.allowsPrimer(status: .notDetermined, flagEnabled: true, now: now),
+                      "a tap-through primer has no launch condition")
+        for decided in [UNAuthorizationStatus.authorized, .denied, .provisional, .ephemeral] {
+            XCTAssertFalse(fresh.allowsPrimer(status: decided, flagEnabled: true, now: now))
+        }
+        let recent = PushPrePromptPolicy(launches: 1, dismissals: 1, lastDismissedAt: now.addingTimeInterval(-300))
+        XCTAssertFalse(recent.allowsPrimer(status: .notDetermined, flagEnabled: true, now: now),
+                       "an Another time minutes earlier is not re-asked by First Run")
+        let cooled = PushPrePromptPolicy(launches: 1, dismissals: 1, lastDismissedAt: now.addingTimeInterval(-8 * 86_400))
+        XCTAssertTrue(cooled.allowsPrimer(status: .notDetermined, flagEnabled: true, now: now))
+        let capped = PushPrePromptPolicy(launches: 1, dismissals: 3, lastDismissedAt: now.addingTimeInterval(-90 * 86_400))
+        XCTAssertFalse(capped.allowsPrimer(status: .notDetermined, flagEnabled: true, now: now))
+    }
+
+    func test_firstRunDismissalIncrementsTheSameBackOffThePolicyReads() {
+        let suite = "firstrun-push-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previous = PushNotificationController.current
+        defer { PushNotificationController.current = previous }
+        let controller = PushNotificationController(client: GreenfieldClient(baseURL: nil), defaults: defaults)
+        XCTAssertEqual(controller.policy.dismissals, 0)
+        XCTAssertTrue(controller.policy.allowsPrimer(status: .notDetermined, flagEnabled: true))
+        // The exact call First Run's "Another time" makes.
+        controller.dismissPrePrompt()
+        XCTAssertEqual(controller.policy.dismissals, 1)
+        XCTAssertNotNil(controller.policy.lastDismissedAt)
+        XCTAssertFalse(controller.policy.allowsPrimer(status: .notDetermined, flagEnabled: true),
+                       "the cool-down starts from the First Run dismissal")
+        XCTAssertFalse(controller.policy.shouldOffer(moment: .messageSent, status: .notDetermined, signedIn: true, flagEnabled: true),
+                       "and the soft pre-prompt reads the same back-off")
+        controller.dismissPrePrompt()
+        XCTAssertEqual(controller.policy.dismissals, 2)
+    }
+
     func test_parsesPayloadAndDeepLinksIntoCanonicalRoutes() {
         let payload = PushPayload(userInfo: ["modula": ["deliveryId": "d1", "category": "comments", "deepLink": "modula://post/p1/comments", "resourceType": "post", "resourceId": "p1"]])
         XCTAssertTrue(payload.route == .post("p1", .comments))
