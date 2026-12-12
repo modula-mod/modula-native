@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Security Center: one hierarchy for sign-in methods, recovery, devices and this iPhone's lock.
+/// Security Centre: one hierarchy for sign-in methods, recovery, devices and this iPhone's lock.
 ///
 /// Real routes only:
 /// - `GET /v1/auth/passkeys`, `DELETE /v1/auth/passkeys/:passkeyId`
@@ -40,11 +40,11 @@ struct SettingsSecurityCenter: View {
     var body: some View {
         let lock = app.appLock.settings
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Security Center", subtitle: "Sign-in methods, recovery, devices and this iPhone's lock.", symbol: "lock.shield.fill")
+            SettingsHeroBanner(title: "Security Centre", subtitle: "Sign-in methods, recovery, devices and this iPhone's lock.", symbol: "lock.shield.fill")
             SettingsGroup(title: "Overview", subtitle: "A green check means that protection is on. Each section below explains what it does and how to change it.") {
                 SettingsToggleCard {
-                    statusRow("Passkeys", value: passkeys.map { $0.isEmpty ? "None" : "\($0.count)" } ?? "…",
-                              symbol: "person.badge.key.fill", good: (passkeys?.isEmpty == false))
+                    statusRow("Passkeys", value: activePasskeys.map { $0.isEmpty ? "None" : "\($0.count)" } ?? "…",
+                              symbol: "person.badge.key.fill", good: (activePasskeys?.isEmpty == false))
                     statusRow("Recovery codes", value: recoverySummary, symbol: "key.horizontal.fill", good: recoveryRemaining.map { $0 > 0 } ?? false)
                     statusRow("App Lock", value: lock.enabled ? "On" : "Off", symbol: "lock.fill", good: lock.enabled)
             
@@ -52,11 +52,11 @@ struct SettingsSecurityCenter: View {
             }
             SettingsGroup(title: "Passkeys", subtitle: "Passkeys let you sign in with Face ID instead of a password. Removing one signs that passkey out everywhere. ") {
                 SettingsToggleCard {
-                    if let passkeys {
-                        if passkeys.isEmpty {
+                    if let activePasskeys {
+                        if activePasskeys.isEmpty {
                             Text("No passkeys on this account yet.").foregroundStyle(.secondary)
                         }
-                        ForEach(passkeys.filter { $0.revokedAt == nil }) { key in
+                        ForEach(activePasskeys) { key in
                             HStack {
                                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text(key.label ?? "Passkey").font(.body)
@@ -68,6 +68,8 @@ struct SettingsSecurityCenter: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                                 .disabled(busy != nil)
                                 .accessibilityLabel("Remove \(key.label ?? "passkey")")
                             }
@@ -80,17 +82,29 @@ struct SettingsSecurityCenter: View {
             
                 }
             }
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    Button { Task { await addPasskey() } } label: {
-                        Label(busy == "addPasskey" ? "Adding passkey…" : "Add a passkey", systemImage: "plus.circle.fill")
+            if PasskeySupport.currentBuildCreationReady {
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button { Task { await addPasskey() } } label: {
+                            Label(busy == "addPasskey" ? "Adding passkey…" : "Add a passkey", systemImage: "plus.circle.fill")
+                                .frame(minHeight: 44)
+                        }
+                        .disabled(busy != nil)
                     }
-                    .disabled(busy != nil)
-            
+                }
+                Text(passkeyAddError ?? "Creates a passkey saved in your iCloud Keychain. You'll confirm your password first, then Face ID.")
+                    .foregroundStyle(passkeyAddError == nil ? Color.secondary : Color.red)
+            } else {
+                // Same gate and same words as the Passkeys page: no door here
+                // to a creation flow iOS will refuse.
+                SettingsGroup(title: "This iPhone") {
+                    SettingsToggleCard {
+                        Label(PasskeySupport.creationUnavailableTitle, systemImage: "info.circle")
+                        Text(PasskeySupport.creationUnavailableExplanation)
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             }
-            Text(passkeyAddError ?? "Creates a passkey saved in your iCloud Keychain. You'll confirm your password first, then Face ID.")
-                                .foregroundStyle(passkeyAddError == nil ? Color.secondary : Color.red)
             SettingsGroup(title: "Two-factor authentication") {
                 SettingsToggleCard {
                     Button { showTOTPSetup = true } label: {
@@ -216,6 +230,11 @@ struct SettingsSecurityCenter: View {
 
     // MARK: Data
 
+    /// Revoked passkeys are neither counted in the overview nor listed.
+    private var activePasskeys: [RegisteredPasskey]? {
+        passkeys.map(PasskeySupport.active)
+    }
+
     private var recoveryRemaining: Int? {
         guard let recovery else { return nil }
         if let n = recovery["remaining"]?.int ?? recovery["remainingCount"]?.int ?? recovery["count"]?.int { return n }
@@ -310,6 +329,9 @@ struct SettingsSecurityCenter: View {
     }
 
     private func addPasskey() async {
+        // Defence in depth behind the hidden button: never start a flow
+        // this build cannot complete.
+        guard PasskeySupport.currentBuildCreationReady else { return }
         busy = "addPasskey"; passkeyAddError = nil; defer { busy = nil }
         do {
             passkeyAddError = try await PasskeyRegistrationFlow.run(app: app, label: UIDevice.current.name)
