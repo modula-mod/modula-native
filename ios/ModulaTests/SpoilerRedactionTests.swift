@@ -216,6 +216,10 @@ final class SpoilerRedactionTests: XCTestCase {
         // Hashtag matching for posts and reels.
         XCTAssertEqual(HashtagTag.hashtags(in: "#visible ||#hiddenTag||"), ["visible"])
         XCTAssertEqual(HashtagTag.hashtags(in: "#Modula and #modula"), ["modula"])
+        XCTAssertEqual(
+            TrendingTagCounter.top(
+                from: ["#visible ||#hiddenTag||", "#visible ||#hiddenTag||"]).map(\.label),
+            ["visible"])
         // The shared link detector, even when a caller forgets to redact.
         XCTAssertNil(ModulaLinkDetector.firstWebURL(in: "||https://example.com/hidden||"))
         XCTAssertEqual(

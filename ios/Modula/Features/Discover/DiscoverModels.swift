@@ -185,10 +185,10 @@ enum HashtagTag {
     /// Hashtags embedded in post text / reel captions, normalised and de-duplicated.
     /// Used to match "Your Algorithm" preferences against Explore items.
     static func hashtags(in text: String?) -> [String] {
-        guard let text, !text.isEmpty else { return [] }
+        guard var text, !text.isEmpty else { return [] }
         // Find 253a B1: a hidden tag must not drive "Your Algorithm"
         // matching for a post or a reel.
-        let text = ModulaRichText.redactingHiddenContent(in: text)
+        text = ModulaRichText.redactingHiddenContent(in: text)
         var seen = Set<String>()
         var out: [String] = []
         // Unicode-aware: tags may contain letters beyond ASCII (e.g. #București).
