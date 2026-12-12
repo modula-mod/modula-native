@@ -715,6 +715,7 @@ struct ProductUINode: View {
     @FocusState private var searchFocused: Bool
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var colorScheme
+    @ModulaLivePalette private var palette
 
     var body: some View {
         let type = node["type"]?.string ?? "section"
@@ -1130,7 +1131,6 @@ struct ProductUINode: View {
             runtime.currentView?["bindings"]?.array?.first { $0["id"]?.string == id }
         }?["source"]?.string == "capability"
         let items = isCapabilityBinding ? runtime.bindingRecords(bindingID) : []
-        let palette = ModulaPalette.resolve(app.appearance, scheme: colorScheme)
         if items.isEmpty {
             if isCapabilityBinding, runtime.viewState == "loading",
                let loading = runtime.currentView?["states"]?["loading"] {
@@ -1166,7 +1166,6 @@ struct ProductUINode: View {
 
     private var recordList: some View {
         let items = runtime.bindingRecords(node["binding"]?.string)
-        let palette = ModulaPalette.resolve(app.appearance, scheme: colorScheme)
         return VStack(alignment: .leading, spacing: 10) {
             if items.isEmpty {
                 if let bindingID = node["binding"]?.string,

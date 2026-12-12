@@ -61,8 +61,9 @@ private struct ModulaContrastTransparencyKey: EnvironmentKey {
 
 extension EnvironmentValues {
     /// Modula's own Appearance > Contrast & Transparency choice, injected
-    /// once at the root (AppGateHost) so auth, the shell and presented
-    /// sheets all read the same value. Standard by default, so a preview or
+    /// at every root (ModulaApp above the call overlay, the browser and
+    /// toast hosting roots) so auth, the shell, presented sheets and
+    /// separate windows all read the same value. Standard by default, so a preview or
     /// test that never injects it keeps the system-only answer.
     var modulaContrastTransparency: AppearanceStore.ContrastTransparency {
         get { self[ModulaContrastTransparencyKey.self] }
@@ -92,7 +93,7 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
-    @Environment(\.modulaPalette) private var palette
+    @ModulaLivePalette private var palette
 
     private var accessibility: ModulaGlassAccessibility {
         ModulaGlassAccessibility.resolve(systemReduceTransparency: systemReduceTransparency,
@@ -199,7 +200,7 @@ private struct ModulaChromePanelModifier<S: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
-    @Environment(\.modulaPalette) private var palette
+    @ModulaLivePalette private var palette
 
     func body(content: Content) -> some View {
         let accessibility = ModulaGlassAccessibility.resolve(
@@ -560,7 +561,7 @@ private struct ModulaGlassPresentation: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
-    @Environment(\.modulaPalette) private var palette
+    @ModulaLivePalette private var palette
 
     func body(content: Content) -> some View {
         let accessibility = ModulaGlassAccessibility.resolve(

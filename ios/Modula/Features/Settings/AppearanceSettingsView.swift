@@ -434,7 +434,7 @@ struct AppearanceSettingsView: View {
     private func glassMotionSection(_ store: AppearanceStore) -> some View {
         @Bindable var store = store
         return VStack(alignment: .leading, spacing: 18) {
-            SettingsGroup(title: "Glass, motion and feel", subtitle: "Blur settles into your canvas. Reduce Transparency makes it solid; higher contrast thins the frost and strengthens text and separators on every canvas.") {
+            SettingsGroup(title: "Glass, motion and feel", subtitle: "Blur settles into your canvas. Reduce Transparency makes glass and blur solid; higher contrast thins the frost, firms glass borders and sheets, and strengthens the text and separator tokens modules use. Most in-app text keeps Apple’s system colours.") {
                 VStack(spacing: 0) {
                     AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display).settingsAnchor("appearance.contrastTransparency")
                     SettingsDivider()

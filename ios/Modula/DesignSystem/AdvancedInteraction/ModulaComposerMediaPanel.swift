@@ -435,6 +435,10 @@ struct ModulaEmojiGrid: View {
                     .scrollTargetLayout()
                 }
                 .scrollIndicators(.hidden)
+                // The pinned section header draws Modula's own top edge
+                // blur; the shell's soft edge leaks into descendant
+                // scroll views, so hide the system top effect here.
+                .modulaCustomScrollEdge(.top)
                 // Framework-driven position: no per-frame state writes while scrolling, so the
                 // lazy grid is never re-laid-out underneath the scroll.
                 .scrollPosition(id: $scrollPosition, anchor: .top)

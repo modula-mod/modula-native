@@ -3,8 +3,7 @@ import SwiftUI
 struct AppGateHost: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var systemContrast
+    @ModulaLivePalette private var palette
     @State private var showPrivacyCover = false
 
     var body: some View {
@@ -53,26 +52,13 @@ struct AppGateHost: View {
                 }
             .modulaSheetStyle()
         }
-        // Find 218: Modula's own Appearance > Contrast & Transparency choice,
-        // injected once here for the shared glass kit and the edge blur to
-        // resolve against the system settings. It sits AFTER the sheet
-        // modifier, outermost in this chain: later modifiers are ancestors
-        // of earlier ones, and a sheet inherits the environment its sheet
-        // modifier sees — injected before it, the push pre-prompt sheet
-        // above would read the .standard default instead. Auth, the shell
-        // and sheets presented from inside that tree remain descendants
-        // either way. Reading the observable store in this body is what
-        // re-renders the tree when the choice changes.
-        .environment(\.modulaContrastTransparency, app.appearance.contrastTransparency)
-        // The live palette, same reasoning and same outermost position:
-        // the edge blur and the glass kit's opaque fallback must settle
-        // into the canvas the person chose (Dim, Paper, Midnight…), not
-        // a system background. Reading the observable store and the
-        // scheme here re-renders the tree when either changes.
-        .environment(\.modulaPalette, ModulaPalette.resolve(
-            app.appearance, scheme: scheme,
-            increasedContrast: systemContrast == .increased
-                || app.appearance.contrastTransparency == .higherContrast))
+        // The live appearance choices (canvas selection + Contrast &
+        // Transparency) are injected by ModulaApp ABOVE this host and
+        // the call overlay, outermost in the window: a sheet inherits
+        // the environment its sheet modifier sees, and the call screen
+        // sits outside this tree entirely, so injecting here left calls
+        // on the defaults. Leaves resolve the palette against their
+        // own scheme (ModulaLivePalette).
     }
 
     @ViewBuilder
@@ -105,7 +91,7 @@ struct AppGateHost: View {
             ModulaCodeView(subject: DebugSettingsHarness.sampleCodeSubject, initialMode: mode) {}
         } else if let payload = DebugSettingsHarness.sharePayload {
             // `--debug-share profile|post|link`: the share sheet over a plain canvas, for screenshots.
-            Color(uiColor: .systemBackground).ignoresSafeArea()
+            palette.canvas.ignoresSafeArea()
                 .sheet(isPresented: .constant(true)) {
                     Group {
                         // Shared-sheet step 3 (F1): same .form wrap as the
@@ -154,7 +140,7 @@ struct AppGateHost: View {
                     .accessibilityHidden(app.gate.state != .ready)
                 if app.gate.state == .locked {
                     AppLockView()
-                        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                        .background(palette.canvas.ignoresSafeArea())
                         .transition(.opacity)
                         .zIndex(1)
                 }
@@ -191,12 +177,13 @@ struct AppGateHost: View {
 }
 
 struct BootSplashView: View {
+    @ModulaLivePalette private var palette
     var body: some View {
         // Branded splash matching the launch background (no white "Starting" page). The spinner
         // only fades in if boot is actually slow.
         BootSplashContent()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .background(palette.canvas.ignoresSafeArea())
         .accessibilityIdentifier("appgate.booting")
         .accessibilityLabel("Starting Modula")
     }

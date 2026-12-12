@@ -66,7 +66,7 @@ struct ModulaEdgeBlur: View {
     /// Modula's own Appearance choice — through the shared glass resolver, so a
     /// caller no longer has to hand-OR the two to be obeyed (find 218).
     var reduceTransparency: Bool? = nil
-    @Environment(\.modulaPalette) private var palette
+    @ModulaLivePalette private var palette
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency

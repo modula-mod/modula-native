@@ -55,16 +55,29 @@ final class ModulaScrollActivity {
     func set(_ scrolling: Bool) { if isScrolling != scrolling { isScrolling = scrolling } }
 }
 
-extension View {
+/// A modifier, not a plain extension, so the opaque fill can read the
+/// leaf palette: Reduce Transparency chrome settles into the chosen
+/// canvas's surface, not a system grey that ignores Dim/Paper/Plum.
+private struct ModulaChromeModifier<S: Shape>: ViewModifier {
+    var shape: S
+    var opaque: Bool
+    @ModulaLivePalette private var palette
+
     @ViewBuilder
-    func modulaChrome<S: Shape>(in shape: S, opaque: Bool) -> some View {
+    func body(content: Content) -> some View {
         if #available(iOS 26.0, *), !opaque {
-            self.glassEffect(.regular.interactive(), in: shape)
+            content.glassEffect(.regular.interactive(), in: shape)
         } else {
-            self
-                .background(opaque ? AnyShapeStyle(Color(uiColor: .secondarySystemBackground)) : AnyShapeStyle(.regularMaterial), in: shape)
+            content
+                .background(opaque ? AnyShapeStyle(palette.surface) : AnyShapeStyle(.regularMaterial), in: shape)
                 .overlay(shape.stroke(.primary.opacity(opaque ? 0.14 : 0.08), lineWidth: 0.75))
         }
+    }
+}
+
+extension View {
+    func modulaChrome<S: Shape>(in shape: S, opaque: Bool) -> some View {
+        modifier(ModulaChromeModifier(shape: shape, opaque: opaque))
     }
 
     @ViewBuilder

@@ -441,3 +441,107 @@ final class AppearanceCanvasTests: XCTestCase {
         XCTAssertEqual(AppearanceSettingsView.fontLabel(.geometric), "Geometric (Rounded)")
     }
 }
+
+/// Review blockers on #708: the palette resolves at the leaf, every root
+/// is injected, and a custom edge blur never stacks on Apple's. The
+/// drawing is a phone check; the resolver is pure and pinned here, and
+/// the root/edge wiring is pinned by source structure (the pattern
+/// N4ETests uses for entitlements), because no unit test can mount the
+/// toast window or read a scroll edge effect back.
+@MainActor
+final class ModulaPaletteRootTests: XCTestCase {
+    private func source(_ relative: String) throws -> String {
+        try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(relative))
+    }
+
+    func testForcedDarkLeafInALightAppGetsTheChosenDarkCanvas() {
+        // Paper app, Plum dark choice: Reels/calls/Stories force dark, so
+        // their opaque glass is Plum's surface, never near-white Paper.
+        let selection = ModulaPaletteSelection(light: .paper, dark: .plum, accent: Color(hex: "#369CAA"))
+        let forcedDark = selection.palette(scheme: .dark)
+        XCTAssertEqual(AppearanceStore.hex(from: forcedDark.canvas), "#191118")
+        XCTAssertEqual(AppearanceStore.hex(from: forcedDark.surface), "#221822")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light).canvas), "#FAF6EE")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light).surface), "#FFFCF5")
+    }
+
+    func testEverySelectionResolvesByLeafSchemeAlone() {
+        for light in AppearanceStore.LightStyle.allCases {
+            for dark in AppearanceStore.DarkStyle.allCases {
+                let selection = ModulaPaletteSelection(light: light, dark: dark, accent: .teal)
+                XCTAssertEqual(selection.palette(scheme: .light),
+                               ModulaPalette.resolve(scheme: .light, light: light, dark: dark, accent: .teal),
+                               "\(light)/\(dark) light leaf")
+                XCTAssertEqual(selection.palette(scheme: .dark),
+                               ModulaPalette.resolve(scheme: .dark, light: light, dark: dark, accent: .teal),
+                               "\(light)/\(dark) dark leaf")
+                XCTAssertNotEqual(selection.palette(scheme: .light).canvas,
+                                  selection.palette(scheme: .dark).canvas)
+            }
+        }
+    }
+
+    func testContrastStateTravelsWithTheLeaf() {
+        let selection = ModulaPaletteSelection(light: .paper, dark: .dim, accent: .teal)
+        // Either source picks the high-contrast tokens, in the leaf's scheme.
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark, inApp: .higherContrast).secondary), "#DCE4EC")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark, systemContrast: .increased).secondary), "#DCE4EC")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light, inApp: .higherContrast).secondary), "#403727")
+        // Reduce Transparency is opacity, not contrast: standard tokens.
+        XCTAssertEqual(selection.palette(scheme: .dark, inApp: .reduceTransparency),
+                       selection.palette(scheme: .dark))
+        XCTAssertNotEqual(selection.palette(scheme: .dark, inApp: .higherContrast).separator,
+                          selection.palette(scheme: .dark).separator)
+    }
+
+    func testUninjectedFallbackIsSchemeCorrectNotLight() {
+        XCTAssertEqual(AppearanceStore.hex(from: ModulaPaletteSelection.standard.palette(scheme: .dark).canvas), "#16181D")
+        XCTAssertEqual(AppearanceStore.hex(from: ModulaPaletteSelection.standard.palette(scheme: .light).canvas), "#F6F8FA")
+    }
+
+    func testSelectionFromTheStoreCarriesBothCanvasesAndTheLiveAccent() {
+        let defaults = UserDefaults(suiteName: "appearance.roots.\(UUID().uuidString)")!
+        let store = AppearanceStore(defaults: defaults)
+        store.lightStyle = .paper; store.darkStyle = .oled; store.selectCustomAccent(hex: "d66056")
+        let selection = ModulaPaletteSelection(store: store)
+        XCTAssertEqual(selection.light, .paper)
+        XCTAssertEqual(selection.dark, .oled)
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark).canvas), "#000000")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light).accent), "#D66056")
+    }
+
+    func testEveryRootIsInjectedAndNoLeafReadsARootResolvedPalette() throws {
+        let app = try source("Modula/App/ModulaApp.swift")
+        let call = try XCTUnwrap(app.range(of: "CallOverlayHost()"))
+        let injection = try XCTUnwrap(app.range(of: ".modulaAppearanceEnvironment(environment.appearance)"))
+        XCTAssertGreaterThan(injection.lowerBound, call.lowerBound,
+                             "the injection must sit above (after) the call overlay")
+        XCTAssertTrue(app.contains("ModulaLiveAppearance.shared.store = environment.appearance"))
+        XCTAssertTrue(try source("Modula/Features/Browser/ModulaInAppBrowser.swift")
+            .contains(".modulaAppearanceEnvironment(environment.appearance, appliesPreferredColorScheme: true)"))
+        XCTAssertTrue(try source("Modula/DesignSystem/Glass/ModulaIslandBanner.swift")
+            .contains("UIHostingController(rootView: ModulaToastHost().modulaSeparateAppearanceRoot())"))
+        // The only two UIHostingController roots in the app are those two.
+        for relative in ["Modula/DesignSystem/Glass/ModulaGlass.swift",
+                         "Modula/DesignSystem/Glass/ModulaEdgeBlur.swift",
+                         "Modula/Core/AppGate/AppGateHost.swift"] {
+            let text = try source(relative)
+            XCTAssertFalse(text.contains("@Environment(\\.modulaPalette)"), relative)
+            XCTAssertFalse(text.contains(".environment(\\.modulaPalette,"), relative)
+        }
+        XCTAssertTrue(try source("Modula/DesignSystem/Glass/ModulaGlass.swift").contains("@ModulaLivePalette"))
+        XCTAssertTrue(try source("Modula/DesignSystem/Glass/ModulaEdgeBlur.swift").contains("@ModulaLivePalette"))
+    }
+
+    func testCustomEdgesHideTheSystemEffectOnTheirEdge() throws {
+        let share = try source("Modula/Features/UniversalShare/ModulaShareSheet.swift")
+        XCTAssertTrue(share.contains(".modulaSoftScrollEdge(edges: .top)\n            .modulaCustomScrollEdge(.bottom)"),
+                      "share: soft top, custom bottom, never both")
+        let versions = try source("Modula/Features/ProductHub/ModuleDetail/ModuleVersionsSection.swift")
+        XCTAssertTrue(versions.contains(".modulaCustomScrollEdge(.bottom)"), "version confirm bar")
+        let composer = try source("Modula/DesignSystem/AdvancedInteraction/ModulaComposerMediaPanel.swift")
+        XCTAssertTrue(composer.contains(".modulaCustomScrollEdge(.top)"), "emoji pinned header")
+    }
+}

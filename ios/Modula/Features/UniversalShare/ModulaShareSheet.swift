@@ -112,7 +112,12 @@ struct ModulaShareSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
-            .modulaSoftScrollEdge()
+            // Top keeps Apple's soft edge; the bottom is Modula's own
+            // edge blur behind the send bar, so the system effect is
+            // hidden there rather than blurring the same rows twice.
+            // Outside the shell the plain helper styles both edges.
+            .modulaSoftScrollEdge(edges: .top)
+            .modulaCustomScrollEdge(.bottom)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if canMessage && !selectedKeys.isEmpty { bottomBar.transition(slide) }
             }
