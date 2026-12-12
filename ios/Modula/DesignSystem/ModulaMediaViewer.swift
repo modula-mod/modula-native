@@ -609,6 +609,48 @@ enum ModulaLiveTextGate {
     static func shouldEnable(isSelected: Bool, scale: CGFloat, settledScale: CGFloat) -> Bool {
         isSelected && scale <= unzoomedLimit && settledScale <= unzoomedLimit
     }
+
+    /// Has-results gate: an analysis that found no text is never
+    /// applied, so a no-text photo keeps the viewer's own touches
+    /// exactly as if Live Text did not exist. Only the Boolean is
+    /// read — never the transcript.
+    static func shouldApplyAnalysis(hasTextResults: Bool) -> Bool {
+        hasTextResults
+    }
+
+    /// Where an aspect-fit image actually sits inside its bounds.
+    /// Nil for any empty size, so hit-testing then accepts nothing.
+    static func contentsRect(imageSize: CGSize, in bounds: CGRect) -> CGRect? {
+        guard imageSize.width > 0, imageSize.height > 0,
+              bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(x: bounds.minX + (bounds.width - size.width) / 2,
+                      y: bounds.minY + (bounds.height - size.height) / 2,
+                      width: size.width, height: size.height)
+    }
+
+    /// Hit-testing gate: the letterbox around the photo never belongs
+    /// to Live Text, only the photo itself does.
+    static func acceptsTouch(at point: CGPoint, imageSize: CGSize, in bounds: CGRect) -> Bool {
+        contentsRect(imageSize: imageSize, in: bounds)?.contains(point) ?? false
+    }
+}
+
+/// The image view Live Text sits on. Even with an analysis applied it
+/// refuses touches in the letterbox, so tap-for-controls, paging and
+/// pull-to-dismiss there stay the viewer's. Views the system
+/// interaction itself adds (its Live Text button, selection handles)
+/// are subviews and keep their own hits wherever they sit.
+private final class ModulaLiveTextUIImageView: UIImageView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        if hit !== self { return hit }
+        guard let image, ModulaLiveTextGate.acceptsTouch(at: point, imageSize: image.size, in: bounds) else {
+            return nil
+        }
+        return self
+    }
 }
 
 /// One analyzer for the app, per Apple's guidance. Analysis stays on device:
@@ -624,7 +666,11 @@ private enum ModulaLiveTextAnalyzer {
 /// itself, with an `ImageAnalysisInteraction` limited to text selection.
 ///
 /// Gesture contract: the image view does not accept touches at all until an
-/// analysis for the exact image on screen has been applied, and it stops
+/// analysis that actually found text (`hasResults(for: .text)` — the Boolean
+/// only, never the transcript) for the exact image on screen has been
+/// applied, and even then only inside the photo's aspect-fit rect, never
+/// the letterbox (the system interaction's own subviews keep their hits).
+/// It stops
 /// accepting them once zoom passes the viewer's own zoomed threshold, and
 /// when the page is paged away from or dismissed,
 /// so pinch, double-tap, paging, pull-to-dismiss and tap-for-controls keep the
@@ -649,7 +695,7 @@ private struct ModulaLiveTextImageView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIImageView {
-        let view = UIImageView()
+        let view = ModulaLiveTextUIImageView()
         view.contentMode = .scaleAspectFit
         view.clipsToBounds = true
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -735,6 +781,10 @@ private struct ModulaLiveTextImageView: UIViewRepresentable {
                 // image is still on screen, still selected and still unzoomed.
                 guard !Task.isCancelled, self.generation == token,
                       self.isEnabled, view.image === image else { return }
+                // Has-results gate: no text found means nothing is
+                // applied and the view never accepts a touch.
+                guard ModulaLiveTextGate.shouldApplyAnalysis(
+                    hasTextResults: analysis.hasResults(for: .text)) else { return }
                 self.interaction.analysis = analysis
                 self.interaction.preferredInteractionTypes = .textSelection
                 view.isUserInteractionEnabled = true

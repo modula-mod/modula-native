@@ -315,4 +315,37 @@ final class Round11Tests: XCTestCase {
         XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 2.2, settledScale: 2.2))
         XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 1, settledScale: 2.2))
     }
+
+    func testLiveTextNoTextAnalysisIsNeverApplied() {
+        XCTAssertTrue(ModulaLiveTextGate.shouldApplyAnalysis(hasTextResults: true))
+        XCTAssertFalse(ModulaLiveTextGate.shouldApplyAnalysis(hasTextResults: false),
+                       "a no-text photo must keep the viewer's own touches")
+    }
+
+    func testLiveTextHitTestingIsThePhotoNeverTheLetterbox() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+        // A landscape photo letterboxed in a portrait page.
+        let landscape = CGSize(width: 1600, height: 900)
+        let rect = ModulaLiveTextGate.contentsRect(imageSize: landscape, in: bounds)
+        XCTAssertEqual(rect?.width ?? 0, 400, accuracy: 0.001)
+        XCTAssertEqual(rect?.height ?? 0, 225, accuracy: 0.001)
+        XCTAssertEqual(rect?.minY ?? 0, 287.5, accuracy: 0.001)
+        XCTAssertTrue(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 200, y: 400), imageSize: landscape, in: bounds))
+        XCTAssertFalse(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 200, y: 100), imageSize: landscape, in: bounds),
+            "the letterbox above the photo is the viewer's")
+        XCTAssertFalse(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 200, y: 700), imageSize: landscape, in: bounds))
+        // A portrait photo: side letterbox refused, photo accepted.
+        let portrait = CGSize(width: 900, height: 1600)
+        XCTAssertTrue(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 200, y: 400), imageSize: portrait, in: bounds))
+        XCTAssertFalse(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 10, y: 400), imageSize: CGSize(width: 600, height: 1600), in: bounds))
+        // Empty sizes accept nothing rather than dividing by zero.
+        XCTAssertNil(ModulaLiveTextGate.contentsRect(imageSize: .zero, in: bounds))
+        XCTAssertNil(ModulaLiveTextGate.contentsRect(imageSize: landscape, in: .zero))
+        XCTAssertFalse(ModulaLiveTextGate.acceptsTouch(at: .zero, imageSize: .zero, in: bounds))
+    }
 }
