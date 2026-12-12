@@ -42,7 +42,10 @@ struct MolibooSettingsView: View {
     enum Sort: String, CaseIterable { case catalogue = "Catalogue", name = "Name", premium = "Premium first" }
 
     private var kind: ModulaMascotKind? { ModulaMascotKind(rawValue: kindRaw) }
-    private var motionOn: Bool { playful && !reduceMotion }
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful, hapticsEnabled: haptics)
+    }
+    private var motionOn: Bool { feel.allowsPlayfulMotion }
     private var animating: Bool { motionOn && scenePhase == .active && route == nil }
     private let grid = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
@@ -103,7 +106,7 @@ struct MolibooSettingsView: View {
             case .cards: MolibooCardsHomeView()
             }
         }
-        .modulaSensoryFeedback(.impact(flexibility: .soft), trigger: cheer) { _, _ in haptics }
+        .modulaSensoryFeedback(.impact(flexibility: .soft), trigger: cheer) { _, _ in feel.shouldPlayHaptics }
         .sheet(isPresented: $showOnboarding) {
             Group {
                 // Shared-sheet step 5.
@@ -165,7 +168,7 @@ struct MolibooSettingsView: View {
                         .offset(y: hop && motionOn ? -14 : 0)
                         .rotationEffect(.degrees(hop && motionOn ? -4 : 0))
                         .id(kind)
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .transition(feel.transition(.opacity.combined(with: .scale(scale: 0.92))))
                 } else {
                     Image(systemName: "moon.zzz").font(.system(size: 44)).foregroundStyle(.secondary)
                 }
@@ -246,13 +249,13 @@ struct MolibooSettingsView: View {
 
     private func pick(_ s: MolibooHubSegment, _ proxy: ScrollViewProxy) {
         withAnimation(motionOn ? .spring(response: 0.38, dampingFraction: 0.78) : nil) { segment = s }
-        HapticEngine.shared.play(.selection)
+        MolibooMotionFeelPolicy.playHaptic(.selection)
         switch s {
-        case .collection: withAnimation { proxy.scrollTo("hub.grid", anchor: .top) }
-        case .settings: withAnimation { proxy.scrollTo("hub.show", anchor: .top) }
+        case .collection: withAnimation(feel.animation(.default)) { proxy.scrollTo("hub.grid", anchor: .top) }
+        case .settings: withAnimation(feel.animation(.default)) { proxy.scrollTo("hub.show", anchor: .top) }
         case .originals:
             segment = .collection
-            withAnimation { proxy.scrollTo("hub.originals", anchor: .top) }
+            withAnimation(feel.animation(.default)) { proxy.scrollTo("hub.originals", anchor: .top) }
         case .studio:
             if native3D, let d = MolibooRegistry.descriptor(for: kindRaw) { route = .studio3D(d.id) } else { route = .studio(.wardrobe) }
             segment = .collection
@@ -318,7 +321,7 @@ struct MolibooSettingsView: View {
                 toggleRow("person.crop.square.fill", .pink, "Use as avatar", "Long-press for wardrobe", $asAvatar, "moliboo.hub.profile.avatar")
             }
 
-            settingsGroup("Motion & feel", footer: reduceMotion ? "Reduce Motion is on, so Moliboos stay calm." : nil) {
+            settingsGroup("Motion & feel", footer: feel.calmFooter) {
                 toggleRow("figure.dance", .orange, "Playful animations", "Hops & celebrations", $playful, "moliboo.hub.playful")
                 rowDivider
                 toggleRow("hand.tap.fill", .purple, "Haptics", "Little taps", $haptics, "moliboo.hub.haptics")
@@ -395,10 +398,10 @@ struct MolibooSettingsView: View {
         let locked = !MascotEntitlements.canUse(k)
         let has3D = MolibooRegistry.has3D(k.rawValue)
         return Button {
-            if locked { premiumKind = k; HapticEngine.shared.play(.warning); return }
+            if locked { premiumKind = k; MolibooMotionFeelPolicy.playHaptic(.warning); return }
             withAnimation(motionOn ? .spring(response: 0.4, dampingFraction: 0.72) : nil) { kindRaw = k.rawValue }
             MascotSound.shared.play(.pick)
-            HapticEngine.shared.play(.selection)
+            MolibooMotionFeelPolicy.playHaptic(.selection)
         } label: {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 ZStack(alignment: .topTrailing) {
@@ -461,8 +464,8 @@ struct MolibooSettingsView: View {
     private var offCard: some View {
         let selected = kind == nil
         return Button {
-            withAnimation(.snappy) { kindRaw = ModulaMascotSettings.off }
-            HapticEngine.shared.play(.selection)
+            withAnimation(feel.animation(.snappy)) { kindRaw = ModulaMascotSettings.off }
+            MolibooMotionFeelPolicy.playHaptic(.selection)
         } label: {
             VStack(spacing: ModulaSpacing.xxs) {
                 Image(systemName: "eye.slash").font(.title2).foregroundStyle(.secondary)
@@ -552,13 +555,17 @@ struct MolibooWelcomeSheet: View {
     var heroNS: Namespace.ID? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(MolibooSettings.animationsKey) private var playful = true
+    @AppStorage(MolibooSettings.hapticsKey) private var haptics = true
     @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @State private var appear = false
     @State private var page = 0
     @State private var launching = false
     @State private var bob = false
     @Namespace private var morph
-    private var motionOn: Bool { playful && !reduceMotion }
+    private var feel: MolibooMotionFeelPolicy {
+        .current(systemReduceMotion: reduceMotion, playfulAnimations: playful, hapticsEnabled: haptics)
+    }
+    private var motionOn: Bool { feel.allowsPlayfulMotion }
     /// Registered characters only (portraits when 3D assets exist, 2D otherwise).
     private var trio: [String] {
         let ids = MolibooRegistry.available3D.map(\.id)
@@ -612,8 +619,8 @@ struct MolibooWelcomeSheet: View {
             withAnimation(motionOn ? .spring(response: 0.7, dampingFraction: 0.75) : nil) { appear = true }
             if motionOn { bob = true }
         }
-        .modulaSensoryFeedback(.success, trigger: appear)
-        .modulaSensoryFeedback(.selection, trigger: page)
+        .modulaSensoryFeedback(.success, trigger: appear) { _, _ in feel.shouldPlayHaptics }
+        .modulaSensoryFeedback(.selection, trigger: page) { _, _ in feel.shouldPlayHaptics }
     }
 
     /// The floating trio; with "Let's go" the selected one grows into the hero spot (matched geometry morph).

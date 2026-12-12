@@ -292,6 +292,141 @@ enum MolibooPresenceMotionMode: Equatable, Sendable {
     case paused
 }
 
+/// The one Moliboo motion and feel decision. The Settings hub's "Playful
+/// animations" and "Haptics" toggles used to be read only by that hub (the
+/// haptics toggle by one sensory-feedback call), so the composer Moliboo,
+/// Home companion, cards, wardrobe and celebrations all kept moving and
+/// tapping whatever the person chose. Every Moliboo surface in this slice
+/// now resolves through here instead of re-deriving its own answer.
+///
+/// Precedence, in order: reduced motion wins over everything (iOS Reduce
+/// Motion, or Modula's own Extra motion reduction via `ModulaMotionPolicy`,
+/// so this never re-allows motion the app-wide policy refused); then
+/// "Playful animations" off is still; only then is motion full. The reason
+/// is kept, not just a Bool, so copy can say why a Moliboo is calm and the
+/// precedence itself is testable. Haptics are their own choice: stillness
+/// does not silence taps, and the Moliboo haptics toggle does not touch the
+/// app-wide haptics intensity, which `HapticEngine` still gates downstream.
+/// Functional motion the person drives directly (scrolling, a drag under
+/// their finger) is not playful motion and is not governed here.
+struct MolibooMotionFeelPolicy: Equatable, Sendable {
+    enum Motion: Equatable, Sendable {
+        /// Hops, bobbing, celebrations and springs may run.
+        case full
+        /// iOS Reduce Motion or Extra motion reduction: still, whatever
+        /// the playful toggle says.
+        case stillReduceMotion
+        /// "Playful animations" is off: still by the person's choice.
+        case stillPlayfulOff
+    }
+
+    let systemReduceMotion: Bool
+    let extraMotionReduction: Bool
+    let playfulAnimations: Bool
+    let hapticsEnabled: Bool
+
+    var motion: Motion {
+        if systemReduceMotion || extraMotionReduction { return .stillReduceMotion }
+        return playfulAnimations ? .full : .stillPlayfulOff
+    }
+
+    var isStill: Bool { motion != .full }
+    var allowsPlayfulMotion: Bool { motion == .full }
+
+    /// The pure haptics decision: off means no Moliboo tap is played at
+    /// all, in every motion state. Tested without a Taptic Engine.
+    var shouldPlayHaptics: Bool { hapticsEnabled }
+
+    /// The Moliboo-off celebration symbol may bounce only in full motion.
+    /// When still, the same symbol, title and subtitle are shown with no
+    /// symbol effect at all: no bounce, travel, scale, spin or loop.
+    var allowsCelebrationSymbolBounce: Bool { allowsPlayfulMotion }
+
+    /// How a card opens from the binder. Still is not a slower or smaller
+    /// zoom: neither a matched transition source nor a zoom destination
+    /// is installed, and the presentation change disables animations.
+    enum InspectPresentation: Equatable, Sendable {
+        case zoom
+        case still
+    }
+
+    var cardInspectPresentation: InspectPresentation {
+        allowsPlayfulMotion ? .zoom : .still
+    }
+
+    /// Why Moliboos are calm, naming the setting that actually won.
+    /// Extra motion reduction alone is never reported as iOS Reduce
+    /// Motion, and reduced motion outranks Playful animations off.
+    var calmFooter: String? {
+        switch (systemReduceMotion, extraMotionReduction) {
+        case (true, true):
+            return "Reduce Motion and Extra motion reduction are on, so Moliboos stay calm."
+        case (true, false):
+            return "Reduce Motion is on, so Moliboos stay calm."
+        case (false, true):
+            return "Extra motion reduction is on, so Moliboos stay calm."
+        case (false, false):
+            return playfulAnimations ? nil : "Playful animations are off, so Moliboos stay calm."
+        }
+    }
+
+    /// Runs a presentation or dismissal change in an animations-disabled
+    /// transaction when still, requesting that removing a zoom does not
+    /// replace it with system cover travel. Whether SwiftUI honours that
+    /// for a full-screen cover is a phone check, not assumed here. The
+    /// destination, its controls and its accessibility tree are unchanged.
+    func withPresentationMotion(_ change: () -> Void) {
+        guard isStill else { change(); return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
+    }
+
+    /// A playful state-change animation: none at all when still, so the
+    /// change lands in its final place rather than springing there.
+    func animation(_ full: Animation) -> Animation? { allowsPlayfulMotion ? full : nil }
+
+    /// An insertion or removal: opacity only when still, never a move or
+    /// a scale.
+    func transition(_ full: AnyTransition) -> AnyTransition { allowsPlayfulMotion ? full : .opacity }
+
+    /// The live policy for a view: its system environment value and its
+    /// observed playful toggle, plus Extra motion reduction from the
+    /// app-wide policy. Haptics come from the caller when it observes the
+    /// toggle itself, otherwise from the stored choice.
+    static func current(systemReduceMotion: Bool, playfulAnimations: Bool,
+                        hapticsEnabled: Bool? = nil) -> MolibooMotionFeelPolicy {
+        MolibooMotionFeelPolicy(
+            systemReduceMotion: systemReduceMotion,
+            extraMotionReduction: ModulaMotionPolicy.current(systemReduceMotion: systemReduceMotion).extraMotionReduction,
+            playfulAnimations: playfulAnimations,
+            hapticsEnabled: hapticsEnabled ?? storedHapticsEnabled)
+    }
+
+    /// The stored haptics choice. Absent means the toggle's own default,
+    /// on: `UserDefaults.bool(forKey:)` alone would read a person who
+    /// never opened the hub as having turned haptics off.
+    static var storedHapticsEnabled: Bool {
+        UserDefaults.standard.object(forKey: MolibooSettings.hapticsKey) as? Bool ?? true
+    }
+
+    /// Every direct Moliboo tap in this slice goes through here, read at
+    /// the moment it would
+    /// play, so turning Haptics off silences surfaces already on screen.
+    /// The app-wide haptics intensity (off included) still gates inside
+    /// `HapticEngine`, so either switch can silence a tap.
+    @MainActor static func playHaptic(_ semantic: HapticSemantic) {
+        guard storedHapticsEnabled else { return }
+        HapticEngine.shared.play(semantic)
+    }
+
+    /// The same gate for a composed texture (the pack tear).
+    @MainActor static func playHapticTexture(_ texture: ModulaHapticTexture) {
+        guard storedHapticsEnabled else { return }
+        ModulaHapticTexture.play(texture)
+    }
+}
+
 enum MolibooPresenceMotionPolicy {
     static func mode(reduceMotion: Bool, lowPowerMode: Bool, sceneActive: Bool) -> MolibooPresenceMotionMode {
         guard sceneActive else { return .paused }
