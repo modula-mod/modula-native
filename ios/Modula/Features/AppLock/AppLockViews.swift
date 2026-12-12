@@ -32,7 +32,9 @@ struct AppLockView: View {
     }
 
     private var lock: AppLockStore { app.appLock }
-    private var method: AppLockMethod { forcePasscode ? .passcode : lock.settings.method }
+    /// Forcing the passcode only while one is proven present: if that record
+    /// becomes unreadable, the working pattern/Orbit is what shows again.
+    private var method: AppLockMethod { forcePasscode && lock.hasPasscode ? .passcode : lock.settings.method }
     /// Decorative motion only when the user wants it and Reduce Motion is off.
     private var effects: Bool { lock.settings.effectsEnabled && !reduceMotion }
 
@@ -55,7 +57,10 @@ struct AppLockView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
-            .scrollDisabled(method != .passcode || lock.isSlideOnly)
+            // The storage-unavailable state always scrolls, whatever the
+            // method: at accessibility Dynamic Type sizes Try Again and the
+            // reset action must never be clipped off a pattern/Orbit screen.
+            .scrollDisabled(!lock.isStorageUnavailable && (method != .passcode || lock.isSlideOnly))
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if lock.isSlideOnly {
@@ -362,6 +367,9 @@ struct AppLockView: View {
             Button("Try Again") {
                 lock.haptic(.selection)
                 lock.retryStorage()
+                // Recovery to proven absence turns the lock off in the store;
+                // the gate has to hear about it too.
+                app.refreshLaunchState()
             }
             .font(.subheadline.weight(.semibold))
             .frame(minHeight: 44)
@@ -477,7 +485,7 @@ struct AppLockView: View {
                 .accessibilityLabel(lock.biometricAvailability.kind.unlockLabel)
                 .accessibilityIdentifier("applock.biometrics")
             }
-            if method != .passcode, lock.hasPasscode, !lock.isSlideOnly {
+            if lock.settings.method != .passcode, lock.hasPasscode, !lock.isSlideOnly {
                 Button {
                     lock.haptic(.selection)
                     hint = nil
@@ -513,6 +521,9 @@ struct AppLockView: View {
         if ok {
             lock.haptic(.success)
             finishUnlock()
+        } else if !lock.requiresUnlock {
+            // A fresh read proved there is no lock left to attempt.
+            app.refreshLaunchState()
         } else {
             lock.haptic(.failure)
             withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { digits = "" }
@@ -561,6 +572,8 @@ struct AppLockView: View {
         if ok {
             lock.haptic(.success)
             finishUnlock()
+        } else if !lock.requiresUnlock {
+            app.refreshLaunchState()
         } else if lock.lastError != nil {
             lock.haptic(.failure)
             withAnimation(effects ? .linear(duration: 0.45) : nil) { shakes += 1 }

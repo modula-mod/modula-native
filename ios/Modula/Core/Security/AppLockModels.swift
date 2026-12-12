@@ -226,6 +226,12 @@ struct AppLockSettings: Codable, Equatable, Sendable {
     var slideOnlyAllowed: Bool = false
     /// Lock-screen clock style (large / compact / with seconds).
     var clockStyle: AppLockClockStyle = .large
+    /// A sign-out reset whose secret deletion has not been proven. This lives in
+    /// the existing device App Lock settings record (no new defaults key and no
+    /// account identifier): while it is set, any verifier still in the Keychain
+    /// is quarantined and must be cleared, with proven absence, before App Lock
+    /// can be set up again. Older settings records decode it as false.
+    var resetPending: Bool = false
 
     static let `default` = AppLockSettings(
         enabled: false,
@@ -255,6 +261,7 @@ struct AppLockSettings: Codable, Equatable, Sendable {
         hapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
         slideOnlyAllowed = try c.decodeIfPresent(Bool.self, forKey: .slideOnlyAllowed) ?? false
         clockStyle = ((try? c.decodeIfPresent(AppLockClockStyle.self, forKey: .clockStyle)) ?? nil) ?? .large
+        resetPending = try c.decodeIfPresent(Bool.self, forKey: .resetPending) ?? false
     }
 }
 

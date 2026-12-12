@@ -27,7 +27,14 @@ struct AppLockCredentialStore: AppLockCredentialStoring {
     func verifyPasscode(_ passcode: String) throws -> Bool { try verifySecret(passcode, kind: .passcode) }
 
     func clear() throws {
-        for kind in AppLockSecretKind.allCases { try clearSecret(kind) }
+        // Attempt every kind even when one delete fails: stopping at the first
+        // error is how an old pattern/Orbit survived a reset. The first error
+        // is still thrown, so the caller never mistakes this for proven deletion.
+        var firstError: Error?
+        for kind in AppLockSecretKind.allCases {
+            do { try clearSecret(kind) } catch { if firstError == nil { firstError = error } }
+        }
+        if let firstError { throw firstError }
     }
 
     private func account(_ kind: AppLockSecretKind) -> String {
