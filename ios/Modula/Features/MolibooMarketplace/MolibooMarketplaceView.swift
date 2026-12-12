@@ -46,18 +46,27 @@ struct MolibooMarketplaceEntry: View {
     var body: some View {
         Button { shown = true } label: {
             HStack(spacing: ModulaSpacing.sm) {
-                Image(systemName: "storefront")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 34, height: 32)
+                Image(systemName: "storefront.fill")
+                    .font(.title3)
+                    .foregroundStyle(Color(red: 0.21, green: 0.61, blue: 0.67))
+                    .frame(width: 44, height: 44)
+                    .background(Color(red: 0.21, green: 0.61, blue: 0.67).opacity(0.14), in: Circle())
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("Marketplace").font(.subheadline.weight(.semibold))
-                    Text("\(draftCount) Series 2 Moliboos · signed packs")
+                    // Drafts are a preview, not a shelf: the old line
+                    // promised signed packs whether or not any were
+                    // published. The marketplace itself reports the
+                    // live catalogue state.
+                    Text("\(draftCount) Series 2 characters · preview and published packs")
                         .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
             }
             .padding(ModulaSpacing.sm)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -80,6 +89,7 @@ struct MolibooMarketplaceView: View {
     /// Round 45: marketplace sort, remembered.
     @AppStorage("moliboo.marketplace.sort") private var sortRaw = MolibooMarketSort.number.rawValue
     private let registry = MolibooRegistryStore.bundled
+    @State private var manager = MolibooPackageManager.shared
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -147,6 +157,9 @@ struct MolibooMarketplaceView: View {
         let shown = (MolibooMarketSort(rawValue: sortRaw) ?? .number).apply(filtered)
         return VStack(spacing: 0) {
             tabBar
+            catalogueTruth
+                .padding(.horizontal, ModulaSpacing.md)
+                .padding(.bottom, ModulaSpacing.xs)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     switch tab {
@@ -168,6 +181,58 @@ struct MolibooMarketplaceView: View {
             .animation(.smooth(duration: 0.25), value: tab)
         }
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
+    }
+
+    /// What is actually published, from the live package catalogue —
+    /// never from the bundled draft registry. An empty catalogue says
+    /// so plainly instead of dressing a preview as a shop, and a failed
+    /// check is a failed check, not an empty shelf.
+    private var catalogueTruth: some View {
+        let symbol: String
+        let title: String
+        let detail: String
+        if manager.catalogLoaded, manager.catalog.isEmpty {
+            symbol = "storefront"
+            title = "No packs published yet"
+            detail = "Series 2 is a preview today: meet the characters, with nothing on sale and no prices. Your bonded Moliboo is never part of any catalogue."
+        } else if manager.catalogLoaded {
+            symbol = "checkmark.shield"
+            title = "\(manager.catalog.count) published pack\(manager.catalog.count == 1 ? "" : "s")"
+            detail = "Ownership is confirmed by GreenField before anything installs. Your bonded Moliboo is never part of any catalogue."
+        } else if let error = manager.lastError {
+            symbol = "exclamationmark.triangle"
+            title = "Could not check what is published"
+            detail = error
+        } else {
+            symbol = "arrow.clockwise"
+            title = "Checking what is published…"
+            detail = "The characters below are the Series 2 preview either way."
+        }
+        return HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if !manager.catalogLoaded, manager.lastError != nil {
+                Button("Try again") { Task { await manager.refreshCatalog(force: true) } }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 36)
+                    .accessibilityIdentifier("moliboo.marketplace.retry")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ModulaSpacing.sm)
+        .background(Color.primary.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("moliboo.marketplace.truth")
     }
 
     private var tabBar: some View {
@@ -202,7 +267,7 @@ struct MolibooMarketplaceView: View {
                 .padding(.horizontal, ModulaSpacing.md)
             }
             .modulaHorizontalRail()
-            sectionHeader("New arrivals", trailing: "Preview only")
+            sectionHeader("Series 2 preview", trailing: "Preview only")
             grid(Array(drafts.prefix(8)), families: families)
         }
     }
@@ -282,9 +347,6 @@ struct MolibooMarketplaceView: View {
                     .accessibilityIdentifier("moliboo.marketplace.surprise")
                 }
             }
-            Label("Ownership verified", systemImage: "checkmark.shield")
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                .padding(.horizontal, ModulaSpacing.md)
             .padding(.horizontal, ModulaSpacing.md)
             if shown.isEmpty {
                 ContentUnavailableView {
@@ -313,7 +375,7 @@ struct MolibooMarketplaceView: View {
                 }
                 .buttonStyle(MolibooSpringPressStyle())
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(character.name), number \(character.number), signed content pack")
+                .accessibilityLabel("\(character.name), number \(character.number), Series 2 preview")
                 .accessibilityIdentifier("moliboo.marketplace.\(character.key)")
             }
         }
@@ -483,7 +545,8 @@ struct MolibooMarketCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
-        .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+        // No per-card shadow: a lazy grid of blurred shadows is the
+        // classic scroll cost, and the stroke already separates cards.
         .overlay(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 
@@ -609,7 +672,7 @@ struct MolibooMarketplaceDetail: View {
                     } else {
                         MolibooMarketplaceArtwork(character: character, tint: c).frame(height: 240).padding(ModulaSpacing.sm)
                     }
-                    Text("✦ Series 2 · Signed content").font(.caption.weight(.bold))
+                    Text(installedVersion == nil ? "✦ Series 2 · Preview" : "✦ Series 2 · Pack installed").font(.caption.weight(.bold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.white.opacity(0.9), in: Capsule()).foregroundStyle(c)
                         .padding(ModulaSpacing.sm)
@@ -759,7 +822,7 @@ struct MolibooMarketplaceDetail: View {
 
     private var actionHint: String {
         if !app.auth.isSignedIn { return "Sign in with the account that owns this Moliboo." }
-        if !isOwned { return "Ownership must be confirmed by GreenField before installation or equipping." }
+        if !isOwned { return "This preview sells nothing. Installation needs ownership confirmed by GreenField, and a published pack." }
         return MolibooMarketplaceFacts.purchaseReason
     }
 

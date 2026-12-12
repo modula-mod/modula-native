@@ -26,7 +26,16 @@ struct MolibooGenesisCertificatesPanel: View {
 
     var body: some View {
         Group {
-            if let store {
+            if app.auth.account == nil {
+                // No identity on this device means no Genesis record to
+                // load. The old panel spun "Loading…" for ever here.
+                ContentUnavailableView {
+                    Label("Sign in to see your certificates", systemImage: "seal")
+                } description: {
+                    Text("A Certificate of Origin belongs to an identity. Sign in and your Moliboo's real record loads here.")
+                }
+                .accessibilityIdentifier("genesis.studio.certificates.signed-out")
+            } else if let store {
                 content(store)
             } else {
                 ProgressView("Loading your certificates…")
@@ -49,8 +58,15 @@ struct MolibooGenesisCertificatesPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
                 if let genesis = store.genesis {
-                    Text("Certificates for \(genesis.displayName)")
-                        .font(.headline)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Certificates for \(genesis.displayName)")
+                            .font(.title3.weight(.bold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Your bonded Personal Moliboo's Registry record. It is never sold and never transferred.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     MolibooGenesisIdentitySection(genesis: genesis, store: store, showRename: $showRename)
                     if let origin = store.originCertificate {
                         MolibooGenesisCertificateView(genesis: genesis, certificate: origin)
@@ -65,10 +81,14 @@ struct MolibooGenesisCertificatesPanel: View {
                             MolibooGenesisCertificateView(genesis: genesis, certificate: certificate)
                         }
                     }
-                    Button("Refresh certificates") {
+                    Button {
                         Task { await store.loadCertificates() }
+                    } label: {
+                        Label("Refresh certificates", systemImage: "arrow.clockwise")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.modulaSecondary)
                     .accessibilityIdentifier("genesis.studio.certificates.refresh")
                 } else if store.phase == .failed {
                     Text(store.errorMessage ?? "Couldn’t load your Moliboo.")
@@ -79,8 +99,12 @@ struct MolibooGenesisCertificatesPanel: View {
                     .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("genesis.studio.certificates.retry")
                 } else if store.phase == .notBorn {
-                    Text("No Genesis companion yet. Your Moliboo is born when your account is created — if this account predates Genesis, it appears here once Modula creates it.")
-                        .foregroundStyle(.secondary)
+                    ContentUnavailableView {
+                        Label("No Genesis companion yet", systemImage: "sparkles")
+                    } description: {
+                        Text("Your Moliboo is born when your identity is created. If this identity predates Genesis, it appears here once Modula creates it — nothing is invented in the meantime.")
+                    }
+                    .accessibilityIdentifier("genesis.studio.certificates.not-born")
                 } else {
                     ProgressView("Loading your Moliboo…")
                 }
@@ -122,29 +146,43 @@ struct MolibooGenesisIdentitySection: View {
                 identityRow(label: "CHARACTER NO.", value: "#\(String(format: "%03d", number))")
             }
             identityRow(label: "FAMILY", value: genesis.displayFamilyLabel)
-            identityRow(label: "ORIGIN", value: genesis.origin ?? "Modula Genesis")
-            identityRow(label: "BORN", value: MolibooGenesisDate.display(genesis.bornAt))
-            identityRow(label: "BOND", value: genesis.bond ?? "Original")
+            // Fields the server omitted are omitted, never defaulted into
+            // a plausible-looking record.
+            if let origin = genesis.origin, !origin.isEmpty {
+                identityRow(label: "ORIGIN", value: origin)
+            }
+            if let born = genesis.bornAt {
+                identityRow(label: "BORN", value: MolibooGenesisDate.display(born))
+            }
+            if let bond = genesis.bond, !bond.isEmpty {
+                identityRow(label: "BOND", value: bond)
+            }
             identityRow(label: "TRANSFER", value: genesis.transferable ? "Transferable" : "Non-transferable")
             Text("Renaming never changes this Moliboo's birth, registry ID or certificate.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .padding(ModulaSpacing.md)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color.primary.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         .accessibilityIdentifier("genesis.studio.identity")
     }
 
+    /// Label over value, full width. The old fixed 110 pt label column
+    /// crushed registry IDs as soon as Dynamic Type grew.
     private func identityRow(label: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.caption.weight(.bold))
+                .font(.caption2.weight(.bold))
+                .tracking(0.6)
                 .foregroundStyle(.secondary)
-                .frame(width: 110, alignment: .leading)
             Text(value)
                 .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -212,5 +250,66 @@ struct MolibooGenesisRenameSheet: View {
         guard await store.rename(name) else { return }
         HapticEngine.shared.play(.confirmation)
         dismiss()
+    }
+}
+
+// MARK: - The certificate door (classic Studio + World)
+
+/// One visible, tappable route to the real certificates panel. The classic
+/// 2D Studio — the shipping Studio while native 3D is off — had no
+/// certificate access at all, and World only met the certificate inside a
+/// celebration. The row claims nothing about state: whether a certificate
+/// exists, and whether it is countersigned, is answered by the panel from
+/// the server, never guessed by a door.
+struct MolibooGenesisCertificateEntry: View {
+    let characterID: String
+    @State private var shown = false
+
+    var body: some View {
+        Button { shown = true } label: {
+            HStack(spacing: ModulaSpacing.sm) {
+                Image(systemName: "seal.fill")
+                    .font(.title3)
+                    .foregroundStyle(ModulaBrandPalette.lavenderDeep)
+                    .frame(width: 44, height: 44)
+                    .background(ModulaBrandPalette.lavenderDeep.opacity(0.14), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                    Text("Certificate of Origin")
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Your bonded Moliboo's identity and Registry record")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(ModulaSpacing.sm)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
+        .accessibilityIdentifier("genesis.certificate.entry")
+        .accessibilityHint("Opens your Moliboo's identity and certificates")
+        .sheet(isPresented: $shown) {
+            NavigationStack {
+                MolibooGenesisCertificatesPanel(characterID: characterID)
+                    .navigationTitle("Certificates")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { shown = false }
+                                .accessibilityIdentifier("genesis.certificate.done")
+                        }
+                    }
+            }
+            .modulaSheetStyle()
+        }
     }
 }
