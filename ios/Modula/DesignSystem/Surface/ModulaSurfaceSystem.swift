@@ -16,16 +16,23 @@ enum ModulaMaterial: String, CaseIterable, Sendable {
     /// Strongest controlled glass for the inward label reveal.
     case edgeLoopReveal
 
+    /// Opaque answers come from the live palette, never a system
+    /// background: Reduce Transparency on Dim, Paper or Plum used to
+    /// turn every card into Apple's grey.
     @MainActor
-    func style(opaque: Bool, scheme: ColorScheme) -> AnyShapeStyle {
+    func style(opaque: Bool, scheme: ColorScheme, palette: ModulaPalette? = nil) -> AnyShapeStyle {
+        let palette = palette ?? ModulaPalette.resolve(scheme: scheme, light: .standard, dark: .standard,
+                                                       accent: GeneratedDesignContract.accentDefaultColor)
         if opaque {
             switch self {
             case .none:
                 return AnyShapeStyle(Color.clear)
             case .content:
-                return AnyShapeStyle(Color(uiColor: scheme == .dark ? .secondarySystemBackground : .systemBackground))
-            case .floating, .control, .edgeLoopBody, .edgeLoopSelection, .edgeLoopReveal:
-                return AnyShapeStyle(Color(uiColor: .secondarySystemBackground))
+                return AnyShapeStyle(palette.surface)
+            case .floating, .edgeLoopReveal:
+                return AnyShapeStyle(palette.elevated)
+            case .control, .edgeLoopBody, .edgeLoopSelection:
+                return AnyShapeStyle(palette.surface)
             case .immersiveOverlay:
                 return AnyShapeStyle(Color.black.opacity(0.42))
             }
@@ -65,7 +72,7 @@ enum ModulaMaterial: String, CaseIterable, Sendable {
                 return AnyShapeStyle(Color.black.opacity(intensity == .strong ? 0.9 : 0.84))
             }
             // Light + Reduce Transparency: readable semantic surface, not flat grey slab.
-            return AnyShapeStyle(Color(uiColor: .secondarySystemBackground).opacity(0.94))
+            return AnyShapeStyle(GeneratedDesignContract.Theme.light.surface.opacity(0.94))
         }
         switch intensity {
         case .subtle:
@@ -91,7 +98,7 @@ enum ModulaMaterial: String, CaseIterable, Sendable {
             if oled || scheme == .dark {
                 return AnyShapeStyle(Color.black.opacity(0.88))
             }
-            return AnyShapeStyle(Color(uiColor: .secondarySystemBackground))
+            return AnyShapeStyle(GeneratedDesignContract.Theme.light.surface)
         }
         return AnyShapeStyle(.thinMaterial)
     }
@@ -378,7 +385,7 @@ private struct ModulaMaterialModifier<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         let opaque = reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
         let styled = content
-            .background(material.style(opaque: opaque, scheme: scheme), in: shape)
+            .background(material.style(opaque: opaque, scheme: scheme, palette: ModulaPalette.resolve(app.appearance, scheme: scheme)), in: shape)
         if material == .none || depth == .none {
             styled
         } else {

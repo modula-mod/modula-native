@@ -400,7 +400,6 @@ struct ProfileView: View {
             // sit under them; the tabs are drawn above it, crisp on their own glass.
             ModulaEdgeBlur(
                 edge: .top,
-                tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
                 extendsIntoSafeArea: false,
                 solid: 0.45,
                 reduceTransparency: navReduceTransparency || app.appearance.contrastTransparency == .reduceTransparency

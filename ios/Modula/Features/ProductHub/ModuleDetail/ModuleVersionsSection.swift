@@ -259,6 +259,11 @@ struct ModuleVersionSwitchSheet: View {
                         Button("Cancel", action: onCancel).accessibilityIdentifier("module.version-switch.cancel")
                     }
                 }
+                // The confirm bar draws Modula's own bottom edge blur;
+                // hide the system effect there (a sheet outside the
+                // shell keeps the automatic one) and keep the top soft.
+                .modulaSoftScrollEdge(edges: .top)
+                .modulaCustomScrollEdge(.bottom)
                 .safeAreaInset(edge: .bottom) { confirmBar }
             }
         }

@@ -88,65 +88,6 @@ extension ContainerValues {
 /// Round 23: was a pass-through wrapper view; now the same type as `SettingsTileRow` (same arguments).
 typealias SettingsNavigationRow = SettingsTileRow
 
-private struct AppearanceChoice<Value: Hashable>: View {
-    let title: String
-    let symbol: String?
-    let value: Value
-    @Binding var selection: Value
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        Button {
-            selection = value
-            HapticEngine.shared.play(.selection)
-        } label: {
-            HStack(spacing: 7) {
-                if let symbol { Image(systemName: symbol) }
-                Text(title).lineLimit(1).minimumScaleFactor(0.78)
-                if selection == value { Image(systemName: "checkmark") }
-            }
-            .font(.subheadline.weight(.semibold))
-            // Text/checkmark colour picked by the accent's luminance (white on yellow was unreadable).
-            .foregroundStyle(selection == value ? Color.modulaOnPrimary : Color.primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .background(selection == value ? Color.modulaPrimaryFill : Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selection == value ? .isSelected : [])
-    }
-
-    static func onColor(_ color: Color) -> Color {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
-        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        return lum > 0.6 ? .black : .white
-    }
-}
-
-private struct AppearanceMenuRow<Value: Hashable, Options: RandomAccessCollection>: View where Options.Element == Value {
-    let title: String
-    let symbol: String
-    @Binding var selection: Value
-    let options: Options
-    let label: (Value) -> String
-
-    var body: some View {
-        HStack(spacing: ModulaLayout.iconRowSpacing) {
-            SettingsIconTile(symbol: symbol)
-            Text(title)
-            Spacer()
-            Picker(title, selection: $selection) {
-                ForEach(Array(options), id: \.self) { option in Text(label(option)).tag(option) }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-        }
-        .frame(minHeight: ModulaLayout.iconRowHeight)
-    }
-}
-
 struct SettingsRouteView: View {
     let route: SettingsRoute
 
@@ -324,7 +265,6 @@ struct SettingsView: View {
         .overlay(alignment: .top) {
             ModulaEdgeBlur(
                 edge: .top,
-                tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
                 extendsIntoSafeArea: false,
                 solid: 0.45,
                 reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
@@ -849,7 +789,11 @@ struct SettingsView: View {
     }
 
     private var themeValue: String {
-        switch app.appearance.theme { case .system: "System"; case .light: "Light"; case .dark: "Dark" }
+        switch app.appearance.theme {
+        case .system: "System"
+        case .light: "Light · \(app.appearance.lightStyle.title)"
+        case .dark: "Dark · \(app.appearance.darkStyle.title)"
+        }
     }
 
     private var feedValue: String {
@@ -982,9 +926,9 @@ struct SettingsView: View {
 
     private var themeSubtitle: String {
         switch app.appearance.theme {
-        case .system: "System theme"
-        case .light: "Light theme"
-        case .dark: "Dark theme"
+        case .system: "System · \(app.appearance.lightStyle.title) and \(app.appearance.darkStyle.title)"
+        case .light: "Light · \(app.appearance.lightStyle.title)"
+        case .dark: "Dark · \(app.appearance.darkStyle.title)"
         }
     }
 
@@ -1355,706 +1299,8 @@ private struct SettingsSearchItem: Identifiable {
     }
 }
 
-struct AppearanceSettingsView: View {
-    let focus: AppearanceSettingsRoute
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var confirmsReset = false
-    @State private var showsAdvanced = false
-    @State private var wheel = Color(hex: "#369CAA")
-    /// Why a wheel colour was refused, in words. Nil while the live accent
-    /// is the colour the person last chose successfully.
-    @State private var accentRefusal: String?
-    /// Set while the wheel is being put back to the live accent after a
-    /// refusal, so that correction is not read as a fresh choice.
-    @State private var revertingWheel = false
-
-    var body: some View {
-        @Bindable var store = app.appearance
-        Group {
-            if focus == .root {
-                rootExperience(store)
-            } else {
-                legacyExperience(store)
-            }
-        }
-        .confirmationDialog("Reset Appearance?", isPresented: $confirmsReset, titleVisibility: .visible) {
-            Button("Reset Appearance", role: .destructive) { store.reset() }
-        } message: {
-            Text("This restores Modula appearance defaults without changing other settings.")
-        }
-        .accessibilityIdentifier("settings.appearance")
-        .onAppear {
-            wheel = store.customAccentHex.map(Color.init(hex:)) ?? store.accent.color
-        }
-    }
-
-    private func rootExperience(_ store: AppearanceStore) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("YOUR EXPERIENCE")
-                        .font(.caption.weight(.bold))
-                        .tracking(1.1)
-                        .foregroundStyle(store.liveAccent)
-                    Text("Make it yours.")
-                        .font(.largeTitle.bold())
-                    Text("See every change before you apply it.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-
-                AppearanceLivePreview(scheme: previewScheme(store))
-                    .accessibilityIdentifier("appearance.live-preview")
-
-                themeSection(store)
-                accentSection(store)
-                brandingSection(store)
-                progressWritingSection(store)
-                navigationSection(store)
-                effectsSection
-                SettingsHapticsPreview()
-                ChatWallpaperSettingsRow()
-                CallIDSettingsRow()
-                CallsPreferencesRow()
-                ModulaNumberSettingsRow()
-                ConnectPhoneNumbersRow()
-                advancedSection(store)
-
-                Text("Saved on this iPhone. Account appearance sync isn’t available — the server route has no declared preference shape.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("appearance.storage-note")
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, 8)
-            .padding(.bottom, 28)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack(spacing: 12) {
-                    Button("Restore defaults") { confirmsReset = true }
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .modulaGlass(in: Capsule(), interactive: true)
-                        .accessibilityIdentifier("appearance.restore")
-                    Button {
-                        app.navigation.open(.settings(.appearance(.preview)))
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text("Preview full screen")
-                            Image(systemName: "arrow.up.right")
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .modulaPrimaryCTA()
-                    .accessibilityIdentifier("appearance.preview-full")
-                }
-                .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.vertical, 8)
-        }
-        .modulaSoftScrollEdge()
-        .modulaCanvas()
-        .navigationTitle("Appearance")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Reset") { confirmsReset = true }
-                    .accessibilityIdentifier("appearance.reset")
-            }
-        }
-    }
-
-    private func previewScheme(_ store: AppearanceStore) -> ColorScheme {
-        switch store.theme {
-        case .light: .light
-        case .dark: .dark
-        case .system: scheme
-        }
-    }
-
-    private func themeSection(_ store: AppearanceStore) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Choose your appearance").font(.headline)
-                Spacer()
-                Text("Theme").font(.subheadline).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 10) {
-                AppearanceThemeCard(title: "Light", kind: .light, selected: store.theme == .light, accent: store.liveAccent) {
-                    select(store, theme: .light)
-                }
-                AppearanceThemeCard(title: "Dark", kind: .dark, selected: store.theme == .dark, accent: store.liveAccent) {
-                    select(store, theme: .dark)
-                }
-                AppearanceThemeCard(title: "System", kind: .system, selected: store.theme == .system, accent: store.liveAccent) {
-                    select(store, theme: .system)
-                }
-            }
-            Text(store.theme == .system ? "System follows your iPhone, switching to dark at night if you've set that up in iOS." : "Modula stays \(store.theme == .dark ? "dark" : "light") whatever your iPhone is set to.")
-                .font(.footnote).foregroundStyle(.secondary)
-            if store.theme == .dark || (store.theme == .system && scheme == .dark) {
-                Text("Dark canvas").font(.subheadline.weight(.semibold))
-                darkCanvasChoices(store)
-                Text("Dim is softer on the eyes; OLED uses true black, which saves battery on iPhone OLED screens.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func darkCanvasChoices(_ store: AppearanceStore) -> some View {
-        @Bindable var store = store
-        return HStack(spacing: 8) {
-            AppearanceChoice(title: "Standard", symbol: nil, value: .standard, selection: $store.darkStyle)
-            AppearanceChoice(title: "Dim", symbol: nil, value: .dim, selection: $store.darkStyle)
-            AppearanceChoice(title: "OLED", symbol: nil, value: .oled, selection: $store.darkStyle)
-        }
-    }
-
-    private func select(_ store: AppearanceStore, theme: AppearanceStore.Theme) {
-        let change = {
-            store.theme = theme
-            HapticEngine.shared.play(.selection)
-        }
-        if reduceMotion { change() } else { withAnimation(.snappy) { change() } }
-    }
-
-    private func accentSection(_ store: AppearanceStore) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Accent colour").font(.headline)
-                Spacer()
-                Text("\(store.accentTitle) selected")
-                    .font(.subheadline)
-                    .foregroundStyle(store.liveAccent)
-            }
-            AccentLivePreview(accent: store.liveAccent)
-            HStack(spacing: 12) {
-                ForEach(AppearanceStore.Accent.allCases) { accent in
-                    let selected = store.customAccentHex == nil && store.accent == accent
-                    Button {
-                        store.selectNamedAccent(accent)
-                        accentRefusal = nil
-                        wheel = accent.color
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        Circle()
-                            .fill(accent.color)
-                            .frame(width: 34, height: 34)
-                            .overlay {
-                                if selected {
-                                    Circle().strokeBorder(Color.primary, lineWidth: 2).padding(-5)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel(accent.title)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("appearance.accent.\(accent.rawValue)")
-                }
-                ColorPicker("Custom accent colour", selection: $wheel, supportsOpacity: false)
-                    .labelsHidden()
-                    .frame(width: 44, height: 44)
-                    .overlay {
-                        if store.customAccentHex != nil {
-                            Circle().strokeBorder(Color.primary, lineWidth: 2).padding(2)
-                        }
-                    }
-                    .accessibilityIdentifier("appearance.accent.custom")
-                    .onChange(of: wheel) { _, newValue in
-                        if revertingWheel { revertingWheel = false; return }
-                        let hex = AppearanceStore.hex(from: newValue)
-                        if let match = AppearanceStore.Accent.allCases.first(where: { $0.hex.caseInsensitiveCompare(hex) == .orderedSame }) {
-                            accentRefusal = nil
-                            if store.customAccentHex != nil || store.accent != match { store.selectNamedAccent(match) }
-                        } else if store.customAccentHex?.caseInsensitiveCompare(hex) != .orderedSame {
-                            if store.selectCustomAccent(hex: hex) {
-                                accentRefusal = nil
-                            } else {
-                                accentRefusal = "That colour is too close to the light or dark background to stay visible, so your accent has not changed. Choose a colour with more contrast."
-                                if wheel != store.liveAccent {
-                                    revertingWheel = true
-                                    wheel = store.liveAccent
-                                }
-                            }
-                        }
-                    }
-            }
-            Text("Your accent colours every button, toggle and highlight, inside modules too. Use the wheel for any custom colour that stays visible on light and dark.")
-                .font(.footnote).foregroundStyle(.secondary)
-            if let accentRefusal {
-                Label(accentRefusal, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .accessibilityIdentifier("appearance.accent.refused")
-            }
-        }
-        .padding(16)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    private func brandingSection(_ store: AppearanceStore) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Header branding").font(.headline)
-                Spacer()
-                Text("Shown on Home").font(.subheadline).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 12) {
-                ForEach(AppearanceStore.BrandWordmark.allCases) { mark in
-                    AppearanceLogoChoice(mark: mark, selected: store.brandWordmark == mark) {
-                        store.brandWordmark = mark
-                        HapticEngine.shared.play(.selection)
-                    }
-                }
-            }
-            Text("The wordmark at the top of Home. It only changes how Modula looks to you.")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-
-    /// Finds 317 + 333: two dials that are honoured by named real surfaces
-    /// only — no toggle here changes nothing, and the examples are labelled
-    /// as examples rather than dressed up as live data.
-    private func progressWritingSection(_ store: AppearanceStore) -> some View {
-        @Bindable var store = store
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("Progress style").font(.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-                ForEach(AppearanceStore.ProgressStyle.allCases) { style in
-                    AppearanceChoice(title: style.title, symbol: nil, value: style, selection: $store.progressStyle)
-                        .accessibilityIdentifier("appearance.progress.\(style.rawValue)")
-                }
-            }
-            HStack(spacing: 10) {
-                Text("Example").font(.caption).foregroundStyle(.secondary)
-                AppearanceProgressView(value: 0.6, style: store.progressStyle, tint: store.liveAccent)
-                    .accessibilityHidden(true)
-                Text("60%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            Text("Used only where Modula knows a real percentage — model downloads, module progress and game loading. The percentage always stays readable.")
-                .font(.footnote).foregroundStyle(.secondary)
-            Divider()
-            Text("Writing surface").font(.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-                ForEach(AppearanceStore.WritingSurface.allCases) { surface in
-                    AppearanceChoice(title: surface.title, symbol: nil, value: surface, selection: $store.writingSurface)
-                        .accessibilityIdentifier("appearance.writing.\(surface.rawValue)")
-                }
-            }
-            Text("Writing in Modula, in your own hand.")
-                .font(.system(.body, design: store.writingSurface.fontDesign(appDesign: store.fontDesign)))
-                .lineSpacing(store.writingSurface.lineSpacing)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(store.writingSurface.background(scheme: scheme) ?? Color.primary.opacity(0.04),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .accessibilityIdentifier("appearance.writing.example")
-            Text("Changes the long-post and article editor only. iOS does not let Modula restyle the system keyboard, so no keyboard skin or key sounds are promised.")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .accessibilityIdentifier("appearance.progress-writing")
-    }
-
-    /// Settings › Appearance › Custom navigation (tab bar destinations).
-    private func navigationSection(_ store: AppearanceStore) -> some View {
-        Button {
-            app.navigation.open(.settings(.appearance(.tabBar)))
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "dock.rectangle")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Custom navigation").font(.headline)
-                    Text(store.tabBar.map(\.title).joined(separator: " · "))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(16)
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .accessibilityHint("Choose the tabs in your bottom bar")
-        .accessibilityIdentifier("appearance.custom-navigation")
-    }
-
-    /// App-wide Effects intensity (Off / Subtle / Full): the same single control the wallpaper picker uses.
-    private var effectsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Effects", systemImage: "sparkles")
-                .font(.headline)
-            ModulaEffectsIntensityPicker()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
-        .accessibilityIdentifier("appearance.effects")
-    }
-
-    private func advancedSection(_ store: AppearanceStore) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button {
-                if reduceMotion { showsAdvanced.toggle() } else { withAnimation(.snappy) { showsAdvanced.toggle() } }
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Fine-tune your interface").font(.headline).foregroundStyle(.primary)
-                        Text("Type, glass, motion and more").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(showsAdvanced ? "Hide" : "Advanced")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(store.liveAccent)
-                    Image(systemName: showsAdvanced ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(store.liveAccent)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("appearance.advanced")
-            if showsAdvanced {
-                advancedGroups(store)
-            }
-        }
-        .padding(16)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    @ViewBuilder
-    private func advancedGroups(_ store: AppearanceStore) -> some View {
-        @Bindable var store = store
-        VStack(alignment: .leading, spacing: 18) {
-            AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display)
-            AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: display)
-            AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display)
-            TypographyPreviewCard(family: store.fontFamily)
-            GlassIntensityRow()
-            AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display)
-            AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display)
-            AppearanceMenuRow(title: "Haptics", symbol: "hand.tap", selection: $store.haptics, options: AppearanceStore.HapticIntensity.allCases, label: display)
-            AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display)
-            AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display)
-            AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display)
-        }
-    }
-
-    @ViewBuilder
-    private func legacyExperience(_ store: AppearanceStore) -> some View {
-        @Bindable var store = store
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
-                AppearanceLivePreview(scheme: previewScheme(store))
-                SettingsGroup(title: "Colour") {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Theme").font(.subheadline.weight(.semibold)).settingsAnchor("appearance.theme")
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) {
-                                AppearanceChoice(title: "System", symbol: "circle.lefthalf.filled", value: .system, selection: $store.theme)
-                                AppearanceChoice(title: "Light", symbol: "sun.max", value: .light, selection: $store.theme)
-                                AppearanceChoice(title: "Dark", symbol: "moon", value: .dark, selection: $store.theme)
-                            }
-                            VStack(spacing: 8) {
-                                AppearanceChoice(title: "System", symbol: "circle.lefthalf.filled", value: .system, selection: $store.theme)
-                                AppearanceChoice(title: "Light", symbol: "sun.max", value: .light, selection: $store.theme)
-                                AppearanceChoice(title: "Dark", symbol: "moon", value: .dark, selection: $store.theme)
-                            }
-                        }
-                        if store.theme == .dark || scheme == .dark {
-                            Text("Dark canvas").font(.subheadline.weight(.semibold))
-                            HStack(spacing: 8) {
-                                AppearanceChoice(title: "Standard", symbol: nil, value: .standard, selection: $store.darkStyle)
-                                AppearanceChoice(title: "Dim", symbol: nil, value: .dim, selection: $store.darkStyle)
-                                AppearanceChoice(title: "OLED", symbol: nil, value: .oled, selection: $store.darkStyle)
-                            }
-                        }
-                        Divider()
-                        Text("Accent").font(.subheadline.weight(.semibold)).settingsAnchor("appearance.accent")
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12)], spacing: 12) {
-                            ForEach(AppearanceStore.Accent.allCases) { accent in
-                                Button {
-                                    store.selectNamedAccent(accent)
-                                    HapticEngine.shared.play(.selection)
-                                } label: {
-                                    VStack(spacing: 7) {
-                                        Circle()
-                                            .fill(accent.color)
-                                            .frame(width: 38, height: 38)
-                                            .overlay(Circle().stroke(.primary, lineWidth: store.accent == accent ? 3 : 0).padding(-4))
-                                        Text(accent.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.72)
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 68)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(accent.title)
-                                .accessibilityAddTraits(store.accent == accent ? .isSelected : [])
-                            }
-                        }
-                        Divider()
-                        AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display).settingsAnchor("appearance.contrastTransparency")
-                    }
-                }
-                SettingsGroup(title: "Logo", subtitle: "Shown at the top of Home. Both follow your theme and accent.") {
-                    HStack(spacing: 12) {
-                        ForEach(AppearanceStore.BrandWordmark.allCases) { mark in
-                            AppearanceLogoChoice(mark: mark, selected: store.brandWordmark == mark) {
-                                store.brandWordmark = mark
-                                HapticEngine.shared.play(.selection)
-                            }
-                        }
-                    }
-                }
-                SettingsGroup(title: "Typography", subtitle: "Every sample responds to Dynamic Type.", anchor: "appearance.typography") {
-                    VStack(spacing: 0) {
-                        AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: display).settingsAnchor("appearance.fontFamily")
-                        SettingsDivider()
-                        AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display).settingsAnchor("appearance.textSize")
-                        Divider().padding(.vertical, 12)
-                        TypographyPreviewCard(family: store.fontFamily)
-                    }
-                }
-                SettingsGroup(title: "Interface") {
-                    VStack(spacing: 0) {
-                        GlassIntensityRow()
-                        SettingsDivider()
-                        AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display).settingsAnchor("appearance.density")
-                        SettingsDivider()
-                        MediaGridSizeSettingsRow()
-                        SettingsDivider()
-                        ReadableWidthSettingsRow()
-                        SettingsDivider()
-                        AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display).settingsAnchor("appearance.motion")
-                        SettingsDivider()
-                        AppearanceMenuRow(title: "Haptics", symbol: "hand.tap", selection: $store.haptics, options: AppearanceStore.HapticIntensity.allCases, label: display).settingsAnchor("appearance.haptics")
-                        SettingsDivider()
-                        AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display).settingsAnchor("appearance.iconStyle")
-                        SettingsDivider()
-                        AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display).settingsAnchor("appearance.interfaceShape")
-                        SettingsDivider()
-                        AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display).settingsAnchor("appearance.moduleBranding")
-                    }
-                }
-                SettingsGroup(title: "Preview & Defaults") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Full Appearance Preview", subtitle: nil, symbol: "rectangle.inset.filled") {
-                            app.navigation.open(.settings(.appearance(.preview)))
-                        }
-                        SettingsDivider()
-                        Button(role: .destructive) { confirmsReset = true } label: {
-                            Label("Reset Appearance", systemImage: "arrow.counterclockwise")
-                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        }
-                    }
-                }
-                Text("Appearance preferences are saved on this device.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, 10)
-            .padding(.bottom, 28)
-        }
-        .settingsAnchorScrolling()
-        .modulaSoftScrollEdge()
-        .modulaCanvas()
-        .navigationTitle(display(focus.rawValue))
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func display<T: RawRepresentable>(_ value: T) -> String where T.RawValue == String { display(value.rawValue) }
-    private func display(_ value: String) -> String {
-        value.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).replacingOccurrences(of: "-", with: " ").capitalized
-    }
-}
-
-struct AppearanceLivePreview: View {
-    var scheme: ColorScheme
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        let store = app.appearance
-        let accent = store.liveAccent
-        let resolved = scheme == .dark ? "Dark" : "Light"
-        let label = store.theme == .system ? "System (\(resolved))" : resolved
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Live preview").font(.subheadline.weight(.semibold))
-                Spacer()
-                HStack(spacing: 6) {
-                    Circle().fill(accent).frame(width: 7, height: 7)
-                    Text("Previewing \(label) · \(store.accentTitle)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(accent)
-                }
-            }
-            .accessibilityHidden(true)
-            chrome
-                .padding(12)
-                .background(scheme == .dark ? Color(red: 0.11, green: 0.12, blue: 0.14) : Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .environment(\.colorScheme, scheme)
-                .tint(accent)
-        }
-        .padding(14)
-        .background {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(reduceTransparency ? AnyShapeStyle(Color.primary.opacity(0.06)) : AnyShapeStyle(.background))
-        }
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Live preview. \(label), \(store.accentTitle) accent, \(store.brandWordmark.title) header.\(installedModuleName.map { " Module: \($0)." } ?? "")")
-    }
-
-    /// A real installed module, only when the catalogue is already loaded.
-    /// The preview never loads the catalogue just to decorate itself, and
-    /// never invents a module name.
-    private var installedModuleName: String? {
-        app.catalogue.products.first { app.catalogue.installations[$0.id]?.isPresent == true }?.name
-    }
-
-    private var chrome: some View {
-        let accent = app.appearance.liveAccent
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                switch app.appearance.brandWordmark {
-                case .modula: ModulaWordmark(height: 16)
-                case .moliboos: MoliboosWordmark(height: 18)
-                }
-                Spacer()
-                Image(systemName: "plus").font(.caption.weight(.bold))
-                Image(systemName: "ellipsis").font(.caption.weight(.bold)).padding(.leading, 8)
-            }
-            .foregroundStyle(.primary)
-            HStack(spacing: 8) {
-                Circle().fill(accent).frame(width: 26, height: 26)
-                    .overlay(Image(systemName: "plus").font(.system(size: 10, weight: .bold)).foregroundStyle(.white))
-                Circle().fill(Color.primary.opacity(0.12)).frame(width: 26, height: 26)
-                Text("Stories").font(.caption.weight(.semibold))
-                Text("Following").font(.caption).foregroundStyle(.secondary)
-            }
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(app.auth.account?.primaryHandle ?? "modula") · preview")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text("A space that feels like yours.")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(2)
-                    HStack(spacing: 10) {
-                        Image(systemName: "heart.fill").foregroundStyle(.primary)
-                        Image(systemName: "bubble.left")
-                        Image(systemName: "arrow.2.squarepath")
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                }
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(LinearGradient(colors: [accent.opacity(0.55), accent.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 78, height: 52)
-                    .accessibilityHidden(true)
-            }
-            if let installedModuleName {
-                Label(installedModuleName, systemImage: "shippingbox.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent)
-                    .lineLimit(1)
-            }
-            HStack {
-                Label("Home", systemImage: "house.fill").foregroundStyle(.primary).labelStyle(.titleAndIcon)
-                Spacer()
-                Image(systemName: "safari")
-                Spacer()
-                Image(systemName: "shippingbox")
-                Spacer()
-                Image(systemName: "bell")
-                Spacer()
-                Image(systemName: "person")
-            }
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(.secondary)
-            .accessibilityHidden(true)
-        }
-    }
-}
-
-private struct AppearanceThemeCard: View {
-    enum Kind { case light, dark, system }
-    let title: String
-    let kind: Kind
-    let selected: Bool
-    let accent: Color
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                preview
-                    .frame(height: 74)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity)
-            .background(selected ? accent.opacity(0.14) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? accent : Color.clear, lineWidth: 2))
-            .overlay(alignment: .bottomTrailing) {
-                if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.primary)
-                        .padding(6)
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(title) appearance")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("appearance.theme.\(title.lowercased())")
-    }
-
-    @ViewBuilder private var preview: some View {
-        switch kind {
-        case .light:
-            miniature(background: Color(red: 0.96, green: 0.97, blue: 0.98), ink: .black.opacity(0.72))
-        case .dark:
-            miniature(background: Color(red: 0.12, green: 0.13, blue: 0.15), ink: .white.opacity(0.86))
-        case .system:
-            HStack(spacing: 0) {
-                miniature(background: Color(red: 0.96, green: 0.97, blue: 0.98), ink: .black.opacity(0.72))
-                miniature(background: Color(red: 0.12, green: 0.13, blue: 0.15), ink: .white.opacity(0.86))
-            }
-        }
-    }
-
-    private func miniature(background: Color, ink: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Capsule().fill(ink.opacity(0.4)).frame(width: 34, height: 6)
-            HStack(spacing: 4) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(ink.opacity(0.16)).frame(height: 22)
-                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(ink.opacity(0.16)).frame(height: 22)
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(background)
-        .accessibilityHidden(true)
-    }
-}
+// Appearance lives in AppearanceSettingsView.swift (2026-12-12 overhaul:
+// one page for every route, real palettes, no legacy twin).
 
 struct AppearancePreviewView: View {
     var compact = false
@@ -2067,7 +1313,7 @@ struct AppearancePreviewView: View {
                     ModulaAvatar(initials: "M")
                         .accessibilityHidden(true)
                     VStack(alignment: .leading) {
-                        ModulaText(text: app.auth.account?.primaryHandle ?? "modula", role: .headline)
+                        ModulaText(text: app.auth.account.map { "@\($0.primaryHandle)" } ?? "Your identity", role: .headline)
                         Text("Just now · Preview").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -2076,9 +1322,9 @@ struct AppearancePreviewView: View {
                 ModulaText(text: "Trying out a new look for my Modula. What do you think? 🎨", role: compact ? .body : .headline)
                 // A realistic mini post, so accent / theme / density changes are visible live.
                 HStack(spacing: 18) {
-                    Label("24", systemImage: "heart.fill").foregroundStyle(.primary)
-                    Label("6", systemImage: "bubble.left")
-                    Label("2", systemImage: "arrow.2.squarepath")
+                    Image(systemName: "heart.fill").foregroundStyle(.primary)
+                    Image(systemName: "bubble.left")
+                    Image(systemName: "arrow.2.squarepath")
                     Spacer()
                     Image(systemName: "bookmark")
                 }
@@ -2122,8 +1368,8 @@ struct AppearancePreviewScreen: View {
                     ModulaCard {
                         VStack(alignment: .leading, spacing: 10) {
                             ModulaBadge(title: "Module environment v1", symbol: "shippingbox")
-                            ModulaText(text: "Vault Notes", role: .title)
-                            Text("Accent, type, density, motion and branding update through the additive host environment.").foregroundStyle(.secondary)
+                            ModulaText(text: "A module, in your colours", role: .title)
+                            Text("Canvas, accent, type, density, motion and branding update through the additive host environment.").foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -2184,7 +1430,10 @@ struct ComponentCatalogView: View {
                 catalog("Live Appearance") {
                     VStack(spacing: 12) {
                         ModulaSegmentedControl("Theme", selection: $appearance.theme, options: AppearanceStore.Theme.allCases) { settingsDisplayTitle($0.rawValue) }
-                        ModulaSegmentedControl("Dark Style", selection: $appearance.darkStyle, options: AppearanceStore.DarkStyle.allCases) { settingsDisplayTitle($0.rawValue) }
+                        HStack {
+                            Picker("Dark Canvas", selection: $appearance.darkStyle) { ForEach(AppearanceStore.DarkStyle.allCases) { Text($0.title).tag($0) } }
+                            Picker("Light Canvas", selection: $appearance.lightStyle) { ForEach(AppearanceStore.LightStyle.allCases) { Text($0.title).tag($0) } }
+                        }
                         HStack {
                             Picker("Accent", selection: $appearance.accent) { ForEach(AppearanceStore.Accent.allCases) { Text($0.title).tag($0) } }
                             Picker("Font", selection: $appearance.fontFamily) { ForEach(AppearanceStore.FontFamily.allCases, id: \.self) { Text(settingsDisplayTitle($0.rawValue)).tag($0) } }
@@ -2472,67 +1721,6 @@ private struct FormFieldCatalogSample: View {
 
 
 /// Glass intensity: Clear (iOS 26 clear glass), Standard, or Frosted (extra material backing).
-private struct GlassIntensityRow: View {
-    @AppStorage(ModulaGlassIntensity.storageKey) private var raw = ModulaGlassIntensity.standard.rawValue
-
-    var body: some View {
-        // Same icon tile, spacing and height as the Appearance rows around it (was a bare 31 pt
-        // glyph in a 48 pt row, so its title started 1 pt off and the row sat shorter).
-        HStack(spacing: ModulaLayout.iconRowSpacing) {
-            SettingsIconTile(symbol: "cube.transparent")
-            Text("Glass Intensity")
-            Spacer(minLength: 8)
-            Picker("Glass Intensity", selection: $raw) {
-                ForEach(ModulaGlassIntensity.allCases) { level in
-                    Text(level.title).tag(level.rawValue)
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-        }
-        .frame(minHeight: ModulaLayout.iconRowHeight)
-        .accessibilityIdentifier("appearance.glass-intensity")
-    }
-}
-
-
-/// Appearance → header branding. The real wordmark assets, never a retyped logo.
-private struct AppearanceLogoChoice: View {
-    let mark: AppearanceStore.BrandWordmark
-    let selected: Bool
-    let action: () -> Void
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                switch mark {
-                case .modula:
-                    ModulaWordmark(height: 20)
-                case .moliboos:
-                    Image(systemName: "sparkle")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .accessibilityHidden(true)
-                    MoliboosWordmark(height: 22)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .padding(.horizontal, 12)
-            .background(selected ? app.appearance.liveAccent.opacity(0.1) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(selected ? app.appearance.liveAccent : Color.primary.opacity(0.08), lineWidth: selected ? 1.5 : 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(mark.title) header")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("appearance.logo.\(mark.rawValue)")
-    }
-}
-
 
 // MARK: - Glass search bar
 
@@ -3271,44 +2459,6 @@ enum SettingsTopBlur {
 
 /// A small mock of where the accent shows (toggle, link, unread dot, progress, selected tab)
 /// so you can judge a colour before leaving Appearance.
-struct AccentLivePreview: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let accent: Color
-    @State private var on = true
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Circle().fill(accent).frame(width: 8, height: 8)
-                    Text("New message").font(.subheadline.weight(.semibold))
-                }
-                Text("Read more").font(.footnote.weight(.semibold)).foregroundStyle(accent)
-                ProgressView(value: 0.62).tint(accent).frame(maxWidth: 120)
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 10) {
-                Toggle("Preview toggle", isOn: $on)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .tint(accent)
-                HStack(spacing: 14) {
-                    Image(systemName: "house.fill").foregroundStyle(accent)
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    Image(systemName: "bubble.left").foregroundStyle(.secondary)
-                }
-                .font(.system(size: 16, weight: .semibold))
-            }
-        }
-        .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: accent)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Accent preview")
-        .modulaAppear()
-        .accessibilityIdentifier("settings.appearance.accentPreview")
-    }
-}
 
 
 // MARK: - Recent settings searches

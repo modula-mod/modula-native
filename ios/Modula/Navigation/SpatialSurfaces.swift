@@ -418,8 +418,13 @@ private struct FullBodyPanelBackdrop: View {
             Rectangle().fill(canvas)
         } else {
             Rectangle().fill(material)
-                .overlay(canvas.opacity(contrast == .increased ? 0.55
-                                        : scheme == .dark ? 0.20 : 0.12))
+                // A regular material over a dark canvas lightens towards
+                // grey; at 0.20 the panel was frost-coloured, not
+                // Modula-coloured, and on OLED it read as a grey page.
+                // The wash is strong enough now that the frost keeps the
+                // canvas's hue while the blooms behind still show.
+                .overlay(canvas.opacity(contrast == .increased ? 0.65
+                                        : scheme == .dark ? 0.38 : 0.18))
         }
     }
 }

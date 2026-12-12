@@ -88,12 +88,6 @@ struct ModulaReactionBar<ID: Hashable & Sendable>: View {
         .onChange(of: selectedID) { _, value in highlightedID = value }
     }
 
-    private var background: some ShapeStyle {
-        reduceTransparency
-            ? AnyShapeStyle(Color(uiColor: .secondarySystemBackground))
-            : AnyShapeStyle(.thinMaterial)
-    }
-
     private func reactionButton(_ item: ModulaReactionItem<ID>) -> some View {
         let highlighted = highlightedID == item.id
         let selected = selectedID == item.id
@@ -287,6 +281,7 @@ struct ModulaReactionSummaryLabel: View {
     let emojis: [String]
     let count: Int
     var onMedia = false
+    @ModulaLivePalette private var palette
 
     var body: some View {
         HStack(spacing: 5) {
@@ -295,7 +290,7 @@ struct ModulaReactionSummaryLabel: View {
                     Text(emoji)
                         .font(.system(size: 12))
                         .frame(width: 20, height: 20)
-                        .background(Circle().fill(onMedia ? Color.black.opacity(0.4) : Color(uiColor: .secondarySystemBackground)))
+                        .background(Circle().fill(onMedia ? Color.black.opacity(0.4) : palette.surface))
                         .overlay(Circle().strokeBorder(onMedia ? Color.white.opacity(0.18) : Color.primary.opacity(0.08), lineWidth: 0.5))
                         .zIndex(Double(3 - index))
                 }

@@ -37,7 +37,24 @@ function clamp(value: number, min: number, max: number): number {
 export function moduleTheme(environment?: Partial<ModuleEnvironment> | null): ModuleTheme {
   const env = environment ?? {};
   const dark = env.colorScheme === 'dark';
-  const oled = dark && (env.oled === true || env.darkStyle === 'oled');
+  // The design contract's own palette for the chosen canvas — the same
+  // opaque hexes the shell draws. Modules used to keep a private
+  // light/dark/OLED palette here, so Dim (and now Paper, Midnight,
+  // Forest, Plum) stopped at the module's edge.
+  const themes = designContract.themes;
+  const palette = dark
+    ? (env.darkStyle === 'dim' ? themes.dim
+      : env.darkStyle === 'midnight' ? themes.midnight
+      : env.darkStyle === 'forest' ? themes.forest
+      : env.darkStyle === 'plum' ? themes.plum
+      : env.oled === true || env.darkStyle === 'oled' ? themes.oled
+      : themes.dark)
+    : (env.lightStyle === 'paper' ? themes.paper : themes.light);
+  // Separators are the one translucent token: "white(0.10)" / "black(0.08)".
+  const separator = (spec: string) => {
+    const m = /^(white|black)\(([\d.]+)\)$/.exec(spec);
+    return m ? `rgba(${m[1] === 'white' ? '255,255,255' : '0,0,0'},${m[2]})` : spec;
+  };
   const highContrast = env.contrastPreference === 'higherContrast';
   const accent = typeof env.accent === 'string' && HEX.test(env.accent) ? env.accent : designContract.colors['accent.default'];
   const density = env.density === 'compact' ? designContract.density.compact
@@ -49,12 +66,12 @@ export function moduleTheme(environment?: Partial<ModuleEnvironment> | null): Mo
   return {
     dark,
     colors: {
-      canvas: oled ? designContract.colors['canvas.oled'] : dark ? '#15191A' : '#F5F8F8',
-      surface: oled ? '#0E1112' : dark ? '#202829' : '#FFFFFF',
-      surfaceRaised: oled ? '#161B1C' : dark ? '#2A3436' : '#EEF3F3',
-      border: highContrast ? (dark ? '#9AA7A9' : '#4A5759') : dark ? 'rgba(255,255,255,0.10)' : 'rgba(23,36,38,0.08)',
-      text: dark ? '#F5F8F8' : '#172426',
-      textSecondary: highContrast ? (dark ? '#E1E8E9' : '#2B3A3C') : dark ? '#A9B6B8' : '#5B6B6D',
+      canvas: palette.canvas,
+      surface: palette.surface,
+      surfaceRaised: palette.elevated,
+      border: separator(highContrast ? palette.separatorHighContrast : palette.separator),
+      text: palette.textPrimary,
+      textSecondary: highContrast ? palette.textSecondaryHighContrast : palette.textSecondary,
       accent,
       onAccent: luminance(accent) > 0.45 ? '#0B1213' : '#FFFFFF',
       danger: dark ? '#FF8A80' : '#B3261E',

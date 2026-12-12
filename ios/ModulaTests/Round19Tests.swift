@@ -14,20 +14,19 @@ final class Round19Tests: XCTestCase {
     }
 
     func testEdgeBlurRampsFromFullToZeroWithNoHardEdge() {
-        for index in 0..<ModulaEdgeBlurRamp.layers {
-            let stops = ModulaEdgeBlurRamp.layerStops(index)
-            XCTAssertEqual(stops.first?.opacity, 1)
+        // 2026-12-12: one material layer under the base colour, not three
+        // stacked materials under a 38% tint. Both ramps still ease from
+        // the edge to nothing with no step.
+        for stops in [ModulaEdgeBlurRamp.materialStops(), ModulaEdgeBlurRamp.baseStops()] {
             XCTAssertEqual(stops.first?.location, 0)
             XCTAssertEqual(stops.last?.opacity ?? 1, 0, accuracy: 0.0001)
-            XCTAssertEqual(stops.last?.location ?? 0, ModulaEdgeBlurRamp.reach[index], accuracy: 0.0001)
-            // Monotonic and smooth: no step bigger than a quarter of the range between samples.
+            XCTAssertEqual(stops.last?.location ?? 0, 1, accuracy: 0.0001)
             for (a, b) in zip(stops, stops.dropFirst()) {
                 XCTAssertLessThanOrEqual(b.opacity, a.opacity)
                 XCTAssertLessThan(a.opacity - b.opacity, 0.25)
             }
         }
-        XCTAssertEqual(ModulaEdgeBlurRamp.reach, ModulaEdgeBlurRamp.reach.sorted(by: >), "each layer reaches less far in")
-        XCTAssertEqual(ModulaEdgeBlurRamp.tintStops.last?.opacity ?? 1, 0, accuracy: 0.0001)
+        XCTAssertEqual(ModulaEdgeBlurRamp.materialStops().first?.opacity, 1)
         XCTAssertEqual(ModulaEdgeBlurRamp.solidStops.last?.opacity, 0)
         XCTAssertEqual(ModulaEdgeBlurRamp.smoothstep(-1), 0)
         XCTAssertEqual(ModulaEdgeBlurRamp.smoothstep(2), 1)

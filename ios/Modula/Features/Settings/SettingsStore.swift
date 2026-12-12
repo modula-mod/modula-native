@@ -5,7 +5,33 @@ import Observation
 @MainActor @Observable
 final class AppearanceStore {
     enum Theme: String, CaseIterable, Codable, Identifiable { case system, light, dark; var id: Self { self } }
-    enum DarkStyle: String, CaseIterable, Codable, Identifiable { case standard, dim, oled; var id: Self { self } }
+    /// The dark canvas. Standard, Dim and OLED used to be the whole list,
+    /// and Standard resolved to the system background — pure black in
+    /// dark mode, identical to OLED. Every style now owns an opaque
+    /// palette in the design contract (dark = Standard there), and
+    /// Midnight / Forest / Plum are real tinted canvases, not washes.
+    enum DarkStyle: String, CaseIterable, Codable, Identifiable {
+        case standard, dim, oled, midnight, forest, plum
+        var id: Self { self }
+        var title: String { self == .oled ? "OLED" : rawValue.capitalized }
+        var character: String {
+            switch self {
+            case .standard: "Charcoal, the everyday dark"
+            case .dim: "Softer blue-grey, easier at night"
+            case .oled: "True black, pixels off"
+            case .midnight: "Deep navy"
+            case .forest: "Dark green, calm"
+            case .plum: "Warm dark violet"
+            }
+        }
+    }
+    /// The light canvas. Paper is a warm off-white; Standard stays cool.
+    enum LightStyle: String, CaseIterable, Codable, Identifiable {
+        case standard, paper
+        var id: Self { self }
+        var title: String { rawValue.capitalized }
+        var character: String { self == .paper ? "Warm, like a page" : "Cool and clean" }
+    }
     enum Accent: String, CaseIterable, Codable, Identifiable {
         case modulaTeal, ocean, violet, coral, moss, graphite
         var id: Self { self }
@@ -51,6 +77,7 @@ final class AppearanceStore {
     private let key = "modula.native.appearance.v2"
     var theme: Theme { didSet { save() } }
     var darkStyle: DarkStyle { didSet { save() } }
+    var lightStyle: LightStyle { didSet { save() } }
     var accent: Accent { didSet { save() } }
     var fontFamily: FontFamily { didSet { save() } }
     var textSize: TextSize { didSet { save() } }
@@ -109,10 +136,13 @@ final class AppearanceStore {
     /// It is not small-text compliance, and accent must never be the only
     /// signal — every accent use keeps its label, icon or shape.
     static let accentContrastFloor = 3.0
-    /// The light canvas, and the dark preview canvas (0.11/0.12/0.14) the
-    /// Appearance page draws. A colour that clears the dark canvas clears
-    /// OLED black by more, so these two bound the real surfaces.
-    static let accentCanvases = ["#FFFFFF", "#1C1F24"]
+    /// The canvases an accent has to survive: the light surface, Paper
+    /// (the warm light canvas — Modula Teal clears it at exactly 3.00:1)
+    /// and Dim, the lightest dark canvas. A colour that clears Dim clears
+    /// every darker canvas by more, and one that clears white and Paper
+    /// clears the cool light canvas between them. Raised surfaces are
+    /// closer to mid-tone, so accent there is never the only signal.
+    static let accentCanvases = ["#FFFFFF", "#FAF6EE", "#1D242E"]
 
     static func isReadableAccent(hex: String) -> Bool {
         guard let normalized = normalizedHex(hex) else { return false }
@@ -179,7 +209,8 @@ final class AppearanceStore {
         self.defaults = defaults
         let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
         theme = saved?.theme ?? .system
-        darkStyle = saved?.darkStyle ?? .standard
+        darkStyle = saved?.darkStyle.flatMap(DarkStyle.init(rawValue:)) ?? .standard
+        lightStyle = saved?.lightStyle.flatMap(LightStyle.init(rawValue:)) ?? .standard
         accent = saved?.accent ?? .modulaTeal
         fontFamily = saved?.fontFamily ?? .system
         textSize = saved?.textSize ?? .standard
@@ -203,7 +234,7 @@ final class AppearanceStore {
 
     /// Full Appearance reset — includes Edge Picker defaults.
     func reset() {
-        theme = .system; darkStyle = .standard; accent = .modulaTeal; fontFamily = .system; textSize = .standard
+        theme = .system; darkStyle = .standard; lightStyle = .standard; accent = .modulaTeal; fontFamily = .system; textSize = .standard
         appIcon = .default; density = .standard; motion = .standard; haptics = .standard
         contrastTransparency = .standard; iconStyle = .balanced; interfaceShape = .balanced; moduleBranding = .blend
         brandWordmark = .modula; progressStyle = .plain; writingSurface = .standard
@@ -211,6 +242,14 @@ final class AppearanceStore {
         edgePicker = .default
         tabBar = AppTab.defaultBar
         accessoryBar = .default
+        // The dials that live outside this snapshot are Appearance too:
+        // glass intensity, effects, media grid and centre-wide layouts.
+        // "Restore defaults" used to leave every one of them where it was.
+        defaults.removeObject(forKey: ModulaGlassIntensity.storageKey)
+        defaults.removeObject(forKey: ModulaEffectsIntensity.storageKey)
+        defaults.removeObject(forKey: ModulaGridSize.storageKey)
+        defaults.removeObject(forKey: ModulaReadableWidthPreference.storageKey)
+        ModulaGlassSettings.shared.read()
         flushPendingSave()
     }
 
@@ -253,7 +292,7 @@ final class AppearanceStore {
 
     private func writeSnapshot() {
         let value = Snapshot(
-            theme: theme, darkStyle: darkStyle, accent: accent, fontFamily: fontFamily, textSize: textSize,
+            theme: theme, darkStyle: darkStyle.rawValue, lightStyle: lightStyle.rawValue, accent: accent, fontFamily: fontFamily, textSize: textSize,
             appIcon: appIcon, density: density, motion: motion, haptics: haptics,
             contrastTransparency: contrastTransparency, iconStyle: iconStyle,
             interfaceShape: interfaceShape, moduleBranding: moduleBranding,
@@ -265,7 +304,15 @@ final class AppearanceStore {
     }
 
     private struct Snapshot: Codable {
-        var theme: Theme; var darkStyle: DarkStyle; var accent: Accent; var fontFamily: FontFamily; var textSize: TextSize
+        var theme: Theme
+        /// Raw strings, optional: a blob from a build that knows a canvas
+        /// this one does not (or an older blob with no lightStyle at all)
+        /// falls back to Standard instead of failing the whole snapshot
+        /// decode and losing every other appearance choice. The JSON shape
+        /// is unchanged — darkStyle was already its raw string.
+        var darkStyle: String?
+        var lightStyle: String?
+        var accent: Accent; var fontFamily: FontFamily; var textSize: TextSize
         var appIcon: AppIcon; var density: Density; var motion: MotionPersonality; var haptics: HapticIntensity
         var contrastTransparency: ContrastTransparency; var iconStyle: IconStyle; var interfaceShape: InterfaceShape
         var moduleBranding: ModuleBranding
@@ -286,14 +333,14 @@ final class AppearanceStore {
         var writingSurface: String?
 
         init(
-            theme: Theme, darkStyle: DarkStyle, accent: Accent, fontFamily: FontFamily, textSize: TextSize,
+            theme: Theme, darkStyle: String?, lightStyle: String? = nil, accent: Accent, fontFamily: FontFamily, textSize: TextSize,
             appIcon: AppIcon, density: Density, motion: MotionPersonality, haptics: HapticIntensity,
             contrastTransparency: ContrastTransparency, iconStyle: IconStyle, interfaceShape: InterfaceShape,
             moduleBranding: ModuleBranding, brandWordmark: BrandWordmark, customAccentHex: String?, edgePicker: EdgePickerPreferences,
             tabBar: [String]? = nil, accessoryBar: AccessoryBarCustomization? = nil,
             progressStyle: String? = nil, writingSurface: String? = nil
         ) {
-            self.theme = theme; self.darkStyle = darkStyle; self.accent = accent
+            self.theme = theme; self.darkStyle = darkStyle; self.lightStyle = lightStyle; self.accent = accent
             self.fontFamily = fontFamily; self.textSize = textSize; self.appIcon = appIcon
             self.density = density; self.motion = motion; self.haptics = haptics
             self.contrastTransparency = contrastTransparency; self.iconStyle = iconStyle

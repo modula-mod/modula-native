@@ -111,6 +111,7 @@ struct SettingsPrivacyDashboard: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @ModulaLivePalette private var palette
     @State private var shown = false
 
     private struct Check: Identifiable {
@@ -171,7 +172,7 @@ struct SettingsPrivacyDashboard: View {
                 }
                 .padding(ModulaSpacing.md)
             }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .background(palette.canvas.ignoresSafeArea())
             .navigationTitle("Privacy Dashboard")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -196,7 +197,7 @@ struct SettingsPrivacyDashboard: View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, ModulaSpacing.xxs)
             VStack(spacing: 0) { content() }
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
         }
     }
 

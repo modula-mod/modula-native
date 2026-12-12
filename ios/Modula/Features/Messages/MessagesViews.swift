@@ -4568,8 +4568,10 @@ struct MessageBubble: View {
         if message.isOwn {
             return themeAccent ?? Color.modulaPrimaryFill
         }
-        let oled = scheme == .dark && app.appearance.darkStyle == .oled
-        return oled ? Color.white.opacity(0.08) : Color.primary.opacity(0.08)
+        // The canvas's own raised surface, on every theme: the old
+        // OLED special case was a white wash because Standard dark and
+        // OLED were the same black.
+        return ModulaPalette.resolve(app.appearance, scheme: scheme).elevated
     }
 
     private var actions: [ModulaContextAction] {

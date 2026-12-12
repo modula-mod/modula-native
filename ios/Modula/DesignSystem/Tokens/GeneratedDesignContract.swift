@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 enum GeneratedDesignContract {
-    static let version = 2
+    static let version = 3
     static let accentDefault = "#369CAA"
     static let oledCanvas = "#000000"
     static let minimumTouchTarget = 44.0
@@ -36,60 +36,120 @@ enum GeneratedDesignContract {
     }
     enum Theme {
         static let light = ThemeColors(
-            canvas: Color(red: 0.975, green: 0.982, blue: 0.988),
-            surface: Color.white,
-            elevated: Color(uiColor: .secondarySystemBackground),
-            textPrimary: Color.primary,
-            textSecondary: Color.secondary,
-            textSecondaryHighContrast: Color.secondary,
-            textTertiary: Color(uiColor: .tertiaryLabel),
+            canvas: Color(red: 246 / 255, green: 248 / 255, blue: 250 / 255),
+            surface: Color(red: 255 / 255, green: 255 / 255, blue: 255 / 255),
+            elevated: Color(red: 233 / 255, green: 238 / 255, blue: 242 / 255),
+            textPrimary: Color(red: 17 / 255, green: 22 / 255, blue: 27 / 255),
+            textSecondary: Color(red: 78 / 255, green: 90 / 255, blue: 99 / 255),
+            textSecondaryHighContrast: Color(red: 51 / 255, green: 62 / 255, blue: 71 / 255),
+            textTertiary: Color(red: 95 / 255, green: 109 / 255, blue: 120 / 255),
             separator: Color.black.opacity(0.08),
-            separatorHighContrast: Color.black.opacity(0.16),
+            separatorHighContrast: Color.black.opacity(0.20),
+            onAccent: Color.white,
+            success: Color(uiColor: .systemGreen),
+            warning: Color(uiColor: .systemOrange),
+            danger: Color(uiColor: .systemRed)
+        )
+        static let paper = ThemeColors(
+            canvas: Color(red: 250 / 255, green: 246 / 255, blue: 238 / 255),
+            surface: Color(red: 255 / 255, green: 252 / 255, blue: 245 / 255),
+            elevated: Color(red: 240 / 255, green: 231 / 255, blue: 216 / 255),
+            textPrimary: Color(red: 34 / 255, green: 28 / 255, blue: 19 / 255),
+            textSecondary: Color(red: 92 / 255, green: 81 / 255, blue: 64 / 255),
+            textSecondaryHighContrast: Color(red: 64 / 255, green: 55 / 255, blue: 39 / 255),
+            textTertiary: Color(red: 110 / 255, green: 98 / 255, blue: 77 / 255),
+            separator: Color.black.opacity(0.09),
+            separatorHighContrast: Color.black.opacity(0.20),
             onAccent: Color.white,
             success: Color(uiColor: .systemGreen),
             warning: Color(uiColor: .systemOrange),
             danger: Color(uiColor: .systemRed)
         )
         static let dark = ThemeColors(
-            canvas: Color(uiColor: .systemBackground),
-            surface: Color(uiColor: .secondarySystemBackground),
-            elevated: Color(uiColor: .tertiarySystemBackground),
-            textPrimary: Color.primary,
-            textSecondary: Color.secondary,
-            textSecondaryHighContrast: Color.secondary,
-            textTertiary: Color(uiColor: .tertiaryLabel),
-            separator: Color.white.opacity(0.12),
-            separatorHighContrast: Color.white.opacity(0.12),
+            canvas: Color(red: 22 / 255, green: 24 / 255, blue: 29 / 255),
+            surface: Color(red: 30 / 255, green: 33 / 255, blue: 40 / 255),
+            elevated: Color(red: 40 / 255, green: 45 / 255, blue: 54 / 255),
+            textPrimary: Color(red: 242 / 255, green: 244 / 255, blue: 247 / 255),
+            textSecondary: Color(red: 183 / 255, green: 191 / 255, blue: 201 / 255),
+            textSecondaryHighContrast: Color(red: 211 / 255, green: 218 / 255, blue: 226 / 255),
+            textTertiary: Color(red: 146 / 255, green: 157 / 255, blue: 171 / 255),
+            separator: Color.white.opacity(0.10),
+            separatorHighContrast: Color.white.opacity(0.26),
             onAccent: Color.white,
             success: Color(uiColor: .systemGreen),
             warning: Color(uiColor: .systemOrange),
             danger: Color(uiColor: .systemRed)
         )
         static let dim = ThemeColors(
-            canvas: Color(red: 0.075, green: 0.085, blue: 0.10),
-            surface: Color(red: 0.105, green: 0.12, blue: 0.14),
-            elevated: Color(red: 0.14, green: 0.155, blue: 0.18),
-            textPrimary: Color.white.opacity(0.92),
-            textSecondary: Color.white.opacity(0.58),
-            textSecondaryHighContrast: Color.white.opacity(0.76),
-            textTertiary: Color.white.opacity(0.42),
-            separator: Color.white.opacity(0.1),
-            separatorHighContrast: Color.white.opacity(0.1),
+            canvas: Color(red: 29 / 255, green: 36 / 255, blue: 46 / 255),
+            surface: Color(red: 38 / 255, green: 48 / 255, blue: 60 / 255),
+            elevated: Color(red: 49 / 255, green: 61 / 255, blue: 75 / 255),
+            textPrimary: Color(red: 238 / 255, green: 242 / 255, blue: 246 / 255),
+            textSecondary: Color(red: 192 / 255, green: 202 / 255, blue: 213 / 255),
+            textSecondaryHighContrast: Color(red: 220 / 255, green: 228 / 255, blue: 236 / 255),
+            textTertiary: Color(red: 162 / 255, green: 177 / 255, blue: 191 / 255),
+            separator: Color.white.opacity(0.10),
+            separatorHighContrast: Color.white.opacity(0.26),
             onAccent: Color.white,
             success: Color(uiColor: .systemGreen),
             warning: Color(uiColor: .systemOrange),
             danger: Color(uiColor: .systemRed)
         )
         static let oled = ThemeColors(
-            canvas: Color.black,
-            surface: Color.white.opacity(0.055),
-            elevated: Color.white.opacity(0.1),
-            textPrimary: Color.white,
-            textSecondary: Color.white.opacity(0.66),
-            textSecondaryHighContrast: Color.white.opacity(0.78),
-            textTertiary: Color.white.opacity(0.45),
+            canvas: Color(red: 0 / 255, green: 0 / 255, blue: 0 / 255),
+            surface: Color(red: 13 / 255, green: 14 / 255, blue: 16 / 255),
+            elevated: Color(red: 23 / 255, green: 25 / 255, blue: 29 / 255),
+            textPrimary: Color(red: 255 / 255, green: 255 / 255, blue: 255 / 255),
+            textSecondary: Color(red: 185 / 255, green: 190 / 255, blue: 198 / 255),
+            textSecondaryHighContrast: Color(red: 216 / 255, green: 220 / 255, blue: 226 / 255),
+            textTertiary: Color(red: 142 / 255, green: 149 / 255, blue: 159 / 255),
             separator: Color.white.opacity(0.14),
-            separatorHighContrast: Color.white.opacity(0.14),
+            separatorHighContrast: Color.white.opacity(0.26),
+            onAccent: Color.white,
+            success: Color(uiColor: .systemGreen),
+            warning: Color(uiColor: .systemOrange),
+            danger: Color(uiColor: .systemRed)
+        )
+        static let midnight = ThemeColors(
+            canvas: Color(red: 11 / 255, green: 18 / 255, blue: 32 / 255),
+            surface: Color(red: 18 / 255, green: 28 / 255, blue: 48 / 255),
+            elevated: Color(red: 26 / 255, green: 39 / 255, blue: 64 / 255),
+            textPrimary: Color(red: 238 / 255, green: 243 / 255, blue: 255 / 255),
+            textSecondary: Color(red: 178 / 255, green: 194 / 255, blue: 224 / 255),
+            textSecondaryHighContrast: Color(red: 214 / 255, green: 224 / 255, blue: 242 / 255),
+            textTertiary: Color(red: 138 / 255, green: 156 / 255, blue: 192 / 255),
+            separator: Color.white.opacity(0.10),
+            separatorHighContrast: Color.white.opacity(0.26),
+            onAccent: Color.white,
+            success: Color(uiColor: .systemGreen),
+            warning: Color(uiColor: .systemOrange),
+            danger: Color(uiColor: .systemRed)
+        )
+        static let forest = ThemeColors(
+            canvas: Color(red: 13 / 255, green: 23 / 255, blue: 18 / 255),
+            surface: Color(red: 20 / 255, green: 33 / 255, blue: 26 / 255),
+            elevated: Color(red: 28 / 255, green: 46 / 255, blue: 35 / 255),
+            textPrimary: Color(red: 237 / 255, green: 245 / 255, blue: 238 / 255),
+            textSecondary: Color(red: 177 / 255, green: 198 / 255, blue: 181 / 255),
+            textSecondaryHighContrast: Color(red: 215 / 255, green: 230 / 255, blue: 218 / 255),
+            textTertiary: Color(red: 135 / 255, green: 157 / 255, blue: 140 / 255),
+            separator: Color.white.opacity(0.10),
+            separatorHighContrast: Color.white.opacity(0.26),
+            onAccent: Color.white,
+            success: Color(uiColor: .systemGreen),
+            warning: Color(uiColor: .systemOrange),
+            danger: Color(uiColor: .systemRed)
+        )
+        static let plum = ThemeColors(
+            canvas: Color(red: 25 / 255, green: 17 / 255, blue: 24 / 255),
+            surface: Color(red: 34 / 255, green: 24 / 255, blue: 34 / 255),
+            elevated: Color(red: 46 / 255, green: 33 / 255, blue: 48 / 255),
+            textPrimary: Color(red: 247 / 255, green: 238 / 255, blue: 244 / 255),
+            textSecondary: Color(red: 207 / 255, green: 182 / 255, blue: 200 / 255),
+            textSecondaryHighContrast: Color(red: 232 / 255, green: 215 / 255, blue: 227 / 255),
+            textTertiary: Color(red: 166 / 255, green: 139 / 255, blue: 160 / 255),
+            separator: Color.white.opacity(0.10),
+            separatorHighContrast: Color.white.opacity(0.26),
             onAccent: Color.white,
             success: Color(uiColor: .systemGreen),
             warning: Color(uiColor: .systemOrange),

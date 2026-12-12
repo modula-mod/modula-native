@@ -1416,7 +1416,7 @@ struct SettingsAmbientBackdrop: View {
         let dark = scheme == .dark
         let accent = app.appearance.liveAccent
         ZStack {
-            Color(uiColor: .systemGroupedBackground)
+            ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
             RadialGradient(colors: [accent.opacity(dark ? 0.34 : 0.24), .clear], center: UnitPoint(x: 0.08, y: 0.02), startRadius: 0, endRadius: 440)
             RadialGradient(colors: [Color.purple.opacity(dark ? 0.24 : 0.14), .clear], center: UnitPoint(x: 0.98, y: 0.38), startRadius: 0, endRadius: 400)
             RadialGradient(colors: [Color.teal.opacity(dark ? 0.2 : 0.12), .clear], center: UnitPoint(x: 0.15, y: 0.9), startRadius: 0, endRadius: 380)

@@ -355,6 +355,7 @@ struct ModulaComposer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(AppEnvironment.self) private var app
+    @ModulaLivePalette private var palette
 
     private var state: ModulaComposerState {
         ModulaComposerState(text: text, isEnabled: enabled, isSending: sending, attachments: attachments, characterLimit: characterLimit, hasSendableStagedContent: hasSendableStagedContent)
@@ -722,7 +723,7 @@ struct ModulaComposer: View {
         .background {
             if reduceTransparency {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemBackground))
+                    .fill(palette.surface)
             }
         }
         // Nothing (e.g. the first formatting tool) can render past the pill's rounded edge.
@@ -1215,7 +1216,7 @@ struct ModulaComposer: View {
         }
         .padding(.vertical, 8)
         // Solid enough that the list behind never shows through the tray.
-        .background(reduceTransparency ? AnyShapeStyle(Color(.secondarySystemBackground)) : AnyShapeStyle(.regularMaterial),
+        .background(reduceTransparency ? AnyShapeStyle(palette.surface) : AnyShapeStyle(.regularMaterial),
                     in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, specular: true)
         // Own glass ID: sharing the "+" button's ID made the tray morph out of (and stay fused

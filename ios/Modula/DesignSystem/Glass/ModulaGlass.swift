@@ -61,8 +61,9 @@ private struct ModulaContrastTransparencyKey: EnvironmentKey {
 
 extension EnvironmentValues {
     /// Modula's own Appearance > Contrast & Transparency choice, injected
-    /// once at the root (AppGateHost) so auth, the shell and presented
-    /// sheets all read the same value. Standard by default, so a preview or
+    /// at every root (ModulaApp above the call overlay, the browser and
+    /// toast hosting roots) so auth, the shell, presented sheets and
+    /// separate windows all read the same value. Standard by default, so a preview or
     /// test that never injects it keeps the system-only answer.
     var modulaContrastTransparency: AppearanceStore.ContrastTransparency {
         get { self[ModulaContrastTransparencyKey.self] }
@@ -92,6 +93,7 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @ModulaLivePalette private var palette
 
     private var accessibility: ModulaGlassAccessibility {
         ModulaGlassAccessibility.resolve(systemReduceTransparency: systemReduceTransparency,
@@ -117,7 +119,7 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
             // Lighter effects: an opaque fill, no glass sampling, no shadow pass.
             // Reduce Transparency makes that fill fully opaque, not 0.94.
             content
-                .background(Color(uiColor: .secondarySystemBackground).opacity(accessibility.opaque ? 1 : 0.94), in: shape)
+                .background(palette.surface.opacity(accessibility.opaque ? 1 : 0.94), in: shape)
                 .background((tint ?? .clear).opacity(prominent ? 0.9 : 0.18), in: shape)
                 .overlay {
                     if accessibility.increasedContrast {
@@ -147,7 +149,7 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 }
         } else {
             content
-                .background(accessibility.opaque ? AnyShapeStyle(Color(uiColor: .secondarySystemBackground)) : AnyShapeStyle(.regularMaterial), in: shape)
+                .background(accessibility.opaque ? AnyShapeStyle(palette.surface) : AnyShapeStyle(.regularMaterial), in: shape)
                 .background((tint ?? .clear).opacity(prominent ? 0.9 : 0.18), in: shape)
                 .overlay {
                     if accessibility.increasedContrast {
@@ -198,6 +200,7 @@ private struct ModulaChromePanelModifier<S: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @ModulaLivePalette private var palette
 
     func body(content: Content) -> some View {
         let accessibility = ModulaGlassAccessibility.resolve(
@@ -208,6 +211,10 @@ private struct ModulaChromePanelModifier<S: Shape>: ViewModifier {
             content.modulaGlass(in: shape, interactive: false)
         } else {
             content
+                // Canvas wash over the material (later backgrounds sit
+                // behind earlier ones), so the frost keeps the chosen
+                // canvas's hue instead of reading system grey.
+                .background(palette.canvas.opacity(0.38), in: shape)
                 .background(.regularMaterial, in: shape)
                 .modulaGlass(in: shape, interactive: false)
         }
@@ -554,6 +561,7 @@ private struct ModulaGlassPresentation: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @ModulaLivePalette private var palette
 
     func body(content: Content) -> some View {
         let accessibility = ModulaGlassAccessibility.resolve(
@@ -561,7 +569,7 @@ private struct ModulaGlassPresentation: ViewModifier {
             systemContrast: systemContrast,
             inApp: inAppContrastTransparency)
         if accessibility.opaque {
-            content.presentationBackground(Color(uiColor: .systemBackground))
+            content.presentationBackground(palette.canvas)
         } else if #available(iOS 26.0, *), !accessibility.increasedContrast, !ModulaGlassSettings.shared.lighter {
             content
         } else {

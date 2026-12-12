@@ -275,6 +275,7 @@
 		C4D22F6C8E3D5D4B9C7E1F3A /* InMailSheetsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4C11E5B7F2D4C9A8B6D0E1F3 /* InMailSheetsUITests.swift */; };
 		9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1B00000000000000000001 /* InMailInboxUITests.swift */; };
 		0139D48F433333A6C105C394 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9539623085AAA12077638F /* SettingsView.swift */; };
+		APPEARANCE121200000000B1 /* AppearanceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = APPEARANCE121200000000F1 /* AppearanceSettingsView.swift */; };
 		AD8B8D1A67765427C26829F8 /* LayoutSettingsRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */; };
 		5BC2CD708605BE414A846142 /* SettingsSecurityCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F7DC2CD708605BE414A8461 /* SettingsSecurityCenter.swift */; };
 
@@ -1245,6 +1246,7 @@
 		87FAF528B548627542BBEB0D /* Pods-Modula-ModulaTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Modula-ModulaTests.debug.xcconfig"; path = "Target Support Files/Pods-Modula-ModulaTests/Pods-Modula-ModulaTests.debug.xcconfig"; sourceTree = "<group>"; };
 		8BB4C8A7DBAF1068946F2678 /* ActivityStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ActivityStore.swift; path = Features/Activity/ActivityStore.swift; sourceTree = "<group>"; };
 		8E9539623085AAA12077638F /* SettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsView.swift; path = Features/Settings/SettingsView.swift; sourceTree = "<group>"; };
+		APPEARANCE121200000000F1 /* AppearanceSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppearanceSettingsView.swift; path = Features/Settings/AppearanceSettingsView.swift; sourceTree = "<group>"; };
 		175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LayoutSettingsRows.swift; path = Features/Settings/LayoutSettingsRows.swift; sourceTree = "<group>"; };
 		5F7DC2CD708605BE414A8461 /* SettingsSecurityCenter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsSecurityCenter.swift; path = Features/Settings/SettingsSecurityCenter.swift; sourceTree = "<group>"; };
 
@@ -2632,6 +2634,7 @@
 				75E9C73F6CF1447F848DEA44 /* FamilyCentreStore.swift */,
 				0C5683CD3D8C40C8B154FB19 /* FamilyCentreViews.swift */,
 				8E9539623085AAA12077638F /* SettingsView.swift */,
+				APPEARANCE121200000000F1 /* AppearanceSettingsView.swift */,
 				175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */,
 				5F7DC2CD708605BE414A8461 /* SettingsSecurityCenter.swift */,
 				5F250869F092AE8FAA2C9867 /* SettingsAuthFlows.swift */,
@@ -3834,6 +3837,7 @@
 				2535C5859F1E4DF89E9DB6AA /* FamilyCentreStore.swift in Sources */,
 				3724F3781D7842ECA9E588AD /* FamilyCentreViews.swift in Sources */,
 				0139D48F433333A6C105C394 /* SettingsView.swift in Sources */,
+				APPEARANCE121200000000B1 /* AppearanceSettingsView.swift in Sources */,
 				AD8B8D1A67765427C26829F8 /* LayoutSettingsRows.swift in Sources */,
 				5BC2CD708605BE414A846142 /* SettingsSecurityCenter.swift in Sources */,
 				5B0869F092AE8FAA2C9867BF /* SettingsAuthFlows.swift in Sources */,

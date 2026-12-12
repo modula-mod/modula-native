@@ -19,7 +19,8 @@ export type ModuleManifest = {
 export type ModuleEnvironment = {
   designContractVersion?: 1;
   colorScheme: 'light' | 'dark'; theme?: 'system' | 'light' | 'dark';
-  darkStyle?: 'standard' | 'dim' | 'oled'; oled: boolean; accent: string;
+  darkStyle?: 'standard' | 'dim' | 'oled' | 'midnight' | 'forest' | 'plum';
+  lightStyle?: 'standard' | 'paper'; oled: boolean; accent: string;
   fontFamily?: 'system' | 'rounded' | 'humanist' | 'geometric' | 'editorial' | 'mono';
   density?: 'compact' | 'standard' | 'comfortable';
   motionPersonality?: 'calm' | 'standard' | 'expressive';

@@ -11,7 +11,6 @@ struct ModulaShareSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var noteFocused: Bool
 
     @State private var showCollectionPicker = false
@@ -113,7 +112,12 @@ struct ModulaShareSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
-            .modulaSoftScrollEdge()
+            // Top keeps Apple's soft edge; the bottom is Modula's own
+            // edge blur behind the send bar, so the system effect is
+            // hidden there rather than blurring the same rows twice.
+            // Outside the shell the plain helper styles both edges.
+            .modulaSoftScrollEdge(edges: .top)
+            .modulaCustomScrollEdge(.bottom)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if canMessage && !selectedKeys.isEmpty { bottomBar.transition(slide) }
             }
@@ -340,20 +344,10 @@ struct ModulaShareSheet: View {
         .padding(.top, 10)
         .padding(.bottom, ModulaSpacing.xs)
         .background {
-            if reduceTransparency {
-                Color(uiColor: .systemBackground).ignoresSafeArea(edges: .bottom)
-            } else {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea(edges: .bottom)
-                    .mask(
-                        LinearGradient(
-                            colors: [.clear, .black, .black],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-            }
+            // The shared edge blur: bare ultra-thin material here read
+            // grey over every canvas, and Reduce Transparency fell back
+            // to the system background, which is not Dim, Paper or Plum.
+            ModulaEdgeBlur(edge: .bottom, solid: 0.55).padding(.top, -24)
         }
     }
 
