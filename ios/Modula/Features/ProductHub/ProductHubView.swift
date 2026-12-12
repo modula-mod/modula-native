@@ -33,6 +33,10 @@ final class ProductHubStore {
     }
     private var packagePlans: [String: PackageInstallPlan] = [:]
     private(set) var products: [CatalogueProduct] = []
+    /// The server offered more catalogue than could be followed (an older
+    /// server's unusable cursor on a full page, or our own page cap).
+    /// Said in the Hub, never passed off as the whole catalogue.
+    private(set) var catalogueTruncated = false
     /// Account installations keyed by module id, including transitional states.
     private(set) var installations: [String: ModuleInstallation] = [:]
     /// Store listings (`/v1/registry/modules/:id`) fetched on demand for detail pages.
@@ -169,7 +173,9 @@ final class ProductHubStore {
         }
         #endif
         do {
-            products = try await client.catalogue()
+            let catalogue = try await client.completeCatalogue()
+            products = catalogue.products
+            catalogueTruncated = catalogue.truncated
             loaded = true
             installations = await Self.installations(client: client, previous: installations)
             // The cheap part (products + installed IDs) is what the UI needs to
@@ -247,6 +253,7 @@ final class ProductHubStore {
     func clearAccountData() {
         packagePlans = [:]
         products = []
+        catalogueTruncated = false
         installations = [:]
         listings = [:]
         listingFailed = []
@@ -2483,6 +2490,12 @@ struct ProductHubView: View {
         if let error = app.catalogue.error {
             sourceNote("Part of the Hub couldn’t be loaded, so this may be incomplete. \(error)",
                        identifier: "product-hub.catalogue.incomplete") { await reload() }
+        }
+        if app.catalogue.catalogueTruncated {
+            Text("The server may have more products than the \(app.catalogue.products.count) shown here.")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("product-hub.catalogue.truncated")
         }
         if session.kind == nil || session.kind == "game", let gubic {
             switch gubic.discoverState {
