@@ -355,9 +355,14 @@ final class CreationStudioStore {
         prefersWiFi && expensiveNetwork && pendingBytes > largeUploadThreshold
     }
 
-    /// Settings → Media → Images. Unless "Keep original file data" is on, photos are
-    /// re-encoded (EXIF orientation applied) so location and camera metadata stay on
-    /// the device; "Prefer high-resolution uploads" (off, or Data saver on) caps size.
+    /// Settings → Media → Images. Photos are re-encoded (EXIF orientation applied)
+    /// so location and camera metadata stay on the device, with two named
+    /// exceptions that return nil (the caller keeps the file as it is): GIFs,
+    /// and kept originals while high-resolution uploads are on. Videos never
+    /// come through here and are copied as they are. A re-encode failure
+    /// THROWS and every caller must fail closed — the photo is not added —
+    /// never fall back to the original data. "Prefer high-resolution
+    /// uploads" (off, or Data saver on) caps size.
     nonisolated static func preparePhotoForUpload(
         _ data: Data, type: UTType,
         keepOriginal: Bool = ModulaPreferences.keepOriginalPhotoData,
@@ -384,7 +389,10 @@ final class CreationStudioStore {
                 let type = item.supportedContentTypes.first(where: { $0.conforms(to: .image) }) ?? .jpeg
                 var mimeType = type.preferredMIMEType ?? "image/jpeg"
                 var fileExtension = type.preferredFilenameExtension ?? "jpg"
-                if let prepared = try? await Self.preparePhotoForUpload(data, type: type) {
+                // Fail closed (#677): a re-encode failure throws into
+                // the catch below and the photo is not added, rather
+                // than uploading the original with its metadata.
+                if let prepared = try await Self.preparePhotoForUpload(data, type: type) {
                     data = prepared.data
                     mimeType = prepared.mimeType
                     fileExtension = prepared.fileExtension
@@ -424,10 +432,16 @@ final class CreationStudioStore {
         var data = captured
         var mimeType = capturedMimeType
         var fileExtension = type.preferredFilenameExtension ?? "jpg"
-        if let prepared = try? await Self.preparePhotoForUpload(data, type: type) {
-            data = prepared.data
-            mimeType = prepared.mimeType
-            fileExtension = prepared.fileExtension
+        do {
+            // Fail closed (#677), as in attachImages.
+            if let prepared = try await Self.preparePhotoForUpload(data, type: type) {
+                data = prepared.data
+                mimeType = prepared.mimeType
+                fileExtension = prepared.fileExtension
+            }
+        } catch {
+            publishError = "That photo couldn't be prepared, so it wasn't added. Your draft is safe."
+            return
         }
         guard CreationAttachmentPolicy.accepts(mimeType: mimeType, byteCount: data.count) else {
             publishError = "That photo couldn't be added. Your draft is safe."
