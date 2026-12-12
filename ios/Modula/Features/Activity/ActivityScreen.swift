@@ -1,5 +1,25 @@
 import SwiftUI
 
+/// Where a tap on an Activity row goes. A real post, identity, module or
+/// requests destination keeps the established navigation. A row the server
+/// gave no destination (system, team, Moliboo and unknown kinds can all
+/// decode that way), and a request row tapped while already in Requests,
+/// opens the notification's own detail screen instead of marking itself
+/// read and going nowhere. The detail is pushed, so Back returns to the
+/// exact Activity list the person came from.
+enum ActivityRowOpenTarget: Equatable {
+    case destination(AppRoute)
+    case detail(String)
+
+    static func resolve(event: ActivityEvent, mode: ActivityMode) -> Self {
+        if mode == .requests, event.destination == .activityRequests {
+            return .detail(event.id)
+        }
+        if let route = event.destination.route { return .destination(route) }
+        return .detail(event.id)
+    }
+}
+
 struct ActivityScreen: View {
     let mode: ActivityMode
     @Environment(AppEnvironment.self) private var app
@@ -274,10 +294,11 @@ struct ActivityScreen: View {
 
     private func open(_ event: ActivityEvent) {
         Task { await app.activity.markRead(event, mode: mode) }
-        if let route = event.destination.route {
-            app.navigation.open(route)
-            HapticEngine.shared.play(.navigation)
+        switch ActivityRowOpenTarget.resolve(event: event, mode: mode) {
+        case .destination(let route): app.navigation.open(route)
+        case .detail(let id): app.navigation.push(.notification(id))
         }
+        HapticEngine.shared.play(.navigation)
     }
 }
 
@@ -510,6 +531,14 @@ struct NotificationDetailView: View {
                         Label("Notification not found", systemImage: "bell.slash")
                     } description: {
                         Text("This notification isn't in your recent activity, so there's nothing to show for it here.")
+                    } actions: {
+                        Button("Open Activity") {
+                            // Pop this detail first: opening a context root
+                            // alone would leave it on top of the stack.
+                            app.navigation.close()
+                            app.navigation.open(.activity(.all))
+                            HapticEngine.shared.play(.navigation)
+                        }
                     }
                 case .loadFailed(let message):
                     ContentUnavailableView {
@@ -578,15 +607,58 @@ struct NotificationDetailView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if !uniqueActors(event).isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Identities")
+                            .font(.subheadline.weight(.semibold))
+                        ForEach(uniqueActors(event)) { actor in
+                            Button {
+                                app.navigation.push(.profile(actor.id, .overview))
+                                HapticEngine.shared.play(.navigation)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    ModulaAvatar(initials: actor.initials, url: actor.avatarURL, size: 36, name: actor.displayName)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(actor.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                        if let handle = actor.handle, !handle.isEmpty {
+                                            Text("@\(handle)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
+                                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("View \(actor.displayName)")
+                            .accessibilityIdentifier("notification.actor.\(actor.id)")
+                        }
+                    }
+                }
                 if let route = destinationRoute(for: event) {
                     Button {
                         app.navigation.push(route)
                         HapticEngine.shared.play(.navigation)
                     } label: {
-                        Label("Open", systemImage: "arrow.up.forward.app")
+                        Label(destinationTitle(for: event), systemImage: "arrow.up.forward.app")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.modulaPrimary)
+                    .accessibilityIdentifier("notification.destination")
+                } else {
+                    // Honest end of the line, with a real next step: this
+                    // payload links nowhere else, and Back returns to origin.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("This update doesn't link to another screen.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button("Notification Settings", systemImage: "bell.badge") {
+                            app.navigation.open(.settings(.notifications(.root)))
+                            HapticEngine.shared.play(.navigation)
+                        }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("notification.settings")
+                    }
                 }
                 Text(event.isRead ? "Read" : "Unread")
                     .font(.caption)
@@ -594,6 +666,21 @@ struct NotificationDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
+        }
+    }
+
+    private func uniqueActors(_ event: ActivityEvent) -> [ActivityActor] {
+        var seen = Set<String>()
+        return event.primaryActors.filter { seen.insert($0.id).inserted }
+    }
+
+    private func destinationTitle(for event: ActivityEvent) -> String {
+        switch event.destination {
+        case .post: "Open post"
+        case .profile: "View identity"
+        case .module: "Open module"
+        case .activityRequests: "Open follow requests"
+        case .notification, .none: "Open"
         }
     }
 

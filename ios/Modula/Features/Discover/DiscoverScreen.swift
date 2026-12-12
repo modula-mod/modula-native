@@ -538,7 +538,9 @@ struct DiscoverScreen: View {
             hiddenPeopleRaw = DiscoverHiddenPeople.adding(person.id, to: hiddenPeopleRaw)
         }
         HapticEngine.shared.play(.selection)
-        app.navigation.flash("You'll see less of \(person.displayName)", symbol: "hand.thumbsdown", actionTitle: "Undo") {
+        // Find 164A sweep: this one is real and persisted, but only
+        // for people suggestions on this iPhone — say exactly that.
+        app.navigation.flash("Hidden from people suggestions on this iPhone", symbol: "hand.thumbsdown", actionTitle: "Undo") {
             withAnimation(reduceMotion ? nil : .snappy) {
                 hiddenPeopleRaw = DiscoverHiddenPeople.removing(person.id, from: hiddenPeopleRaw)
             }

@@ -97,7 +97,8 @@ actor GreenfieldActivityRepository: ActivityRepository {
                 id: event.id, kind: event.kind, actor: event.actor, actors: event.actors,
                 createdAt: event.createdAt, isRead: true, subject: event.subject, preview: event.preview,
                 destination: event.destination, descriptionText: event.descriptionText,
-                groupHint: event.groupHint, requestID: event.requestID, priority: event.priority
+                groupHint: event.groupHint, requestID: event.requestID, priority: event.priority,
+                isAnnouncement: event.isAnnouncement
             )
         }
     }
@@ -165,7 +166,8 @@ actor GreenfieldActivityRepository: ActivityRepository {
                 id: event.id, kind: event.kind, actor: event.actor, actors: event.actors,
                 createdAt: event.createdAt, isRead: true, subject: event.subject, preview: event.preview,
                 destination: event.destination, descriptionText: event.descriptionText,
-                groupHint: event.groupHint, requestID: event.requestID, priority: event.priority
+                groupHint: event.groupHint, requestID: event.requestID, priority: event.priority,
+                isAnnouncement: event.isAnnouncement
             )
         }
     }
@@ -258,7 +260,8 @@ actor GreenfieldActivityRepository: ActivityRepository {
             id: event.id, kind: event.kind, actor: event.actor, actors: event.actors,
             createdAt: event.createdAt, isRead: true, subject: event.subject, preview: event.preview,
             destination: event.destination, descriptionText: event.descriptionText,
-            groupHint: event.groupHint, requestID: event.requestID, priority: event.priority
+            groupHint: event.groupHint, requestID: event.requestID, priority: event.priority,
+            isAnnouncement: event.isAnnouncement
         )
     }
 
@@ -354,7 +357,8 @@ enum ActivityPayloadDecoder {
             descriptionText: description,
             groupHint: value["group"]?.string,
             requestID: requestID,
-            priority: decodePriority(value)
+            priority: decodePriority(value),
+            isAnnouncement: typeRaw == "admin_announcement"
         )
     }
 

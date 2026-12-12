@@ -36,11 +36,10 @@ enum PostContextActions {
             items.insert(.init(id: "save", title: saved ? "Remove from Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark"), at: 3)
             items.insert(.init(id: "save-collection", title: "Add to collection", systemImage: "rectangle.stack.badge.plus"), at: 4)
         }
-        if capabilities.notInterested {
-            items.append(.init(id: "not-interested", title: "Not interested in this post", systemImage: "eye.slash"))
-        }
-        if capabilities.hideLocally {
-            items.append(.init(id: "hide", title: "Hide post", systemImage: "rectangle.slash"))
+        for id in PostFeedbackTruth.actionIDs(isOwn: false, capabilities: capabilities) {
+            items.append(id == "not-interested"
+                ? .init(id: id, title: "Not interested in this post", systemImage: "eye.slash")
+                : .init(id: id, title: "Hide post", systemImage: "rectangle.slash"))
         }
         if capabilities.muteAuthor {
             items.append(.init(id: "mute-author", title: "Mute author", systemImage: "speaker.slash"))
@@ -175,11 +174,14 @@ struct PostOptionsMenuContent: View {
                     Label("@\(handle)", systemImage: "person.crop.circle")
                 }
             }
-            Menu {
+            // Find 164A: no "Not interested" submenu while the server
+            // has no feed feedback to honour — just the honest hide.
+            let feedback = PostFeedbackTruth.actionIDs(isOwn: false, capabilities: capabilities)
+            if feedback.contains("not-interested") {
                 Button("Not interested in this post", systemImage: "eye.slash") { onSelect("not-interested") }
+            }
+            if feedback.contains("hide") {
                 Button("Hide post", systemImage: "rectangle.slash") { onSelect("hide") }
-            } label: {
-                Label("Not interested", systemImage: "eye.slash")
             }
             if capabilities.communityNotesCreate {
                 Button("Add a Community Note", systemImage: "megaphone") { onSelect("community-note") }
@@ -502,12 +504,17 @@ private struct PostMenuOverlay: View {
                         if caps.deleteOwnPost { row("delete", "Delete post", "trash", destructive: true) }
                     } else {
                         // Notes-style short list: no drill-in chevrons; author actions inline.
-                        row("not-interested", "Not interested", "eye.slash")
+                        // Find 164A: gated like every other menu.
+                        if PostFeedbackTruth.actionIDs(isOwn: false, capabilities: caps).contains("not-interested") {
+                            row("not-interested", "Not interested", "eye.slash")
+                        }
                         if let handle {
                             row("follow-author", "Follow @\(handle)", "person.badge.plus")
                             if caps.muteAuthor { row("mute-author", "Mute @\(handle)", "speaker.slash") }
                         }
-                        row("hide", "Hide post", "rectangle.slash")
+                        if PostFeedbackTruth.actionIDs(isOwn: false, capabilities: caps).contains("hide") {
+                            row("hide", "Hide post", "rectangle.slash")
+                        }
                         ForEach(PostMuteCandidates.tags(in: request.post.text, muted: app.home.mutedWords), id: \.self) { tag in
                             row("mute-word:\(tag)", "Mute \(tag)", "text.badge.minus")
                         }
@@ -909,12 +916,11 @@ enum PostMenuExecutor {
             } else {
                 app.navigation.flash("Community Notes are coming soon", symbol: "megaphone")
             }
-        case "not-interested":
+        case "hide", "not-interested":
+            // Find 164A: until the server honours feedback, either id
+            // is only this in-memory hide, and the copy says so.
             hide(post, app: app)
-            flashUndo("You’ll see fewer posts like this", post: post, app: app)
-        case "hide":
-            hide(post, app: app)
-            flashUndo("Post hidden", post: post, app: app)
+            flashUndo(PostFeedbackTruth.postHiddenForNow, post: post, app: app)
         case "report":
             report(post, category: "other", details: "Post \(post.id)", app: app, done: "Thanks, report sent")
         case "spam":
@@ -974,7 +980,7 @@ enum PostMenuExecutor {
         app.home.syncVisibleEngagement()
     }
 
-    /// Round 58: Hide / Not Interested toasts offer Undo.
+    /// Round 58: the local-hide toast offers Undo.
     private static func flashUndo(_ message: String, post: SocialPost, app: AppEnvironment) {
         app.navigation.flash(message, symbol: "eye.slash", actionTitle: "Undo") {
             app.postActions.unhideLocally(post)
@@ -1231,7 +1237,10 @@ enum PostFirstLink {
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     static func find(in text: String?) -> URL? {
-        guard let text, !text.isEmpty, text.count < 5000 else { return nil }
+        guard var text, !text.isEmpty, text.count < 5000 else { return nil }
+        // Find 253a B1: the context menu must not offer or open a link
+        // that sits inside a spoiler or details body.
+        text = ModulaRichText.redactingHiddenContent(in: text)
         if let hit = cache[text] { return hit }
         let range = NSRange(text.startIndex..., in: text)
         let url = detector?.matches(in: text, range: range)
@@ -1247,7 +1256,9 @@ enum PostFirstLink {
 /// Up to two #tags from a post that you could mute from its long-press menu (t235u).
 enum PostMuteCandidates {
     static func tags(in text: String?, muted: [String]) -> [String] {
-        guard let text, text.contains("#") else { return [] }
+        guard var text, text.contains("#") else { return [] }
+        // Find 253a B1: "Mute #tag" would read a hidden tag aloud.
+        text = ModulaRichText.redactingHiddenContent(in: text)
         let mutedSet = Set(muted.map { $0.lowercased() })
         var seen = Set<String>()
         var out: [String] = []

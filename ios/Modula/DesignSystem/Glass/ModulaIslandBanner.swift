@@ -530,6 +530,10 @@ struct ModulaToast: Identifiable, Equatable {
     var action: (@MainActor () -> Void)?
     var count = 1
     var bump = 0
+    /// Account generation this toast was shown under (find 136). A toast
+    /// from a previous generation is never presented and its action —
+    /// which may capture the previous account's ids — never fires.
+    var generation = 0
 
     static func == (a: ModulaToast, b: ModulaToast) -> Bool {
         a.id == b.id && a.count == b.count && a.bump == b.bump && a.message == b.message
@@ -545,12 +549,28 @@ final class ModulaToastCenter {
     private var queue: [ModulaToast] = []
     private var timer: Task<Void, Never>?
     private(set) var paused = false
+    /// Bumped on every account change. Purging current/queue is not quite
+    /// enough on its own: a dismiss already sleeping between toasts, or a
+    /// timer already armed, holds the old toast outside both — the
+    /// generation check is what stops those landing under the next account.
+    private(set) var generation = 0
+
+    /// Find 136: nothing a previous account queued, paused or armed may
+    /// appear — or run its Undo closure — under the next one.
+    func resetForAccountChange() {
+        generation &+= 1
+        timer?.cancel()
+        timer = nil
+        current = nil
+        queue = []
+        paused = false
+    }
 
     func show(_ message: String, symbol: String, tone: ModulaToastTone? = nil,
               actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {
         ModulaToastWindow.installIfNeeded()
         let resolvedTone = tone ?? ModulaToastTone.infer(symbol: symbol)
-        if var shown = current, shown.message == message {
+        if var shown = current, shown.generation == generation, shown.message == message {
             shown.count += 1
             shown.bump += 1
             if let action { shown.action = action; shown.actionTitle = actionTitle }
@@ -559,7 +579,7 @@ final class ModulaToastCenter {
             restartTimer()
             return
         }
-        let toast = ModulaToast(message: message, symbol: symbol, tone: resolvedTone, actionTitle: actionTitle, action: action)
+        let toast = ModulaToast(message: message, symbol: symbol, tone: resolvedTone, actionTitle: actionTitle, action: action, generation: generation)
         if current != nil {
             if !queue.contains(where: { $0.message == message }) {
                 queue.append(toast)
@@ -571,6 +591,7 @@ final class ModulaToastCenter {
     }
 
     private func present(_ toast: ModulaToast) {
+        guard toast.generation == generation else { return }
         current = toast
         AccessibilityNotification.Announcement(toast.actionTitle.map { "\(toast.message). \($0) available" } ?? toast.message).post()
         switch toast.tone {
@@ -585,10 +606,11 @@ final class ModulaToastCenter {
         guard !paused, let toast = current else { return }
         let hold: Double = toast.action != nil ? 4.0 : 2.0
         let id = toast.id
+        let armed = generation
         timer = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(hold))
-            guard !Task.isCancelled, self?.current?.id == id else { return }
-            self?.dismiss()
+            guard !Task.isCancelled, let self, self.generation == armed, self.current?.id == id else { return }
+            self.dismiss()
         }
     }
 
@@ -600,17 +622,28 @@ final class ModulaToastCenter {
     func dismiss() {
         timer?.cancel()
         current = nil
+        queue.removeAll { $0.generation != generation }
         guard !queue.isEmpty else { return }
         let next = queue.removeFirst()
+        let armed = generation
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(260))
-            guard self?.current == nil else { self?.queue.insert(next, at: 0); return }
-            self?.present(next)
+            // An account change during the gap drops `next` outright — it
+            // is not re-queued behind the next account's toasts.
+            guard let self, self.generation == armed, next.generation == armed else { return }
+            guard self.current == nil else { self.queue.insert(next, at: 0); return }
+            self.present(next)
         }
     }
 
     func performAction() {
-        current?.action?()
+        // The closure captures ids from the account that showed the toast;
+        // a stale one is dropped, never run under whoever signed in since.
+        guard let toast = current, toast.generation == generation else {
+            current = nil
+            return
+        }
+        toast.action?()
         dismiss()
     }
 }
@@ -768,6 +801,14 @@ private struct IslandToastPresenter: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
         .onAppear { sync(center.current) }
+        // Find 136: `displayed` outlives `current` by the closing morph, so
+        // an account change cuts it at once rather than fading the previous
+        // account's words out over the next account's screen.
+        .onChange(of: center.generation) { _, _ in
+            generation += 1
+            displayed = nil
+            morph = 0
+        }
         .onChange(of: center.current?.id) { _, _ in sync(center.current) }
         .onChange(of: center.current?.bump) { _, _ in
             if let c = center.current, c.id == displayed?.id { displayed = c }
