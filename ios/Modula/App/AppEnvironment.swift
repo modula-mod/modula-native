@@ -599,6 +599,12 @@ final class AppEnvironment {
     @ObservationIgnored private var accountScopeWasReset = false
 
     private func resetAccountScopedStores() {
+        // Find 136, first: a queued or paused toast Undo captures the
+        // departing account's ids (Activity events, an archived chat, a
+        // hidden post) and could reinsert or fire them under the next
+        // account. Drop current, queue, timer and paused state, and bump
+        // the generation so work already sleeping cannot land either.
+        ModulaToastCenter.shared.resetForAccountChange()
         home.resetForAccountChange()
         activity.resetForAccountChange()
         discover.resetForAccountChange()

@@ -306,6 +306,10 @@ struct MolibooLivingStudioView: View {
     }
 
     private var rail: some View {
+        // Six or seven named doors never fit one capsule honestly —
+        // "Certificates" used to truncate. The rail scrolls, every
+        // door keeps its whole name, and the capsule uses the width.
+        ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 6) {
             ForEach(Panel.visible) { p in
                 railButton(p.title, p.symbol, id: "studio.rail.\(p.rawValue)", selected: panel == p) {
@@ -317,19 +321,24 @@ struct MolibooLivingStudioView: View {
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 10)
+        }
+        .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(environment.isDark ? .white : .primary)
         .modulaGlass(in: Capsule(), interactive: false,
                      tint: environment.isDark ? Color.black.opacity(0.22) : Color.primary.opacity(0.04), specular: true)
-        .padding(.horizontal, 28).padding(.bottom, 28)
+        .padding(.horizontal, ModulaSpacing.md).padding(.bottom, ModulaSpacing.md)
+        .accessibilityIdentifier("studio.rail")
     }
 
     private func railButton(_ title: String, _ symbol: String, id: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.body.weight(.semibold))
-                Text(title).font(.caption2.weight(.semibold)).lineLimit(1)
+                Text(title).font(.caption2.weight(.semibold))
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.horizontal, ModulaSpacing.sm)
+            .frame(minWidth: 64, minHeight: 48)
             .foregroundStyle(selected ? teal : .primary)
             .background(selected ? teal.opacity(0.14) : .clear, in: Capsule())
         }
@@ -408,7 +417,9 @@ struct MolibooLivingStudioView: View {
             sheet(for: p)
             Spacer(minLength: 0)
         }
-        .presentationDetents(Self.sheetDetents)
+        // A certificate is read, not tried on: it may take the whole
+        // sheet. Dressing panels keep the stage in view.
+        .presentationDetents(p == .certificates ? [.fraction(0.72), .large] : Self.sheetDetents)
         .modulaSheetStyle()
         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         .presentationBackground {
@@ -459,7 +470,7 @@ struct MolibooLivingStudioView: View {
                 Text(director?.napping == true ? "Napping · Tap stage to wake" : "Tap an action to react")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
                 ForEach(MolibooPlay.allCases) { play in
                     let active = director?.lastReaction == play.rawValue
                     Button {
@@ -475,7 +486,7 @@ struct MolibooLivingStudioView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: play.symbol).font(.subheadline.weight(.bold))
-                            Text(play.title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                            Text(play.title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, minHeight: 42)
                     }
@@ -509,7 +520,7 @@ struct MolibooLivingStudioView: View {
                 Text("Active: \(controller?.expression.title ?? "Idle")")
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 10)], spacing: 10) {
                 ForEach(MolibooExpression.allCases, id: \.self) { e in
                     let selected = controller?.expression == e && e != .blink
                     Button {
@@ -518,7 +529,7 @@ struct MolibooLivingStudioView: View {
                     } label: {
                         VStack(spacing: 3) {
                             Image(systemName: expressionSymbol(e)).font(.subheadline.weight(.bold))
-                            Text(e.title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                            Text(e.title).font(.caption.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, minHeight: 48)
                     }

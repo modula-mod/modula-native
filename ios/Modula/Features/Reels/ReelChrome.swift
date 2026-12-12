@@ -272,7 +272,9 @@ struct ReelQuickMenu: View {
     var captionsOn: Bool
     var clearDisplay: Bool
     var onRate: (Float) -> Void
-    var onNotInterested: () -> Void
+    /// Find 164A: a local, in-memory hide — not feed feedback, so it
+    /// is not labelled "Not interested".
+    var onHide: () -> Void
     var onSave: () -> Void
     var onToggleCaptions: () -> Void
     var onToggleClear: () -> Void
@@ -373,7 +375,7 @@ struct ReelQuickMenu: View {
 
             Divider().padding(.horizontal, ModulaSpacing.sm)
 
-            row("Not interested", symbol: "eye.slash", id: "reels.menu.notinterested", action: onNotInterested)
+            row("Hide reel", symbol: "eye.slash", id: "reels.menu.hide", action: onHide)
                 .padding(.vertical, ModulaSpacing.xxs)
         }
         .frame(width: 270)
@@ -536,6 +538,9 @@ enum ReelCaptionStyle {
     nonisolated(unsafe) private static var cache: [String: AttributedString] = [:]
     nonisolated(unsafe) private static var tagCache: [String: [String]] = [:]
     static func hashtags(_ caption: String) -> [String] {
+        // Find 253a B1: chips are tappable and read aloud ("Search #tag"),
+        // so a tag inside a spoiler or details body must never become one.
+        let caption = ModulaRichText.redactingHiddenContent(in: caption)
         if let hit = tagCache[caption] { return hit }
         let tags = caption.split(whereSeparator: \.isWhitespace).compactMap { token -> String? in
             let t = String(token)

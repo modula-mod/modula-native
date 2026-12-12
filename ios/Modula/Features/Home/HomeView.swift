@@ -1532,13 +1532,14 @@ struct HomeView: View {
             ))
             Task { await app.postActions.recordShare(post) }
             HapticEngine.shared.play(.lightImpact)
-        case "hide":
+        case "hide", "not-interested":
+            // Find 164A: in-memory only, nothing learns from it.
             app.postActions.hideLocally(post)
             app.home.syncVisibleEngagement()
-        case "not-interested":
-            app.postActions.hideLocally(post)
-            app.home.syncVisibleEngagement()
-            app.navigation.flash("You’ll see fewer posts like this", symbol: "eye.slash")
+            app.navigation.flash(PostFeedbackTruth.postHiddenForNow, symbol: "eye.slash", actionTitle: "Undo") {
+                app.postActions.unhideLocally(post)
+                app.home.syncVisibleEngagement()
+            }
         case "report":
             reportTarget = post
             HapticEngine.shared.play(.warning)

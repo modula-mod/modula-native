@@ -376,6 +376,18 @@ final class NotificationPriorityTests: XCTestCase {
         XCTAssertFalse(unlabelled.voiceOver.contains("because"))
     }
 
+    func testAnnouncementMirrorDecodesFlagged() {
+        let payload: JSONValue = .array([
+            .object(["id": .string("ann"), "type": .string("admin_announcement"), "body": .string("news"),
+                     "priorityTier": .string("standard"), "priorityReason": .string("An announcement from Modula, shown in Activity.")]),
+            .object(["id": .string("like"), "type": .string("like"), "body": .string("liked")])
+        ])
+        let events = ActivityPayloadDecoder.page(from: payload).events
+        XCTAssertTrue(events[0].isAnnouncement)
+        XCTAssertEqual(events[0].priority?.tier, .standard)
+        XCTAssertFalse(events[1].isAnnouncement)
+    }
+
     func testRulesDecodeAndLabels() {
         let rules = NotificationPriorityRulesSection.Rule.decode(.object([
             "rules": .array([
