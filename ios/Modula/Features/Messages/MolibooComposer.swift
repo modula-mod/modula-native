@@ -23,7 +23,13 @@ import SwiftUI
 // only words that leave the phone are the ones typed into this sheet,
 // only when Search is tapped (never per keystroke), and in an encrypted
 // chat only after an explicit, per-opening consent, because that query
-// goes to Modula search and is not end-to-end encrypted.
+// goes to Modula search and is not end-to-end encrypted. The search is
+// scoped to the linkable kinds and sent `ephemeral=true` (server #447), asking the
+// server to record no recent search — a fresh repository alone never
+// stopped the SERVER recording one. The response must acknowledge it;
+// a server too old to know the field ignores it and records as usual,
+// so the disclosure says that up front and the sheet says it again,
+// plainly, when the acknowledgement does not come back.
 
 /// One card Moliboo may offer: a real search hit, narrowed to the kinds
 /// that have a real destination link, with everything the card and the
@@ -82,6 +88,12 @@ struct MolibooComposerCard: Identifiable, Hashable, Sendable {
 }
 
 enum MolibooComposerCards {
+    /// Exactly what this sheet asks the server for, in one scoped call:
+    /// the kinds that have a real destination. Never the unscoped index,
+    /// where notes, vault folders and module records would crowd the
+    /// page, take audit paths, and then be dropped here anyway.
+    static let linkableEntityTypes = ["profile", "post", "module", "module-release"]
+
     /// Hits become cards only where a real link exists. Other indexed
     /// kinds (events, module records, topics and anything the index adds
     /// later) are dropped rather than given a guessed destination, and
@@ -105,10 +117,15 @@ enum MolibooComposerCards {
                     excerpt: hit.excerpt, handle: hit.handle,
                     link: ModulaShareLink.post(hit.id))
             case "module", "module-release":
-                card = MolibooComposerCard(
-                    id: "module:\(hit.moduleID ?? hit.id)", kind: .module, title: hit.title,
-                    excerpt: hit.excerpt, handle: nil,
-                    link: ModulaShareLink.module(hit.moduleID ?? hit.id))
+                // Fail closed: a release hit's own id is the release id,
+                // so without the decoder's real moduleID there is no
+                // honest destination, and no card.
+                card = hit.moduleID.map { moduleID in
+                    MolibooComposerCard(
+                        id: "module:\(moduleID)", kind: .module, title: hit.title,
+                        excerpt: hit.excerpt, handle: nil,
+                        link: ModulaShareLink.module(moduleID))
+                }
             default:
                 card = nil
             }
@@ -143,6 +160,10 @@ struct MolibooComposerSheet: View {
     /// Per opening, never remembered: consent given last week in another
     /// chat is not consent for this query in this one.
     @State private var encryptedConsent = false
+    /// Set when a search came back without the server's ephemeral
+    /// acknowledgement: those words may be in the account's history,
+    /// and the sheet must not let the disclosure's hope stand as fact.
+    @State private var historyUnconfirmed = false
     @State private var molibooName: String?
     @State private var searchTask: Task<Void, Never>?
     @FocusState private var fieldFocused: Bool
@@ -162,6 +183,7 @@ struct MolibooComposerSheet: View {
                 disclosure
                 queryField
                 if isEncrypted { consentRow }
+                if historyUnconfirmed { historyWarning }
                 results
             }
             .padding(.horizontal, ModulaLayout.contentInset)
@@ -196,8 +218,8 @@ struct MolibooComposerSheet: View {
     private var disclosure: some View {
         Label {
             Text(isEncrypted
-                 ? "This chat is end-to-end encrypted. Nothing from it — no messages, no draft — is sent anywhere. Only the words you type below would go to Modula search, and that search is not end-to-end encrypted."
-                 : "Only the words you type below are sent to Modula search, when you tap Search. This chat, its messages and your draft are not sent.")
+                 ? "This chat is end-to-end encrypted. Nothing from it — no messages, no draft — is sent anywhere. Only the words you type below would go to Modula search, and that search is not end-to-end encrypted. Modula is asked not to save them in your search history; a server not yet updated may still save them, and this sheet will say so if that happens."
+                 : "Only the words you type below are sent to Modula search, when you tap Search. This chat, its messages and your draft are not sent. Modula is asked not to save those words in your search history; a server not yet updated may still save them, and this sheet will say so if that happens.")
                 .font(.footnote)
         } icon: {
             Image(systemName: isEncrypted ? "lock.fill" : "hand.raised.fill")
@@ -237,6 +259,17 @@ struct MolibooComposerSheet: View {
         }
         .accessibilityHint("Needed before searching from an encrypted chat. Asked again every time.")
         .accessibilityIdentifier("messages.composer.moliboo.consent")
+    }
+
+    private var historyWarning: some View {
+        Label {
+            Text("This server did not confirm the no-history request, so the words you searched may have been saved in your Modula search history.")
+                .font(.footnote)
+        } icon: {
+            Image(systemName: "clock.arrow.circlepath")
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityIdentifier("messages.composer.moliboo.history-warning")
     }
 
     @ViewBuilder
@@ -339,12 +372,15 @@ struct MolibooComposerSheet: View {
         let client = app.client
         searchTask = Task { @MainActor in
             do {
-                // A fresh repository, not the Search panel's store: a query
-                // typed in a chat must not become the panel's state, its
-                // recents, or anyone else's results.
+                // A fresh repository, not the Search panel's store, so a
+                // query typed in a chat never becomes the panel's state —
+                // and scoped + ephemeral on the wire, because only the
+                // server can keep it out of the account's search history.
                 let page = try await GreenfieldDiscoverRepository(client: client)
-                    .search(query: trimmed, entityType: nil, cursor: nil)
+                    .searchEphemeral(query: trimmed,
+                                     entityTypes: MolibooComposerCards.linkableEntityTypes)
                 guard !Task.isCancelled else { return }
+                historyUnconfirmed = page.ephemeral != true
                 cards = MolibooComposerCards.cards(from: page.results)
                 dismissedIDs = []
                 searchedQuery = trimmed
