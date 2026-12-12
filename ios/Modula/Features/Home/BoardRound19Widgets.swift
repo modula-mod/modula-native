@@ -237,6 +237,18 @@ struct BoardNextEventFace: View {
         .task(id: phase == .active) {
             model.refreshAccess()
             model.reload()
+            // The minute timeline only re-renders; it never re-read
+            // EventKit, so an event that ended (or was added) while
+            // the Board stayed open read "Now" until the next
+            // background/foreground cycle. Re-read once a minute
+            // while active -- the same cadence the face displays.
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled else { return }
+                model.refreshAccess()
+                model.reload()
+            }
         }
     }
 
@@ -319,7 +331,7 @@ struct BoardNextEventFace: View {
 enum BoardMemories {
     /// Picks the photo for "On this day": the same month/day in an earlier year first,
     /// then the same week; returns the index into `dates` and how many years ago it was.
-    static func pick(_ dates: [Date], now: Date = .now, calendar: Calendar = .current) -> (index: Int, yearsAgo: Int)? {
+    static func pick(_ dates: [Date], now: Date = .now, calendar: Calendar = .current) -> (index: Int, yearsAgo: Int, distance: Int)? {
         let today = calendar.dateComponents([.year, .month, .day], from: now)
         var best: (index: Int, yearsAgo: Int, distance: Int)?
         for (index, date) in dates.enumerated() {
@@ -332,8 +344,13 @@ enum BoardMemories {
             let candidate = (index, nowYear - year, distance)
             if best == nil || distance < best!.distance || (distance == best!.distance && candidate.1 > best!.yearsAgo) { best = candidate }
         }
-        return best.map { ($0.index, $0.yearsAgo) }
+        return best.map { ($0.index, $0.yearsAgo, $0.distance) }
     }
+
+    /// "On this day" only when it is: the pick allows three days
+    /// either way, and those photos used to carry the exact-day
+    /// heading anyway.
+    static func heading(distance: Int) -> String { distance == 0 ? "On this day" : "This week" }
 
     static func caption(yearsAgo: Int) -> String {
         yearsAgo == 1 ? "1 year ago" : "\(yearsAgo) years ago"
@@ -343,10 +360,11 @@ enum BoardMemories {
 @MainActor @Observable
 final class BoardMemoriesModel {
     static let shared = BoardMemoriesModel()
-    enum Access: Equatable { case unknown, granted, denied }
+    nonisolated enum Access: Equatable, Sendable { case unknown, granted, denied }
     private(set) var access: Access = .unknown
     private(set) var image: UIImage?
     private(set) var caption: String?
+    private(set) var heading: String?
     private(set) var loadedDay: String?
 
     init() { refreshAccess() }
@@ -371,7 +389,6 @@ final class BoardMemoriesModel {
         guard access == .granted else { return }
         let day = Date.now.formatted(.iso8601.year().month().day())
         guard force || loadedDay != day else { return }
-        loadedDay = day
         let options = PHFetchOptions()
         options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
@@ -382,9 +399,18 @@ final class BoardMemoriesModel {
         result.enumerateObjects { asset, _, _ in
             if let date = asset.creationDate { assets.append(asset); dates.append(date) }
         }
-        guard let pick = BoardMemories.pick(dates) else { image = nil; caption = nil; return }
+        guard let pick = BoardMemories.pick(dates) else {
+            image = nil; caption = nil; heading = nil; loadedDay = day; return
+        }
+        // loadedDay is set only on a real answer. It used to be set
+        // before the fetch, so one failed (often iCloud) image
+        // request meant "No memories today" for the rest of the day
+        // with no retry on reappear.
+        guard let fetched = await Self.requestImage(assets[pick.index], side: 700) else { return }
         caption = BoardMemories.caption(yearsAgo: pick.yearsAgo)
-        image = await Self.requestImage(assets[pick.index], side: 700)
+        heading = BoardMemories.heading(distance: pick.distance)
+        image = fetched
+        loadedDay = day
     }
 
     private static func requestImage(_ asset: PHAsset, side: CGFloat) async -> UIImage? {
@@ -424,7 +450,7 @@ struct BoardMemoriesFace: View {
                         LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
                         if size != .circle, let caption = model.caption {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("On this day").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                                Text(model.heading ?? "This week").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
                                 Text(verbatim: caption).font(.system(size: size == .small ? 16 : 19, weight: .bold)).foregroundStyle(.white)
                             }
                             .padding(BoardMetrics.padding)
@@ -482,7 +508,16 @@ final class BoardNowPlayingModel {
     private(set) var artist: String?
     private(set) var artwork: UIImage?
     private(set) var isPlaying = false
-    private(set) var authorized = MPMediaLibrary.authorizationStatus() == .authorized
+    nonisolated enum Access: Equatable, Sendable { case unknown, granted, denied }
+    private(set) var access: Access = BoardNowPlayingModel.access(for: MPMediaLibrary.authorizationStatus())
+    nonisolated static func access(for status: MPMediaLibraryAuthorizationStatus) -> Access {
+        switch status {
+        case .authorized: .granted
+        case .denied, .restricted: .denied
+        case .notDetermined: .unknown
+        @unknown default: .unknown
+        }
+    }
     private var observing = false
     private let player = MPMusicPlayerController.systemMusicPlayer
 
@@ -490,12 +525,15 @@ final class BoardNowPlayingModel {
         let status = await withCheckedContinuation { (continuation: CheckedContinuation<MPMediaLibraryAuthorizationStatus, Never>) in
             MPMediaLibrary.requestAuthorization { continuation.resume(returning: $0) }
         }
-        authorized = status == .authorized
+        access = Self.access(for: status)
         start()
     }
 
     func start() {
-        guard authorized else { return }
+        // Re-read: permission may have changed in Settings while
+        // this singleton was alive.
+        access = Self.access(for: MPMediaLibrary.authorizationStatus())
+        guard access == .granted else { return }
         if !observing {
             observing = true
             player.beginGeneratingPlaybackNotifications()
@@ -537,7 +575,20 @@ struct BoardNowPlayingFace: View {
     var body: some View {
         let family = BoardFamily(size)
         Group {
-            if !model.authorized {
+            if model.access == .denied {
+                // A refused permission cannot be re-asked in app: the
+                // old face kept offering Allow, which silently did
+                // nothing for ever.
+                VStack(spacing: 6) {
+                    Image(systemName: "music.note").font(.system(size: 28, weight: .semibold))
+                    Text("Music is off").font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center)
+                    if family != .round && family != .inline {
+                        Text("Allow it in Settings › Modula").font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                }
+                .padding(BoardMetrics.padding)
+                .accessibilityElement(children: .combine)
+            } else if model.access == .unknown {
                 VStack(spacing: 10) {
                     Image(systemName: "music.note").font(.system(size: 28, weight: .semibold))
                     if family != .round && family != .inline {
@@ -599,7 +650,7 @@ struct BoardNowPlayingFace: View {
     private func controls(compact: Bool) -> some View {
         HStack(spacing: compact ? 10 : 22) {
             Button { model.skip(forward: false) } label: {
-                Image(systemName: "backward.fill").frame(width: 36, height: 36)
+                Image(systemName: "backward.fill").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Previous")
             Button { model.togglePlay() } label: {
@@ -611,7 +662,7 @@ struct BoardNowPlayingFace: View {
             }
             .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
             Button { model.skip(forward: true) } label: {
-                Image(systemName: "forward.fill").frame(width: 36, height: 36)
+                Image(systemName: "forward.fill").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Next")
         }

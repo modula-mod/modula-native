@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import MediaPlayer
 @testable import Modula
 
 final class Round19Tests: XCTestCase {
@@ -62,6 +63,15 @@ final class Round19Tests: XCTestCase {
         XCTAssertNil(BoardMemories.pick([date(2024, 6, 1)], now: now, calendar: calendar))
         XCTAssertEqual(BoardMemories.caption(yearsAgo: 1), "1 year ago")
         XCTAssertEqual(BoardMemories.caption(yearsAgo: 4), "4 years ago")
+        XCTAssertEqual(pick?.distance, 0)
+        // A photo two days off is this week, never "On this day".
+        let near = BoardMemories.pick([date(2025, 12, 2)], now: now, calendar: calendar)
+        XCTAssertEqual(near?.distance, 2)
+        XCTAssertEqual(BoardMemories.heading(distance: 0), "On this day")
+        XCTAssertEqual(BoardMemories.heading(distance: 2), "This week")
+        XCTAssertEqual(BoardNowPlayingModel.access(for: .denied), .denied)
+        XCTAssertEqual(BoardNowPlayingModel.access(for: .notDetermined), .unknown)
+        XCTAssertEqual(BoardNowPlayingModel.access(for: .authorized), .granted)
     }
 
     func testNextEventPickingAndRelativeTime() {

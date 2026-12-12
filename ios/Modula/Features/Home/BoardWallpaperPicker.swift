@@ -35,6 +35,7 @@ struct BoardWallpaperPicker: View {
     var onApply: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var systemScheme
     @State private var pending: String?
 
     private var shown: String { pending ?? current }
@@ -84,7 +85,7 @@ struct BoardWallpaperPicker: View {
                 mockWidget(symbol: "music.note", wide: true)
             }
             .padding(18)
-            .environment(\.colorScheme, shown == "none" ? .light : .dark)
+            .environment(\.colorScheme, shown == "none" ? systemScheme : .dark)
         }
         .frame(height: 250)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
