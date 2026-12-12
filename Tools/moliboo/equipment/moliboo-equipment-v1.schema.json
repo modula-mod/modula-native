@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Moliboo cosmetic equipment v1 (E1). Normative validator: equipment.mjs (family anchors, kind/slot, ladder order). No stats, price or capability field exists.",
+  "title": "Moliboo cosmetic equipment v1 (E1). Normative validator: equipment.mjs (per-slot family table, kind/slot, ladder order, reserved display claims, per-slot art size). No structured stats, price or capability field exists; display text may not claim them either.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,7 +12,8 @@
     "kind",
     "rarity",
     "fits",
-    "art"
+    "art",
+    "boundDefault"
   ],
   "properties": {
     "schemaVersion": {
@@ -127,7 +128,7 @@
         "size": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "maximum": 4
+          "maximum": 1.5
         },
         "pivot": {
           "type": "object",
@@ -159,25 +160,25 @@
           "properties": {
             "x": {
               "type": "number",
-              "minimum": -2,
-              "maximum": 2
+              "minimum": -0.35,
+              "maximum": 0.35
             },
             "y": {
               "type": "number",
-              "minimum": -2,
-              "maximum": 2
+              "minimum": -0.35,
+              "maximum": 0.35
             }
           }
         },
         "rotationDeg": {
           "type": "number",
-          "minimum": -360,
-          "maximum": 360
+          "minimum": -180,
+          "maximum": 180
         },
         "drawOrder": {
           "type": "integer",
-          "minimum": -1000,
-          "maximum": 1000
+          "minimum": -100,
+          "maximum": 100
         }
       }
     },

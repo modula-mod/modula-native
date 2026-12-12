@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Server-defined gear profile v1 (E3). Provisional ceilings; normative validator equipment.mjs. Never client-declared, never shown without a live consuming game.",
+  "title": "Server-defined gear profile v1 (E3). Provisional ceilings; normative validator equipment.mjs, which REQUIRES the game and the item (id/slot/ladder match, accepted stats, enhancement inside the tier budget and game caps). Set synergy is not here: a set is defined once in moliboo-gear-set-v1. Never client-declared, never shown without a live consuming game.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -44,78 +44,27 @@
         "might": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
+          "maximum": 12
         },
         "guard": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
+          "maximum": 12
         },
         "agility": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
+          "maximum": 12
         },
         "heart": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
+          "maximum": 12
         },
         "spark": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
-        }
-      }
-    },
-    "set": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "setId",
-        "piecesRequired",
-        "stats"
-      ],
-      "properties": {
-        "setId": {
-          "type": "string",
-          "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"
-        },
-        "piecesRequired": {
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 8
-        },
-        "stats": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "might": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 30
-            },
-            "guard": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 30
-            },
-            "agility": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 30
-            },
-            "heart": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 30
-            },
-            "spark": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 30
-            }
-          }
+          "maximum": 12
         }
       }
     },
@@ -126,27 +75,27 @@
         "might": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
+          "maximum": 1
         },
         "guard": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
+          "maximum": 1
         },
         "agility": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
+          "maximum": 1
         },
         "heart": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
+          "maximum": 1
         },
         "spark": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30
+          "maximum": 1
         }
       }
     },

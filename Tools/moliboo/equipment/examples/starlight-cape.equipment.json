@@ -8,11 +8,7 @@
   "rarity": "rare",
   "fits": [
     "groundedBlob",
-    "floatingBlob",
-    "wispDrop",
     "cub",
-    "spriteWinged",
-    "objectRigid",
     "longBody"
   ],
   "art": {

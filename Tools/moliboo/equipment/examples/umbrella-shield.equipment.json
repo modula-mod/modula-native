@@ -21,5 +21,33 @@
   "expression": {
     "material": "cloth"
   },
+  "setId": "rainy-day",
+  "enhancementLadder": [
+    {
+      "level": 1,
+      "effect": "sheen",
+      "plainSentence": "A soft sheen on the canopy."
+    },
+    {
+      "level": 2,
+      "effect": "richerMaterial",
+      "plainSentence": "Richer cloth and stitching."
+    },
+    {
+      "level": 3,
+      "effect": "softGlow",
+      "plainSentence": "A gentle glow along the ribs."
+    },
+    {
+      "level": 4,
+      "effect": "trail",
+      "plainSentence": "Tiny droplets drift behind."
+    },
+    {
+      "level": 5,
+      "effect": "signatureFlourish",
+      "plainSentence": "The umbrella twirls itself when your Moliboo laughs."
+    }
+  ],
   "boundDefault": "bound"
 }

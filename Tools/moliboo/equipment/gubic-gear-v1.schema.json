@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Gubic gear opt-in v1 (E3, schema only; no live game). Normative validator: equipment.mjs (mode fences, caps, ranked rule).",
+  "title": "Gubic gear opt-in v1 (E3, schema only; no live game). Normative validator: equipment.mjs (mode fences, caps, ranked rule). Scaling curve and normalised names have no formulas yet and are undefined-until-E2; explicitGearGame is a Forge-approved declaration, not a proof.",
   "type": "object",
   "additionalProperties": false,
   "required": [
