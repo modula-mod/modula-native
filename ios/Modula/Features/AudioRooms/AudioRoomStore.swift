@@ -65,7 +65,7 @@ final class AudioRoomStore {
         errorMessage = nil
         do {
             capabilities = try await repository.capabilities()
-            guard capabilities.canUse else {
+            guard capabilities.canBrowse else {
                 liveRooms = []
                 scheduledRooms = []
                 isLoading = false
@@ -98,9 +98,19 @@ final class AudioRoomStore {
         }
     }
 
-    /// Loads a room for preview without joining it.
+    /// Loads a room for preview without joining it. Capabilities are
+    /// fetched first, so a room opened directly (never through the list)
+    /// is gated exactly like one opened from the list — a disabled service
+    /// shows no room, and a build without media stays preview only.
     func loadPreview(roomID: AudioRoomID) async {
+        isLoading = true
+        defer { isLoading = false }
         do {
+            capabilities = try await repository.capabilities()
+            guard capabilities.canBrowse else {
+                previewRoom = nil
+                return
+            }
             previewRoom = try await repository.room(roomID)
         } catch {
             errorMessage = error.localizedDescription
@@ -117,8 +127,11 @@ final class AudioRoomStore {
     /// so the caller can navigate to it (scheduled rooms open in detail).
     @discardableResult
     func create(title: String, description: String?, scheduledAt: Date?, recordingEnabled: Bool) async throws -> AudioRoom {
+        // No media client, no room to host (models C9). The UI hides the
+        // create action in preview; the store refuses it as well.
+        guard capabilities.canJoinAudio else { throw AudioRoomClientError.mediaUnavailable }
         let room = try await repository.create(
-            title: title, description: description, scheduledAt: scheduledAt, recordingEnabled: recordingEnabled
+            title: title, description: description, scheduledAt: scheduledAt, recordingEnabled: recordingEnabled && capabilities.canRecord
         )
         if room.state.isLive {
             await enter(room)
@@ -129,6 +142,10 @@ final class AudioRoomStore {
     }
 
     func join(roomID: AudioRoomID) async {
+        guard capabilities.canJoinAudio else {
+            errorMessage = AudioRoomCopy.mediaUnavailable
+            return
+        }
         isJoining = true
         errorMessage = nil
         defer { isJoining = false }
@@ -136,12 +153,16 @@ final class AudioRoomStore {
             let room = try await repository.join(roomID)
             await enter(room)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = AudioRoomCopy.joinErrorMessage(error)
         }
     }
 
     /// Starts a scheduled room now (host only) and enters it.
     func startScheduledRoom(roomID: AudioRoomID) async {
+        guard capabilities.canJoinAudio else {
+            errorMessage = AudioRoomCopy.mediaUnavailable
+            return
+        }
         isJoining = true
         errorMessage = nil
         defer { isJoining = false }
@@ -239,7 +260,9 @@ final class AudioRoomStore {
     // MARK: - Hand raise / invites
 
     func raiseHand() async {
-        guard let room = currentRoom else { return }
+        // Raising a hand to speak into a room with no audio is theatre.
+        // Lowering stays allowed, so a hand raised earlier can be cleared.
+        guard capabilities.canJoinAudio, let room = currentRoom else { return }
         localHandRaised = true
         do {
             apply(try await repository.raiseHand(room.id))
@@ -309,12 +332,16 @@ final class AudioRoomStore {
         }
     }
 
-    /// My own mic. Local-only until a real audio path lands (see `isMuted`).
+    /// My own mic. Refused without a media client: toggling a flag that
+    /// controls nothing audible is exactly the fake control preview exists
+    /// to remove (models C9).
     func toggleMute() {
+        guard capabilities.canJoinAudio else { return }
         isMuted.toggle()
     }
 
     func toggleSpeaker() {
+        guard capabilities.canJoinAudio else { return }
         isSpeakerOn.toggle()
         try? AudioRoomAudioSession.setSpeaker(isSpeakerOn)
     }
@@ -323,7 +350,9 @@ final class AudioRoomStore {
     /// been enabled when the room was created. The client never completes a
     /// recording — it uploads no audio (models C4).
     func toggleRecording() async {
-        guard let room = currentRoom else { return }
+        // The server's `recording: true` claim is not a recording path:
+        // without media there is nothing to capture and no playable clip.
+        guard capabilities.canRecord, let room = currentRoom else { return }
         isWorking = true
         defer { isWorking = false }
         do {
@@ -361,10 +390,14 @@ final class AudioRoomStore {
         }
     }
 
-    func loadClips() async {
-        guard let room = currentRoom else { return }
+    /// Clips for a room, joined or only previewed. Defaulting to the
+    /// current room alone made an ended room opened from the list claim
+    /// "No clips were saved" without ever asking the server.
+    func loadClips(roomID: AudioRoomID? = nil) async {
+        guard let id = roomID ?? currentRoom?.id else { return }
+        clips = []
         do {
-            clips = try await repository.clips(room.id)
+            clips = try await repository.clips(id)
         } catch {
             errorMessage = error.localizedDescription
         }

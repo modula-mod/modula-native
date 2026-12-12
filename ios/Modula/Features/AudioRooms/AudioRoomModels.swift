@@ -64,10 +64,16 @@ import Foundation
 //       configures a voice-chat audio session and renders mute state from the
 //       server-sent `mutedByHost` flags — it never invents audio,
 //       participants or a speaking indicator (the server sends no speaking
-//       flag).
-//   C10 Eligibility (age / follower gates) is enforced by the server at
-//       create/join; the client surfaces the server's error, it does not
-//       invent a local gate.
+//       flag). Until a media client lands, rooms are therefore a labelled
+//       preview of real server state only: no Listen in, create/start,
+//       hand-raise, mute, speaker or recording control is offered, and the
+//       store refuses those actions too (see `AudioRoomAvailability`). The
+//       server capabilities DTO carries no media field, so nothing the
+//       server says — including `recording: true` — can turn audio on here.
+//   C10 No age / follower gate was found in the audio-room service or in
+//       route registration naming audio rooms (2026-12-12 audit), so the
+//       client must not claim one exists. It invents no local gate either;
+//       server errors at create/join are surfaced as they are.
 //   C11 Reactions are free (paid gifts come later, after P2).
 
 typealias AudioRoomID = String
@@ -279,26 +285,79 @@ struct AudioRoomReactionSummary: Sendable, Equatable {
     static let empty = AudioRoomReactionSummary(totals: [:], total: 0)
 }
 
+/// What this build can honestly offer for audio rooms. `previewOnly` is
+/// the state until a media client lands (models C9): real rooms, seats and
+/// counts from the server, with no control that pretends sound exists.
+enum AudioRoomAvailability: Sendable, Equatable {
+    case unavailable
+    case previewOnly
+    case liveAudio
+}
+
 /// `capabilities` block of `GET /v1/audio-rooms/capabilities` (server
 /// `AudioRoomCapabilitiesDto`, flat — no `audioRooms` wrapper, C1).
 /// Everything defaults off: room UI only appears when the server says rooms
 /// are enabled (no fake rooms, no fake capability).
 struct AudioRoomCapabilities: Sendable, Equatable {
     var enabled = false
+    /// The server's recording claim, kept as reported. It is NOT permission
+    /// to record: `canRecord` also requires a media client in this build,
+    /// because today there is no audio path and no playable clip (C6/C9).
     var recordingEnabled = false
     var schedulingEnabled = false
     var maxSpeakers = AudioRoomLimits.maxSpeakers
     var maxCoHosts = 0
     var reactionKinds: [AudioRoomReactionKind] = AudioRoomReactionKind.allCases
+    /// Whether THIS build contains a live audio (SFU) client. The decoder
+    /// never sets this — the server DTO has no media field, and a server
+    /// flag could not conjure a client anyway. Only landing the media
+    /// client changes it.
+    var hasMediaClient = false
 
     static let disabled = AudioRoomCapabilities()
 
-    /// Rooms are offered when the server has them enabled. There is no
-    /// protocol-version gate here: the server sends no version in this DTO
-    /// and the socket speaks v1, checked against the ticket at connect time.
-    var canUse: Bool {
+    /// Real rooms can be browsed when the server has them enabled. There is
+    /// no protocol-version gate here: the server sends no version in this
+    /// DTO and the socket speaks v1, checked against the ticket at connect
+    /// time. Browsing is not joining — see `canJoinAudio`.
+    var canBrowse: Bool {
         enabled && maxSpeakers >= 2
     }
+
+    var availability: AudioRoomAvailability {
+        guard canBrowse else { return .unavailable }
+        return hasMediaClient ? .liveAudio : .previewOnly
+    }
+
+    /// Listening, speaking, creating or starting a room all need sound.
+    var canJoinAudio: Bool { availability == .liveAudio }
+
+    var canRecord: Bool { canJoinAudio && recordingEnabled }
+}
+
+/// User-facing honesty copy for audio rooms, in one place so the list, the
+/// room and the store's refusals cannot drift apart.
+enum AudioRoomCopy {
+    static let previewTitle = "Preview — live audio isn’t here yet"
+    static let previewMessage = "These are real rooms from the server, but this build has no live audio yet: you can’t listen, speak or record, and rooms can’t be started from here. Room details, stage seats and counts are shown as the server reports them."
+    static let mediaUnavailable = "Live audio isn’t available in this build yet, so rooms are preview only."
+
+    /// Join refusal copy. The server answers a removed participant and a
+    /// blocked join with the same `FORBIDDEN` code, and the client only
+    /// receives the code — so this must not assert which one happened, and
+    /// must not fall through to the generic module-permissions wording.
+    static func joinErrorMessage(_ error: Error) -> String {
+        if let apiError = error as? APIError, case .rejected(_, "FORBIDDEN") = apiError {
+            return "You can’t join this room — you may have been removed from it, or joining isn’t available to you."
+        }
+        return error.localizedDescription
+    }
+}
+
+enum AudioRoomClientError: Error, LocalizedError {
+    case mediaUnavailable
+
+    var errorDescription: String? { AudioRoomCopy.mediaUnavailable }
 }
 
 // MARK: - Decoding

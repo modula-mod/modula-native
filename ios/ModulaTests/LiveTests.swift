@@ -549,3 +549,68 @@ final class LiveChatSendStateTests: XCTestCase {
         XCTAssertFalse(LiveError.rateLimited.chatOutcomeUnknown)
     }
 }
+
+/// Audio rooms honesty (SCREEN-COMMUNITIES slice 4): this build has no media
+/// client, so a server that enables rooms — and even claims recording —
+/// yields a labelled preview of real state, never Listen in, mute, speaker
+/// or recording. Kept in this existing file: the audio account-reset test's
+/// file and the project file are both owned by open PRs.
+final class AudioRoomHonestyTests: XCTestCase {
+    private func capabilities(_ raw: String) -> AudioRoomCapabilities {
+        let value = try! JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8))
+        return AudioRoomPayloadDecoder.capabilities(value)
+    }
+
+    func testEnabledServerWithRecordingClaimIsPreviewOnlyWithoutMedia() {
+        let caps = capabilities("""
+        {"capabilities": {"enabled": true, "maxSpeakers": 13, "maxCoHosts": 3,
+         "maxDurationMs": 14400000, "maxScheduleAheadMs": 2592000000,
+         "reactionKinds": ["love"], "recording": true}}
+        """)
+        XCTAssertTrue(caps.canBrowse, "real rooms stay browsable")
+        XCTAssertEqual(caps.availability, .previewOnly)
+        XCTAssertFalse(caps.canJoinAudio)
+        XCTAssertTrue(caps.recordingEnabled, "the server claim is kept as reported")
+        XCTAssertFalse(caps.canRecord, "but it is never acted on without media")
+        XCTAssertFalse(caps.hasMediaClient, "the decoder can never conjure a media client")
+    }
+
+    func testDisabledOrDegenerateCapabilitiesAreUnavailable() {
+        XCTAssertEqual(AudioRoomCapabilities.disabled.availability, .unavailable)
+        XCTAssertEqual(capabilities(#"{"capabilities": {"enabled": false, "recording": true}}"#).availability,
+                       .unavailable)
+        XCTAssertEqual(capabilities(#"{"capabilities": {"enabled": true, "maxSpeakers": 1, "recording": true}}"#).availability,
+                       .unavailable)
+        XCTAssertEqual(AudioRoomPayloadDecoder.capabilities(nil).availability, .unavailable)
+    }
+
+    func testMediaClientIsTheOnlyWayToLiveAudioAndRecordingStillNeedsTheServer() {
+        var caps = capabilities(#"{"capabilities": {"enabled": true, "maxSpeakers": 13, "recording": true}}"#)
+        caps.hasMediaClient = true
+        XCTAssertEqual(caps.availability, .liveAudio)
+        XCTAssertTrue(caps.canJoinAudio)
+        XCTAssertTrue(caps.canRecord)
+
+        var noRecording = capabilities(#"{"capabilities": {"enabled": true, "maxSpeakers": 13, "recording": false}}"#)
+        noRecording.hasMediaClient = true
+        XCTAssertTrue(noRecording.canJoinAudio)
+        XCTAssertFalse(noRecording.canRecord)
+    }
+
+    func testPreviewCopySaysNoListeningSpeakingOrRecording() {
+        XCTAssertTrue(AudioRoomCopy.previewMessage.contains("can’t listen, speak or record"))
+        XCTAssertTrue(AudioRoomCopy.previewMessage.contains("real rooms"))
+        XCTAssertEqual(AudioRoomClientError.mediaUnavailable.errorDescription,
+                       AudioRoomCopy.mediaUnavailable)
+    }
+
+    func testRemovedOrBlockedJoinCopyDoesNotAssertWhichOrMentionModules() {
+        // The server answers removed and blocked joins with the same
+        // FORBIDDEN code, and the client receives only the code.
+        let message = AudioRoomCopy.joinErrorMessage(APIError.rejected(403, "FORBIDDEN"))
+        XCTAssertTrue(message.contains("may have been removed"))
+        XCTAssertFalse(message.contains("module"))
+        XCTAssertFalse(AudioRoomCopy.joinErrorMessage(APIError.rejected(409, "CONFLICT"))
+            .contains("removed"))
+    }
+}
