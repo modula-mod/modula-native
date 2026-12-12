@@ -2012,6 +2012,13 @@ struct ProductHubView: View {
     @State private var isSearchPresented = false
     @State private var spinePanelOpen = false
     @State private var appliedRoute = false
+    /// Non-observable scroll observation (P1): frames arrive every
+    /// scroll frame and invalidate nothing; the session is written
+    /// only when a user scroll settles.
+    @State private var scrollTracker = ProductHubScrollTracker()
+    /// True until prepare() reads this identity's hint flag, so the
+    /// hint can never flash for someone who already answered it.
+    @State private var spineHintSeen = true
 
     init(route: ProductHubRoute) {
         self.route = route
@@ -2034,14 +2041,16 @@ struct ProductHubView: View {
     var body: some View {
         let all = items
         let spine = spineState(all)
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 Text("Modules, games and everything else Modula can gain — in one place.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .id(ProductHubScrollAnchors.topTarget)
                 sessionState
-                chrome(all, spine: spine)
-                content(all, spinePresent: spine != nil)
+                chrome(all, spine: spine, proxy: proxy)
+                content(all, spinePresent: spine != nil, proxy: proxy)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             // The shelf reserves the spine's width, so no cell, price or
@@ -2054,6 +2063,38 @@ struct ProductHubView: View {
             .padding(.bottom, shellChromeMetrics.contentBottomInset + 72)
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.modules)
+        }
+        .coordinateSpace(name: ProductHubScrollAnchors.coordinateSpace)
+        .onPreferenceChange(ProductHubScrollFrameKey.self) { frames in
+            scrollTracker.frames = frames
+        }
+        .onScrollGeometryChange(for: ProductHubScrollGeometry.self) { geometry in
+            ProductHubScrollGeometry(
+                offset: (geometry.contentOffset.y + geometry.contentInsets.top).rounded(),
+                topInset: geometry.contentInsets.top)
+        } action: { _, geometry in
+            scrollTracker.geometry = geometry
+        }
+        // The session hears about a scroll once, when the user's own
+        // scroll settles (P1). Tracking/interacting/decelerating are
+        // the finger's phases; a programmatic restore is .animating or
+        // silent, so it can never record itself.
+        .onScrollPhaseChange { _, phase in
+            switch phase {
+            case .tracking, .interacting, .decelerating:
+                scrollTracker.userScrolledLocation = session.scrollLocation
+            case .idle:
+                if scrollTracker.userScrolledLocation != nil {
+                    recordSettledScroll()
+                } else if scrollTracker.geometry.offset <= 1 {
+                    // A programmatic arrival at the very top (tab
+                    // reselect) is a place too: it must not resurrect
+                    // the anchor it just left.
+                    session.recordScroll(.top, for: session.scrollLocation)
+                }
+            default:
+                break
+            }
         }
         // Outside tap dismisses the district panel (EDGE-REEL 3.3:
         // nothing is modal). Simultaneous, so the shelf keeps every
@@ -2069,8 +2110,12 @@ struct ProductHubView: View {
                         districts: spine.districts, currentIndex: spine.index,
                         side: spine.side, query: session.query,
                         haptics: spineHaptics, sounds: spineSounds,
-                        panelOpen: $spinePanelOpen) { district in
-                        withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy) {
+                        panelOpen: $spinePanelOpen,
+                        hintVisible: ProductHubSpineHintStore.shouldShow(
+                            seen: spineHintSeen, districtCount: spine.districts.count),
+                        onHintAnswered: answerSpineHint) { district in
+                        changeLocation(all, proxy: proxy,
+                                       animation: reduceMotion ? .easeInOut(duration: 0.18) : .snappy) {
                             session.select(district.place)
                             session.kind = district.kind
                         }
@@ -2135,11 +2180,95 @@ struct ProductHubView: View {
             prepare()
             await loadGubic()
         }
+        }
+    }
+
+    // MARK: Per-district scroll anchors (POLISH-SELECTION P1)
+
+    /// One settled user scroll, recorded by item id. Anything else —
+    /// a restore, a crossfade, an empty shelf — records nothing, so a
+    /// stored place is never overwritten by a view that was not there.
+    private func recordSettledScroll() {
+        let location = session.scrollLocation
+        guard scrollTracker.userScrolledLocation == location else { return }
+        scrollTracker.userScrolledLocation = nil
+        if let capture = ProductHubScrollAnchors.capture(
+            location: location, geometry: scrollTracker.geometry,
+            frames: scrollTracker.frames) {
+            session.recordScroll(capture, for: location)
+        }
+    }
+
+    /// The one manual location change, whoever asked: spine detent or
+    /// tap, panel, segment, rail, place swipe, an empty state's door.
+    /// The outgoing shelf's settled place is recorded first (a scrub
+    /// that interrupts a deceleration still keeps it), then the
+    /// incoming district lands on its own anchor. A cancelled scrub
+    /// is just a change back to the start, whose anchor no preview
+    /// shelf was ever allowed to overwrite.
+    private func changeLocation(_ all: [ProductHubItem], proxy: ScrollViewProxy,
+                                animation: Animation?, _ mutate: () -> Void) {
+        let before = session.scrollLocation
+        recordSettledScroll()
+        if let animation {
+            withAnimation(animation) { mutate() }
+        } else {
+            mutate()
+        }
+        let location = session.scrollLocation
+        guard location != before else { return }
+        restoreScroll(all, location: location, proxy: proxy)
+    }
+
+    /// Land on the anchor, or honestly at the top. One frame for the
+    /// new shelf to lay out, the section first so a lazy stack has
+    /// realised it, then the item — no animation of the scroll itself,
+    /// because the content crossfade is the transition. The token
+    /// coalesces a fast scrub to its latest detent.
+    private func restoreScroll(_ all: [ProductHubItem], location: String,
+                               proxy: ScrollViewProxy) {
+        let landing = ProductHubScrollAnchors.landing(
+            anchor: session.scrollAnchors[location], sections: hubSections(all))
+        scrollTracker.restoreToken += 1
+        let token = scrollTracker.restoreToken
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard scrollTracker.restoreToken == token,
+                  session.scrollLocation == location else { return }
+            var transaction = Transaction()
+            transaction.animation = nil
+            switch landing {
+            case .top:
+                withTransaction(transaction) {
+                    proxy.scrollTo(ProductHubScrollAnchors.topTarget, anchor: .top)
+                }
+            case .section(let sectionID):
+                withTransaction(transaction) {
+                    proxy.scrollTo(ProductHubScrollAnchors.sectionTarget(sectionID), anchor: .top)
+                }
+            case .item(let sectionID, let itemID):
+                withTransaction(transaction) {
+                    proxy.scrollTo(ProductHubScrollAnchors.sectionTarget(sectionID), anchor: .top)
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+                guard scrollTracker.restoreToken == token,
+                      session.scrollLocation == location else { return }
+                withTransaction(transaction) {
+                    proxy.scrollTo(ProductHubScrollAnchors.itemTarget(itemID), anchor: .top)
+                }
+            }
+        }
+    }
+
+    private func answerSpineHint() {
+        guard !spineHintSeen else { return }
+        spineHintSeen = true
+        ProductHubSpineHintStore().markSeen(accountID: app.auth.account?.accountId)
     }
 
     // MARK: Chrome — stays put while content changes
 
-    @ViewBuilder private func chrome(_ all: [ProductHubItem], spine: (districts: [ProductHubDistrict], index: Int, side: ProductHubSpineSide)?) -> some View {
+    @ViewBuilder private func chrome(_ all: [ProductHubItem], spine: (districts: [ProductHubDistrict], index: Int, side: ProductHubSpineSide)?, proxy: ScrollViewProxy) -> some View {
         let yours = ProductHubSections.counted(all, place: .yours, query: "", waitingOnly: false).count
         let updates = ProductHubSections.counted(all, place: .updates, query: "", waitingOnly: false).count
         let relevant = placeItems(all)
@@ -2153,7 +2282,8 @@ struct ProductHubView: View {
             ModulaSegmentedControl(
                 "Product Hub",
                 selection: Binding(get: { session.place }, set: { place in
-                    withAnimation(reduceMotion ? nil : .snappy) { session.select(place) }
+                    changeLocation(all, proxy: proxy,
+                                   animation: reduceMotion ? nil : .snappy) { session.select(place) }
                 }),
                 segments: [
                     (ProductHubPlace.discover, "Discover"),
@@ -2169,7 +2299,8 @@ struct ProductHubView: View {
                 total: relevant.count,
                 selected: session.kind
             ) { kind in
-                withAnimation(reduceMotion ? nil : .snappy) { session.kind = kind }
+                changeLocation(all, proxy: proxy,
+                               animation: reduceMotion ? nil : .snappy) { session.kind = kind }
             }
         }
 
@@ -2193,8 +2324,8 @@ struct ProductHubView: View {
                 Spacer()
                 if session.hasFilters {
                     Button("Clear") {
+                        // Clear is not a selection (P3): silent.
                         withAnimation(reduceMotion ? nil : .snappy) { session.clearFilters() }
-                        HapticEngine.shared.play(.selection)
                     }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
@@ -2234,21 +2365,28 @@ struct ProductHubView: View {
 
     // MARK: Content
 
-    @ViewBuilder private func content(_ all: [ProductHubItem], spinePresent: Bool) -> some View {
+    /// The sections this location renders — one derivation for the
+    /// shelf and for resolving its scroll anchor, so they cannot
+    /// disagree about what exists.
+    private func hubSections(_ all: [ProductHubItem]) -> [ProductHubSection] {
+        let scoped = session.isWaiting ? all.filter { !$0.state.isBrowsable } : all
+        return ProductHubSections.make(
+            items: scoped, place: session.place, kind: session.kind,
+            query: session.query, sort: session.sort,
+            recents: ProductHubRecents.load(), saved: ProductHubSaved.load())
+    }
+
+    @ViewBuilder private func content(_ all: [ProductHubItem], spinePresent: Bool, proxy: ScrollViewProxy) -> some View {
         let catalogueLoading = app.catalogue.loading && app.catalogue.products.isEmpty
         if catalogueLoading && all.isEmpty {
             ModulaLoadingState(title: "Loading Product Hub…")
         } else if let error = app.catalogue.error, all.isEmpty {
             ModulaErrorState(message: error) { Task { await reload() } }
         } else {
-            let scoped = session.isWaiting ? all.filter { !$0.state.isBrowsable } : all
-            let sections = ProductHubSections.make(
-                items: scoped, place: session.place, kind: session.kind,
-                query: session.query, sort: session.sort,
-                recents: ProductHubRecents.load(), saved: ProductHubSaved.load())
+            let sections = hubSections(all)
             if sections.isEmpty {
-                emptyState(spinePresent: spinePresent)
-                    .modifier(placeSwipe(spinePresent: spinePresent))
+                emptyState(all, spinePresent: spinePresent, proxy: proxy)
+                    .modifier(placeSwipe(all, spinePresent: spinePresent, proxy: proxy))
                     .transition(contentTransition)
             } else {
                 ForEach(sections) { section in
@@ -2257,13 +2395,30 @@ struct ProductHubView: View {
                         ForEach(section.items) { item in
                             ProductHubItemCard(item: item, launches: section.launches,
                                                gubicStore: gubic, showsActions: true, onOpen: open)
+                                .id(ProductHubScrollAnchors.itemTarget(item.id))
+                                // The card's frame, for the district's
+                                // scroll anchor (P1). A background
+                                // reader lays out nothing and reports
+                                // into the non-observable tracker.
+                                .background {
+                                    GeometryReader { geometry in
+                                        Color.clear.preference(
+                                            key: ProductHubScrollFrameKey.self,
+                                            value: [ProductHubScrollFrame(
+                                                location: session.scrollLocation,
+                                                sectionID: section.id, itemID: item.id,
+                                                minY: geometry.frame(in: .named(ProductHubScrollAnchors.coordinateSpace)).minY,
+                                                maxY: geometry.frame(in: .named(ProductHubScrollAnchors.coordinateSpace)).maxY)])
+                                    }
+                                }
                         }
                     }
                     .accessibilityIdentifier("product-hub.section.\(section.id)")
                     // Content only, never chrome or the kind rail; see
                     // the conflict map in ProductHubLayouts.
-                    .modifier(placeSwipe(spinePresent: spinePresent))
+                    .modifier(placeSwipe(all, spinePresent: spinePresent, proxy: proxy))
                     .transition(contentTransition)
+                    .id(ProductHubScrollAnchors.sectionTarget(section.id))
                 }
             }
             sourceNotes
@@ -2271,9 +2426,14 @@ struct ProductHubView: View {
         }
     }
 
-    private func placeSwipe(spinePresent: Bool) -> ProductHubPlaceSwipe {
-        ProductHubPlaceSwipe(place: session.place, enabled: !isSearchPresented) {
-            session.select($0, spinePresent: spinePresent)
+    private func placeSwipe(_ all: [ProductHubItem], spinePresent: Bool,
+                            proxy: ScrollViewProxy) -> ProductHubPlaceSwipe {
+        // No animation of our own: the swipe modifier already wraps
+        // the commit in its spring (or none, under Reduce Motion).
+        ProductHubPlaceSwipe(place: session.place, enabled: !isSearchPresented) { place in
+            changeLocation(all, proxy: proxy, animation: nil) {
+                session.select(place, spinePresent: spinePresent)
+            }
         }
     }
 
@@ -2414,7 +2574,7 @@ struct ProductHubView: View {
     /// Failure and filter first (ProductHubEmptyContent): no confident
     /// headline over a list that never fully arrived, and Coming soon
     /// with nothing waiting says exactly that.
-    @ViewBuilder private func emptyState(spinePresent: Bool) -> some View {
+    @ViewBuilder private func emptyState(_ all: [ProductHubItem], spinePresent: Bool, proxy: ScrollViewProxy) -> some View {
         let query = session.query.trimmingCharacters(in: .whitespacesAndNewlines)
         switch ProductHubEmptyContent.resolve(
             place: session.place, kind: session.kind, query: session.query,
@@ -2455,7 +2615,8 @@ struct ProductHubView: View {
                     } ?? "Nothing is waiting to become available right now. What is published is in the Hub.",
                     symbol: "clock")
                 Button("Browse the Hub") {
-                    withAnimation(reduceMotion ? nil : .snappy) { session.waitingOnly = false }
+                    changeLocation(all, proxy: proxy,
+                                   animation: reduceMotion ? nil : .snappy) { session.waitingOnly = false }
                 }
                 .font(.subheadline.weight(.semibold))
                 .frame(minHeight: 44)
@@ -2475,7 +2636,8 @@ struct ProductHubView: View {
                     message: "What you install will live here, on your version, under your control.",
                     symbol: "square.and.arrow.down")
                 Button("Browse the Hub") {
-                    withAnimation(reduceMotion ? nil : .snappy) {
+                    changeLocation(all, proxy: proxy,
+                                   animation: reduceMotion ? nil : .snappy) {
                         session.select(.discover, spinePresent: spinePresent)
                     }
                 }
@@ -2525,6 +2687,7 @@ struct ProductHubView: View {
         if session.adopt(accountID: app.auth.account?.accountId) {
             appliedRoute = false
         }
+        spineHintSeen = ProductHubSpineHintStore().isSeen(accountID: app.auth.account?.accountId)
         guard !appliedRoute else { return }
         appliedRoute = true
         if session.apply(route) { isSearchPresented = true }

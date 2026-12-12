@@ -580,8 +580,8 @@ struct ModuleDetailV2View: View {
                 // pushing a second copy of this page (open() would stack it).
                 if installed {
                     Button("Version History") {
+                        // A scroll is not a selection (P3): silent.
                         withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo(ModuleDetailSection.versionHistory, anchor: .top) }
-                        HapticEngine.shared.play(.selection)
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(ModulaColor.accent)
@@ -1233,7 +1233,10 @@ struct ModuleDetailV2View: View {
     }
 
     private func open() {
-        HapticEngine.shared.play(.confirmation)
+        // No confirmation haptic on the tap (P3): opening can still
+        // ask for a redownload or fail, and .confirmation is the
+        // success notification — success is only ever the server's
+        // word, once, in the lifecycle results below.
         Task { await openInstalledRelease() }
     }
 

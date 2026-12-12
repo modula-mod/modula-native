@@ -55,9 +55,10 @@ enum ProductHubSort: String, CaseIterable, Identifiable {
 
 /// The Hub's memory for the session, scoped to one identity: place, kind,
 /// query and sort persist across detail, install and back. Clearing them is
-/// an explicit act, never a side effect of navigation. Scroll position is
-/// the navigation stack's own — the Hub view stays mounted under a pushed
-/// detail, so back lands exactly where you left.
+/// an explicit act, never a side effect of navigation. Each district also
+/// keeps its own scroll anchor (POLISH-SELECTION P1), by item id, so
+/// returning to a shelf lands where you left it; under a pushed detail the
+/// Hub view stays mounted, so back needs no anchor at all.
 @MainActor @Observable
 final class ProductHubSession {
     static let shared = ProductHubSession()
@@ -74,6 +75,28 @@ final class ProductHubSession {
     /// resurrect when you come back.
     var waitingOnly = false
     var isWaiting: Bool { waitingOnly && place == .discover }
+
+    /// Per-district scroll anchors, by item id (P1). Not rendered, so
+    /// observation-ignored: writing one on scroll settle never recomputes
+    /// the catalogue. Session only — a relaunch starts at the top, and an
+    /// identity change resets them with everything else.
+    @ObservationIgnored var scrollAnchors: [String: ProductHubScrollAnchor] = [:]
+
+    /// The scroll location these anchors are keyed by: the district id
+    /// (`ProductHubDistrict.id`), with the Coming soon layer named so it
+    /// can never borrow Discover's place.
+    var scrollLocation: String {
+        "\(place.rawValue).\(kind ?? "all")\(isWaiting ? ".waiting" : "")"
+    }
+
+    /// One settled scroll, recorded: the top is a real answer (it clears
+    /// the anchor), an item replaces it.
+    func recordScroll(_ capture: ProductHubScrollAnchors.Capture, for location: String) {
+        switch capture {
+        case .top: scrollAnchors[location] = nil
+        case .item(let anchor): scrollAnchors[location] = anchor
+        }
+    }
 
     /// The one manual place change (segment, swipe, empty-state button).
     /// While the District Spine is the control, places are districts and
@@ -150,6 +173,7 @@ final class ProductHubSession {
         query = ""
         sort = .name
         waitingOnly = false
+        scrollAnchors = [:]
     }
 
     var hasFilters: Bool {
@@ -673,6 +697,112 @@ enum ProductHubSections {
     }
 }
 
+// MARK: Per-district scroll anchors (POLISH-SELECTION P1)
+
+/// Where a district was left: an item id and the section it sat in, never
+/// an offset — offsets lie when counts, type size or the spine inset
+/// change, and an id either still exists or honestly does not.
+struct ProductHubScrollAnchor: Equatable, Sendable {
+    let sectionID: String
+    let itemID: String
+}
+
+/// One rendered card's frame in the Hub scroll view's own coordinate
+/// space, tagged with the location it was rendered for so a crossfading
+/// outgoing shelf can never be recorded as the incoming one's place.
+struct ProductHubScrollFrame: Equatable, Sendable {
+    let location: String
+    let sectionID: String
+    let itemID: String
+    let minY: CGFloat
+    let maxY: CGFloat
+}
+
+struct ProductHubScrollFrameKey: PreferenceKey {
+    static let defaultValue: [ProductHubScrollFrame] = []
+    static func reduce(value: inout [ProductHubScrollFrame],
+                       nextValue: () -> [ProductHubScrollFrame]) {
+        value += nextValue()
+    }
+}
+
+/// The scroll view's own geometry, from `onScrollGeometryChange`: the
+/// true offset (0 at the top, the repo's `contentOffset + insets`
+/// reading, because a content sentinel lies under a large title) and
+/// the top inset, which is where the visible shelf actually begins in
+/// the named coordinate space the card frames are reported in. Held in
+/// a non-observable tracker with the frames — never root state, so a
+/// scroll frame invalidates nothing; the session is written on settle.
+struct ProductHubScrollGeometry: Equatable, Sendable {
+    var offset: CGFloat = 0
+    var topInset: CGFloat = 0
+}
+
+enum ProductHubScrollAnchors {
+    static let coordinateSpace = "productHub.scroll"
+    static let topTarget = "product-hub.top"
+    static func sectionTarget(_ sectionID: String) -> String { "product-hub.section-target.\(sectionID)" }
+    static func itemTarget(_ itemID: String) -> String { "product-hub.item.\(itemID)" }
+
+    /// A settled scroll, read honestly: the top, or the first card still
+    /// on screen. Nil when nothing on screen belongs to this location
+    /// (mid-transition, an empty shelf), so a stored anchor is never
+    /// overwritten by a view that was not really there.
+    enum Capture: Equatable, Sendable {
+        case top
+        case item(ProductHubScrollAnchor)
+    }
+
+    static func capture(location: String, geometry: ProductHubScrollGeometry,
+                        frames: [ProductHubScrollFrame]) -> Capture? {
+        if geometry.offset <= 1 { return .top }
+        let mine = frames
+            .filter { $0.location == location && $0.maxY > geometry.topInset + 1 }
+            .sorted { $0.minY < $1.minY }
+        guard let first = mine.first else { return nil }
+        return .item(ProductHubScrollAnchor(sectionID: first.sectionID, itemID: first.itemID))
+    }
+
+    /// Where a returning district lands. The item wins wherever it now
+    /// sits (Continue may have moved it); a gone item lands at the top of
+    /// its section; a gone section, or no anchor, is the top of the Hub.
+    /// Never a guessed offset.
+    enum Landing: Equatable, Sendable {
+        case top
+        case section(String)
+        case item(sectionID: String, itemID: String)
+    }
+
+    static func landing(anchor: ProductHubScrollAnchor?,
+                        sections: [ProductHubSection]) -> Landing {
+        guard let anchor, !sections.isEmpty else { return .top }
+        if let section = sections.first(where: { $0.items.contains { $0.id == anchor.itemID } }) {
+            return .item(sectionID: section.id, itemID: anchor.itemID)
+        }
+        if sections.contains(where: { $0.id == anchor.sectionID }) {
+            return .section(anchor.sectionID)
+        }
+        return .top
+    }
+}
+
+/// The live scroll observation, deliberately not observable: frames
+/// and geometry arrive every scroll frame and must invalidate nothing.
+/// Only a settled user scroll is written to the session, so a scrub's
+/// preview shelves — restored, clamped or crossfading — can never
+/// overwrite the place they were left in.
+@MainActor
+final class ProductHubScrollTracker {
+    var frames: [ProductHubScrollFrame] = []
+    var geometry = ProductHubScrollGeometry()
+    /// The location the user's own finger is scrolling, from the scroll
+    /// phase. Programmatic restores never set it.
+    var userScrolledLocation: String?
+    /// Latest restore wins: a fast scrub coalesces to its last detent,
+    /// never a queue of stale landings.
+    var restoreToken = 0
+}
+
 // MARK: Empty states — filter and failure first
 
 /// What an empty Hub may say (review 6307658573 B). A failed source that
@@ -708,6 +838,29 @@ enum ProductHubEmptyContent: Equatable {
 
 // MARK: Gestures and motion
 //
+// One feedback vocabulary (POLISH-SELECTION P3), audited against every
+// call site in the Hub and its detail. Silence is a word in it, and the
+// system always wins: silent switch and VoiceOver for the tick (ambient
+// session, `ProductHubSpineTick`), the Settings haptics gate inside
+// `HapticEngine`, and the reel's own toggles for spine feedback.
+//
+//   Event                              Haptic              Sound
+//   Detent crossed                     selection           the tick, if on
+//   District committed, panel opened   drop (soft), once   none
+//   A real selection (kind chip,       selection           none
+//     version, Save toggle)
+//   Card tap                           the press style's   none
+//                                      own, never doubled
+//   Install / switch / uninstall       success, once, on   none in the Hub
+//     confirmed by the server          confirmation only
+//   Failure the user must act on       failure             none
+//   Cancel, spine ends, touch-down,    nothing             nothing
+//     scroll, dismiss, Clear, Open
+//
+// The tick is the Hub's only sound. No install or unlock jingle until
+// there is a real unlock to celebrate, designed once, Modula-wide.
+//
+
 // Conflict map, checked against the shell before adding anything:
 //   * Left edge 22pt is the sidebar at a tab root and the system Back
 //     gesture when pushed; right edge 28pt is the profile strip. The Hub
@@ -833,7 +986,9 @@ struct ProductHubPlaceSwipe: ViewModifier {
             withAnimation(reduceMotion ? nil : .snappy) { offset = 0 }
             return
         }
-        HapticEngine.shared.play(.selection)
+        // A committed place is the vocabulary's one soft drop, the same
+        // word the spine uses — selection belongs to detents.
+        HapticEngine.shared.play(.drop)
         if reduceMotion {
             offset = 0
             select(destination)
@@ -878,6 +1033,8 @@ struct ProductHubKindRail: View {
     private func chip(title: String, symbol: String, count: Int, kind: String?) -> some View {
         let isSelected = selected == kind
         return Button {
+            // Already selected is not a selection: no haptic, no work.
+            guard !isSelected else { return }
             HapticEngine.shared.play(.selection)
             onSelect(kind)
         } label: {
@@ -1194,11 +1351,13 @@ extension AppEnvironment {
 //     over it, panels cover it, Hub search hides it, and the Coming
 //     soon collection (not a district) falls back to segment + rail.
 //
-// Known bound: the live Hub is one ScrollView with no per-district
-// scroll anchors, so scrubbing keeps the one offset (clamped by the
-// shelf) rather than restoring each district's place. Query, sort and
-// filters persist because they are the one session's, and a scrub never
-// fetches — every district renders from the warm item list.
+// One ScrollView still, but each district keeps its own scroll anchor
+// by item id (P1, `ProductHubScrollAnchors`): a scrub previews each
+// shelf where it was left, a cancelled scrub returns the starting
+// district and its anchor untouched, and only a settled user scroll is
+// ever recorded. Query, sort and filters persist because they are the
+// one session's, and a scrub never fetches — every district renders
+// from the warm item list.
 
 enum ProductHubSpineSide: String, CaseIterable, Identifiable {
     case right, left, off
@@ -1328,6 +1487,78 @@ enum ProductHubDistricts {
         guard max(abs(translation.width), abs(translation.height)) > 10 else { return nil }
         return abs(translation.height) >= abs(translation.width) / 1.2
     }
+
+    /// The awake name flag belongs to its node, not the spine's centre
+    /// (P1): how far the flag's centre sits from the window's centre,
+    /// following the ring mid-scrub, clamped so an end district's flag
+    /// neither floats away from its node nor clips outside the window
+    /// at larger type. Transform only; the flag never takes touches.
+    static func flagOffset(current: Int, count: Int, ringOffset: CGFloat = 0,
+                           flagHeight: CGFloat = 40) -> CGFloat {
+        let range = window(count: count, current: current)
+        guard !range.isEmpty else { return 0 }
+        let height = CGFloat(range.count) * pitch
+        let position = min(max(current - range.lowerBound, 0), range.count - 1)
+        let nodeCentre = (CGFloat(position) + 0.5) * pitch + ringOffset
+        let half = min(flagHeight / 2, height / 2)
+        return min(max(nodeCentre, half), height - half) - height / 2
+    }
+
+    /// How the named panel arrives (P2): it grows from its door — the
+    /// current node on the spine's edge — or, under Reduce Motion, it
+    /// simply fades at final geometry. The panel is laid out at final
+    /// size either way; entrance is transform and opacity only.
+    enum PanelEntrance: Equatable {
+        case fade
+        case grow(UnitPoint)
+    }
+
+    static func panelEntrance(reduceMotion: Bool, side: ProductHubSpineSide,
+                              current: Int, count: Int) -> PanelEntrance {
+        guard !reduceMotion else { return .fade }
+        let range = window(count: count, current: current)
+        guard !range.isEmpty else { return .fade }
+        let position = min(max(current - range.lowerBound, 0), range.count - 1)
+        // Panel and node window are the same height and centred
+        // together, so the node's fraction is the door's fraction.
+        // Physical sides: the overlay is forced left-to-right, so a
+        // left spine's panel grows from its leading edge.
+        return .grow(UnitPoint(
+            x: side == .left ? 0 : 1,
+            y: (CGFloat(position) + 0.5) / CGFloat(range.count)))
+    }
+}
+
+/// The spine's one-time hint (P1), per identity. The identity-scoped
+/// route that exists is `FirstRunCompletionStore`'s: UserDefaults, a
+/// per-account key, and the prefix family registered in
+/// `AccountScopedDefaultsPurge` so a departed identity's key never
+/// lingers. No identity, no hint — there is nobody to remember it for,
+/// and a global flag would spend one person's hint on another.
+struct ProductHubSpineHintStore: Sendable {
+    nonisolated(unsafe) private let defaults: UserDefaults
+    static let prefix = "productHub.spine.hintSeen.v1."
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func isSeen(accountID: String?) -> Bool {
+        guard let accountID, !accountID.isEmpty else { return true }
+        return defaults.bool(forKey: Self.prefix + accountID)
+    }
+
+    func markSeen(accountID: String?) {
+        guard let accountID, !accountID.isEmpty else { return }
+        defaults.set(true, forKey: Self.prefix + accountID)
+    }
+
+    /// Shown only where the spine itself is honest: a signed-in
+    /// identity who has not seen or answered it, and at least the
+    /// spine's minimum of real districts.
+    static func shouldShow(seen: Bool, districtCount: Int) -> Bool {
+        !seen && districtCount >= ProductHubDistricts.minimum
+    }
 }
 
 /// One synthesised tick, Modula's own: a short low-passed noise burst
@@ -1400,6 +1631,10 @@ struct ProductHubDistrictSpine: View {
     /// Owned by the Hub, so an outside tap and any district or
     /// search change underneath can dismiss it.
     @Binding var panelOpen: Bool
+    /// The one-time hint (P1): shown until dismissed, and answered
+    /// permanently by the first real use of the spine.
+    var hintVisible = false
+    var onHintAnswered: () -> Void = {}
     var onSelect: (ProductHubDistrict) -> Void
 
     @Environment(AppEnvironment.self) private var app
@@ -1415,6 +1650,7 @@ struct ProductHubDistrictSpine: View {
     @State private var cancelling = false
     @State private var awake = false
     @State private var awakeToken = 0
+    @ScaledMetric(relativeTo: .subheadline) private var flagHeight: CGFloat = 40
 
     private var effective: Int { cancelling ? (startIndex ?? currentIndex) : (candidate ?? currentIndex) }
     private var district: ProductHubDistrict { districts[min(max(effective, 0), districts.count - 1)] }
@@ -1429,7 +1665,11 @@ struct ProductHubDistrictSpine: View {
                 spine
             }
         }
-        .animation(reduceMotion ? nil : .snappy, value: panelOpen)
+        // A short spring for the grow; Reduce Motion keeps the fade
+        // alone, at final geometry (DESIGN 2.3). Interruptible either
+        // way: an outside tap or a scrub mid-entrance simply wins.
+        .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: panelOpen)
+        .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: hintVisible)
         .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: awake)
     }
 
@@ -1461,17 +1701,64 @@ struct ProductHubDistrictSpine: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: 220, height: ProductHubDistricts.panelHeight(count: districts.count))
             .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
-            .transition(.opacity)
+            .transition(panelTransition)
         } else if awake {
             Text(cancelling ? "Release to stay" : flagText(district))
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
                 .padding(.horizontal, 14)
-                .frame(minHeight: 40)
+                .frame(minHeight: flagHeight)
                 .background { surface(Capsule()) }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+                // Anchored to its node (P1), transform only.
+                .offset(y: ProductHubDistricts.flagOffset(
+                    current: effective, count: districts.count,
+                    ringOffset: reduceMotion || cancelling ? 0 : ringOffset,
+                    flagHeight: flagHeight))
                 .transition(.opacity)
+        } else if hintVisible {
+            // One quiet line, once per identity, never a tour. Tapping
+            // a node, opening the panel or scrubbing answers it for
+            // good; the close button is for people who need none of it.
+            HStack(spacing: 2) {
+                Text("Drag to move around the Hub")
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 14)
+                    .padding(.vertical, 8)
+                Button {
+                    onHintAnswered()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss hint")
+                .accessibilityIdentifier("product-hub.spine.hint.dismiss")
+            }
+            .frame(maxWidth: 230)
+            .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
+            .accessibilityIdentifier("product-hub.spine.hint")
+            .transition(.opacity)
+        }
+    }
+
+    /// The panel grows from its door (P2): final layout from frame
+    /// one, scale from the current node plus opacity, one glass
+    /// surface, no animated frame, blur or material. System menus
+    /// stay system menus — this is the one Hub panel that is ours.
+    private var panelTransition: AnyTransition {
+        switch ProductHubDistricts.panelEntrance(
+            reduceMotion: reduceMotion, side: side,
+            current: currentIndex, count: districts.count) {
+        case .fade:
+            .opacity
+        case .grow(let origin):
+            .scale(scale: 0.82, anchor: origin).combined(with: .opacity)
         }
     }
 
@@ -1564,6 +1851,8 @@ struct ProductHubDistrictSpine: View {
                         return
                     }
                     axisLocked = true
+                    // A real scrub is the hint answered.
+                    onHintAnswered()
                 }
                 panelOpen = false
                 let index = ProductHubDistricts.detent(
@@ -1601,7 +1890,11 @@ struct ProductHubDistrictSpine: View {
                     let tapped = startWindowLower
                         + min(max(Int(value.startLocation.y / ProductHubDistricts.pitch), 0), visible - 1)
                     if tapped == start {
+                        onHintAnswered()
                         panelOpen.toggle()
+                        // Opening is the vocabulary's soft drop; closing
+                        // is a dismissal, and dismissals are silent.
+                        if panelOpen, haptics { HapticEngine.shared.play(.drop) }
                     } else {
                         panelOpen = false
                         commit(tapped)
@@ -1613,9 +1906,14 @@ struct ProductHubDistrictSpine: View {
     }
 
     private func commit(_ index: Int) {
-        guard districts.indices.contains(index) else { return }
+        // The district you are already in is not a commit: no haptic
+        // for a VoiceOver action or panel row that changes nothing.
+        guard districts.indices.contains(index), index != currentIndex else { return }
+        onHintAnswered()
         onSelect(districts[index])
-        if haptics { HapticEngine.shared.play(.navigation) }
+        // One word for a committed district, however it was reached:
+        // the scrub release's soft drop, not a second navigation tick.
+        if haptics { HapticEngine.shared.play(.drop) }
         awake = true
         restSoon()
     }

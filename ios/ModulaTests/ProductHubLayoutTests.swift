@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -640,5 +641,156 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         // The spine never sits under the shell's 28pt / 22pt edge strips.
         XCTAssertGreaterThan(ProductHubSpineSide.right.edgeClearance, 28)
         XCTAssertGreaterThan(ProductHubSpineSide.left.edgeClearance, 22)
+    }
+
+    // MARK: Polish P1-P3 (POLISH-SELECTION)
+
+    /// A settled scroll is an item id, the top is a real answer, and a
+    /// shelf that is not this location's records nothing.
+    func testScrollAnchorCapture() {
+        let frames = [
+            ProductHubScrollFrame(location: "discover.module", sectionID: "kind.module",
+                                  itemID: "a", minY: -80, maxY: -10),
+            ProductHubScrollFrame(location: "discover.module", sectionID: "kind.module",
+                                  itemID: "b", minY: 0, maxY: 70),
+            ProductHubScrollFrame(location: "discover.module", sectionID: "kind.module",
+                                  itemID: "c", minY: 80, maxY: 150),
+            // The crossfading outgoing shelf, still realised.
+            ProductHubScrollFrame(location: "yours.all", sectionID: "yours",
+                                  itemID: "z", minY: -20, maxY: 50),
+        ]
+        XCTAssertEqual(
+            ProductHubScrollAnchors.capture(
+                location: "discover.module",
+                geometry: ProductHubScrollGeometry(offset: 400, topInset: 0), frames: frames),
+            .item(ProductHubScrollAnchor(sectionID: "kind.module", itemID: "b")))
+        // Under a large title the visible shelf begins at the inset.
+        XCTAssertEqual(
+            ProductHubScrollAnchors.capture(
+                location: "discover.module",
+                geometry: ProductHubScrollGeometry(offset: 400, topInset: 100), frames: frames),
+            .item(ProductHubScrollAnchor(sectionID: "kind.module", itemID: "c")))
+        XCTAssertEqual(
+            ProductHubScrollAnchors.capture(
+                location: "discover.module",
+                geometry: ProductHubScrollGeometry(offset: 0, topInset: 100), frames: frames),
+            .top)
+        XCTAssertNil(ProductHubScrollAnchors.capture(
+            location: "updates.all",
+            geometry: ProductHubScrollGeometry(offset: 400, topInset: 0), frames: frames))
+    }
+
+    /// Returning lands on the item wherever it now sits; a gone item
+    /// lands at its section's top; a gone section is the Hub's top.
+    func testScrollAnchorLandingAndMissingItem() {
+        let sections = [
+            ProductHubSection(id: "continue", title: "Continue", items: [item("b", kind: "module")]),
+            ProductHubSection(id: "yours", title: "Yours", items: [item("a", kind: "module")]),
+        ]
+        XCTAssertEqual(
+            ProductHubScrollAnchors.landing(
+                anchor: ProductHubScrollAnchor(sectionID: "yours", itemID: "b"), sections: sections),
+            .item(sectionID: "continue", itemID: "b"))
+        XCTAssertEqual(
+            ProductHubScrollAnchors.landing(
+                anchor: ProductHubScrollAnchor(sectionID: "yours", itemID: "gone"), sections: sections),
+            .section("yours"))
+        XCTAssertEqual(
+            ProductHubScrollAnchors.landing(
+                anchor: ProductHubScrollAnchor(sectionID: "saved", itemID: "gone"), sections: sections),
+            .top)
+        XCTAssertEqual(ProductHubScrollAnchors.landing(anchor: nil, sections: sections), .top)
+        XCTAssertEqual(
+            ProductHubScrollAnchors.landing(
+                anchor: ProductHubScrollAnchor(sectionID: "yours", itemID: "a"), sections: []),
+            .top)
+    }
+
+    /// The session keeps one anchor per district, the top clears it, a
+    /// preview location cannot touch the start's (the cancelled scrub),
+    /// and an identity reset leaves none behind.
+    func testSessionAnchorsPerDistrictAndCancelSafety() {
+        let session = ProductHubSession()
+        session.kind = "module"
+        XCTAssertEqual(session.scrollLocation, "discover.module")
+        let start = ProductHubScrollAnchor(sectionID: "kind.module", itemID: "b")
+        session.recordScroll(.item(start), for: "discover.module")
+        // Scrub previews record nothing in the view; even a recorded
+        // neighbour is its own key, so cancelling back finds the start
+        // exactly as it was left.
+        session.recordScroll(.top, for: "yours.all")
+        XCTAssertEqual(session.scrollAnchors["discover.module"], start)
+        XCTAssertNil(session.scrollAnchors["yours.all"])
+        session.recordScroll(.top, for: "discover.module")
+        XCTAssertNil(session.scrollAnchors["discover.module"])
+        session.recordScroll(.item(start), for: "discover.module")
+        session.reset()
+        XCTAssertTrue(session.scrollAnchors.isEmpty)
+        // Coming soon never borrows Discover's place.
+        session.waitingOnly = true
+        XCTAssertEqual(session.scrollLocation, "discover.all.waiting")
+    }
+
+    /// Once per identity, answered for good, never without one, and
+    /// only where the spine is honest.
+    func testSpineHintShownOncePerIdentity() throws {
+        let suite = "productHub.spine.hint.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProductHubSpineHintStore(defaults: defaults)
+        XCTAssertFalse(store.isSeen(accountID: "one"))
+        XCTAssertTrue(ProductHubSpineHintStore.shouldShow(seen: false, districtCount: 4))
+        XCTAssertFalse(ProductHubSpineHintStore.shouldShow(seen: false, districtCount: 3))
+        store.markSeen(accountID: "one")
+        XCTAssertTrue(store.isSeen(accountID: "one"))
+        XCTAssertFalse(ProductHubSpineHintStore.shouldShow(
+            seen: store.isSeen(accountID: "one"), districtCount: 5))
+        // Another identity has its own hint; no identity has none.
+        XCTAssertFalse(store.isSeen(accountID: "two"))
+        XCTAssertTrue(store.isSeen(accountID: nil))
+        XCTAssertTrue(store.isSeen(accountID: ""))
+    }
+
+    /// The flag sits on its node, clamped inside the window at the ends
+    /// and at larger type, including in a scrolled seven-node window.
+    func testFlagAnchoredToNodeAndClamped() {
+        let pitch = ProductHubDistricts.pitch
+        // Five districts, 220pt window: centres at 22...198.
+        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 2, count: 5), 0)
+        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 0, count: 5), -2 * pitch)
+        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 4, count: 5), 2 * pitch)
+        // A tall flag at an end is held inside, not clipped.
+        XCTAssertEqual(
+            ProductHubDistricts.flagOffset(current: 0, count: 5, flagHeight: 80),
+            40 - 110)
+        XCTAssertEqual(
+            ProductHubDistricts.flagOffset(current: 4, count: 5, flagHeight: 80),
+            110 - 40)
+        // Mid-scrub it follows the ring; past an end the clamp wins.
+        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 2, count: 5, ringOffset: 12), 12)
+        XCTAssertEqual(
+            ProductHubDistricts.flagOffset(current: 4, count: 5, ringOffset: 28, flagHeight: 80),
+            110 - 40)
+        // Twelve districts: the last window is 5..<12, so 11 is its end.
+        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 11, count: 12), 3 * pitch)
+        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 0, count: 0), 0)
+    }
+
+    /// The panel grows from the current node on the spine's edge;
+    /// Reduce Motion is the fade alone.
+    func testPanelEntranceBySideAndReduceMotion() {
+        XCTAssertEqual(
+            ProductHubDistricts.panelEntrance(reduceMotion: true, side: .right, current: 2, count: 5),
+            .fade)
+        XCTAssertEqual(
+            ProductHubDistricts.panelEntrance(reduceMotion: false, side: .right, current: 0, count: 5),
+            .grow(UnitPoint(x: 1, y: 0.5 / 5)))
+        XCTAssertEqual(
+            ProductHubDistricts.panelEntrance(reduceMotion: false, side: .left, current: 4, count: 5),
+            .grow(UnitPoint(x: 0, y: 4.5 / 5)))
+        // Scrolled window: 11 of 12 is the last visible node.
+        XCTAssertEqual(
+            ProductHubDistricts.panelEntrance(reduceMotion: false, side: .right, current: 11, count: 12),
+            .grow(UnitPoint(x: 1, y: 6.5 / 7)))
     }
 }
