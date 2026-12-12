@@ -35,6 +35,52 @@ enum CommandRegistry {
         }
     }
 
+    /// Find 59 nested pages, built fresh from the visible commands on
+    /// every read. There is no module action manifest in the runtime yet
+    /// (CommandAction.functionInvoke stays unsupported), so the Modules
+    /// page contains only the host's own open routes for installed
+    /// modules -- no module-registered or destructive actions are claimed.
+    /// A page with fewer than two commands is not a page; those commands
+    /// stay reachable from the root list and from search.
+    static func pages(capabilities: CommandCapabilitySnapshot) -> [CommandPage] {
+        let visible = visible(capabilities: capabilities)
+        let modules = visible.filter {
+            if case .moduleOpen = $0.action { return true }
+            return $0.id.rawValue.hasPrefix("module.")
+        }
+        let moduleIDs = Set(modules.map(\.id))
+        func page(_ id: String, _ title: String, _ subtitle: String, _ icon: String,
+                  _ commands: [ModulaCommand]) -> CommandPage? {
+            commands.count >= 2
+                ? CommandPage(id: id, title: title, subtitle: subtitle,
+                              icon: .init(icon), commands: commands)
+                : nil
+        }
+        return [
+            page("create", "Create", "Posts, stories and messages", "plus.circle",
+                 visible.filter { $0.category == .create && $0.id.rawValue != "create.picker" }),
+            page("go", "Go to", "Places in Modula", "arrow.right.circle",
+                 visible.filter {
+                     !moduleIDs.contains($0.id)
+                         && [.navigate, .open, .search, .share].contains($0.category)
+                 }),
+            page("manage", "Settings", "Your identity, privacy and preferences", "gearshape",
+                 visible.filter { $0.category == .manage }),
+            page("modules", "Modules", "Installed modules on this phone", "shippingbox", modules),
+            page("developer", "Developer", "Debug builds only", "hammer",
+                 visible.filter { $0.category == .developer }),
+        ].compactMap { $0 }
+    }
+
+    /// Permission recheck at run time: resolve a shown command against a
+    /// fresh capability snapshot. Nil means it is no longer offered --
+    /// signed out, module uninstalled, capability withdrawn -- and the
+    /// stale copy must not execute.
+    static func rechecked(_ command: ModulaCommand,
+                          capabilities: CommandCapabilitySnapshot) -> ModulaCommand? {
+        visible(capabilities: capabilities).first { $0.id == command.id }
+    }
+
     static func contextualSuggestions(
         context: CommandContext,
         capabilities: CommandCapabilitySnapshot

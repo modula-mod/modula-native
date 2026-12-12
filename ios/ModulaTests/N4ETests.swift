@@ -634,3 +634,63 @@ final class ProfileFullBleedTests: XCTestCase {
         XCTAssertEqual(names.count, 4)
     }
 }
+
+/// Find 59: nested command pages hold only currently visible commands,
+/// and a shown command is rechecked before it can run.
+final class CommandPageTests: XCTestCase {
+    private var full: CommandCapabilitySnapshot {
+        CommandCapabilitySnapshot(
+            signedIn: true, photoCompose: true, pollCompose: true, storyCreate: true,
+            messagingSend: true, inMailCompose: true,
+            installedModuleIDs: ["digital.modula.vault-notes"])
+    }
+
+    func testPagesGroupVisibleCommandsOnly() {
+        let pages = CommandRegistry.pages(capabilities: full)
+        let visible = Set(CommandRegistry.visible(capabilities: full).map(\.id))
+        XCTAssertTrue(pages.contains { $0.id == "create" })
+        XCTAssertTrue(pages.contains { $0.id == "manage" })
+        XCTAssertTrue(pages.contains { $0.id == "modules" })
+        for page in pages {
+            XCTAssertGreaterThanOrEqual(page.commands.count, 2, page.id)
+            XCTAssertTrue(page.commands.allSatisfy { visible.contains($0.id) }, page.id)
+        }
+        // The picker itself is not a sub-action of its own page, and module
+        // routes live on the Modules page alone.
+        XCTAssertFalse(pages.flatMap(\.commands).contains { $0.id.rawValue == "create.picker" })
+        XCTAssertEqual(pages.flatMap(\.commands).filter { $0.id.rawValue == "module.vault-notes.open" }.count, 1)
+        // No module-registered actions exist to offer.
+        XCTAssertFalse(pages.flatMap(\.commands).contains {
+            if case .functionInvoke = $0.action { return true }
+            return false
+        })
+    }
+
+    func testNoModulesPageWhenNothingInstalled() {
+        var caps = full
+        caps.installedModuleIDs = []
+        XCTAssertFalse(CommandRegistry.pages(capabilities: caps).contains { $0.id == "modules" })
+    }
+
+    func testRecheckRefusesUninstalledAndSignedOut() throws {
+        let vault = try XCTUnwrap(CommandRegistry.visible(capabilities: full)
+            .first { $0.id.rawValue == "module.vault-notes.open" })
+        var uninstalled = full
+        uninstalled.installedModuleIDs = []
+        XCTAssertNil(CommandRegistry.rechecked(vault, capabilities: uninstalled))
+        XCTAssertNotNil(CommandRegistry.rechecked(vault, capabilities: full))
+
+        let post = try XCTUnwrap(CommandRegistry.visible(capabilities: full)
+            .first { $0.id.rawValue == "create.post" })
+        var signedOut = full
+        signedOut.signedIn = false
+        XCTAssertNil(CommandRegistry.rechecked(post, capabilities: signedOut))
+    }
+
+    func testSubActionsStillSurfaceFromRootSearch() {
+        // Typing at the root searches every visible command, not pages.
+        let matches = CommandMatcher.match(
+            query: "vault", in: CommandRegistry.visible(capabilities: full))
+        XCTAssertTrue(matches.contains { $0.command.id.rawValue == "module.vault-notes.open" })
+    }
+}

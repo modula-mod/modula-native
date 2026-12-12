@@ -417,3 +417,60 @@ actor FakeDraftFamilyRemote: DraftFamilyRemote {
         return nextID("attachment")
     }
 }
+
+/// Find 61: field-level conflict detail over the captured server copy.
+/// Display only -- no merge, no discarded text.
+final class DraftConflictSummaryTests: XCTestCase {
+    private func serverPost(text: String, audience: String = "public") -> GreenfieldPostDraft {
+        GreenfieldPostDraft(
+            id: "s1", idempotencyKey: nil, text: text, feed: "following",
+            audience: audience, replyPermission: "everyone", content: [],
+            publishToATProto: false, state: "draft", publishedPostID: nil,
+            version: 3, createdAt: Date(), updatedAt: Date())
+    }
+
+    func testOnlyDifferingPostFieldsAreShown() {
+        let local = PostDraft(id: "d1", text: "Mine", mediaReferences: [],
+                              audience: "private", lastEdited: Date())
+        let fields = DraftConflictSummary.fields(local: local, server: serverPost(text: "Theirs"))
+        XCTAssertEqual(fields.map(\.name), ["Text", "Audience"])
+        XCTAssertEqual(fields.first?.onThisPhone, "Mine")
+        XCTAssertEqual(fields.first?.onServer, "Theirs")
+        XCTAssertEqual(fields.last?.onThisPhone, "Only Me")
+        XCTAssertEqual(fields.last?.onServer, "Everyone")
+    }
+
+    func testIdenticalPayloadShowsNoFields() {
+        let local = PostDraft(id: "d1", text: "Same", mediaReferences: [],
+                              audience: "public", lastEdited: Date())
+        XCTAssertTrue(DraftConflictSummary.fields(local: local, server: serverPost(text: "Same")).isEmpty)
+    }
+
+    func testInMailAndStoryFields() {
+        let mail = PersistedInMailDraft(id: "m1", toHandle: "a", subject: "Hi",
+                                        body: "Mine", lastEdited: Date())
+        let serverMail = GreenfieldInMailDraft(
+            id: "s", idempotencyKey: nil, recipients: ["a"], subject: "Hi",
+            body: "Theirs", attachments: [], state: "draft", sentMessageID: nil,
+            version: 2, createdAt: Date(), updatedAt: Date())
+        XCTAssertEqual(DraftConflictSummary.fields(local: mail, server: serverMail).map(\.name), ["Letter"])
+
+        let story = StoryDraft(id: "st1", mediaAssetIDs: [], caption: "Mine", lastEdited: Date())
+        let serverStory = GreenfieldStoryDraft(
+            id: "s", idempotencyKey: nil, mediaAttachmentID: "att-1", mediaKind: "image",
+            overlaySchemaVersion: 1, overlayCaption: "Mine", overlayVisibility: nil,
+            state: "draft", publishedStoryID: nil, version: 2,
+            createdAt: Date(), updatedAt: Date())
+        // Caption matches; the local media was never uploaded, and the
+        // screen must say that rather than claim the items are the same.
+        let fields = DraftConflictSummary.fields(local: story, server: serverStory)
+        XCTAssertEqual(fields.map(\.name), ["Photo or video"])
+        XCTAssertEqual(fields.first?.onThisPhone, "Not uploaded yet")
+    }
+
+    func testPendingIsNotSyncingByDefault() {
+        let item = DraftLibraryItem(id: "d", kind: .post, preview: "", lastEdited: Date(),
+                                    mediaCount: 0, audienceTitle: nil, syncState: .pending)
+        XCTAssertFalse(item.isSyncing)
+    }
+}
