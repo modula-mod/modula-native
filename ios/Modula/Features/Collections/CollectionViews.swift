@@ -1,12 +1,107 @@
 import SwiftUI
 
+/// Screen customisation slice 1: how the Collections list is ordered on
+/// this device. Only this raw value is persisted (see `collections.sort`
+/// in `CollectionsView`) — no collection ids, names or search history, so
+/// it carries nothing about an identity and needs no account purge.
+enum CollectionsSort: String, CaseIterable, Identifiable {
+    case recentlyUpdated
+    case name
+    case mostPosts
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .recentlyUpdated: "Recently updated"
+        case .name: "Name"
+        case .mostPosts: "Most posts"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .recentlyUpdated: "clock"
+        case .name: "textformat.abc"
+        case .mostPosts: "rectangle.stack"
+        }
+    }
+
+    /// An unknown stored value (a future build, a hand-edited default)
+    /// falls back to the original order rather than guessing.
+    static func resolved(_ rawValue: String) -> CollectionsSort {
+        CollectionsSort(rawValue: rawValue) ?? .recentlyUpdated
+    }
+}
+
+/// Pure Collections list presentation: in-memory name search plus a
+/// deterministic sort. The default Saved collection always comes first,
+/// whichever sort is chosen; manual reorder and cover choice stay server
+/// work (`serverReorder` is false), so nothing here imitates them locally.
+enum CollectionsListPresentation {
+    static func visible(
+        _ collections: [ModulaCollection],
+        query: String,
+        sort: CollectionsSort
+    ) -> [ModulaCollection] {
+        let needle = folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        let matches = needle.isEmpty
+            ? collections
+            : collections.filter { folded($0.name).contains(needle) }
+        return matches.sorted { areInOrder($0, $1, sort: sort) }
+    }
+
+    private static func folded(_ value: String) -> String {
+        value.folding(
+            options: [.caseInsensitive, .diacriticInsensitive],
+            locale: Locale(identifier: "en_GB")
+        )
+    }
+
+    private static func areInOrder(
+        _ lhs: ModulaCollection,
+        _ rhs: ModulaCollection,
+        sort: CollectionsSort
+    ) -> Bool {
+        if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+        switch sort {
+        case .recentlyUpdated:
+            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+        case .name:
+            break
+        case .mostPosts:
+            if lhs.itemCount != rhs.itemCount { return lhs.itemCount > rhs.itemCount }
+            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+        }
+        // One shared tie-break, so equal rows never swap places between visits.
+        let names = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+        if names != .orderedSame { return names == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+}
+
 struct CollectionsView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var showCreate = false
     @State private var newName = ""
     @State private var pendingDelete: ModulaCollection?
+    /// In memory only: a collection name typed here is never stored.
+    @State private var query = ""
+    /// Device view preference: the sort raw value and nothing else.
+    @AppStorage("collections.sort") private var sortRaw = CollectionsSort.recentlyUpdated.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var sort: CollectionsSort { CollectionsSort.resolved(sortRaw) }
+    private var snappy: Animation? { reduceMotion ? nil : .snappy }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var visibleCollections: [ModulaCollection] {
+        CollectionsListPresentation.visible(app.collections.collections, query: query, sort: sort)
+    }
 
     var body: some View {
+        let visible = visibleCollections
+        let visibleDefault = visible.filter(\.isDefault)
+        let visibleUser = visible.filter { !$0.isDefault }
         List {
             if let error = app.collections.error { Text(error).foregroundStyle(.red) }
             Section {
@@ -16,42 +111,66 @@ struct CollectionsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Section {
-                ForEach(app.collections.collections.filter(\.isDefault)) { collection in
-                    NavigationLink(value: AppRoute.saved(.root)) {
-                        CollectionCard(collection: collection, itemCountOverride: app.saved.posts.count)
+            // The default Saved collection stays first under every sort.
+            if !visibleDefault.isEmpty {
+                Section {
+                    ForEach(visibleDefault) { collection in
+                        NavigationLink(value: AppRoute.saved(.root)) {
+                            CollectionCard(collection: collection, itemCountOverride: app.saved.posts.count)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(collection.name), \(app.saved.posts.count) saved items")
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(collection.name), \(app.saved.posts.count) saved items")
                 }
             }
-            Section {
-                ForEach(app.collections.userCollections) { collection in
-                    NavigationLink(value: AppRoute.collections(.collection(collection.id))) {
-                        CollectionCard(collection: collection)
+            if visible.isEmpty, !trimmedQuery.isEmpty {
+                Section {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                        Text("No collections match “\(trimmedQuery)”.")
+                            .foregroundStyle(.secondary)
+                        Button("Clear search") {
+                            withAnimation(snappy) { query = "" }
+                            HapticEngine.shared.play(.selection)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityIdentifier("collections.search.clear")
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(collection.name), \(collection.itemCount) saved items")
                 }
-                .onDelete(perform: delete)
-                // First-run nudge instead of an empty section.
-                if app.collections.userCollections.isEmpty {
-                    Button {
-                        showCreate = true
-                        HapticEngine.shared.play(.contextOpen)
-                    } label: {
-                        Label("Create your first collection", systemImage: "folder.badge.plus")
-                            .foregroundStyle(.primary)
+            } else if !visibleUser.isEmpty || trimmedQuery.isEmpty {
+                Section {
+                    ForEach(visibleUser) { collection in
+                        NavigationLink(value: AppRoute.collections(.collection(collection.id))) {
+                            CollectionCard(collection: collection)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(collection.name), \(collection.itemCount) saved items")
                     }
-                    .accessibilityIdentifier("collections.createFirst")
+                    .onDelete(perform: delete)
+                    // First-run nudge instead of an empty section. A search
+                    // that finds nothing is not a first run, so it never
+                    // shows while a query is active.
+                    if app.collections.userCollections.isEmpty {
+                        Button {
+                            showCreate = true
+                            HapticEngine.shared.play(.contextOpen)
+                        } label: {
+                            Label("Create your first collection", systemImage: "folder.badge.plus")
+                                .foregroundStyle(.primary)
+                                .frame(minHeight: ModulaLayout.minimumTouch)
+                        }
+                        .accessibilityIdentifier("collections.createFirst")
+                    }
+                } footer: {
+                    Text(app.collections.capabilities.serverCollections
+                         ? "Collections sync with your account."
+                         : "Saved on this iPhone only.")
                 }
-            } footer: {
-                Text(app.collections.capabilities.serverCollections
-                     ? "Collections sync with your account."
-                     : "Saved on this iPhone only.")
             }
         }
         .modulaSoftScrollEdge()
+        // Local name filter over the loaded collections, no extra requests.
+        .searchable(text: $query, prompt: "Search collections")
         .refreshableIf(app.collections.capabilities.serverCollections) {
             await app.collections.refresh()
         }
@@ -65,6 +184,32 @@ struct CollectionsView: View {
         // Inline like the rest of the app: an inherited large title stuck over the first row.
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if !app.collections.userCollections.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Sort by", selection: Binding(
+                            get: { sort },
+                            set: { chosen in withAnimation(snappy) { sortRaw = chosen.rawValue } }
+                        )) {
+                            ForEach(CollectionsSort.allCases) { option in
+                                Label(option.title, systemImage: option.symbol).tag(option)
+                            }
+                        }
+                        Divider()
+                        Button("Reset to Recently updated", systemImage: "arrow.counterclockwise") {
+                            withAnimation(snappy) { sortRaw = CollectionsSort.recentlyUpdated.rawValue }
+                        }
+                        .disabled(sort == .recentlyUpdated)
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+                    }
+                    .tint(.primary)
+                    .accessibilityLabel("Sort collections")
+                    .accessibilityValue(sort.title)
+                    .accessibilityIdentifier("collections.sort")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     showCreate = true
@@ -143,8 +288,10 @@ struct CollectionsView: View {
     }
 
     /// Swipe-to-delete asks first; deleting a collection can't be undone.
+    /// Offsets index the rows on screen, so they resolve against the
+    /// searched and sorted list, never the store's own order.
     private func delete(at offsets: IndexSet) {
-        let deletable = app.collections.userCollections
+        let deletable = visibleCollections.filter { !$0.isDefault }
         guard let index = offsets.first, index < deletable.count else { return }
         pendingDelete = deletable[index]
         HapticEngine.shared.play(.warning)

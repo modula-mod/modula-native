@@ -87,7 +87,7 @@ final class Round47Tests: XCTestCase {
 
     func testChangedEntriesNameTheControlAndItsRealPage() {
         let byKey = Dictionary(uniqueKeysWithValues: SettingsChangedDefaults.entries.map { ($0.key, $0) })
-        XCTAssertEqual(SettingsChangedDefaults.entries.count, 56)
+        XCTAssertEqual(SettingsChangedDefaults.entries.count, 68)
         for entry in SettingsChangedDefaults.entries {
             XCTAssertFalse(entry.anchor.isEmpty, entry.key)
         }
@@ -195,7 +195,7 @@ final class Round47Tests: XCTestCase {
         let note = SettingsChangedDefaults.coverageNote
         XCTAssertTrue(note.contains("\(SettingsChangedDefaults.entries.count) device preferences"), note)
         XCTAssertTrue(note.contains("does not cover everything in Settings"), note)
-        for missing in ["appearance", "browser data", "digests", "Nodus backup", "chat effects", "server settings"] {
+        for missing in ["appearance", "browser data", "digests", "Nodus backup", "Gesture Navigation", "server settings"] {
             XCTAssertTrue(note.contains(missing), missing)
         }
         XCTAssertFalse(note.contains("Everything is on its default"))

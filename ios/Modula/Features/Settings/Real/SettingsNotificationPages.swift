@@ -156,30 +156,140 @@ final class NotificationPreferencesModel {
     }
 }
 
+/// One server notification switch and, where the worker requires it,
+/// the switch that must also be on. Keys are the explicit boolean
+/// fields `NotificationPreferencesService.patch` accepts in server
+/// main; fields without a consistent native row today
+/// (bundle style, frequency and digest mode have no worker
+/// consumer found; channel/category maps are enforced only on
+/// some server paths, and DIMON has a gate but no producer found)
+/// deliberately have no row.
+/// Per-module preferences have no row either: the worker can honour
+/// `modulePreferences`, but no server producer in main sends a
+/// `moduleId`, so a per-module switch would change nothing today.
+struct NotificationPreferenceRow: Equatable, Sendable, Identifiable {
+    struct Requirement: Equatable, Sendable {
+        let key: String
+        let title: String
+        let fallback: Bool
+    }
+
+    let key: String
+    let title: String
+    let detail: String
+    let fallback: Bool
+    let requirement: Requirement?
+
+    var id: String { key }
+
+    init(_ key: String, _ title: String, _ detail: String, fallback: Bool = true,
+         requirement: Requirement? = nil) {
+        self.key = key
+        self.title = title
+        self.detail = detail
+        self.fallback = fallback
+        self.requirement = requirement
+    }
+
+    /// The worker creates a reaction only with Likes *and* Reactions
+    /// on, and an extension notification only with Module activity
+    /// *and* Extensions on (`notifications/social.ts`). A missing
+    /// parent key reads as that parent's server default.
+    func dependencySatisfied(values: [String: JSONValue]) -> Bool {
+        guard let requirement else { return true }
+        return values[requirement.key]?.bool ?? requirement.fallback
+    }
+
+    /// Copy never hides the dependency, and never implies the stored
+    /// child choice was cleared: toggling a parent sends only the
+    /// parent key, so the child value is still there afterwards.
+    func detail(dependencySatisfied: Bool) -> String {
+        guard let requirement else { return detail }
+        return dependencySatisfied
+            ? "\(detail). Needs \(requirement.title) on too."
+            : "\(detail). \(requirement.title) is off, so these are not created. Your \(title) choice is kept for when you turn \(requirement.title) back on."
+    }
+
+    static let social: [NotificationPreferenceRow] = [
+        .init("followEnabled", "New followers", "When someone follows you"),
+        .init("likeEnabled", "Likes", "When someone likes your post"),
+        .init("reactionEnabled", "Reactions", "When someone reacts to your post",
+              requirement: .init(key: "likeEnabled", title: "Likes", fallback: true)),
+        .init("commentEnabled", "Comments", "Comments on your posts"),
+        .init("replyEnabled", "Replies", "Replies to your comments"),
+        .init("mentionEnabled", "Mentions", "When someone mentions you"),
+        .init("repostEnabled", "Reposts", "When your post is reposted"),
+        .init("quoteEnabled", "Quotes", "When your post is quoted"),
+        // Worker `notifications/live.ts`: the live.started fan-out
+        // skips followers whose live_enabled is off.
+        .init("liveEnabled", "Live", "When someone you follow goes live"),
+    ]
+
+    /// Kept apart from the social rows, and named for the one thing
+    /// it governs. Worker `notifications/create.ts` drops the
+    /// in-app Activity mirror of an operator announcement when this
+    /// is off; the announcement push is enqueued separately and
+    /// follows Push settings, and announcement *messages* are the
+    /// different `announcements` app preference in Digests.
+    static let fromModula: [NotificationPreferenceRow] = [
+        .init("adminAnnouncementEnabled", "Announcements in Activity",
+              "Modula operator announcements in Activity"),
+    ]
+
+    static let modules: [NotificationPreferenceRow] = [
+        .init("moduleEventEnabled", "Module activity", "Updates from modules you use", fallback: false),
+        .init("extensionEnabled", "Extensions", "Activity from installed extensions", fallback: false,
+              requirement: .init(key: "moduleEventEnabled", title: "Module activity", fallback: false)),
+        .init("connectorFailureEnabled", "Connector problems", "When a connected service stops syncing"),
+        .init("aiCompletionEnabled", "Nodus results", "When a long Nodus task finishes"),
+        .init("automationFailureEnabled", "Automation failures", "When an automation can’t run"),
+    ]
+
+    static var all: [NotificationPreferenceRow] { social + fromModula + modules }
+}
+
 struct NotificationCategoriesView: View {
     enum Scope { case social, modules }
     let scope: Scope
     @Environment(AppEnvironment.self) private var app
     @State private var model = NotificationPreferencesModel.shared
 
-    private var rows: [(key: String, title: String, detail: String, fallback: Bool)] {
-        switch scope {
-        case .social:
-            [("followEnabled", "New followers", "When someone follows you", true),
-             ("likeEnabled", "Likes", "When someone likes your post", true),
-             ("reactionEnabled", "Reactions", "When someone reacts to your post", true),
-             ("commentEnabled", "Comments", "Comments on your posts", true),
-             ("replyEnabled", "Replies", "Replies to your comments", true),
-             ("mentionEnabled", "Mentions", "When someone mentions you", true),
-             ("repostEnabled", "Reposts", "When your post is reposted", true),
-             ("quoteEnabled", "Quotes", "When your post is quoted", true)]
-        case .modules:
-            [("moduleEventEnabled", "Module activity", "Updates from modules you use", false),
-             ("extensionEnabled", "Extensions", "Activity from installed extensions", false),
-             ("connectorFailureEnabled", "Connector problems", "When a connected service stops syncing", true),
-             ("aiCompletionEnabled", "Nodus results", "When a long Nodus task finishes", true),
-             ("automationFailureEnabled", "Automation failures", "When an automation can’t run", true)]
+    private var rows: [NotificationPreferenceRow] {
+        scope == .social ? NotificationPreferenceRow.social : NotificationPreferenceRow.modules
+    }
+
+    private var editable: Bool {
+        model.loaded && model.accountID == app.auth.account?.accountId && app.auth.isSignedIn
+    }
+
+    @ViewBuilder
+    private func toggleRow(_ row: NotificationPreferenceRow) -> some View {
+        let satisfied = row.dependencySatisfied(values: model.values)
+        Toggle(isOn: Binding(
+            // The stored child value, even while its parent is off:
+            // showing it as off would look like the choice was lost.
+            get: { model.bool(row.key, default: row.fallback) },
+            set: { value in
+                HapticEngine.shared.play(.selection)
+                // Only this key is sent, so a parent toggle can never
+                // clear a child choice on the server.
+                model.set([row.key: .bool(value)], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
+            }
+        )) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                Text(row.title)
+                Text(row.detail(dependencySatisfied: satisfied))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        // SettingsToggleCard already gives 52 pt rows; this keeps the
+        // target honest if that card ever tightens. No animation is
+        // added, so Reduce Motion has nothing extra to suppress.
+        .frame(minHeight: 44)
+        .disabled(!satisfied)
+        .accessibilityIdentifier("settings.notifications.\(row.key)")
+        .accessibilityHint(satisfied ? "" : "Unavailable while \(row.requirement?.title ?? "the switch it needs") is off. Your choice is kept.")
     }
 
     var body: some View {
@@ -190,22 +300,17 @@ struct NotificationCategoriesView: View {
             if model.accountID == app.auth.account?.accountId {
                 SettingsGroup(title: "", subtitle: "Saved to your account and applied on every device. A type that’s off is never created, so it won’t appear in Activity either.") {
                     SettingsToggleCard {
-                        ForEach(rows, id: \.key) { row in
-                            Toggle(isOn: Binding(
-                                get: { model.bool(row.key, default: row.fallback) },
-                                set: { value in
-                                    HapticEngine.shared.play(.selection)
-                                    model.set([row.key: .bool(value)], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
-                                }
-                            )) {
-                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                    Text(row.title)
-                                    Text(row.detail).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
+                        ForEach(rows) { row in toggleRow(row) }
                     }
-                    .disabled(!model.loaded || model.accountID != app.auth.account?.accountId || !app.auth.isSignedIn)
+                    .disabled(!editable)
+                }
+                if scope == .social {
+                    SettingsGroup(title: "From Modula", subtitle: "This is only the Activity entry. Announcement push follows Push settings, and announcement messages in In-Mail and email are under Digests.") {
+                        SettingsToggleCard {
+                            ForEach(NotificationPreferenceRow.fromModula) { row in toggleRow(row) }
+                        }
+                        .disabled(!editable)
+                    }
                 }
                 if let error = model.error {
                     SettingsGroup(title: "") {

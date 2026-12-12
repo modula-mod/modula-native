@@ -9,6 +9,7 @@ struct SavedView: View {
     @State private var newFolderFor: String?? = nil
     @State private var newFolderName = ""
     @State private var renaming: String?
+    @State private var renameError: String?
     @AppStorage("saved.sort.oldestFirst") private var oldestFirst = false
     /// Round 51: only saved posts with photos or videos.
     @AppStorage("saved.mediaOnly") private var mediaOnly = false
@@ -17,6 +18,13 @@ struct SavedView: View {
     /// Reduce Motion: every Saved animation goes through these.
     private var snappy: Animation? { reduceMotion ? nil : .snappy }
     private var chipSpring: Animation? { reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82) }
+
+    /// The folder a rename would collide with, if any, so the alert can
+    /// refuse it in words before anything is saved.
+    private var renameCollision: String? {
+        guard let renaming else { return nil }
+        return SavedFolderStore.collidingFolder(folders: folders.folders, renaming: renaming, to: newFolderName)
+    }
 
     var body: some View {
         Group {
@@ -107,22 +115,51 @@ struct SavedView: View {
             Button(renaming == nil ? "Create" : "Save") {
                 let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { return }
-                withAnimation(snappy) {
-                    if let old = renaming {
-                        folders.rename(old, to: name)
-                        if folder == old { folder = String(name.prefix(32)) }
-                    } else {
+                if let old = renaming {
+                    // The selection follows only a rename that really
+                    // happened. Before this, a refused rename still moved
+                    // the selection to a folder that did not exist and
+                    // played the success haptic.
+                    var outcome: SavedFolderRenameOutcome?
+                    withAnimation(snappy) { outcome = folders.rename(old, to: name) }
+                    switch outcome {
+                    case .renamed(let renamed, _, _):
+                        if folder == old { folder = renamed }
+                        HapticEngine.shared.play(.success)
+                        newFolderName = ""
+                    case .collision(let existing):
+                        renameError = "“\(existing)” is already a folder. Choose a different name."
+                        HapticEngine.shared.play(.warning)
+                    case .invalid, .missing, nil:
+                        renameError = "That folder could not be renamed."
+                        HapticEngine.shared.play(.warning)
+                    }
+                } else {
+                    withAnimation(snappy) {
                         folders.create(name)
                         ModulaTips.savedFolderCreated()
                         if case .some(.some(let postID)) = newFolderFor { folders.assign(postID, to: name) }
                     }
+                    HapticEngine.shared.play(.success)
+                    newFolderName = ""
                 }
-                HapticEngine.shared.play(.success)
-                newFolderName = ""
             }
+            .disabled(newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || renameCollision != nil)
             Button("Cancel", role: .cancel) { newFolderName = "" }
         } message: {
-            Text("Folders are kept on this iPhone.")
+            if let renameCollision {
+                Text("“\(renameCollision)” is already a folder. Choose a different name.")
+            } else {
+                Text("Folders are kept on this iPhone.")
+            }
+        }
+        .alert("Folder not renamed", isPresented: Binding(
+            get: { renameError != nil },
+            set: { if !$0 { renameError = nil } }
+        )) {
+            Button("OK", role: .cancel) { renameError = nil }
+        } message: {
+            Text(renameError ?? "")
         }
     }
 
@@ -167,6 +204,22 @@ struct SavedView: View {
             .scrollClipDisabled()
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            // Rename was long-press only. The selected folder gets a
+            // visible tap as well, so VoiceOver and Switch Control can
+            // reach it without a context menu.
+            if let folder, folders.folders.contains(folder) {
+                Button {
+                    newFolderName = folder
+                    renaming = folder
+                } label: {
+                    Label("Rename “\(folder)”", systemImage: "pencil")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityHint("Renames this folder and keeps its saved posts in it")
+                .accessibilityIdentifier("saved.folder.rename")
+            }
         }
     }
 
@@ -207,8 +260,27 @@ struct SavedView: View {
             } else {
                 let shown = filteredPosts
                 if shown.isEmpty {
-                    Text(emptyFilteredMessage)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(emptyFilteredMessage)
+                            .foregroundStyle(.secondary)
+                        // Search, media and a folder can combine to empty;
+                        // one tap removes all three. Sort is not a filter
+                        // and stays as chosen.
+                        if Self.hasActiveFilters(query: query, mediaOnly: mediaOnly, folder: folder) {
+                            Button("Clear filters") {
+                                withAnimation(snappy) {
+                                    query = ""
+                                    mediaOnly = false
+                                    folder = nil
+                                }
+                                HapticEngine.shared.play(.selection)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .accessibilityHint("Removes the search, media and folder filters")
+                            .accessibilityIdentifier("saved.filters.clear")
+                        }
+                    }
                 }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, post in
                     SavedPostRow(post: post, folder: folders.folder(of: post.id), folders: folders.folders, onMove: { target in
@@ -258,6 +330,10 @@ struct SavedView: View {
 
     private var emptyFilteredMessage: String {
         Self.emptyMessage(query: query, mediaOnly: mediaOnly, folder: folder)
+    }
+
+    static func hasActiveFilters(query: String, mediaOnly: Bool, folder: String?) -> Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || mediaOnly || folder != nil
     }
 
     static func emptyMessage(query: String, mediaOnly: Bool, folder: String?) -> String {
@@ -387,6 +463,15 @@ private struct SavedPostRow: View {
 }
 
 
+/// What a folder rename did. A collision names the folder that already
+/// holds the name, so the refusal can be said in words.
+enum SavedFolderRenameOutcome: Equatable {
+    case renamed(name: String, folders: [String], assignments: [String: String])
+    case collision(existing: String)
+    case invalid
+    case missing
+}
+
 /// Bookmark folders kept on this iPhone (post id → folder name). The saved-posts API has no folders.
 @MainActor @Observable
 final class SavedFolderStore {
@@ -429,13 +514,49 @@ final class SavedFolderStore {
         save()
     }
 
-    func rename(_ old: String, to new: String) {
-        let n = String(new.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
-        guard !n.isEmpty, let i = folders.firstIndex(of: old) else { return }
-        if folders.contains(n), n != old { return }
-        folders[i] = n
-        for (k, v) in assignments where v == old { assignments[k] = n }
-        save()
+    /// Rename inside the already-purged `saved.folders.v1` snapshot: the
+    /// folder and every assignment move together and are saved once, so a
+    /// post can never point at a folder name that no longer exists.
+    @discardableResult
+    func rename(_ old: String, to new: String) -> SavedFolderRenameOutcome {
+        let outcome = Self.renamed(folders: folders, assignments: assignments, from: old, to: new)
+        if case .renamed(_, let nextFolders, let nextAssignments) = outcome {
+            folders = nextFolders
+            assignments = nextAssignments
+            save()
+        }
+        return outcome
+    }
+
+    nonisolated static func normalisedFolderName(_ name: String) -> String {
+        String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
+    }
+
+    /// The other folder holding the proposed name, compared the same way
+    /// `create` compares, after the same trim and length limit. Renaming
+    /// a folder to its own name in different case is not a collision.
+    nonisolated static func collidingFolder(folders: [String], renaming old: String, to new: String) -> String? {
+        let name = normalisedFolderName(new)
+        guard !name.isEmpty else { return nil }
+        return folders.first { $0 != old && $0.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    nonisolated static func renamed(
+        folders: [String],
+        assignments: [String: String],
+        from old: String,
+        to new: String
+    ) -> SavedFolderRenameOutcome {
+        let name = normalisedFolderName(new)
+        guard !name.isEmpty else { return .invalid }
+        guard let index = folders.firstIndex(of: old) else { return .missing }
+        if let existing = collidingFolder(folders: folders, renaming: old, to: name) {
+            return .collision(existing: existing)
+        }
+        var nextFolders = folders
+        nextFolders[index] = name
+        let nextAssignments = assignments.mapValues { $0 == old ? name : $0 }
+        return .renamed(name: name, folders: nextFolders, assignments: nextAssignments)
     }
 
     func delete(_ name: String) {

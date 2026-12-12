@@ -111,12 +111,29 @@ struct IntelligenceMissionsView: View {
                         }
                     case .loaded, .loading, .idle:
                         if store.missions.isEmpty {
-                            ContentUnavailableView(
-                                "No missions yet",
-                                systemImage: "brain",
-                                description: Text("Create one to ask GAIA to run a governed task.")
-                            )
-                            .listRowBackground(Color.clear)
+                            if let filter = store.missionsFilter {
+                                // A remembered filter must never read as
+                                // missing missions: name it, and clear it
+                                // in one tap from the empty state too.
+                                ContentUnavailableView {
+                                    Label("No missions with this status", systemImage: "line.3.horizontal.decrease")
+                                } description: {
+                                    Text("Nothing matches the \(filter.displayName) filter.")
+                                } actions: {
+                                    Button("All statuses") { Task { await store.setMissionsFilter(nil) } }
+                                        .buttonStyle(.borderless)
+                                        .frame(minHeight: 44)
+                                        .accessibilityIdentifier("intelligence.missions.filter.clearEmpty")
+                                }
+                                .listRowBackground(Color.clear)
+                            } else {
+                                ContentUnavailableView(
+                                    "No missions yet",
+                                    systemImage: "brain",
+                                    description: Text("Create one to ask GAIA to run a governed task.")
+                                )
+                                .listRowBackground(Color.clear)
+                            }
                         } else {
                             ForEach(store.missions) { mission in
                                 NavigationLink(value: mission.id) {
@@ -142,22 +159,35 @@ struct IntelligenceMissionsView: View {
         }
     }
 
+    /// Always at the top of the list with its current value, remembered or
+    /// not, and a visible one-tap All statuses reset while a filter is on.
     private var filterRow: some View {
-        HStack {
-            Text("Status")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Menu {
-                Button("All statuses") { Task { await store.setMissionsFilter(nil) } }
-                ForEach(IntelligenceMissionStatus.allCases.filter { $0 != .unknown }, id: \.self) { status in
-                    Button(status.displayName) { Task { await store.setMissionsFilter(status) } }
+        VStack(alignment: .trailing, spacing: 0) {
+            HStack {
+                Text("Status")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Menu {
+                    Button("All statuses") { Task { await store.setMissionsFilter(nil) } }
+                    ForEach(IntelligenceMissionStatus.allCases.filter { $0 != .unknown }, id: \.self) { status in
+                        Button(status.displayName) { Task { await store.setMissionsFilter(status) } }
+                    }
+                } label: {
+                    Text(store.missionsFilter?.displayName ?? "All statuses")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-            } label: {
-                Text(store.missionsFilter?.displayName ?? "All statuses")
-                    .font(.subheadline.weight(.medium))
+                .accessibilityIdentifier("intelligence.missions.filter")
             }
-            .accessibilityIdentifier("intelligence.missions.filter")
+            if store.missionsFilter != nil {
+                Button("All statuses") { Task { await store.setMissionsFilter(nil) } }
+                    .buttonStyle(.borderless)
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("intelligence.missions.filter.clear")
+            }
         }
         .listRowBackground(Color.clear)
     }
@@ -234,13 +264,16 @@ struct IntelligenceMissionsView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             Menu {
-                ForEach(["approved", "rejected", "expired", "cancelled"], id: \.self) { status in
+                ForEach(IntelligenceMissionsStore.queueHistoryStatuses, id: \.self) { status in
                     Button(status.capitalized) { Task { await store.setQueueHistoryStatus(status) } }
                 }
             } label: {
                 Text(store.queueHistoryStatus.capitalized)
                     .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("intelligence.approvals.historyStatus")
         }
         .listRowBackground(Color.clear)
     }

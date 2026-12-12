@@ -36,6 +36,25 @@ final class DigestsSettingsModel {
     var morning: Bool { intent("digests.morning")?.bool ?? remote?.digests.morningEnabled ?? false }
     var timeZone: String { intent("digests.timeZone")?.string ?? remote?.digests.timeZone ?? "UTC" }
 
+    /// The Newsroom `announcements` app preference — a different
+    /// store from `adminAnnouncementEnabled` in notification
+    /// preferences. Server main: the strict app-preference allowlist
+    /// defaults it to true, and the Newsroom audience predicate
+    /// excludes only an explicit false from an announcement sent to
+    /// everyone (both the In-Mail thread and the email leg).
+    /// Test-group sends and module release notes are not gated by it.
+    nonisolated static let announcementsKey = "announcements"
+    var announcements: Bool {
+        Self.announcementsValue(intent: intent(Self.announcementsKey),
+                                stored: remote?.preferences[Self.announcementsKey])
+    }
+
+    /// A missing key still receives announcements, exactly as the
+    /// server predicate reads it; a change still syncing wins.
+    nonisolated static func announcementsValue(intent: JSONValue?, stored: JSONValue?) -> Bool {
+        intent?.bool ?? stored?.bool ?? true
+    }
+
     private func bind(accountID: String?) {
         guard self.accountID != accountID else { return }
         flushTask?.cancel(); flushTask = nil
@@ -128,6 +147,21 @@ struct DigestsSettingsView: View {
                         .accessibilityHint("Emails a summary each morning when something happened")
                 }
                 .disabled(!model.loaded || model.accountID != app.auth.account?.accountId || !app.auth.isSignedIn)
+                SettingsGroup(title: "Announcements from Modula", subtitle: "Separate from announcements in Activity, under Notifications, and from module release notes.") {
+                    SettingsToggleCard {
+                        Toggle(isOn: binding(\.announcements, key: DigestsSettingsModel.announcementsKey)) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                Text("Announcement messages")
+                                Text("Modula announcements sent to everyone, in In-Mail and by email where possible")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("settings.digests.announcements")
+                    }
+                    .disabled(!model.loaded || model.accountID != app.auth.account?.accountId || !app.auth.isSignedIn)
+                }
                 if let digests = model.accountID == app.auth.account?.accountId ? model.remote?.digests : nil {
                     SettingsGroup(title: "Delivery") {
                         VStack(alignment: .leading, spacing: 10) {
@@ -822,7 +856,8 @@ enum UsernameChangeOutcome: Equatable {
         switch api {
         case .invalidResponse, .routeNotFound, .accountChanged, .secureStorage:
             return true
-        case .rejected(let status, _), .dependencyRejected(let status, _, _):
+        case .rejected(let status, _), .dependencyRejected(let status, _, _),
+             .reasonRejected(let status, _, _):
             return status >= 500
         case .unconfigured, .unauthenticated, .stepUpRequired:
             return false

@@ -267,47 +267,63 @@ struct PostHeader: View {
             }
         } else {
             HStack(spacing: 10) {
-                Button(action: onOpenAuthor) {
-                    HStack(spacing: 10) {
-                        if let author = post.author {
-                            ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 40)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 4) {
-                                    Text(author.displayName)
-                                        .font(.subheadline.weight(.semibold))
-                                        .lineLimit(2)
-                                    // Company Pages §2.4: the affiliation
-                                    // badge in the byline, only from the
-                                    // author DTO's affiliations.
-                                    AffiliationBylineBadge(affiliations: author.affiliations, size: 15)
-                                    if author.page != nil {
-                                        // §5: a page is never mistaken for
-                                        // a person — the kind marker comes
-                                        // only from the DTO page block.
-                                        Text("Page")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(.secondary)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Color.primary.opacity(0.06), in: Capsule())
-                                            .accessibilityLabel("Page")
-                                    }
-                                }
-                                Text(headerContext(author: author))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
-                            }
-                        } else {
-                            ModulaWordmark(height: 15)
-                        }
+                if let author = post.author {
+                    // #675 B1: avatar, name and affiliation are sibling
+                    // controls, never Buttons nested in an author Button.
+                    // The avatar is hidden from VoiceOver so there is one
+                    // author stop (the name, carrying handle, time and
+                    // the Page marker); the badge is last, so its 44 pt
+                    // hit width pushes nothing.
+                    Button(action: onOpenAuthor) {
+                        ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 40)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 4) {
+                            Button(action: onOpenAuthor) {
+                                Text(author.displayName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(2)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(author.displayName), \(headerContext(author: author))\(author.page == nil ? "" : ", Page")")
+                            .accessibilityHint("Opens profile")
+                            .accessibilityIdentifier("home.author.\(author.id)")
+                            if author.page != nil {
+                                // §5: a page is never mistaken for a
+                                // person — the kind marker comes only
+                                // from the DTO page block. Spoken as
+                                // part of the author stop above.
+                                Text("Page")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                                    .accessibilityHidden(true)
+                            }
+                            // Company Pages §2.4: the affiliation badge
+                            // in the byline, only from the author DTO's
+                            // affiliations.
+                            AffiliationBylineBadge(affiliations: author.affiliations, size: 15)
+                        }
+                        Text(headerContext(author: author))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .accessibilityHidden(true)
+                    }
+                } else {
+                    Button(action: onOpenAuthor) {
+                        ModulaWordmark(height: 15)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Author")
+                    .accessibilityHint("Opens profile")
+                    .accessibilityIdentifier("home.author.unknown")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(post.author.map { "\($0.displayName), @\($0.handle)" } ?? "Author")
-                .accessibilityHint("Opens profile")
-                .accessibilityIdentifier(post.author.map { "home.author.\($0.id)" } ?? "home.author.unknown")
 
                 Spacer(minLength: 8)
                 moreButton

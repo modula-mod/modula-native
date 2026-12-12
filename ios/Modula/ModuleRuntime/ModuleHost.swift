@@ -17,7 +17,7 @@ struct ModuleHost: View {
     private var appearance: ModuleEnvironment {
         ModuleEnvironment(colorScheme: scheme == .dark ? "dark" : "light", theme: app.appearance.theme.rawValue,
                           darkStyle: app.appearance.darkStyle.rawValue, oled: app.appearance.darkStyle == .oled && scheme == .dark,
-                          accent: app.appearance.accent.hex, fontFamily: app.appearance.fontFamily.rawValue,
+                          accent: app.appearance.liveAccentHex, fontFamily: app.appearance.fontFamily.rawValue,
                           density: app.appearance.density.rawValue, motionPersonality: app.appearance.motion.rawValue,
                           hapticIntensity: app.appearance.haptics.rawValue,
                           contrastPreference: app.appearance.contrastTransparency == .higherContrast ? "higherContrast" : "standard",

@@ -23,6 +23,23 @@ final class AppearanceStore {
     enum IconStyle: String, CaseIterable, Codable, Identifiable { case outline, balanced, filled; var id: Self { self } }
     enum InterfaceShape: String, CaseIterable, Codable, Identifiable { case soft, balanced, precise; var id: Self { self } }
     enum ModuleBranding: String, CaseIterable, Codable, Identifiable { case moduleIdentity, blend, preferUserAccent; var id: Self { self } }
+    /// How a determinate progress bar is drawn (find 317). Plain is the
+    /// system bar; the textures are static drawings of the same exact
+    /// fraction, so Reduce Motion and Low Power need no special case and
+    /// the percentage always stays as separate text or accessibility value.
+    enum ProgressStyle: String, CaseIterable, Codable, Identifiable {
+        case plain, bands, dots, threads
+        var id: Self { self }
+        var title: String { rawValue.capitalized }
+    }
+    /// The article / long-post writing surface (find 333). iOS does not let
+    /// an app restyle the system keyboard, so this changes only the writing
+    /// area itself: type design, line spacing and surface tint.
+    enum WritingSurface: String, CaseIterable, Codable, Identifiable {
+        case standard, paper, typewriter
+        var id: Self { self }
+        var title: String { rawValue.capitalized }
+    }
     /// Home / chrome wordmark. Modula (default) or the Moliboos bubbly mark.
     enum BrandWordmark: String, CaseIterable, Codable, Identifiable {
         case modula, moliboos
@@ -46,6 +63,8 @@ final class AppearanceStore {
     var interfaceShape: InterfaceShape { didSet { save() } }
     var moduleBranding: ModuleBranding { didSet { save() } }
     var brandWordmark: BrandWordmark { didSet { save() } }
+    var progressStyle: ProgressStyle { didSet { save() } }
+    var writingSurface: WritingSurface { didSet { save() } }
     /// A colour chosen from the wheel. Nil means the named `accent` swatch is in use.
     /// Stored on this iPhone only: `PATCH /v1/accounts/me/appearance` has no declared body.
     var customAccentHex: String? { didSet { save() } }
@@ -59,13 +78,14 @@ final class AppearanceStore {
     var accessoryBar: AccessoryBarCustomization { didSet { save() } }
 
     var colorScheme: ColorScheme? { switch theme { case .system: nil; case .light: .light; case .dark: .dark } }
-    /// Named swatch, or the wheel colour when one is stored.
-    var liveAccent: Color {
-        if let customAccentHex, let normalized = Self.normalizedHex(customAccentHex) {
-            return Color(hex: normalized)
-        }
-        return accent.color
+    /// Named swatch, or the wheel colour when one is stored. This is the one
+    /// accent value every surface reads — shell, declarative modules and the
+    /// module environment alike. Modules used to be handed `accent.hex`, the
+    /// named swatch, so a wheel colour showed everywhere except inside them.
+    var liveAccentHex: String {
+        customAccentHex.flatMap(Self.normalizedHex) ?? accent.hex
     }
+    var liveAccent: Color { Color(hex: liveAccentHex) }
     var accentTitle: String { customAccentHex == nil ? accent.title : "Custom" }
 
     func selectNamedAccent(_ value: Accent) {
@@ -73,9 +93,48 @@ final class AppearanceStore {
         accent = value
     }
 
-    func selectCustomAccent(hex: String) {
-        guard let normalized = Self.normalizedHex(hex) else { return }
+    /// Saves a wheel colour only when it stays visible on both canvases.
+    /// Returns false — leaving the live accent untouched — for a malformed
+    /// value or one below the contrast floor, so the caller can say why in
+    /// words. A colour stored before this check existed is never silently
+    /// rewritten on launch; the floor applies to new choices only.
+    @discardableResult
+    func selectCustomAccent(hex: String) -> Bool {
+        guard let normalized = Self.normalizedHex(hex), Self.isReadableAccent(hex: normalized) else { return false }
         customAccentHex = normalized
+        return true
+    }
+
+    /// 3:1 is the WCAG floor for user-interface components and large shapes.
+    /// It is not small-text compliance, and accent must never be the only
+    /// signal — every accent use keeps its label, icon or shape.
+    static let accentContrastFloor = 3.0
+    /// The light canvas, and the dark preview canvas (0.11/0.12/0.14) the
+    /// Appearance page draws. A colour that clears the dark canvas clears
+    /// OLED black by more, so these two bound the real surfaces.
+    static let accentCanvases = ["#FFFFFF", "#1C1F24"]
+
+    static func isReadableAccent(hex: String) -> Bool {
+        guard let normalized = normalizedHex(hex) else { return false }
+        return accentCanvases.allSatisfy { (contrastRatio(normalized, $0) ?? 0) >= accentContrastFloor }
+    }
+
+    static func contrastRatio(_ first: String, _ second: String) -> Double? {
+        guard let a = relativeLuminance(hex: first), let b = relativeLuminance(hex: second) else { return nil }
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    /// WCAG relative luminance of a `#RRGGBB` colour.
+    static func relativeLuminance(hex: String) -> Double? {
+        guard let normalized = normalizedHex(hex),
+              let value = UInt64(normalized.dropFirst(), radix: 16) else { return nil }
+        func linear(_ channel: UInt64) -> Double {
+            let srgb = Double(channel) / 255
+            return srgb <= 0.04045 ? srgb / 12.92 : pow((srgb + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear((value >> 16) & 255)
+            + 0.7152 * linear((value >> 8) & 255)
+            + 0.0722 * linear(value & 255)
     }
 
     static func normalizedHex(_ raw: String) -> String? {
@@ -133,6 +192,8 @@ final class AppearanceStore {
         interfaceShape = saved?.interfaceShape ?? .balanced
         moduleBranding = saved?.moduleBranding ?? .blend
         brandWordmark = saved?.brandWordmark ?? .modula
+        progressStyle = saved?.progressStyle.flatMap(ProgressStyle.init(rawValue:)) ?? .plain
+        writingSurface = saved?.writingSurface.flatMap(WritingSurface.init(rawValue:)) ?? .standard
         customAccentHex = saved?.customAccentHex.flatMap(Self.normalizedHex)
         edgePicker = saved?.edgePicker ?? .default
         tabBar = AppTab.sanitizedBar((saved?.tabBar ?? []).compactMap(AppTab.init(rawValue:)))
@@ -145,7 +206,7 @@ final class AppearanceStore {
         theme = .system; darkStyle = .standard; accent = .modulaTeal; fontFamily = .system; textSize = .standard
         appIcon = .default; density = .standard; motion = .standard; haptics = .standard
         contrastTransparency = .standard; iconStyle = .balanced; interfaceShape = .balanced; moduleBranding = .blend
-        brandWordmark = .modula
+        brandWordmark = .modula; progressStyle = .plain; writingSurface = .standard
         customAccentHex = nil
         edgePicker = .default
         tabBar = AppTab.defaultBar
@@ -197,7 +258,8 @@ final class AppearanceStore {
             contrastTransparency: contrastTransparency, iconStyle: iconStyle,
             interfaceShape: interfaceShape, moduleBranding: moduleBranding,
             brandWordmark: brandWordmark, customAccentHex: customAccentHex, edgePicker: edgePicker,
-            tabBar: tabBar.map(\.rawValue), accessoryBar: accessoryBar
+            tabBar: tabBar.map(\.rawValue), accessoryBar: accessoryBar,
+            progressStyle: progressStyle.rawValue, writingSurface: writingSurface.rawValue
         )
         defaults.set(try? JSONEncoder().encode(value), forKey: key)
     }
@@ -216,13 +278,20 @@ final class AppearanceStore {
         var tabBar: [String]?
         /// Optional so blobs written before tab bar v2 decode to its defaults.
         var accessoryBar: AccessoryBarCustomization?
+        /// Raw strings, optional: an older blob has no key and a future
+        /// blob may hold a value this build does not know. Either way the
+        /// dial falls back to its default instead of failing the whole
+        /// snapshot decode and losing every other appearance choice.
+        var progressStyle: String?
+        var writingSurface: String?
 
         init(
             theme: Theme, darkStyle: DarkStyle, accent: Accent, fontFamily: FontFamily, textSize: TextSize,
             appIcon: AppIcon, density: Density, motion: MotionPersonality, haptics: HapticIntensity,
             contrastTransparency: ContrastTransparency, iconStyle: IconStyle, interfaceShape: InterfaceShape,
             moduleBranding: ModuleBranding, brandWordmark: BrandWordmark, customAccentHex: String?, edgePicker: EdgePickerPreferences,
-            tabBar: [String]? = nil, accessoryBar: AccessoryBarCustomization? = nil
+            tabBar: [String]? = nil, accessoryBar: AccessoryBarCustomization? = nil,
+            progressStyle: String? = nil, writingSurface: String? = nil
         ) {
             self.theme = theme; self.darkStyle = darkStyle; self.accent = accent
             self.fontFamily = fontFamily; self.textSize = textSize; self.appIcon = appIcon
@@ -233,11 +302,115 @@ final class AppearanceStore {
             self.edgePicker = edgePicker
             self.tabBar = tabBar
             self.accessoryBar = accessoryBar
+            self.progressStyle = progressStyle
+            self.writingSurface = writingSurface
         }
     }
 }
 
 typealias SettingsStore = AppearanceStore
+
+extension AppearanceStore.WritingSurface {
+    /// Standard follows the person's app-wide font family; Paper and
+    /// Typewriter name their own design, which is the point of the choice.
+    func fontDesign(appDesign: Font.Design) -> Font.Design {
+        switch self {
+        case .standard: appDesign
+        case .paper: .serif
+        case .typewriter: .monospaced
+        }
+    }
+
+    var lineSpacing: CGFloat {
+        switch self {
+        case .standard: 0
+        case .paper: 6
+        case .typewriter: 4
+        }
+    }
+
+    /// Nil for Standard, so each editor keeps the surface it already had.
+    /// Paper is warm in both schemes — a cream page with white dark-mode
+    /// text on it would be unreadable, so dark Paper is a warm dark tint
+    /// (primary text clears 14:1 on both).
+    func background(scheme: ColorScheme) -> Color? {
+        switch self {
+        case .standard: nil
+        case .paper: Color(hex: scheme == .dark ? "#2A251D" : "#F7F0E1")
+        case .typewriter: Color(.systemBackground)
+        }
+    }
+}
+
+/// A determinate progress bar in the person's chosen style (find 317).
+/// Only ever used where a real fraction exists — indeterminate work keeps
+/// the system spinner, and this view never invents a number. The textures
+/// are one static Canvas drawing of the exact fraction: nothing animates,
+/// so Reduce Motion and Low Power need no special case, and the percentage
+/// is announced as the accessibility value rather than drawn into the fill.
+struct AppearanceProgressView: View {
+    let value: Double
+    let style: AppearanceStore.ProgressStyle
+    var tint: Color
+    var label: String = "Progress"
+
+    static func clamped(_ value: Double) -> Double {
+        value.isFinite ? min(max(value, 0), 1) : 0
+    }
+
+    private var fraction: Double { Self.clamped(value) }
+
+    var body: some View {
+        if style == .plain {
+            ProgressView(value: fraction)
+                .tint(tint)
+        } else {
+            Canvas { context, size in
+                let track = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2)
+                context.fill(track, with: .color(tint.opacity(0.22)))
+                let filled = size.width * fraction
+                guard filled > 0 else { return }
+                // The pattern is drawn across the whole bar and clipped to
+                // the exact fraction, so a texture can never round the
+                // value up or down to its own segments.
+                context.clip(to: track)
+                context.clip(to: Path(CGRect(x: 0, y: 0, width: filled, height: size.height)))
+                switch style {
+                case .plain:
+                    break
+                case .bands:
+                    var x: CGFloat = 0
+                    while x < size.width {
+                        context.fill(Path(CGRect(x: x, y: 0, width: 6, height: size.height)), with: .color(tint))
+                        x += 10
+                    }
+                case .dots:
+                    let diameter: CGFloat = 7
+                    var x: CGFloat = 4
+                    while x < size.width + diameter {
+                        context.fill(
+                            Path(ellipseIn: CGRect(x: x - diameter / 2, y: (size.height - diameter) / 2, width: diameter, height: diameter)),
+                            with: .color(tint)
+                        )
+                        x += 11
+                    }
+                case .threads:
+                    for (offset, opacity) in [(CGFloat(-2.5), 0.5), (CGFloat(0), 1.0), (CGFloat(2.5), 0.5)] {
+                        var line = Path()
+                        let y = size.height / 2 + offset
+                        line.move(to: CGPoint(x: 0, y: y))
+                        line.addLine(to: CGPoint(x: size.width, y: y))
+                        context.stroke(line, with: .color(tint.opacity(opacity)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    }
+                }
+            }
+            .frame(height: 10)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+        }
+    }
+}
 
 extension Color {
     init(hex: String) {

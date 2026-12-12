@@ -603,6 +603,186 @@ final class PostComposerSchedulingTests: XCTestCase {
         XCTAssertFalse(store.isLoading)
     }
 
+    // MARK: - Find 179 failed recovery
+
+    func testFind179PlainFailureReasonsNeverShowTheServerCode() {
+        XCTAssertEqual(
+            ScheduledPost.plainFailureReason(forCode: "attachment-unavailable"),
+            "A photo or video is no longer available."
+        )
+        XCTAssertEqual(
+            ScheduledPost.plainFailureReason(forCode: "attempts-exhausted"),
+            "Modula couldn’t publish this after several tries."
+        )
+        XCTAssertEqual(
+            ScheduledPost.plainFailureReason(forCode: "author-unavailable"),
+            "The account that scheduled this wasn’t available when it was due."
+        )
+        // Unknown and missing codes claim no cause they do not know.
+        XCTAssertEqual(ScheduledPost.plainFailureReason(forCode: "something-new"), "Modula couldn’t publish this post.")
+        XCTAssertEqual(ScheduledPost.plainFailureReason(forCode: nil), "Modula couldn’t publish this post.")
+        for code in ["attachment-unavailable", "attempts-exhausted", "author-unavailable", "something-new"] {
+            XCTAssertFalse(ScheduledPost.plainFailureReason(forCode: code).contains(code))
+        }
+    }
+
+    func testFind179TimeLineNamesTheZoneItIsShownIn() throws {
+        let london = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        let bucharest = try XCTUnwrap(TimeZone(identifier: "Europe/Bucharest"))
+        let instant = Date(timeIntervalSince1970: 1_797_000_000)
+        XCTAssertEqual(ScheduledPostTimeZone.label(london), "Europe/London")
+        XCTAssertTrue(ScheduledPostTimeZone.line(for: instant, timeZone: london).hasSuffix("· Europe/London"))
+        XCTAssertTrue(ScheduledPostTimeZone.line(for: instant, timeZone: bucharest).hasSuffix("· Europe/Bucharest"))
+        // The same instant, honestly re-rendered: the label is what
+        // explains the different clock time.
+        XCTAssertNotEqual(
+            ScheduledPostTimeZone.line(for: instant, timeZone: london),
+            ScheduledPostTimeZone.line(for: instant, timeZone: bucharest)
+        )
+    }
+
+    func testFind179TextOnlyDraftKeepsTheWordsAndNothingElse() throws {
+        var post = fixtureScheduledPost()
+        post.state = .failed
+        post.failureReason = "attachment-unavailable"
+        post.audience = "followers"
+        post.replyPermission = "mentioned"
+        let draft = try XCTUnwrap(post.textOnlyDraft(id: "rescue-1", now: Date(timeIntervalSince1970: 1_797_000_000)))
+        XCTAssertEqual(draft.id, "rescue-1")
+        XCTAssertEqual(draft.text, "Hello later")
+        XCTAssertEqual(draft.audience, "followers")
+        XCTAssertEqual(draft.replyPermission, "mentioned")
+        XCTAssertTrue(draft.mediaReferences.isEmpty)
+        XCTAssertTrue(draft.media.isEmpty)
+        XCTAssertNil(draft.scheduledAt)
+        XCTAssertNil(draft.serverID)
+        XCTAssertNil(draft.serverVersion)
+        // A missing audience stays unknown (Only Me), never Everyone.
+        post.audience = nil
+        XCTAssertEqual(post.textOnlyDraft()?.audience, "")
+        post.text = "   "
+        XCTAssertNil(post.textOnlyDraft())
+    }
+
+    @MainActor
+    func testFind179RetryQueuesTheFailedPostAndItLeavesFailed() async {
+        let repository = Find179ScheduledRepository()
+        var failed = fixtureScheduledPost()
+        failed.state = .failed
+        failed.failureReason = "attempts-exhausted"
+        var pending = failed
+        pending.state = .pending
+        pending.failureReason = nil
+        pending.version = 4
+        repository.retryResult = pending
+        let store = ScheduledPostsStore(repository: repository)
+        store.filter = .failed
+        store.noteScheduled(failed)
+        let chosen = Date().addingTimeInterval(7_200)
+        let ok = await store.retry(id: "sched-1", publishAt: chosen)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(repository.retryCalls.count, 1)
+        XCTAssertEqual(repository.retryCalls.first?.1, 3)
+        XCTAssertEqual(repository.retryCalls.first?.2, chosen)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertNil(store.loadError)
+        // A pending post is never sent to the retry route.
+        store.filter = .pending
+        store.noteScheduled(pending)
+        let refused = await store.retry(id: "sched-1")
+        XCTAssertFalse(refused)
+        XCTAssertEqual(repository.retryCalls.count, 1)
+    }
+
+    @MainActor
+    func testFind179RetryRefusalIsNotMisreportedAsAVersionConflict() async {
+        let repository = Find179ScheduledRepository()
+        var failed = fixtureScheduledPost()
+        failed.state = .failed
+        failed.failureReason = "attachment-unavailable"
+        repository.listed = [failed]
+        repository.retryError = .rejected(409, "CONFLICT")
+        let store = ScheduledPostsStore(repository: repository)
+        store.filter = .failed
+        store.noteScheduled(failed)
+        let ok = await store.retry(id: "sched-1")
+        XCTAssertFalse(ok)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.retryRefusedMessage)
+        XCTAssertTrue(store.items.contains(where: { $0.id == "sched-1" && $0.state == .failed }))
+        // The stale version has its own code and its own message.
+        repository.retryError = .rejected(409, "REVISION_CONFLICT")
+        let stale = await store.retry(id: "sched-1")
+        XCTAssertFalse(stale)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.versionConflictMessage)
+    }
+
+    @MainActor
+    func testFind179DiscardOnAnOldServerSaysUnavailableNotVersionConflict() async {
+        // A server without the retry route cancels only pending posts and
+        // refuses a failed row with the same 409 CONFLICT as a stale
+        // version. The refetched row is still failed at the version sent,
+        // so nothing changed and the copy must not claim it did.
+        let repository = Find179ScheduledRepository()
+        var failed = fixtureScheduledPost()
+        failed.state = .failed
+        failed.failureReason = "attempts-exhausted"
+        repository.listed = [failed]
+        repository.fetched = failed
+        repository.cancelError = .rejected(409, "CONFLICT")
+        let store = ScheduledPostsStore(repository: repository)
+        store.filter = .failed
+        store.noteScheduled(failed)
+        let discarded = await store.cancel(id: "sched-1")
+        XCTAssertFalse(discarded)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.discardUnavailableMessage)
+        XCTAssertTrue(store.items.contains(where: { $0.id == "sched-1" && $0.state == .failed }))
+        // Trying again on that server stays honest instead of looping
+        // through review-and-try-again for a row that never changed.
+        let again = await store.cancel(id: "sched-1")
+        XCTAssertFalse(again)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.discardUnavailableMessage)
+        // If the row cannot be refetched, neither cause is claimed.
+        repository.fetched = nil
+        let unchecked = await store.cancel(id: "sched-1")
+        XCTAssertFalse(unchecked)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.discardUncheckedMessage)
+        XCTAssertTrue(store.items.contains(where: { $0.id == "sched-1" && $0.state == .failed }))
+    }
+
+    @MainActor
+    func testFind179DiscardKeepsTheRealVersionConflict() async {
+        let repository = Find179ScheduledRepository()
+        var failed = fixtureScheduledPost()
+        failed.state = .failed
+        failed.failureReason = "attempts-exhausted"
+        repository.cancelError = .rejected(409, "CONFLICT")
+        let store = ScheduledPostsStore(repository: repository)
+        store.filter = .failed
+        store.noteScheduled(failed)
+        // Still failed, but at a newer version than the one sent: the
+        // schedule really did change, and the reloaded row shows it.
+        var newer = failed
+        newer.version = failed.version + 1
+        repository.fetched = newer
+        repository.listed = [newer]
+        let stale = await store.cancel(id: "sched-1")
+        XCTAssertFalse(stale)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.versionConflictMessage)
+        XCTAssertEqual(store.items.first?.version, newer.version)
+        // Moved out of failed entirely (retried on another device): also a
+        // real change, and the row leaves the failed list.
+        var pending = newer
+        pending.state = .pending
+        pending.failureReason = nil
+        pending.version = newer.version + 1
+        repository.fetched = pending
+        repository.listed = [pending]
+        let moved = await store.cancel(id: "sched-1")
+        XCTAssertFalse(moved)
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.versionConflictMessage)
+        XCTAssertTrue(store.items.isEmpty)
+    }
+
     // MARK: - Draft sync body
 
     func testDraftSyncBodyHasNoScheduledAt() {
@@ -754,6 +934,48 @@ private struct ConflictScheduledPostRepository: ScheduledPostRepository {
 
     func sendNow(id: String) async throws -> ScheduledPost {
         throw APIError.rejected(409, "CONFLICT")
+    }
+
+    func retry(id: String, expectedVersion: Int, publishAt: Date?) async throws -> ScheduledPost {
+        throw APIError.rejected(409, "CONFLICT")
+    }
+}
+
+/// Find 179 double: a list the test controls, and a retry that either
+/// answers the re-queued post or throws the server's refusal.
+private final class Find179ScheduledRepository: ScheduledPostRepository, @unchecked Sendable {
+    var listed: [ScheduledPost] = []
+    var fetched: ScheduledPost?
+    var cancelError: APIError?
+    var retryResult: ScheduledPost?
+    var retryError: APIError?
+    private(set) var retryCalls: [(String, Int, Date?)] = []
+
+    func list(state: ScheduledPostState?, cursor: String?) async throws -> ScheduledPostPage {
+        ScheduledPostPage(items: listed.filter { state == nil || $0.state == state }, nextCursor: nil)
+    }
+
+    func fetch(id: String) async throws -> ScheduledPost {
+        guard let fetched else { throw APIError.invalidResponse }
+        return fetched
+    }
+
+    func cancel(id: String, version: Int) async throws -> ScheduledPost {
+        if let cancelError { throw cancelError }
+        throw APIError.invalidResponse
+    }
+
+    func update(id: String, expectedVersion: Int, publishAt: Date?, text: String?) async throws -> ScheduledPost {
+        throw APIError.invalidResponse
+    }
+
+    func sendNow(id: String) async throws -> ScheduledPost { throw APIError.invalidResponse }
+
+    func retry(id: String, expectedVersion: Int, publishAt: Date?) async throws -> ScheduledPost {
+        retryCalls.append((id, expectedVersion, publishAt))
+        if let retryError { throw retryError }
+        guard let retryResult else { throw APIError.invalidResponse }
+        return retryResult
     }
 }
 

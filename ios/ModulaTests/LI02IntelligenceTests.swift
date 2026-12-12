@@ -549,3 +549,200 @@ final class AcceptanceTests: XCTestCase {
         XCTAssertTrue(snapshot.privacyEnforcementPass)
     }
 }
+
+// MARK: - Missions view choices (device raw values only)
+
+private final class IntelligenceMissionsRouterProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, String))?
+    nonisolated(unsafe) static var log: [String] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let query = request.url?.query.map { "?\($0)" } ?? ""
+        Self.log.append("\(request.httpMethod ?? "GET") \(request.url?.path ?? "")\(query)")
+        let (status, body) = Self.handler?(request) ?? (500, "{}")
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+final class IntelligenceMissionsViewChoicesTests: XCTestCase {
+    override func tearDown() {
+        IntelligenceMissionsRouterProtocol.handler = nil
+        IntelligenceMissionsRouterProtocol.log = []
+        super.tearDown()
+    }
+
+    private func makeDefaults() -> (defaults: UserDefaults, suite: String) {
+        let suite = "intelligence.choices.\(UUID().uuidString)"
+        return (UserDefaults(suiteName: suite)!, suite)
+    }
+
+    @MainActor
+    private func makeSignedInClient() async throws -> GreenfieldClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [IntelligenceMissionsRouterProtocol.self]
+        IntelligenceMissionsRouterProtocol.log = []
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://intelligence-choices-\(UUID().uuidString.prefix(8)).modula.test"),
+            transport: URLSession(configuration: config)
+        )
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let tokens = #"{"ok":true,"data":{"accessToken":"a","refreshToken":"r","sessionId":"s","accessExpiresAt":"\#(formatter.string(from: Date().addingTimeInterval(900)))","refreshExpiresAt":"\#(formatter.string(from: Date().addingTimeInterval(86_400)))"}}"#
+        IntelligenceMissionsRouterProtocol.handler = { request in
+            switch (request.httpMethod ?? "", request.url?.path ?? "") {
+            case ("POST", "/v1/sessions"):
+                return (201, tokens)
+            case ("GET", "/v1/accounts/me"):
+                return (200, #"{"ok":true,"data":{"accountId":"acct-1","primaryHandle":"me","status":"active"}}"#)
+            case ("GET", "/v1/intelligence/missions"):
+                return (200, #"{"ok":true,"data":{"items":[{"id":"mission-1","objective":"Fixture objective","status":"running"}],"nextCursor":"missions-cursor","total":1}}"#)
+            case ("GET", "/v1/intelligence/approvals"):
+                return (200, #"{"ok":true,"data":{"items":[{"approval":{"id":"approval-1","missionId":"mission-1","proposalId":"proposal-1","status":"rejected","reason":"Fixture reason"},"mission":{"id":"mission-1","objective":"Fixture objective","status":"running"},"proposal":{"id":"proposal-1","family":"records","capability":"read"}}],"nextCursor":"queue-cursor","total":1}}"#)
+            case ("GET", "/v1/intelligence/missions/mission-1"):
+                return (200, #"{"ok":true,"data":{"mission":{"id":"mission-1","objective":"Fixture objective","status":"running"}}}"#)
+            case ("GET", "/v1/intelligence/missions/mission-1/ledger"):
+                return (200, #"{"ok":true,"data":{"items":[{"id":"event-1","type":"mission.created"}],"nextCursor":"ledger-cursor","total":1}}"#)
+            case ("GET", "/v1/intelligence/missions/mission-1/evidence"):
+                return (200, #"{"ok":true,"data":[{"id":"evidence-1"}]}"#)
+            default:
+                return (404, #"{"ok":false,"error":{"code":"NOT_FOUND"}}"#)
+            }
+        }
+        _ = try await client.signIn(email: "a@b.c", password: "pw")
+        return client
+    }
+
+    @MainActor
+    func testDefaultsUnchangedAndUnknownRawValuesFallBack() async throws {
+        let client = try await makeSignedInClient()
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let fresh = IntelligenceMissionsStore(client: client, defaults: defaults)
+        XCTAssertNil(fresh.missionsFilter)
+        XCTAssertEqual(fresh.queueTab, .pending)
+        XCTAssertEqual(fresh.queueHistoryStatus, "approved")
+
+        defaults.set("not-a-status", forKey: IntelligenceMissionsStore.missionsFilterDefaultsKey)
+        defaults.set("sideways", forKey: IntelligenceMissionsStore.queueTabDefaultsKey)
+        // Pending is the other tab, never a history choice.
+        defaults.set("pending", forKey: IntelligenceMissionsStore.queueHistoryStatusDefaultsKey)
+        let restored = IntelligenceMissionsStore(client: client, defaults: defaults)
+        XCTAssertNil(restored.missionsFilter)
+        XCTAssertEqual(restored.queueTab, .pending)
+        XCTAssertEqual(restored.queueHistoryStatus, "approved")
+
+        // The decode fallback is not a menu choice either.
+        defaults.set("unknown", forKey: IntelligenceMissionsStore.missionsFilterDefaultsKey)
+        XCTAssertNil(IntelligenceMissionsStore(client: client, defaults: defaults).missionsFilter)
+    }
+
+    @MainActor
+    func testChoicesPersistAsRawValuesOnlyAndRestore() async throws {
+        let client = try await makeSignedInClient()
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = IntelligenceMissionsStore(client: client, defaults: defaults)
+
+        await store.setMissionsFilter(.awaitingApproval)
+        await store.setQueueTab(.history)
+        await store.setQueueHistoryStatus("rejected")
+
+        XCTAssertEqual(defaults.string(forKey: IntelligenceMissionsStore.missionsFilterDefaultsKey), "awaiting_approval")
+        XCTAssertEqual(defaults.string(forKey: IntelligenceMissionsStore.queueTabDefaultsKey), "history")
+        XCTAssertEqual(defaults.string(forKey: IntelligenceMissionsStore.queueHistoryStatusDefaultsKey), "rejected")
+        // Exactly the three raw values: no ids, objectives or account content.
+        let written = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("intelligence.missions.") }
+        XCTAssertEqual(Set(written.keys), [
+            IntelligenceMissionsStore.missionsFilterDefaultsKey,
+            IntelligenceMissionsStore.queueTabDefaultsKey,
+            IntelligenceMissionsStore.queueHistoryStatusDefaultsKey,
+        ])
+        XCTAssertEqual(Set(written.values.compactMap { $0 as? String }), ["awaiting_approval", "history", "rejected"])
+        XCTAssertTrue(IntelligenceMissionsRouterProtocol.log.contains(
+            "GET /v1/intelligence/missions?status=awaiting_approval&limit=25"))
+        XCTAssertTrue(IntelligenceMissionsRouterProtocol.log.contains(
+            "GET /v1/intelligence/approvals?status=rejected&limit=25"))
+
+        let restored = IntelligenceMissionsStore(client: client, defaults: defaults)
+        XCTAssertEqual(restored.missionsFilter, .awaitingApproval)
+        XCTAssertEqual(restored.queueTab, .history)
+        XCTAssertEqual(restored.queueHistoryStatus, "rejected")
+
+        // A string outside the fixed menu is never held or persisted.
+        let requests = IntelligenceMissionsRouterProtocol.log.count
+        await restored.setQueueHistoryStatus("mission-1")
+        XCTAssertEqual(restored.queueHistoryStatus, "rejected")
+        XCTAssertEqual(defaults.string(forKey: IntelligenceMissionsStore.queueHistoryStatusDefaultsKey), "rejected")
+        XCTAssertEqual(IntelligenceMissionsRouterProtocol.log.count, requests)
+
+        // All statuses is the reset: the key goes, the next visit is unfiltered.
+        await restored.setMissionsFilter(nil)
+        XCTAssertNil(defaults.string(forKey: IntelligenceMissionsStore.missionsFilterDefaultsKey))
+        XCTAssertNil(IntelligenceMissionsStore(client: client, defaults: defaults).missionsFilter)
+    }
+
+    @MainActor
+    func testAccountResetClearsAllServerStateAndKeepsViewChoices() async throws {
+        let client = try await makeSignedInClient()
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = IntelligenceMissionsStore(client: client, defaults: defaults)
+
+        await store.setMissionsFilter(.running)
+        await store.setQueueTab(.history)
+        await store.setQueueHistoryStatus("rejected")
+        await store.loadDetail(id: "mission-1")
+        _ = await store.createMission(objective: "Fixture objective")
+
+        XCTAssertEqual(store.missions.count, 1)
+        XCTAssertEqual(store.missionsNextCursor, "missions-cursor")
+        XCTAssertEqual(store.missionsTotal, 1)
+        XCTAssertEqual(store.queueItems.count, 1)
+        XCTAssertEqual(store.queueNextCursor, "queue-cursor")
+        XCTAssertEqual(store.queueTotal, 1)
+        XCTAssertNotNil(store.detail)
+        XCTAssertEqual(store.ledger.count, 1)
+        XCTAssertEqual(store.ledgerNextCursor, "ledger-cursor")
+        XCTAssertEqual(store.ledgerTotal, 1)
+        XCTAssertEqual(store.evidenceCount, 1)
+        XCTAssertNotNil(store.actionError)
+
+        store.resetForAccountChange()
+
+        XCTAssertTrue(store.missions.isEmpty)
+        XCTAssertNil(store.missionsNextCursor)
+        XCTAssertNil(store.missionsTotal)
+        XCTAssertEqual(store.missionsState, .idle)
+        XCTAssertFalse(store.missionsUnavailable)
+        XCTAssertTrue(store.queueItems.isEmpty)
+        XCTAssertNil(store.queueNextCursor)
+        XCTAssertNil(store.queueTotal)
+        XCTAssertEqual(store.queueState, .idle)
+        XCTAssertFalse(store.queueUnavailable)
+        XCTAssertNil(store.detail)
+        XCTAssertEqual(store.detailState, .idle)
+        XCTAssertTrue(store.ledger.isEmpty)
+        XCTAssertNil(store.ledgerNextCursor)
+        XCTAssertNil(store.ledgerTotal)
+        XCTAssertEqual(store.ledgerState, .idle)
+        XCTAssertNil(store.evidenceCount)
+        XCTAssertFalse(store.actionInFlight)
+        XCTAssertNil(store.actionError)
+        // The device view choices are not account data and stay.
+        XCTAssertEqual(store.missionsFilter, .running)
+        XCTAssertEqual(store.queueTab, .history)
+        XCTAssertEqual(store.queueHistoryStatus, "rejected")
+        XCTAssertEqual(defaults.string(forKey: IntelligenceMissionsStore.missionsFilterDefaultsKey), "running")
+    }
+}

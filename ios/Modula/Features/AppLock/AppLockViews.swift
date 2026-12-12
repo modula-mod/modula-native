@@ -32,7 +32,9 @@ struct AppLockView: View {
     }
 
     private var lock: AppLockStore { app.appLock }
-    private var method: AppLockMethod { forcePasscode ? .passcode : lock.settings.method }
+    /// Forcing the passcode only while one is proven present: if that record
+    /// becomes unreadable, the working pattern/Orbit is what shows again.
+    private var method: AppLockMethod { forcePasscode && lock.hasPasscode ? .passcode : lock.settings.method }
     /// Decorative motion only when the user wants it and Reduce Motion is off.
     private var effects: Bool { lock.settings.effectsEnabled && !reduceMotion }
 
@@ -55,7 +57,10 @@ struct AppLockView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
-            .scrollDisabled(method != .passcode || lock.isSlideOnly)
+            // The storage-unavailable state always scrolls, whatever the
+            // method: at accessibility Dynamic Type sizes Try Again and the
+            // reset action must never be clipped off a pattern/Orbit screen.
+            .scrollDisabled(!lock.isStorageUnavailable && (method != .passcode || lock.isSlideOnly))
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if lock.isSlideOnly {
@@ -251,6 +256,7 @@ struct AppLockView: View {
     }
 
     private var instruction: String {
+        if lock.isStorageUnavailable { return "App Lock storage is unavailable." }
         if lock.isSlideOnly { return "Slide to open Modula." }
         switch method {
         case .passcode: return "Enter your 6-digit Modula passcode."
@@ -269,7 +275,9 @@ struct AppLockView: View {
             Spacer(minLength: 0)
             header(now: now)
             Group {
-                if lock.isSlideOnly {
+                if lock.isStorageUnavailable {
+                    storageUnavailable
+                } else if lock.isSlideOnly {
                     EmptyView()
                 } else {
                 switch method {
@@ -331,14 +339,51 @@ struct AppLockView: View {
             .id(method)
             .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.14)),
                                     removal: .opacity.animation(.easeIn(duration: 0.12))))
-            statusLine(cooldown: cooldown, coolingDown: coolingDown)
-            if !lock.isSlideOnly {
-                shortcutsRow
+            if !lock.isStorageUnavailable {
+                statusLine(cooldown: cooldown, coolingDown: coolingDown)
+                if !lock.isSlideOnly {
+                    shortcutsRow
+                }
+                underPadActions
             }
-            underPadActions
             Spacer(minLength: 0)
         }
         .animation(effects ? .spring(response: 0.45, dampingFraction: 0.85) : nil, value: method)
+    }
+
+    /// Storage could not be read, so Modula cannot tell whether a secret exists
+    /// and stays locked. No pad, no slide, no Face ID: retry the read, or the
+    /// same sign-out-and-reset recovery as a forgotten passcode. Never an unlock.
+    private var storageUnavailable: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "lock.fill")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("Modula cannot read your App Lock secret on this device, so it stays locked. Try again, and if it keeps happening, sign out and reset App Lock.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Try Again") {
+                lock.haptic(.selection)
+                lock.retryStorage()
+                // Recovery to proven absence turns the lock off in the store;
+                // the gate has to hear about it too.
+                app.refreshLaunchState()
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("applock.storage-retry")
+            Button("Sign Out and Reset App Lock", role: .destructive) {
+                lock.haptic(.selection)
+                confirmsForgot = true
+            }
+            .font(.footnote.weight(.semibold))
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("applock.storage-reset")
+        }
+        .frame(maxWidth: 340)
+        .accessibilityIdentifier("applock.storage-unavailable")
     }
 
     @ViewBuilder
@@ -440,7 +485,7 @@ struct AppLockView: View {
                 .accessibilityLabel(lock.biometricAvailability.kind.unlockLabel)
                 .accessibilityIdentifier("applock.biometrics")
             }
-            if method != .passcode, lock.hasPasscode, !lock.isSlideOnly {
+            if lock.settings.method != .passcode, lock.hasPasscode, !lock.isSlideOnly {
                 Button {
                     lock.haptic(.selection)
                     hint = nil
@@ -476,6 +521,9 @@ struct AppLockView: View {
         if ok {
             lock.haptic(.success)
             finishUnlock()
+        } else if !lock.requiresUnlock {
+            // A fresh read proved there is no lock left to attempt.
+            app.refreshLaunchState()
         } else {
             lock.haptic(.failure)
             withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { digits = "" }
@@ -524,6 +572,8 @@ struct AppLockView: View {
         if ok {
             lock.haptic(.success)
             finishUnlock()
+        } else if !lock.requiresUnlock {
+            app.refreshLaunchState()
         } else if lock.lastError != nil {
             lock.haptic(.failure)
             withAnimation(effects ? .linear(duration: 0.45) : nil) { shakes += 1 }

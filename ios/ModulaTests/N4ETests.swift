@@ -141,6 +141,44 @@ final class SettingsRouteTests: XCTestCase {
         XCTAssertTrue(haptic.contains { $0.route == .audio(.haptics) && $0.anchor == "audio.haptics" })
     }
 
+    // Cluster 6 (written on the VPS, unexecuted): control names are
+    // findable, word order does not matter, and every word must match.
+    func testSearchFindsControlsInAnyWordOrder() {
+        func routes(_ q: String) -> [SettingsRoute] {
+            SettingsRegistry.search(query: q, includeDeveloper: false).map(\.route)
+        }
+        XCTAssertTrue(routes("shake to undo").contains(.gestures(.root)))
+        XCTAssertTrue(routes("undo shake").contains(.gestures(.root)))
+        XCTAssertTrue(routes("autocorrect").contains(.keyboard(.root)))
+        XCTAssertTrue(routes("hide tab badges").contains(.focus(.root)))
+        XCTAssertTrue(routes("spell check").contains(.chats(.composer)))
+        XCTAssertTrue(routes("interface sounds").contains(.audio(.root)))
+        XCTAssertTrue(routes("hide in app switcher").contains(.privacy(.appLock)))
+        XCTAssertTrue(routes("lock app").contains(.privacy(.appLock)))
+        // All words, not any word: a word nothing offers finds nothing,
+        // and punctuation alone is not a query for the whole registry.
+        XCTAssertTrue(routes("shake zzzqqq").isEmpty)
+        XCTAssertTrue(routes("---").isEmpty)
+        XCTAssertEqual(SettingsRegistry.searchWords("Wi-Fi 24-hour"), ["wi", "fi", "24", "hour"])
+    }
+
+    func testControlQueriesLandOnExistingAnchors() {
+        func a(_ route: SettingsRoute, _ registered: String?, _ q: String) -> String? {
+            SettingsAnchorResolver.anchor(for: route, registered: registered, query: q)
+        }
+        XCTAssertEqual(a(.gestures(.root), "behaviour.gestures", "shake to undo"), "settings.gestures.shakeUndo")
+        XCTAssertEqual(a(.gestures(.root), "behaviour.gestures", "edge swipe"), "gestures.edgeBack")
+        XCTAssertEqual(a(.gestures(.root), "behaviour.gestures", "swipe to reply"), "settings.gestures.swipeReply")
+        // No settingsAnchor exists for this control yet: the group, not a guess.
+        XCTAssertEqual(a(.gestures(.root), "behaviour.gestures", "keep screen on"), "behaviour.gestures")
+        XCTAssertEqual(a(.keyboard(.root), "behaviour.typing", "autocorrect"), "settings.keyboard.periodShortcut")
+        XCTAssertEqual(a(.finder(.root), "behaviour.search", "people first"), "settings.finder.peopleFirst")
+        XCTAssertEqual(a(.sharing(.root), "behaviour.sharing", "copy link"), "settings.sharing.copyAsLink")
+        XCTAssertEqual(a(.photos(.root), "behaviour.photos", "save stories"), "settings.photos.autoSaveStories")
+        XCTAssertEqual(a(.focus(.root), "behaviour.focus", "hide tab badges"), "settings.focus.hideBadges")
+        XCTAssertEqual(a(.focus(.root), "behaviour.focus", "focus"), "behaviour.focus")
+    }
+
     func testIntelligenceModelsExcludeDeterministicFixture() async {
         let service = ModulaIntelligence(registerDeterministicLocalProvider: true)
         let providers = await service.providers.allProviders()
