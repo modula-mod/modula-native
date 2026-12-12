@@ -12,13 +12,6 @@ struct AppGateHost: View {
                 PrivacyCoverView()
             }
         }
-        // Find 218: Modula's own Appearance > Contrast & Transparency choice,
-        // injected once here — above auth, the shell and every sheet presented
-        // from this tree (before the sheet modifier below, so presented content
-        // inherits it) — for the shared glass kit and the edge blur to resolve
-        // against the system settings. Reading the observable store in this
-        // body is what re-renders the tree when the choice changes.
-        .environment(\.modulaContrastTransparency, app.appearance.contrastTransparency)
         .task {
             await app.bootstrapLaunch()
             ModulaPerf.mark("bootstrapDone")
@@ -58,6 +51,17 @@ struct AppGateHost: View {
                 }
             .modulaSheetStyle()
         }
+        // Find 218: Modula's own Appearance > Contrast & Transparency choice,
+        // injected once here for the shared glass kit and the edge blur to
+        // resolve against the system settings. It sits AFTER the sheet
+        // modifier, outermost in this chain: later modifiers are ancestors
+        // of earlier ones, and a sheet inherits the environment its sheet
+        // modifier sees — injected before it, the push pre-prompt sheet
+        // above would read the .standard default instead. Auth, the shell
+        // and sheets presented from inside that tree remain descendants
+        // either way. Reading the observable store in this body is what
+        // re-renders the tree when the choice changes.
+        .environment(\.modulaContrastTransparency, app.appearance.contrastTransparency)
     }
 
     @ViewBuilder
