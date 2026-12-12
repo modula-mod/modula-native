@@ -709,20 +709,27 @@ struct ConversationListView: View {
         .accessibilityIdentifier("messages.circle")
     }
 
-    /// iPad hardware keyboard: ⌘N new message, ⌘1–4 filters, ⌘⇧A select.
+    /// Hardware keyboard, from the one registry (find 247): ⌘N new
+    /// message, ⌥⌘1–4 filters (⌘1… stays the tabs, here too), ⇧⌘A
+    /// select. This view's onAppear registers the Chats claim on ⌘N
+    /// and its onDisappear removes it.
     private var inboxKeyboardShortcuts: some View {
         Group {
-            Button("New Message") { showCompose = true }.keyboardShortcut("n", modifiers: .command)
+            Button(ModulaShortcutRegistry.newMessage.title) { showCompose = true }
+                .modulaShortcut(ModulaShortcutRegistry.newMessage)
             ForEach(Array(InboxFilter.allCases.prefix(4).enumerated()), id: \.offset) { index, item in
-                Button(item.title) { filterRaw = item.rawValue }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+                if let entry = ModulaShortcutRegistry.inboxFilter(index: index, title: item.title) {
+                    Button(entry.title) { filterRaw = item.rawValue }
+                        .modulaShortcut(entry)
+                }
             }
             Button(selecting ? "Done" : "Select") {
                 selecting.toggle()
                 if !selecting { selectedIDs = [] }
             }
-            .keyboardShortcut("a", modifiers: [.command, .shift])
+            .modulaShortcut(ModulaShortcutRegistry.inboxSelect)
         }
+        .modulaKeyboardContext(.chatsInbox)
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
@@ -3002,24 +3009,28 @@ struct ConversationView: View {
         }
     }
 
-    /// iPad hardware keyboard: ⌘↩ send, ⌘I chat info, ⌘F find (⌘G / ⇧⌘G step matches), ⌘↓ latest,
-    /// Esc closes search or cancels a reply or edit.
+    /// Hardware keyboard, from the one registry (find 247): ⌘↩ send,
+    /// ⌘I chat info, ⌘F find (⌘G / ⇧⌘G step matches), ⌘↓ latest, Esc
+    /// closes search or cancels a reply or edit. This view's
+    /// onAppear registers the chat claim on ⌘F and its onDisappear
+    /// removes it.
     private var keyboardShortcuts: some View {
         Group {
-            Button("Send") { sendNow() }.keyboardShortcut(.return, modifiers: .command)
-            Button("Chat info") { showInfo = true }.keyboardShortcut("i", modifiers: .command)
-            Button("Cancel") {
+            Button(ModulaShortcutRegistry.chatSend.title) { sendNow() }.modulaShortcut(ModulaShortcutRegistry.chatSend)
+            Button(ModulaShortcutRegistry.chatInfo.title) { showInfo = true }.modulaShortcut(ModulaShortcutRegistry.chatInfo)
+            Button(ModulaShortcutRegistry.chatCancel.title) {
                 if searching { searching = false; searchQuery = ""; searchScope = .all } else { cancelReply() }
             }
-            .keyboardShortcut(.escape, modifiers: [])
-            Button("Find in Chat") { searching = true }.keyboardShortcut("f", modifiers: .command)
-            Button("Next Match") { stepSearch(1) }.keyboardShortcut("g", modifiers: .command)
-            Button("Previous Match") { stepSearch(-1) }.keyboardShortcut("g", modifiers: [.command, .shift])
-            Button("Jump to Latest") {
+            .modulaShortcut(ModulaShortcutRegistry.chatCancel)
+            Button(ModulaShortcutRegistry.chatFind.title) { searching = true }.modulaShortcut(ModulaShortcutRegistry.chatFind)
+            Button(ModulaShortcutRegistry.chatNextMatch.title) { stepSearch(1) }.modulaShortcut(ModulaShortcutRegistry.chatNextMatch)
+            Button(ModulaShortcutRegistry.chatPreviousMatch.title) { stepSearch(-1) }.modulaShortcut(ModulaShortcutRegistry.chatPreviousMatch)
+            Button(ModulaShortcutRegistry.chatLatest.title) {
                 if let last = app.messaging.messages(for: conversationID).last?.id { jumpTarget = last }
             }
-            .keyboardShortcut(.downArrow, modifiers: .command)
+            .modulaShortcut(ModulaShortcutRegistry.chatLatest)
         }
+        .modulaKeyboardContext(.chat)
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
