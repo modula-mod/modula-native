@@ -5,8 +5,11 @@ import SwiftUI
 // One place decides how a floating control is drawn:
 // - iOS 26+: real Liquid Glass (`glassEffect`), interactive, morphing inside a
 //   `ModulaGlassGroup` (GlassEffectContainer) via `modulaGlassID`.
-// - Reduce Transparency, or iOS 18–25: an opaque-enough material with a hairline,
-//   so text stays legible and nothing pretends to be glass.
+// - Reduce Transparency (the system setting or Modula's own Appearance
+//   choice, find 218), or iOS 18–25: an opaque-enough material with a
+//   hairline, so text stays legible and nothing pretends to be glass.
+//   Increased contrast from either source never gets clear glass or a
+//   specular rim, and every branch carries a real border.
 
 /// Appearance → Glass Intensity. Reduce Transparency always wins (opaque fallback).
 enum ModulaGlassIntensity: String, CaseIterable, Identifiable {
@@ -19,6 +22,51 @@ enum ModulaGlassIntensity: String, CaseIterable, Identifiable {
         case .standard: "Standard"
         case .frosted: "Frosted"
         }
+    }
+}
+
+/// Find 218: the one accessibility answer the shared glass kit draws from.
+///
+/// Before this, the shared modifier read only the system Reduce
+/// Transparency setting, so Modula's own Appearance > "Reduce
+/// Transparency" left every shared capsule and chrome panel fully glassy
+/// (only hand-OR'd surfaces obeyed it), and increased contrast from either
+/// source did nothing to glass at all. The two sources only ever add: the
+/// in-app choice is one value (standard / higher contrast / reduce
+/// transparency), so "conflicting" inputs like system Reduce Transparency
+/// plus in-app Higher Contrast honour both, and in-app Standard never
+/// switches a system setting off.
+struct ModulaGlassAccessibility: Equatable {
+    /// Either source asked for Reduce Transparency: no glass, no translucent material.
+    var opaque: Bool
+    /// Either source asked for increased contrast: never clear glass, no specular, a real border.
+    var increasedContrast: Bool
+
+    /// Border strength under increased contrast. One constant to tune on device.
+    static let increasedContrastBorderOpacity = 0.4
+    static let increasedContrastBorderWidth: CGFloat = 1
+
+    static func resolve(systemReduceTransparency: Bool,
+                        systemContrast: ColorSchemeContrast,
+                        inApp: AppearanceStore.ContrastTransparency) -> ModulaGlassAccessibility {
+        ModulaGlassAccessibility(
+            opaque: systemReduceTransparency || inApp == .reduceTransparency,
+            increasedContrast: systemContrast == .increased || inApp == .higherContrast)
+    }
+}
+
+private struct ModulaContrastTransparencyKey: EnvironmentKey {
+    static let defaultValue = AppearanceStore.ContrastTransparency.standard
+}
+
+extension EnvironmentValues {
+    /// Modula's own Appearance > Contrast & Transparency choice, injected
+    /// once at the root (AppGateHost) so auth, the shell and presented
+    /// sheets all read the same value. Standard by default, so a preview or
+    /// test that never injects it keeps the system-only answer.
+    var modulaContrastTransparency: AppearanceStore.ContrastTransparency {
+        get { self[ModulaContrastTransparencyKey.self] }
+        set { self[ModulaContrastTransparencyKey.self] = newValue }
     }
 }
 
@@ -41,26 +89,54 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
     var tint: Color?
     var prominent = false
     var specular = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+
+    private var accessibility: ModulaGlassAccessibility {
+        ModulaGlassAccessibility.resolve(systemReduceTransparency: systemReduceTransparency,
+                                         systemContrast: systemContrast,
+                                         inApp: inAppContrastTransparency)
+    }
 
     // One shared observable: an @AppStorage per glass view subscribed every capsule
     // in every feed row to UserDefaults.
     private var intensity: ModulaGlassIntensity { ModulaGlassSettings.shared.intensity }
 
+    /// The increased-contrast border, identical in every branch below: a
+    /// control's edge must not depend on which fill happened to draw it.
+    private var increasedContrastBorder: some View {
+        shape.stroke(Color.primary.opacity(ModulaGlassAccessibility.increasedContrastBorderOpacity),
+                     lineWidth: ModulaGlassAccessibility.increasedContrastBorderWidth)
+            .allowsHitTesting(false)
+    }
+
     func body(content: Content) -> some View {
+        let accessibility = self.accessibility
         if ModulaGlassSettings.shared.lighter {
             // Lighter effects: an opaque fill, no glass sampling, no shadow pass.
+            // Reduce Transparency makes that fill fully opaque, not 0.94.
             content
-                .background(Color(uiColor: .secondarySystemBackground).opacity(0.94), in: shape)
+                .background(Color(uiColor: .secondarySystemBackground).opacity(accessibility.opaque ? 1 : 0.94), in: shape)
                 .background((tint ?? .clear).opacity(prominent ? 0.9 : 0.18), in: shape)
-                .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.7))
-        } else if #available(iOS 26.0, *), !reduceTransparency {
+                .overlay {
+                    if accessibility.increasedContrast {
+                        increasedContrastBorder
+                    } else {
+                        shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
+                    }
+                }
+        } else if #available(iOS 26.0, *), !accessibility.opaque {
             content
                 // Frosted used to put an opaque-looking .thinMaterial under the glass (read as flat grey);
                 // it is now a slightly whiter glass tint instead.
                 .glassEffect(glass, in: shape)
                 .overlay {
-                    if specular {
+                    if accessibility.increasedContrast {
+                        // No specular rim here: a bright fading edge is the
+                        // opposite of what increased contrast asked for.
+                        increasedContrastBorder
+                    } else if specular {
                         // Subtle specular rim: bright top edge fading out, faint shade at the bottom.
                         shape.stroke(
                             LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.06), .black.opacity(0.05)], startPoint: .top, endPoint: .bottom),
@@ -71,21 +147,27 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 }
         } else {
             content
-                .background(reduceTransparency ? AnyShapeStyle(Color(uiColor: .secondarySystemBackground)) : AnyShapeStyle(.regularMaterial), in: shape)
+                .background(accessibility.opaque ? AnyShapeStyle(Color(uiColor: .secondarySystemBackground)) : AnyShapeStyle(.regularMaterial), in: shape)
                 .background((tint ?? .clear).opacity(prominent ? 0.9 : 0.18), in: shape)
-                .overlay(
-                    shape.stroke(
-                        LinearGradient(colors: [.white.opacity(reduceTransparency ? 0 : 0.5), Color.primary.opacity(0.08)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 0.7
-                    )
-                )
+                .overlay {
+                    if accessibility.increasedContrast {
+                        increasedContrastBorder
+                    } else {
+                        shape.stroke(
+                            LinearGradient(colors: [.white.opacity(accessibility.opaque ? 0 : 0.5), Color.primary.opacity(0.08)], startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.7
+                        )
+                    }
+                }
                 .shadow(color: .black.opacity(prominent ? 0.14 : 0.06), radius: prominent ? 6 : 4, y: 2)
         }
     }
 
     @available(iOS 26.0, *)
     private var glass: Glass {
-        var value = intensity == .clear ? Glass.clear : Glass.regular
+        // Clear glass is the one intensity increased contrast overrules:
+        // text over whatever scrolls behind it is exactly the failure.
+        var value = intensity == .clear && !accessibility.increasedContrast ? Glass.clear : Glass.regular
         if let tint { value = value.tint(prominent ? tint : tint.opacity(0.55)) }
         else if intensity == .frosted { value = value.tint(.white.opacity(0.12)) }
         return interactive ? value.interactive() : value
@@ -105,6 +187,33 @@ private struct ModulaGlassIDModifier: ViewModifier {
     }
 }
 
+/// The chrome panel's own modifier (find 218): it has to read the
+/// environment, because a plain view extension always laid the translucent
+/// material under the glass — so Reduce Transparency still had a material
+/// layer in the stack. Opaque drops that layer entirely and keeps the shared
+/// kit's opaque answer at identical geometry; increased contrast keeps the
+/// heavy matte material and the glass modifier adds its border.
+private struct ModulaChromePanelModifier<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+
+    func body(content: Content) -> some View {
+        let accessibility = ModulaGlassAccessibility.resolve(
+            systemReduceTransparency: systemReduceTransparency,
+            systemContrast: systemContrast,
+            inApp: inAppContrastTransparency)
+        if accessibility.opaque {
+            content.modulaGlass(in: shape, interactive: false)
+        } else {
+            content
+                .background(.regularMaterial, in: shape)
+                .modulaGlass(in: shape, interactive: false)
+        }
+    }
+}
+
 extension View {
     /// Liquid Glass on iOS 26 (material fallback when unavailable or with Reduce Transparency).
     func modulaGlass<S: Shape>(in shape: S, interactive: Bool = true, tint: Color? = nil, prominent: Bool = false, specular: Bool = false) -> some View {
@@ -117,12 +226,12 @@ extension View {
     /// for controls; over a hero card it left panel rows fighting the
     /// sharp colours and words behind them (2026-12-12 video, 0:16 and
     /// 0:24). One system material layer, no per-row blur; Reduce
-    /// Transparency and pre-26 keep the shared kit's opaque/material
-    /// answer at identical geometry. No decorative gradient, no generic
-    /// AI skin (find 37): Modula's own canvas, frosted.
+    /// Transparency (system or Modula's own, find 218) drops the material
+    /// layer and keeps the shared kit's opaque answer at identical
+    /// geometry; pre-26 keeps the material one. No decorative gradient, no
+    /// generic AI skin (find 37): Modula's own canvas, frosted.
     func modulaChromePanel<S: Shape>(in shape: S) -> some View {
-        background(.regularMaterial, in: shape)
-            .modulaGlass(in: shape, interactive: false)
+        modifier(ModulaChromePanelModifier(shape: shape))
     }
 
     /// Identity for glass morphing between states inside a `ModulaGlassGroup`.
@@ -424,7 +533,7 @@ final class ModulaGlassSettings {
         // Root cause of "flat grey capsules" on device: `settings.battery.reduceMotionExtra` (the
         // Battery → "Extra motion reduction" switch, ON on Andy's phone) also flipped every glass
         // surface to an opaque secondarySystemBackground fill. Motion settings no longer touch glass;
-        // only the system Reduce Transparency setting gets the solid fallback (in ModulaGlassModifier).
+        // only Reduce Transparency (system or Modula's own) gets the solid fallback (in ModulaGlassModifier).
         let nextLighter = false
         if nextLighter != lighter { lighter = nextLighter }
         let nextBubbles = defaults.bool(forKey: Self.glassBubblesKey)
@@ -436,16 +545,25 @@ final class ModulaGlassSettings {
 // MARK: - Sheets
 
 /// Sheet background: on iOS 26 leave the system Liquid Glass sheet alone (partial detents float as glass,
-/// large detents go opaque on their own). Reduce Transparency or older systems get `fallback`.
+/// large detents go opaque on their own). Reduce Transparency gets a solid background; increased
+/// contrast and older systems get `fallback`. Find 218: the same resolver as the shared glass, so
+/// Modula's own Appearance choice reaches sheets too — the system sheet cannot know about it, which
+/// is why increased contrast stops leaving the glass sheet alone and takes the matte fallback.
 private struct ModulaGlassPresentation: ViewModifier {
     var fallback: AnyShapeStyle
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !reduceTransparency, !ModulaGlassSettings.shared.lighter {
-            content
-        } else if reduceTransparency {
+        let accessibility = ModulaGlassAccessibility.resolve(
+            systemReduceTransparency: systemReduceTransparency,
+            systemContrast: systemContrast,
+            inApp: inAppContrastTransparency)
+        if accessibility.opaque {
             content.presentationBackground(Color(uiColor: .systemBackground))
+        } else if #available(iOS 26.0, *), !accessibility.increasedContrast, !ModulaGlassSettings.shared.lighter {
+            content
         } else {
             content.presentationBackground(fallback)
         }

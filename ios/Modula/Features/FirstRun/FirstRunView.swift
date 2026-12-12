@@ -136,7 +136,7 @@ struct FirstRunView: View {
                     .modulaType(.footnote, color: .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if notificationStatus == .denied {
+            if notificationStatus == .denied, app.push.flagEnabled {
                 Button("Open iOS Settings") {
                     HapticEngine.shared.play(.navigation)
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
@@ -175,6 +175,21 @@ struct FirstRunView: View {
         .frame(maxWidth: .infinity, minHeight: 48)
         .accessibilityIdentifier("firstrun.continue")
 
+        if step == .notifications, offersNotificationPrompt {
+            Button("Another time") {
+                // Counts toward the pre-prompt back-off (cool-down, max three
+                // asks), exactly like onboarding, and setup finishes without
+                // spending the one-time iOS prompt.
+                app.push.dismissPrePrompt()
+                finish()
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+            .disabled(busy)
+            .accessibilityIdentifier("firstrun.notifications.later")
+        }
+
         if step != .profile {
             Button("Back") {
                 if let previous = FirstRunStep(rawValue: step.rawValue - 1) {
@@ -192,8 +207,17 @@ struct FirstRunView: View {
         case .profile: "Continue"
         case .modules: "Continue"
         case .notifications:
-            notificationStatus == .notDetermined && !notificationsResolved ? "Enable Notifications" : "Finish"
+            offersNotificationPrompt ? "Enable Notifications" : "Finish"
         }
+    }
+
+    /// The one-time iOS prompt is offered here only on the push controller's
+    /// terms: flag on, still undecided, and the shared back-off allows a
+    /// primer. Flag off, already decided, or a recent "Another time" (in
+    /// onboarding or anywhere else) means this step offers no prompt at all.
+    private var offersNotificationPrompt: Bool {
+        !notificationsResolved
+            && app.push.policy.allowsPrimer(status: notificationStatus, flagEnabled: app.push.flagEnabled)
     }
 
     private var statusTitle: String {
@@ -212,11 +236,9 @@ struct FirstRunView: View {
     }
 
     private func refreshNotificationStatus() {
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            let status = settings.authorizationStatus
-            Task { @MainActor in
-                notificationStatus = status
-            }
+        Task {
+            await app.push.refreshAuthorization()
+            notificationStatus = app.push.authorization
         }
     }
 
@@ -240,12 +262,15 @@ struct FirstRunView: View {
             HapticEngine.shared.play(.navigation)
             step = .notifications
         case .notifications:
-            if notificationStatus == .notDetermined && !notificationsResolved {
+            if offersNotificationPrompt {
                 busy = true
-                let granted = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
+                // Through the controller, never UNUserNotificationCenter
+                // directly: it refreshes the authorization it owns and
+                // registers for remote notifications on a grant.
+                await app.push.requestPermission()
                 busy = false
-                refreshNotificationStatus()
-                let message = (granted == true)
+                notificationStatus = app.push.authorization
+                let message = notificationStatus.allowsRemote
                     ? "Notifications are allowed."
                     : "You can enable notifications later in iOS Settings."
                 notificationMessage = message
