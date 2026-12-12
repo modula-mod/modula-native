@@ -129,6 +129,12 @@ export const NEUTRAL_PERSONALITY = Object.freeze({
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
 const isNum = v => typeof v === 'number' && Number.isFinite(v)
+// Own keys only for any lookup keyed by untrusted data: a plain table[key]
+// finds inherited Object.prototype members, so family "constructor" or a
+// personality "__proto__" key (both ordinary parsed JSON) used to come back
+// truthy and crash the validator instead of being refused with a path.
+const own = (table, key) =>
+  typeof key === 'string' && Object.hasOwn(table, key) ? table[key] : undefined
 const ID = /^[a-z][a-zA-Z0-9_-]{0,63}$/
 // A part ref is a package-relative name or a native: shape id. Never a URL,
 // never data:, never a path that leaves the package.
@@ -153,8 +159,8 @@ export function clampPersonality(p = {}) {
 export function personalityFromDNA(dna = {}) {
   const score = v => (isNum(v) ? clamp(v, 0, 100) / 100 : 0.5)
   const energy = score(dna.energy), curiosity = score(dna.curiosity), sociability = score(dna.sociability)
-  const humour = {playful: 0.85, witty: 0.65, dry: 0.35, gentle: 0.2}[dna.humour] ?? 0.4
-  const patience = {low: 0.2, medium: 0.5, high: 0.85}[dna.patience] ?? 0.5
+  const humour = own({playful: 0.85, witty: 0.65, dry: 0.35, gentle: 0.2}, dna.humour) ?? 0.4
+  const patience = own({low: 0.2, medium: 0.5, high: 0.85}, dna.patience) ?? 0.5
   return clampPersonality({
     tempo: 0.82 + energy * 0.42,
     amplitude: 0.72 + energy * 0.38 + sociability * 0.12,
@@ -175,10 +181,10 @@ export function personalityFromDNA(dna = {}) {
 export function familyForDNA(dna = {}) {
   const family = Object.keys(FAMILIES).find(f => FAMILIES[f].dnaBodies.includes(dna.body))
   if (!family) return null
-  const proportions = {
+  const proportions = own({
     round: {scaleX: 1, scaleY: 1}, tall: {scaleX: 0.88, scaleY: 1.12},
     wide: {scaleX: 1.14, scaleY: 0.9}, small: {scaleX: 0.86, scaleY: 0.86},
-  }[dna.silhouette] ?? {scaleX: 1, scaleY: 1}
+  }, dna.silhouette) ?? {scaleX: 1, scaleY: 1}
   // puff and orb share a skeleton; the skin (cloud vs orb shape, palette,
   // springs) is what makes them different beings, said plainly in the audit.
   return {family, proportions, eyeSet: ['round', 'sparkle', 'sleepy', 'bright'].includes(dna.eyes) ? dna.eyes : 'round'}
@@ -275,7 +281,7 @@ export function validateRig(rig, {bytes} = {}) {
   if (rig.schemaVersion !== SCHEMA_VERSION) err('$.schemaVersion', `must be ${SCHEMA_VERSION}`)
   if (typeof rig.rigVersion !== 'string' || !/^\d+\.\d+\.\d+$/.test(rig.rigVersion)) err('$.rigVersion', 'must be SemVer (motion versions like features)')
   idRef(rig.id, '$.id')
-  const family = typeof rig.family === 'string' ? FAMILIES[rig.family] : undefined
+  const family = own(FAMILIES, rig.family)
   if (!family) err('$.family', `must be one of ${Object.keys(FAMILIES).join(', ')}`)
   stringList(rig.modules, '$.modules', APPENDAGE_MODULES, 'appendage module')
   if (isNum(bytes) && bytes > BUDGETS.familyJsonBytes) err('$', `family JSON ${bytes} bytes exceeds ${BUDGETS.familyJsonBytes}`)
@@ -526,7 +532,7 @@ export function validateRig(rig, {bytes} = {}) {
   }
   const personality = object(rig.personality, '$.personality')
   if (personality) for (const [k, v] of Object.entries(personality)) {
-    const b = PERSONALITY_BOUNDS[k]
+    const b = own(PERSONALITY_BOUNDS, k)
     if (!b) err(`$.personality.${k}`, 'unknown parameter')
     else num(v, `$.personality.${k}`, b, {required: true})
   }
@@ -560,7 +566,7 @@ function sampleTrack(keys, t) {
     if (t <= keys[i].t) {
       const a = keys[i - 1], b = keys[i], span = b.t - a.t
       // Ease belongs to the key being left, as in every timeline an animator knows.
-      return span === 0 ? b.v : a.v + (b.v - a.v) * EASE_FN[a.ease ?? 'easeInOut']((t - a.t) / span)
+      return span === 0 ? b.v : a.v + (b.v - a.v) * (own(EASE_FN, a.ease) ?? EASE_FN.easeInOut)((t - a.t) / span)
     }
   }
   return keys[keys.length - 1].v
@@ -581,7 +587,7 @@ export function evaluateRig(rig, {playing = [], personality, gaze, blink = 0, sp
   for (const layer of LAYERS) {
     const slotCandidates = new Map() // slot -> {weight, clip, part}
     for (const item of playing) {
-      const clip = byId[item.clip]
+      const clip = own(byId, item.clip)
       if (!clip || clip.layer !== layer) continue
       const weight = clamp(item.weight ?? 1, 0, 1)
       if (weight === 0) continue
@@ -652,8 +658,10 @@ export function evaluateRig(rig, {playing = [], personality, gaze, blink = 0, sp
 export function worldTransforms(rig, pose) {
   const out = {}, byId = Object.fromEntries(rig.bones.map(b => [b.id, b]))
   const resolve = id => {
-    if (out[id]) return out[id]
-    const b = byId[id], l = pose[id]
+    // Bone ids are plain ids, so "constructor" is a legal one; only an own
+    // key means this bone was already resolved.
+    if (Object.hasOwn(out, id)) return out[id]
+    const b = own(byId, id), l = own(pose, id)
     if (!b.parent) return (out[id] = {...l})
     const par = resolve(b.parent), rad = par.rotationDeg * Math.PI / 180
     const x = l.x * par.scaleX, y = l.y * par.scaleY
@@ -678,8 +686,9 @@ export function stepSprings(rig, state = {}, dt, impulses = {}, personality) {
   const steps = Math.max(1, Math.ceil(clamp(dt, 0, 0.25) / (1 / 240)))
   const h = clamp(dt, 0, 0.25) / steps
   for (const s of rig.springs ?? []) {
-    const cur = next[s.id] ?? {value: 0, velocity: 0}
-    if (isNum(impulses[s.id])) cur.velocity += impulses[s.id]
+    const cur = own(next, s.id) ?? {value: 0, velocity: 0}
+    const impulse = own(impulses, s.id)
+    if (isNum(impulse)) cur.velocity += impulse
     for (let i = 0; i < steps; i++) {
       cur.velocity += (-s.stiffness * p.recovery * cur.value - s.damping * cur.velocity) * h
       cur.value = clamp(cur.value + cur.velocity * h, -s.max, s.max)

@@ -300,3 +300,50 @@ test('JSON Schema carries the same contract where a static schema can', () => {
   }
   walk(schema)
 })
+
+// Re-review 6315176348: inherited Object.prototype members are ordinary
+// parsed JSON, so they must be refused with paths, never found in a table.
+test('prototype keys are refused with paths, never a throw or an inherited member', () => {
+  for (const key of ['constructor', '__proto__', 'toString']) {
+    // JSON.parse on purpose: an object literal would swallow __proto__ as a
+    // prototype setter, while a package file carries it as a real own key.
+    const badFamily = JSON.parse(JSON.stringify({...grounded, family: key}))
+    let familyResult
+    assert.doesNotThrow(() => { familyResult = validateRig(badFamily) }, `family ${key}`)
+    assert.equal(familyResult.ok, false, `family ${key}`)
+    assert.ok(familyResult.errors.some(e => e.path === '$.family'), `family ${key} names $.family`)
+
+    const badPersonality = JSON.parse(JSON.stringify(grounded))
+    badPersonality.personality = JSON.parse(`{"${key}": 1}`)
+    assert.ok(Object.hasOwn(badPersonality.personality, key), `${key} is a real own key`)
+    let personalityResult
+    assert.doesNotThrow(() => { personalityResult = validateRig(badPersonality) }, `personality ${key}`)
+    assert.equal(personalityResult.ok, false, `personality ${key}`)
+    assert.ok(personalityResult.errors.some(e => e.path === `$.personality.${key}`),
+      `personality ${key} names its own path`)
+
+    // The other tables keyed by untrusted strings stay neutral, not inherited.
+    assert.deepEqual(familyForDNA({body: 'cub', silhouette: key}).proportions,
+      {scaleX: 1, scaleY: 1}, `silhouette ${key}`)
+    assert.deepEqual(personalityFromDNA({humour: key, patience: key}),
+      personalityFromDNA({}), `DNA ${key}`)
+  }
+  // An unknown ease falls back to easeInOut instead of calling a prototype member.
+  const badEase = clone(grounded)
+  badEase.clips[0].tracks.forEach(t => t.keys.forEach(k => { k.ease = '__proto__' }))
+  assert.deepEqual(evaluateRig(badEase, {playing: [{clip: 'idle', time: 0.7}]}).world,
+    evaluateRig(grounded, {playing: [{clip: 'idle', time: 0.7}]}).world)
+  // And a legal plain id that happens to shadow a prototype member still
+  // resolves as itself: the world cache and spring state key on own keys.
+  for (const id of ['constructor', 'toString']) {
+    const rig = clone(grounded)
+    rig.bones.push({id, parent: 'body', rest: {x: 0.1, y: 0.1}})
+    rig.springs[0].id = id
+    assert.deepEqual(validateRig(rig).errors, [], `${id} is a plain id`)
+    const {world} = evaluateRig(rig)
+    assert.ok(Object.hasOwn(world, id), `${id} bone resolves`)
+    assert.ok(Number.isFinite(world[id].x) && Number.isFinite(world[id].y), `${id} world is numbers`)
+    const stepped = stepSprings(rig, {}, 1 / 60, JSON.parse(`{"${id}": 2}`))
+    assert.ok(Number.isFinite(stepped.offsets[id]) && stepped.offsets[id] !== 0, `${id} spring steps`)
+  }
+})
