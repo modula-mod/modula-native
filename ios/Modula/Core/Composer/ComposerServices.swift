@@ -113,6 +113,9 @@ enum ModulaLinkDetector {
 
     /// First web link in free text (posts and comments).
     static func firstWebURL(in text: String) -> URL? {
+        // Find 253a B1: redact here as well as at the call sites, so no
+        // future caller can turn a hidden link into a card by accident.
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         // No dot, no link: skips the detector for most short texts.
         guard text.contains(".") || text.contains(":") else { return nil }
         let key = text as NSString
@@ -133,6 +136,7 @@ enum ModulaLinkDetector {
     /// contains, not just the first (which is what the card shows). Not
     /// memoized: it runs once per appearance from a `.task`, not per render.
     static func webURLs(in text: String, limit: Int = 3) -> [URL] {
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         guard text.contains(".") || text.contains(":") else { return [] }
         guard let detector = shared else { return [] }
         var found: [URL] = []

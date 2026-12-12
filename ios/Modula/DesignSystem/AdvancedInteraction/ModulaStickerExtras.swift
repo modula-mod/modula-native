@@ -38,11 +38,29 @@ struct ModulaLocalSticker: Hashable, Identifiable {
     private static let regex = try! NSRegularExpression(pattern: #"\{\{sticker:(anim|mascot|emoji|sprout):([^}\s]{1,40})\}\}"#)
 
     /// Pulls sticker tokens out of comment text; returns them plus the remaining text.
+    ///
+    /// Find 253a B2: a token touching an unrevealed spoiler or details
+    /// body is not a sticker here. The emoji value accepts up to 40
+    /// arbitrary non-space characters and the sticker row renders it as
+    /// large text, so extracting `||{{sticker:emoji:ending-secret}}||`
+    /// showed the secret before any reveal, in comments and messages
+    /// alike. Such a token stays in the remaining source instead: the
+    /// redacting renderer hides it with the rest of its run, and a
+    /// comment reveal still has the original words (as the literal
+    /// token, not artwork). Crossing a hidden boundary counts as
+    /// touching it. Visible tokens, including one after a hidden run,
+    /// are extracted exactly as before.
     static func extract(_ text: String) -> (stickers: [ModulaLocalSticker], text: String) {
         guard text.contains("{{sticker:") else { return ([], text) }
         let ns = text as NSString
+        let hidden = ModulaMarkup.hiddenContentRanges(in: text)
         var stickers: [ModulaLocalSticker] = []
-        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+        var removable: [NSRange] = []
+        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        where !hidden.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+            // Unknown or cut-off visible tokens are still stripped, as
+            // they always were; only recognised ones become stickers.
+            removable.append(m.range)
             guard let kind = Kind(rawValue: ns.substring(with: m.range(at: 1))) else { continue }
             let value = ns.substring(with: m.range(at: 2))
             if kind == .mascot && ModulaMascotKind(rawValue: value) == nil { continue }
@@ -50,9 +68,15 @@ struct ModulaLocalSticker: Hashable, Identifiable {
             if kind == .sprout && SproutStickerPack.sticker(id: value) == nil { continue }
             stickers.append(ModulaLocalSticker(kind: kind, value: value))
         }
-        let stripped = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (stickers, stripped)
+        let result = NSMutableString(string: text)
+        for range in removable.reversed() {
+            // Beside a hidden run a removed token leaves a space, never
+            // nothing: emptying a details summary or joining two marker
+            // halves would stop the run being recognised at all and the
+            // renderer would show its body as literal text.
+            result.replaceCharacters(in: range, with: hidden.isEmpty ? "" : " ")
+        }
+        return (stickers, (result as String).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     static func from(_ sticker: ModulaSticker) -> ModulaLocalSticker? {

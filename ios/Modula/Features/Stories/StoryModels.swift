@@ -255,6 +255,33 @@ struct StoryBackendCapabilities: Sendable, Equatable {
     }
 }
 
+/// What the story composer may honestly offer for the media in front of
+/// the person. This is deliberately not a capability echo: the client
+/// has no video upload path today (`StoryStore.publish` takes a prepared
+/// image, and a video never produces one), so a server flag alone must
+/// never turn a local recording back into a disabled Share button with
+/// a caption and an audience that go nowhere. Recorded video is real
+/// local work — edit, captions, save to Photos — and says exactly that.
+/// Music is offered only when publish will actually send it; a track
+/// picked for a local video would not be in the exported file either.
+struct StoryComposerAvailability: Equatable, Sendable {
+    enum PrimaryAction: Equatable, Sendable { case share, saveVideoToPhotos }
+    let primaryAction: PrimaryAction
+    let showsCaptionAndAudience: Bool
+    let showsMusic: Bool
+
+    static func resolve(hasVideo: Bool, capabilities: StoryBackendCapabilities) -> StoryComposerAvailability {
+        if hasVideo {
+            return StoryComposerAvailability(primaryAction: .saveVideoToPhotos,
+                                             showsCaptionAndAudience: false,
+                                             showsMusic: false)
+        }
+        return StoryComposerAvailability(primaryAction: .share,
+                                         showsCaptionAndAudience: true,
+                                         showsMusic: capabilities.music)
+    }
+}
+
 enum StoryPayloadDecoder {
     static func rail(from value: JSONValue) -> [StoryGroup] {
         let items = value["items"]?.array ?? value["groups"]?.array ?? []

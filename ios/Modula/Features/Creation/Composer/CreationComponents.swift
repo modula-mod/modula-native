@@ -428,6 +428,10 @@ struct MediaAttachmentGrid: View {
     var onRemove: (String) -> Void
     var onAltText: (String) -> Void
     var onRotate: (String) -> Void
+    /// Find 167: post-composer stills only; the composer decides the
+    /// surface, this grid only offers the row for a still image.
+    var redactionAvailable: Bool = false
+    var onRedact: (String) -> Void = { _ in }
     var reduceMotion: Bool
 
     var body: some View {
@@ -515,6 +519,9 @@ struct MediaAttachmentGrid: View {
             Button("Description", systemImage: "text.below.photo") { onAltText(item.id) }
             if item.kind == .image {
                 Button("Rotate", systemImage: "rotate.right") { onRotate(item.id) }
+                if redactionAvailable, item.mimeType?.lowercased() != "image/gif" {
+                    Button("Share Safely", systemImage: "eye.slash") { onRedact(item.id) }
+                }
             }
             Button("Move Earlier", systemImage: "arrow.left") { onMoveEarlier(item.id) }
             Button("Move Later", systemImage: "arrow.right") { onMoveLater(item.id) }

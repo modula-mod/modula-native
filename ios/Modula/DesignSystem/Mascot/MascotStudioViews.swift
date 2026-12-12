@@ -143,6 +143,12 @@ struct MascotStudioView: View {
                 VStack(spacing: ModulaSpacing.md) {
                     heroControls
                     actionBar
+                    // Doors with jobs, not two anonymous rows: who your
+                    // Moliboo is first, then the catalogue. The bonded
+                    // Personal is never part of the catalogue half.
+                    studioDoorHeading("Your Moliboo", "Identity first — the bond is never for sale")
+                    MolibooGenesisCertificateEntry(characterID: kindRaw)
+                    studioDoorHeading("Explore", "The roster that exists, and the Series 2 preview")
                     MolibooCollectionEntry()
                     MolibooMarketplaceEntry()
                     ModulaSegmentedControl("Studio", selection: $tab, options: StudioTab.allCases) { $0.title }
@@ -175,7 +181,17 @@ struct MascotStudioView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { coinPill }
+            ToolbarItem(placement: .primaryAction) {
+                // The balance is a door to its own explanation, not an
+                // unexplained number in the header.
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy) { tab = .rewards }
+                    HapticEngine.shared.play(.selection)
+                } label: { coinPill }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens Rewards, where coins are explained")
+                .accessibilityIdentifier("studio.coins")
+            }
         }
         .overlay(alignment: .top) {
             if let toast {
@@ -553,6 +569,87 @@ struct MascotStudioView: View {
         }
     }
 
+    /// A Studio door heading: the job, and one true line about it.
+    private func studioDoorHeading(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, ModulaSpacing.xxs)
+    }
+
+    /// The wardrobe's categories get a named door as well as the chip rail:
+    /// every category with its real owned/total count, so a deep wardrobe
+    /// is never only reachable by swiping a clipped rail.
+    private var wardrobeCategoryHeader: some View {
+        HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(slot.title).font(.headline).accessibilityAddTraits(.isHeader)
+                Text("\(MascotWardrobeCatalog.items(in: slot).count) pieces · rarity is only ever how a piece looks")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Menu {
+                ForEach(MascotWardrobeSlot.allCases) { s in
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy) { slot = s }
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        Label("\(s.title) · \(progress.ownedCount(in: s))/\(MascotWardrobeCatalog.items(in: s).count)",
+                              systemImage: s == slot ? "checkmark" : s.symbol)
+                    }
+                }
+            } label: {
+                Label("All categories", systemImage: "square.grid.2x2")
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("studio.wardrobe.categories")
+        }
+    }
+
+    @ViewBuilder private var wardrobeFilters: some View {
+        filterChip("Fits \(selection.displayName)", on: $fitsOnly, symbol: "checkmark.seal")
+        filterChip("Owned", on: $ownedOnly, symbol: "bag")
+    }
+
+    private var wardrobeCount: some View {
+        let owned = progress.ownedCount(in: slot)
+        let total = MascotWardrobeCatalog.items(in: slot).count
+        return Text("\(owned) of \(total) owned")
+            .font(.caption.weight(.semibold)).foregroundStyle(.secondary).monospacedDigit()
+            .accessibilityIdentifier("studio.wardrobe.count")
+    }
+
+    /// The currency, explained where it is spent. Every line is the local
+    /// store's real behaviour (`MascotProgressStore`): coins live on this
+    /// device, start at 100, and more are earned by commenting, reacting, achievements and the
+    /// daily chest, and there is no way to buy them with money. Care for
+    /// the companion earns nothing — the bond is not a payslip.
+    private var coinsExplained: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            HStack(spacing: ModulaSpacing.xs) {
+                Image(systemName: "circle.hexagongrid.fill").foregroundStyle(.yellow)
+                    .accessibilityHidden(true)
+                Text("\(progress.coins) coins").font(.headline).monospacedDigit()
+                    .contentTransition(.numericText())
+                Spacer(minLength: 4)
+                Text("On this device").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            Text("You start with 100 coins. More are earned by commenting, reacting, achievements and the daily chest, and spent in the coin shop below. Coins are not money and cannot be bought. Caring for your Moliboo earns none — the bond is never paid for.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ModulaSpacing.sm)
+        .background(Color.primary.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+        .accessibilityIdentifier("studio.rewards.coins")
+    }
+
     // MARK: Wardrobe panel
 
     @ViewBuilder private var wardrobePanel: some View {
@@ -565,14 +662,16 @@ struct MascotStudioView: View {
 
     private var wearableWardrobePanel: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            wardrobeCategoryHeader
             slotChips
-            HStack(spacing: ModulaSpacing.xs) {
-                filterChip("Fits \(selection.displayName)", on: $fitsOnly, symbol: "checkmark.seal")
-                filterChip("Owned", on: $ownedOnly, symbol: "bag")
-                Spacer()
-                let owned = progress.ownedCount(in: slot)
-                let total = MascotWardrobeCatalog.items(in: slot).count
-                Text("\(owned)/\(total)").font(.caption.weight(.semibold)).foregroundStyle(.secondary).monospacedDigit()
+            // Filters wrap instead of clipping when text grows or the
+            // Moliboo has a long name.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: ModulaSpacing.xs) { wardrobeFilters; Spacer(minLength: 4); wardrobeCount }
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    wardrobeFilters
+                    wardrobeCount
+                }
             }
             if !wardrobe.presets.isEmpty { presetsRow }
 
@@ -609,7 +708,7 @@ struct MascotStudioView: View {
                 ForEach(MascotWardrobeSlot.allCases) { s in
                     let on = slot == s
                     Button {
-                        withAnimation(.snappy) { slot = s }
+                        withAnimation(reduceMotion ? nil : .snappy) { slot = s }
                         HapticEngine.shared.play(.selection)
                     } label: {
                         VStack(spacing: ModulaSpacing.xxs) {
@@ -734,6 +833,7 @@ struct MascotStudioView: View {
 
     private var rewardsPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
+            coinsExplained
             chestCard
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Achievements").font(.headline)
@@ -769,12 +869,17 @@ struct MascotStudioView: View {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Collection").font(.headline)
                 ForEach(MascotWardrobeSlot.allCases) { s in
-                    HStack {
-                        Label(s.title, systemImage: s.symbol).font(.subheadline).frame(width: 130, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: ModulaSpacing.xs) {
+                            Label(s.title, systemImage: s.symbol).font(.subheadline)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Text("\(progress.ownedCount(in: s))/\(MascotWardrobeCatalog.items(in: s).count)")
+                                .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
+                        }
                         ProgressView(value: progress.collectionFraction(s))
-                        Text("\(progress.ownedCount(in: s))/\(MascotWardrobeCatalog.items(in: s).count)")
-                            .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).frame(width: 44, alignment: .trailing)
                     }
+                    .accessibilityElement(children: .combine)
                 }
             }
             .padding(ModulaSpacing.sm)
