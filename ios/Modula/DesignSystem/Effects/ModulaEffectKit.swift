@@ -55,6 +55,32 @@ struct ModulaMotionPolicy: Equatable, Sendable {
     /// A repeating or continuous effect (pulse, orbit) runs only when its
     /// own condition holds and motion is permitted.
     func isActive(_ condition: Bool) -> Bool { condition && allowsDecorativeMotion }
+
+    // Finds 109/110 — the state-symbol and multi-step vocabulary, on this
+    // one policy rather than per screen:
+    // - A repeating symbol effect (pulse, wiggle, variable colour) means a
+    //   real state is ongoing right now (charging, reconnecting, listening,
+    //   offline) and always sits beside text saying so. Nothing ongoing,
+    //   no loop: empty states and "coming soon" faces are still.
+    // - A one-shot bounce marks a state the person just changed or the
+    //   server just confirmed, triggered through `trigger(_:still:)`.
+    // - Variable value shows a measured quantity (call bars), never a guess.
+    // - PhaseAnimator is for a few discrete poses, KeyframeAnimator for a
+    //   rare celebration; neither honours Reduce Motion by itself, and
+    //   neither knows about Modula's Extra motion reduction at all, so both
+    //   go through here. Ordinary changes keep a simpler animation.
+
+    /// Phases for a PhaseAnimator: the caller's poses, or one still pose
+    /// when reduced, so the view keeps its meaning (the border, the dots)
+    /// without moving.
+    func phases<Value>(_ full: [Value], still: Value) -> [Value] {
+        isReduced ? [still] : full
+    }
+
+    /// A keyframe celebration runs only when decorative motion is allowed.
+    /// The caller still owns the authoritative success that triggers it;
+    /// this only decides whether it may move.
+    var allowsCelebration: Bool { allowsDecorativeMotion }
 }
 
 enum ModulaEffectGate {

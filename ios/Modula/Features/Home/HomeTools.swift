@@ -1896,7 +1896,8 @@ struct BoardGatedFace: View {
                 VStack(spacing: 8) {
                     Image(systemName: kind.symbol).font(.system(size: size == .small || size == .circle ? 30 : 44, weight: .semibold))
                         .symbolRenderingMode(.multicolor)
-                        .symbolEffect(.pulse, options: .repeating.speed(0.4))
+                        // Find 109: "coming soon" is not an ongoing state;
+                        // a board of these must not pulse forever.
                     Text(kind.title).font(.system(size: 16, weight: .semibold))
                     Text("Coming soon").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 }
@@ -1968,7 +1969,7 @@ struct BoardBatteryFace: View {
                 .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.8), value: level)
             VStack(spacing: 2) {
                 Image(systemName: charging ? "bolt.fill" : "iphone").font(.system(size: 16, weight: .bold))
-                    .symbolEffect(.pulse, options: .repeating, isActive: charging)
+                    .symbolEffect(.pulse, options: .repeating, isActive: ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isActive(charging))
                 Text(pct.map { "\($0)%" } ?? "—").font(.system(size: font, weight: .bold, design: .rounded)).monospacedDigit()
                     .contentTransition(.numericText())
             }
@@ -3694,7 +3695,7 @@ struct CallScreenPreview: View {
                 .accessibilityLabel("Decline")
                 Button { started = Date(); state = .activeVoice } label: {
                     Image(systemName: "phone.fill").foregroundStyle(.white).frame(width: 44, height: 44).background(Circle().fill(Color.green))
-                        .symbolEffect(.wiggle, options: .repeating, isActive: !reduceMotion)
+                        .symbolEffect(.wiggle, options: .repeating, isActive: ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isActive(true))
                 }
                 .accessibilityLabel("Accept")
             }

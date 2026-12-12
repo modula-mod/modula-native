@@ -115,7 +115,7 @@ struct CallReconnectingBanner: View {
                 HStack(spacing: 10) {
                     Image(systemName: "wifi.exclamationmark")
                         .font(.body.weight(.semibold))
-                        .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                        .symbolEffect(.pulse, options: .repeating, isActive: ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isActive(true))
                     Text("Reconnecting…")
                         .font(.subheadline.weight(.semibold))
                     Spacer(minLength: 0)

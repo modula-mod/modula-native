@@ -100,6 +100,38 @@ struct GreenfieldSessionInfo: Sendable, Identifiable, Equatable {
     var location: String?
 }
 
+/// Find 111: identical device/agent/location sessions collapsed into one
+/// row, keeping every session in the group. The old grouping kept only the
+/// first and a count, so "Sign out" on a x3 row revoked one session and
+/// left two signed in, and the current session was listed under "Other
+/// sessions" (so "Just this device" could never show when the server
+/// returns the current row). Pure, so both rules are unit-tested.
+struct GreenfieldSessionGroup: Equatable, Sendable {
+    let key: String
+    var sessions: [GreenfieldSessionInfo]
+    var first: GreenfieldSessionInfo { sessions[0] }
+    var count: Int { sessions.count }
+}
+
+enum GreenfieldSessionGrouping {
+    /// Other sessions only, in server order. The current session is never
+    /// in here, however the server labels its device.
+    static func others(_ sessions: [GreenfieldSessionInfo]) -> [GreenfieldSessionGroup] {
+        var order: [String] = []
+        var map: [String: GreenfieldSessionGroup] = [:]
+        for s in sessions where !s.current {
+            let key = [s.platform ?? "", s.userAgent ?? "", s.location ?? ""].joined(separator: "|")
+            if map[key] == nil {
+                order.append(key)
+                map[key] = GreenfieldSessionGroup(key: key, sessions: [s])
+            } else {
+                map[key]?.sessions.append(s)
+            }
+        }
+        return order.compactMap { map[$0] }
+    }
+}
+
 struct PasswordResetConfirmPayload: Sendable {
     var token: String
     var newPassword: String

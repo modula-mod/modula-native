@@ -1197,7 +1197,8 @@ struct ModulaGifPicker: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 60, height: 60)
                     .modulaGlass(in: Circle(), interactive: false, specular: true)
-                    .symbolEffect(.pulse, options: .repeating)
+                    // Find 109: an empty picker is not an ongoing state, so
+                    // no repeating pulse (it also ignored Reduce Motion).
                 Text(title).font(.headline)
                 Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if retry {
