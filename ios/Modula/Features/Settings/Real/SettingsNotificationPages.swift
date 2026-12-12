@@ -619,7 +619,7 @@ struct NotificationPriorityRulesSection: View {
                 path: "/v1/notifications/priority-rules/\(rule.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rule.id)")
             rules?.removeAll { $0.id == rule.id }
         } catch {
-            error = "Couldn't delete that rule."
+            self.error = "Couldn’t delete that rule."
         }
     }
 }

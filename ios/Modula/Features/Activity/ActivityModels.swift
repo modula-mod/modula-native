@@ -106,7 +106,7 @@ enum ActivityDestination: Hashable, Sendable {
 }
 
 /// Explicit notification tiers recorded by the server (find 30, server
-/// migration 184). `alwaysInterrupt` exists only by the person's own rule;
+/// migration 186). `alwaysInterrupt` exists only by the person's own rule;
 /// Focus, quiet hours and iOS permission still apply -- never a critical
 /// or time-sensitive claim. Priority is shown by label and position,
 /// never colour alone.
@@ -145,7 +145,7 @@ enum NotificationPriorityTier: String, Hashable, Sendable {
 }
 
 /// The tier and plain-language reason the server recorded when the
-/// notification arrived. Absent on servers without migration 184 and on
+/// notification arrived. Absent on servers without migration 186 and on
 /// rows that predate it -- the app invents no reason for those.
 struct ActivityPriority: Hashable, Sendable {
     let tier: NotificationPriorityTier
