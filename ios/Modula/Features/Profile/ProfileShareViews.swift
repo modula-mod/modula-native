@@ -582,7 +582,7 @@ struct ModulaCodeView: View {
             }
 
             ModulaBrandedQRCode(matrix: matrix, style: style, accent: accent) {
-                ModulaCodeCenterBadge(image: avatarImage, avatarURL: subject.avatarURL, initials: subject.initials)
+                ModulaCodeCenterBadge(image: subject.avatarURL == nil ? nil : avatarImage, avatarURL: subject.avatarURL, initials: subject.initials)
             }
             .padding(18)
             .background(Color.white, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
