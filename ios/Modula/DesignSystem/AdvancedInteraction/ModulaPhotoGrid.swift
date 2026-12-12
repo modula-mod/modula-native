@@ -264,16 +264,16 @@ struct ModulaPhotoGrid: View {
                 toolbar
                 if model.status == .limited { limitedBanner }
                 if !model.hasLoaded {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ProgressView().accessibilityLabel("Loading photos").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if model.assets.count == 0 {
-                    emptyCard
+                    ScrollView { emptyCard }
                 } else {
                     grid
                 }
             case .choice:
-                choiceCard
+                ScrollView { choiceCard }
             case .pickerAndSettings:
-                deniedCard
+                ScrollView { deniedCard }
             }
         }
         .task { await model.prepare() }
@@ -325,7 +325,8 @@ struct ModulaPhotoGrid: View {
                 .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
     }
 
     private var pickerButton: some View {
@@ -361,7 +362,8 @@ struct ModulaPhotoGrid: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
     }
 
     private var emptyMessage: String {
@@ -409,6 +411,8 @@ struct ModulaPhotoGrid: View {
                         .foregroundStyle(.primary)
                         .frame(width: 34, height: 34)
                         .modulaGlass(in: Circle(), interactive: true)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(chooseTitle)
@@ -470,7 +474,6 @@ struct ModulaPhotoGrid: View {
             Text("Modula can see only some of your photos.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
             Spacer(minLength: 0)
             Menu("Manage") {
                 Button("Select more photos") { Self.presentLimitedPicker() }
@@ -509,7 +512,8 @@ struct ModulaPhotoGrid: View {
                 .accessibilityIdentifier("photogrid.open-settings")
         }
         .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
     }
 
     private var grid: some View {
