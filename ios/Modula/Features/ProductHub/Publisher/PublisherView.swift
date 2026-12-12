@@ -68,12 +68,36 @@ struct PublisherView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Publisher \(publisherName)\(verified ? ", verified" : "")")
 
-                    ProductShelf(
-                        title: "Products",
-                        products: products,
-                        installedIDs: app.catalogue.installedIDs
-                    ) { product in
-                        app.navigation.open(.productHub(.module(product.id, .overview)))
+                    // One shelf per real kind when there is more than one
+                    // kind to tell apart; a single-kind publisher stays
+                    // one honest list. Counts above derive from this
+                    // same collection, so they cannot disagree.
+                    let kinds = ProductHubKinds.rail(
+                        present: Set(products.map { ProductHubKinds.normalize($0.productKind) }))
+                        .filter { kind in products.contains { ProductHubKinds.normalize($0.productKind) == kind } }
+                    if kinds.count > 1 {
+                        ForEach(kinds, id: \.self) { kind in
+                            ProductShelf(
+                                title: ProductHubKinds.plural(kind),
+                                products: products.filter { ProductHubKinds.normalize($0.productKind) == kind },
+                                installedIDs: app.catalogue.installedIDs
+                            ) { product in
+                                app.navigation.open(.productHub(.module(product.id, .overview)))
+                            }
+                        }
+                    } else {
+                        ProductShelf(
+                            title: "Products",
+                            products: products,
+                            installedIDs: app.catalogue.installedIDs
+                        ) { product in
+                            app.navigation.open(.productHub(.module(product.id, .overview)))
+                        }
+                    }
+                    if app.catalogue.catalogueTruncated {
+                        Text("The server may have more products than this app could load, so this page may be incomplete.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: ModulaSpacing.sm) {

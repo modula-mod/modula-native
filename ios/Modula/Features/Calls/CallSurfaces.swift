@@ -179,6 +179,7 @@ struct CallMinimisedPill: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(CallPressStyle())
@@ -197,13 +198,21 @@ struct CallMinimisedPill: View {
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
                     .background(Color.red, in: Circle())
+                    // Find 292A: the visible disc stays 36pt; the target is 44pt.
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(CallPressStyle())
+            // Find 292A: 16pt between the Mute and End targets, not 10pt between
+            // two small discs -- End is destructive and keeps its distance.
+            .padding(.leading, 6)
             .accessibilityLabel("End call")
         }
         .padding(.leading, 14)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
+        // The 44pt targets carry 4pt around each 36pt disc, so 2pt here keeps
+        // the pill the same height and the End disc the same distance in.
+        .padding(.trailing, 2)
+        .padding(.vertical, 2)
         .modulaGlass(in: Capsule(), interactive: true)
         .frame(maxWidth: 420)
         .padding(.horizontal, 16)
@@ -227,6 +236,8 @@ struct CallMinimisedPill: View {
                 .frame(width: 36, height: 36)
                 .background { if on { Circle().fill(Color.modulaPrimaryFill) } }
                 .contentTransition(.symbolEffect(.replace))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(CallPressStyle())
         .accessibilityLabel(label)
@@ -264,7 +275,7 @@ struct CallIncomingQuickActions: View {
                 Label("Message", systemImage: "message.fill")
                     .font(.footnote.weight(.semibold))
                     .padding(.horizontal, 16)
-                    .frame(minHeight: 40)
+                    .frame(minHeight: 44)
                     .contentShape(Capsule())
             }
             .buttonStyle(CallPressStyle())

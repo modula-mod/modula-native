@@ -3238,7 +3238,7 @@ struct ProfileAvatarOverlayEditor: View {
     // MARK: Currently building
 
     private var buildingSection: some View {
-        section("Currently building", subtitle: "A status line under your name on your identity. Leave empty to hide it.") {
+        section("Currently building", subtitle: "A status line under your name on your identity, saved on this device. Only you see it for now. Leave empty to hide it.") {
             HStack(spacing: 10) {
                 TextField("e.g. a habit tracker module", text: $building)
                     .textFieldStyle(.plain)

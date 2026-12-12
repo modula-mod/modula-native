@@ -603,6 +603,17 @@ final class ChatLockStore {
 
     func relockAll() { unlocked = [] }
 
+    /// Account change: the central purge removes the key, but this
+    /// singleton kept the previous account's locked chats -- and which of
+    /// them were unlocked -- in memory, so a conversation both accounts
+    /// belong to arrived pre-locked or pre-unlocked, and the next lock
+    /// change wrote the old ids back.
+    func resetForAccountChange() {
+        locked = []
+        unlocked = []
+        UserDefaults.standard.removeObject(forKey: Self.key)
+    }
+
     static func authenticate(reason: String) async -> Bool {
         await MessagePrivacyAuth.confirm(reason: reason)
     }
@@ -701,16 +712,24 @@ enum MessageReminders {
                 app.navigation.flash("Allow notifications to get reminders", symbol: "bell.slash")
                 return
             }
-            let content = UNMutableNotificationContent()
-            content.title = "Reminder: \(chatTitle)"
-            let text = message.body.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            content.body = text.isEmpty ? "A message you wanted to come back to." : String(text.prefix(160))
-            content.sound = .default
-            content.userInfo = ["modula": ["deepLink": "modula:/" + RouteSerializer.serialize(.messages(.conversation(message.conversationID))),
-                                           "conversationId": message.conversationID]]
+            // One planner for both reminder paths: the account's
+            // server-backed preview choice and the encrypted-chat rule
+            // apply here exactly as in MessagingExtras, instead of this
+            // path always copying 160 characters into Notification Centre.
+            let content = MessageReminderPlanner.content(
+                messageText: message.kind == .voice ? "Voice note" : message.body.text,
+                senderName: message.isOwn ? "You" : message.sender.displayName,
+                chatTitle: chatTitle,
+                conversationID: message.conversationID,
+                preview: MessageReminderPlanner.effectivePreview(
+                    controlsAvailable: app.messaging.capabilities.privacyControls,
+                    loaded: app.messaging.privacyState == .loaded,
+                    setting: app.messaging.privacy.notificationPreview),
+                encrypted: app.messaging.isTreatedAsEncrypted(message.conversationID)
+                    || message.id.hasPrefix("e2ee-"))
             let fire = when.date()
             let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fire)
-            let request = UNNotificationRequest(identifier: "reminder.\(message.id)",
+            let request = UNNotificationRequest(identifier: MessageReminderPlanner.identifier(for: message.id),
                                                 content: content,
                                                 trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
             do {

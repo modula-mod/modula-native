@@ -416,7 +416,9 @@ struct PostDetailView: View {
             confirmDelete = true
             HapticEngine.shared.play(.warning)
         case "hide", "not-interested":
+            // Find 164A: in-memory only, nothing learns from it.
             app.postActions.hideLocally(post)
+            app.navigation.flash(PostFeedbackTruth.postHiddenForNow, symbol: "eye.slash")
             dismiss()
         case "mute-author":
             // Actually mute (was: opened the author's profile).
