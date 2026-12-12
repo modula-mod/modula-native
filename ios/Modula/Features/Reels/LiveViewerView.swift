@@ -32,7 +32,11 @@ struct LiveViewerView: View {
     @State private var reportSent = false
     @State private var followBusy = false
     @State private var chatAtBottom = true
-    @State private var hasNewComments = false
+    @State private var newCommentIDs: Set<String> = []
+    @State private var pendingOwnScrollID: String?
+    /// At-bottom as it was when a merge began, before new content can
+    /// change the scroll geometry and flip it to false.
+    @State private var mergeWasAtBottom: Bool?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let reactionEmojis = ["❤️", "👏", "🔥", "😂", "🎉"]
@@ -205,20 +209,28 @@ struct LiveViewerView: View {
                 LiveChatScrollPolicy.isAtBottom(offsetY: Double(geo.contentOffset.y), containerHeight: Double(geo.containerSize.height), contentHeight: Double(geo.contentSize.height), bottomInset: Double(geo.contentInsets.bottom))
             } action: { _, atBottom in
                 chatAtBottom = atBottom
-                if atBottom { hasNewComments = false }
+                if atBottom { newCommentIDs = [] }
             }
-            .onChange(of: comments.count) { old, new in
-                if LiveChatScrollPolicy.shouldFollow(atBottom: chatAtBottom, oldCount: old, newCount: new),
-                   let last = comments.filter({ !$0.isDeleted }).last {
+            .onChange(of: comments.map(\.id)) { old, new in
+                // Identity, not count: at the cap the count never changes.
+                newCommentIDs.formIntersection(new)
+                let wasAtBottom = mergeWasAtBottom ?? chatAtBottom
+                mergeWasAtBottom = nil
+                if let own = pendingOwnScrollID, new.contains(own) {
+                    pendingOwnScrollID = nil
+                    newCommentIDs = []
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(own, anchor: .bottom) }
+                } else if LiveChatScrollPolicy.shouldFollow(atBottom: wasAtBottom, old: old, new: new),
+                          let last = comments.last {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(last.id, anchor: .bottom) }
-                } else if LiveChatScrollPolicy.shouldOfferNewComments(atBottom: chatAtBottom, oldCount: old, newCount: new) {
-                    hasNewComments = true
+                } else if !wasAtBottom {
+                    newCommentIDs.formUnion(LiveChatScrollPolicy.newlySeenIDs(old: old, new: new))
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if hasNewComments {
+                if !newCommentIDs.isEmpty {
                     Button("New comments") {
-                        hasNewComments = false
+                        newCommentIDs = []
                         if let last = comments.filter({ !$0.isDeleted }).last {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(last.id, anchor: .bottom) }
                         }
@@ -230,6 +242,7 @@ struct LiveViewerView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Live comments")
     }
 
@@ -324,8 +337,9 @@ struct LiveViewerView: View {
     private func pollLoop() async {
         while !Task.isCancelled, currentStream.isLive {
             do {
+                let pollStartedAt = Date()
                 let page = try await repository.chatHistory(id: currentStream.id)
-                merge(messages: page.messages)
+                mergePolled(page: page.messages, isComplete: page.nextCursor == nil, pollStartedAt: pollStartedAt)
             } catch {
                 // Chat polling is best-effort.
             }
@@ -365,12 +379,16 @@ struct LiveViewerView: View {
         }
     }
 
-    private func merge(messages: [LiveChatMessage]) {
-        var byId = Dictionary(uniqueKeysWithValues: comments.map { ($0.id, $0) })
-        for message in messages { byId[message.id] = message }
-        var merged = Array(byId.values)
-        merged.sort { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
-        if merged.count > 100 { merged.removeFirst(merged.count - 100) }
+    private func mergePolled(page: [LiveChatMessage], isComplete: Bool, pollStartedAt: Date) {
+        mergeWasAtBottom = chatAtBottom
+        let merged = LiveChatMerge.polled(existing: comments, page: page, isComplete: isComplete, pollStartedAt: pollStartedAt)
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { comments = merged }
+    }
+
+    private func mergeOwn(_ message: LiveChatMessage) {
+        mergeWasAtBottom = chatAtBottom
+        pendingOwnScrollID = message.id
+        let merged = LiveChatMerge.own(existing: comments, message: message)
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { comments = merged }
     }
 
@@ -393,7 +411,7 @@ struct LiveViewerView: View {
         Task {
             do {
                 let message = try await repository.sendChat(id: attempt.streamId, body: attempt.text)
-                if chat.succeed(attempt) { merge(messages: [message]) }
+                if chat.succeed(attempt) { mergeOwn(message) }
             } catch {
                 let failure = (error as? LiveError) ?? .underlying(.invalidResponse)
                 if chat.fail(attempt, message: failure.chatUserFacingMessage,

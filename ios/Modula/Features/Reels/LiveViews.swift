@@ -28,6 +28,9 @@ final class LiveBroadcastGate {
         case unknown
         case available(LiveCapabilities)
         case unavailable
+        /// The probe itself failed (offline, 5xx, account changed):
+        /// retryable, and never dressed as unavailable.
+        case failed(String)
     }
 
     private(set) var state: State = .unknown
@@ -46,8 +49,13 @@ final class LiveBroadcastGate {
     var canBroadcast: Bool { capabilities != nil }
 
     func load() async {
-        let capabilities = await repository.capabilities()
-        state = capabilities.enabled ? .available(capabilities) : .unavailable
+        do {
+            let capabilities = try await repository.capabilities()
+            state = capabilities.enabled ? .available(capabilities) : .unavailable
+        } catch {
+            state = .failed((error as? LiveError)?.userFacingMessage
+                ?? "Live couldn't be checked right now.")
+        }
     }
 }
 
@@ -69,6 +77,20 @@ struct LiveHostFlow: View {
                 LiveBroadcasterView(client: app.client, capabilities: capabilities) { dismiss() }
             } else if gate?.state == .unavailable {
                 LiveUnavailableView { dismiss() }
+            } else if case .failed(let message) = gate?.state {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    ContentUnavailableView {
+                        Label("Live couldn't be checked", systemImage: "dot.radiowaves.left.and.right")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("Try again") { Task { await gate?.load() } }
+                        Button("Done") { dismiss() }
+                    }
+                    .foregroundStyle(.white)
+                }
+                .environment(\.colorScheme, .dark)
             } else {
                 ZStack {
                     Color.black.ignoresSafeArea()

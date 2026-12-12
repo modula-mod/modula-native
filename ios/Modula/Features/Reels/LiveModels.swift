@@ -245,7 +245,7 @@ enum LiveError: Error, LocalizedError, Equatable {
     /// any 5xx CAPABILITY_UNAVAILABLE), and a chat send must still be able to
     /// tell that the outcome is unconfirmed (see chatOutcomeUnknown).
     case capabilityUnavailable(status: Int)
-    case notEligible(String)
+    case notEligible(String, minFollowers: Int?)
     case alreadyActive
     case streamEnded
     case invalidState
@@ -255,29 +255,30 @@ enum LiveError: Error, LocalizedError, Equatable {
     case notFound
     case rateLimited
     case missingLiveKitURL
+    case refused(String)
     case underlying(APIError)
 
     var errorDescription: String? { userFacingMessage }
 
     var userFacingMessage: String { userFacingMessage(capabilities: nil) }
 
-    /// CM3: eligibility numbers come only from the probe that admitted the
-    /// flow. APIError.rejected carries status+code only (no counts), so a
-    /// missing/zero threshold stays number-free and generic ineligibility
-    /// is never guessed to be followers.
+    /// Eligibility numbers come only from the server: the follower
+    /// refusal's own counts first, then the probe that admitted the
+    /// flow. A missing/zero threshold stays number-free, and a bare
+    /// FORBIDDEN is never guessed to be eligibility at all.
     func userFacingMessage(capabilities: LiveCapabilities?) -> String {
         switch self {
         case .capabilityUnavailable(_):
             "Live isn't available yet. The streaming service is still being set up."
-        case .notEligible(let code):
+        case .notEligible(let code, let errorMinFollowers):
             switch code {
-            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS":
-                if let n = capabilities?.minFollowers, n > 0 {
+            case "LIVE_MIN_FOLLOWERS":
+                if let n = errorMinFollowers ?? capabilities?.minFollowers, n > 0 {
                     "You need \(n.formatted()) followers to go live."
                 } else {
                     "You don't have enough followers to go live yet."
                 }
-            case "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE":
+            case "LIVE_UNDERAGE":
                 if let n = capabilities?.minAge, n > 0 {
                     "You must be \(n) or over to go live."
                 } else {
@@ -286,11 +287,11 @@ enum LiveError: Error, LocalizedError, Equatable {
             case "LIVE_AGE_DECLARATION_REQUIRED":
                 "Confirm your date of birth to go live."
             case "LIVE_AGE_DECLARATION_EXISTS":
-                "Your date of birth is already set on your account and can't be changed."
-            case "LIVE_ACCOUNT_NOT_PUBLIC":
-                "Only public accounts can go live."
+                "Your date of birth is already set on your identity and can't be changed."
+            case "LIVE_AGE_DECLARATION_INVALID":
+                "That date of birth couldn't be accepted. Check it and try again."
             default:
-                "Your account can't go live yet."
+                "Your identity can't go live yet."
             }
         case .alreadyActive:
             "You're already live. End your current live before starting another."
@@ -310,6 +311,13 @@ enum LiveError: Error, LocalizedError, Equatable {
             "You're going live too often. Try again in a bit."
         case .missingLiveKitURL:
             "Live isn't available yet. The streaming service is still being set up."
+        case .refused(let reason):
+            switch reason {
+            case "LIVE_VIEWER_BANNED": "You can't watch or comment in this live."
+            case "LIVE_VIEWER_LIMIT": "This live is full right now."
+            case "LIVE_CHAT_EXPIRED": "Comments for this live are no longer available."
+            default: "Unable to complete the request. Try again."
+            }
         case .underlying(let error):
             error.userFacingMessage
         }
@@ -338,7 +346,8 @@ enum LiveError: Error, LocalizedError, Equatable {
         case .underlying(.invalidResponse), .underlying(.accountChanged):
             return true
         case .underlying(.rejected(let status, _)),
-             .underlying(.dependencyRejected(let status, _, _)):
+             .underlying(.dependencyRejected(let status, _, _)),
+             .underlying(.reasonRejected(let status, _, _)):
             return status >= 500
         default:
             return false
@@ -361,36 +370,55 @@ enum LiveError: Error, LocalizedError, Equatable {
     /// underlying APIError so diagnostics keep the status + code.
     static func from(_ error: Error) -> LiveError {
         guard let api = error as? APIError else { return .underlying(.invalidResponse) }
-        if case let .rejected(status, code) = api {
-            // A 5xx is never a known refusal, so settle it before the code
-            // mapping below can discard the status: 503 and 5xx
-            // CAPABILITY_UNAVAILABLE keep the capability copy with the status
-            // carried, every other 5xx stays underlying, code or not.
-            if status >= 500 {
-                if code == "CAPABILITY_UNAVAILABLE" || status == 503 {
-                    return .capabilityUnavailable(status: status)
-                }
-                return .underlying(api)
-            }
-            switch code {
-            case "CAPABILITY_UNAVAILABLE": return .capabilityUnavailable(status: status)
-            case "LIVE_ALREADY_ACTIVE": return .alreadyActive
-            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS", "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE",
-                 "LIVE_AGE_DECLARATION_REQUIRED", "LIVE_AGE_DECLARATION_EXISTS",
-                 "LIVE_NOT_ELIGIBLE", "LIVE_ACCOUNT_NOT_PUBLIC": return .notEligible(code)
-            case "LIVE_STREAM_ENDED": return .streamEnded
-            case "LIVE_INVALID_STATE": return .invalidState
-            case "LIVE_CHAT_FORBIDDEN": return .chatForbidden
-            case "LIVE_CHAT_OFF": return .chatOff
-            case "LIVE_CHAT_SLOW_MODE": return .chatSlowMode
-            case "RATE_LIMITED", "TOO_MANY_REQUESTS": return .rateLimited
-            case "NOT_FOUND": return .notFound
-            default:
-                if status == 404 { return .notFound }
-                return .underlying(api)
-            }
+        let status: Int
+        let code: String
+        var reason: APIErrorReason?
+        switch api {
+        case .rejected(let value, let name): status = value; code = name
+        case .reasonRejected(let value, let name, let carried):
+            status = value; code = name; reason = carried
+        default: return .underlying(api)
         }
-        return .underlying(api)
+        // A 5xx is never a known refusal, so settle it before any mapping
+        // can discard the status: 503 and 5xx CAPABILITY_UNAVAILABLE keep
+        // the capability copy with the status carried, every other 5xx
+        // stays underlying, reason or not.
+        if status >= 500 {
+            if code == "CAPABILITY_UNAVAILABLE" || status == 503 {
+                return .capabilityUnavailable(status: status)
+            }
+            return .underlying(api)
+        }
+        if code == "CAPABILITY_UNAVAILABLE" { return .capabilityUnavailable(status: status) }
+        // The server's Live meaning travels in details.reason under a
+        // frozen top-level code (FORBIDDEN + LIVE_MIN_FOLLOWERS, …).
+        // A top-level LIVE_ code is accepted defensively, but a bare
+        // FORBIDDEN is never guessed to be eligibility.
+        let live = reason?.reason ?? (code.hasPrefix("LIVE_") ? code : nil)
+        switch live {
+        case "LIVE_UNAVAILABLE": return .capabilityUnavailable(status: status)
+        case "LIVE_ALREADY_ACTIVE": return .alreadyActive
+        case "LIVE_MIN_FOLLOWERS", "LIVE_UNDERAGE", "LIVE_AGE_DECLARATION_REQUIRED",
+             "LIVE_AGE_DECLARATION_EXISTS", "LIVE_AGE_DECLARATION_INVALID":
+            return .notEligible(live!, minFollowers: reason?.minFollowers)
+        case "LIVE_ALREADY_TERMINAL", "LIVE_STREAM_ENDED": return .streamEnded
+        case "LIVE_INVALID_STATE": return .invalidState
+        case "LIVE_CHAT_FORBIDDEN": return .chatForbidden
+        case "LIVE_CHAT_OFF": return .chatOff
+        case "LIVE_CHAT_SLOW_MODE": return .chatSlowMode
+        case "LIVE_NOT_FOUND": return .notFound
+        case "LIVE_RATE_LIMITED": return .rateLimited
+        case "LIVE_VIEWER_BANNED", "LIVE_VIEWER_LIMIT", "LIVE_CHAT_EXPIRED":
+            return .refused(live!)
+        default: break
+        }
+        switch code {
+        case "RATE_LIMITED", "TOO_MANY_REQUESTS": return .rateLimited
+        case "NOT_FOUND": return .notFound
+        default:
+            if status == 404 { return .notFound }
+            return .underlying(api)
+        }
     }
 }
 
@@ -400,13 +428,61 @@ enum LiveChatScrollPolicy {
     static func isAtBottom(offsetY: Double, containerHeight: Double, contentHeight: Double, bottomInset: Double = 0, threshold: Double = 48) -> Bool {
         contentHeight <= containerHeight || offsetY + containerHeight >= contentHeight + bottomInset - threshold
     }
+    /// Identity, never count: at the 100-comment cap every poll trims
+    /// as it adds, so the count stops changing exactly when chat is
+    /// busiest.
+    static func newlySeenIDs(old: [String], new: [String]) -> Set<String> {
+        Set(new).subtracting(old)
+    }
     /// Follow only growth the reader is already watching; never yank
     /// someone reading older chat to the bottom.
-    static func shouldFollow(atBottom: Bool, oldCount: Int, newCount: Int) -> Bool {
-        atBottom && newCount > oldCount
+    static func shouldFollow(atBottom: Bool, old: [String], new: [String]) -> Bool {
+        atBottom && !newlySeenIDs(old: old, new: new).isEmpty
     }
-    static func shouldOfferNewComments(atBottom: Bool, oldCount: Int, newCount: Int) -> Bool {
-        !atBottom && newCount > oldCount
+}
+
+/// Chat reconciliation. A poll is the newest page (deleted rows
+/// excluded server-side), so deletion is window-aware: a comment
+/// absent inside the polled window was deleted, one older than the
+/// window proves nothing, and one newer than the page (an own send
+/// that landed while the poll was away) is never removed by it. A
+/// page with no next cursor is the whole history. An own acknowledged
+/// send is an upsert only, never an authoritative page.
+enum LiveChatMerge {
+    static let cap = 100
+
+    private static func key(_ message: LiveChatMessage) -> (Date, String) {
+        (message.createdAt ?? .distantPast, message.id)
+    }
+    private static func sorted(_ messages: [LiveChatMessage]) -> [LiveChatMessage] {
+        Array(messages.sorted { key($0) < key($1) }.suffix(cap))
+    }
+
+    static func polled(
+        existing: [LiveChatMessage], page: [LiveChatMessage], isComplete: Bool,
+        pollStartedAt: Date = .distantFuture
+    ) -> [LiveChatMessage] {
+        let page = page.filter { !$0.isDeleted }
+        // A comment created after this poll began (an own send the page
+        // could not have seen) is never removed by it, empty page or not;
+        // the next poll reconciles it properly.
+        let raced = existing.filter { ($0.createdAt ?? .distantPast) > pollStartedAt }
+        guard let oldest = page.min(by: { key($0) < key($1) }),
+              let newest = page.max(by: { key($0) < key($1) }) else {
+            return sorted(raced)
+        }
+        let pageIDs = Set(page.map(\.id))
+        let kept = existing.filter { message in
+            if pageIDs.contains(message.id) { return false }
+            if raced.contains(where: { $0.id == message.id }) { return true }
+            if key(message) > key(newest) { return true }
+            return !isComplete && key(message) < key(oldest)
+        }
+        return sorted(kept + page)
+    }
+
+    static func own(existing: [LiveChatMessage], message: LiveChatMessage) -> [LiveChatMessage] {
+        sorted(existing.filter { $0.id != message.id } + [message])
     }
 }
 
