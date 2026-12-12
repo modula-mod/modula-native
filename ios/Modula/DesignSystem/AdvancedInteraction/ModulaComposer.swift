@@ -224,6 +224,29 @@ struct ModulaCharacterLimitRing: View {
     }
 }
 
+/// Find 379: where the attachment tray opens. With the keyboard up it is
+/// a glass popover floating above the composer — the keyboard stays, the
+/// draft and caret stay, and because it is an overlay the transcript
+/// behind is not resized. With the keyboard down it keeps the docked
+/// tray in the keyboard's place, which hosts may expand a sheet for.
+/// The large emoji/GIF panel stays a keyboard replacement on purpose:
+/// it needs the height, and floating it would cover the whole thread.
+enum ComposerAttachPresentation: Equatable, Sendable {
+    case docked
+    case keyboardPopover
+
+    static func resolve(keyboardUp: Bool) -> Self {
+        keyboardUp ? .keyboardPopover : .docked
+    }
+
+    /// Options that finish inside the field keep the keyboard; anything
+    /// that leaves it (a picker, the camera, a voice recording) resigns
+    /// first, exactly as the docked tray always did.
+    static func optionKeepsKeyboard(id: String, showsFormatting: Bool) -> Bool {
+        showsFormatting && (id == "link" || id == "code")
+    }
+}
+
 struct ModulaComposer: View {
     @Binding var text: String
     var prompt = "Message"
@@ -259,6 +282,10 @@ struct ModulaComposer: View {
     var showsFormatting = false
     /// Hold the mic to record a voice note (tap still dictates).
     var onVoiceNote: ((ModulaVoiceNote) -> Void)? = nil
+    /// Find 382: the named chat a voice note will go to. Only a composer
+    /// that can name its destination may offer to keep recording while
+    /// the person browses elsewhere; comments and creation leave it nil.
+    var voiceNoteDestination: String? = nil
     /// Where this composer sits, for the mascot preference (Settings → Chats → Composer).
     var mascot: ModulaMascotPlacement = .other
     /// Keyboard down: the field, attach control and send button collapse into one floating glass pill.
@@ -296,6 +323,8 @@ struct ModulaComposer: View {
         nonmutating set { if usesEditorField { richFocused = newValue } else { plainFocused = newValue } }
     }
     @State private var attachMenuOpen = false
+    /// Find 379: decided when the tray opens, from the keyboard as it is then.
+    @State private var attachPresentation: ComposerAttachPresentation = .docked
     @StateObject private var dictation = NodusDictation()
     @StateObject private var recorder = ModulaVoiceRecorder()
     @State private var micPressStart: Date?
@@ -303,6 +332,8 @@ struct ModulaComposer: View {
     @State private var cancelDrag: CGFloat = 0
     @State private var showTranslate = false
     @State private var handsFreeRecording = false
+    /// Find 382: explicit, per-recording opt-in. Never remembered.
+    @State private var keepRecordingWhileBrowsing = false
     /// Debounced formatting-bar visibility: a tool tap that briefly drops focus no longer
     /// collapses the card and snaps it back.
     @State private var formatBarShown = false
@@ -476,6 +507,9 @@ struct ModulaComposer: View {
             } else if wasFocused {
                 // Keyboard went down after it was up. A failed focus before the field exists stays expanded.
                 holdExpanded = false
+                // Find 379: the popover floats over the keyboard; with no
+                // keyboard under it, it goes too rather than stranding.
+                if attachPresentation == .keyboardPopover { attachMenuOpen = false }
             }
         }
         .onChange(of: externalFocus?.wrappedValue) { _, value in
@@ -488,7 +522,19 @@ struct ModulaComposer: View {
                 if focused { focused = false }
             }
         }
-        .onDisappear { if dictation.isListening { dictation.stop() } }
+        .onDisappear {
+            if dictation.isListening { dictation.stop() }
+            // Find 382: hand the live recorder to the shell layer only on
+            // the explicit opt-in, with a named destination and the
+            // current identity. Otherwise leaving behaves as it always did.
+            if keepRecordingWhileBrowsing, handsFreeRecording, recorder.isRecording,
+               let voiceNoteDestination, let onVoiceNote,
+               let key = ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId,
+                                                     actingActorId: app.actingActor.actingActorId) {
+                ModulaRecordingLayer.shared.adopt(recorder: recorder, destination: voiceNoteDestination,
+                                                  identityKey: key, onUse: onVoiceNote)
+            }
+        }
         #if DEBUG
         .onAppear {
             if DebugSettingsHarness.composerState == "attach", !attachmentOptions.isEmpty { attachMenuOpen = true }
@@ -510,6 +556,7 @@ struct ModulaComposer: View {
         .onChange(of: recorder.review) { _, review in
             guard review != nil else { return }
             handsFreeRecording = false
+            keepRecordingWhileBrowsing = false
             cancelDrag = 0
         }
     }
@@ -527,6 +574,29 @@ struct ModulaComposer: View {
                 }
                 // I09: renders nothing unless a recording stopped by itself
                 // or the microphone refused.
+                if handsFreeRecording, recorder.isRecording, let voiceNoteDestination {
+                    Button {
+                        keepRecordingWhileBrowsing.toggle()
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: keepRecordingWhileBrowsing ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(keepRecordingWhileBrowsing ? Color.red : Color.secondary)
+                            Text(keepRecordingWhileBrowsing
+                                 ? "Will keep recording for \(voiceNoteDestination) if you browse elsewhere"
+                                 : "Keep recording if I browse elsewhere")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(keepRecordingWhileBrowsing ? [.isSelected] : [])
+                    .accessibilityHint("The microphone stays on, a red pill names the chat, and recording still stops at five minutes or when Modula leaves the screen")
+                    .accessibilityIdentifier("composer.voice.keepRecording")
+                }
                 ModulaVoiceRecorderStrip(recorder: recorder, useTitle: "Send voice note") { note in
                     onVoiceNote?(note)
                     HapticEngine.shared.play(.success)
@@ -535,9 +605,23 @@ struct ModulaComposer: View {
                 // recording happens inside it too, so the held mic keeps its identity (and its
                 // gesture) and no separate glass circles melt into blobs.
                 fieldPill
-                // The "+" tray opens under the field, in the keyboard's place (iMessage app drawer).
-                // Gap > the glass group's 10 pt merge distance, so it never fuses with the pill.
-                if attachMenuOpen && !attachmentOptions.isEmpty { attachMenu.padding(.top, 6) }
+                // Keyboard down, the "+" tray opens under the field, in the keyboard's
+                // place (iMessage app drawer). Gap > the glass group's 10 pt merge
+                // distance, so it never fuses with the pill.
+                if attachMenuOpen && attachPresentation == .docked && !attachmentOptions.isEmpty {
+                    attachMenu.padding(.top, 6)
+                }
+        }
+        // Find 379: keyboard up, the same tray floats above the composer
+        // as an overlay, so no layout behind it moves and focus is kept.
+        // Reduce Transparency already makes the tray solid (see attachMenu).
+        .overlay(alignment: .top) {
+            if attachMenuOpen && attachPresentation == .keyboardPopover && !attachmentOptions.isEmpty {
+                attachMenu
+                    .frame(maxWidth: .infinity)
+                    .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
+                    .alignmentGuide(.top) { $0[.bottom] + 8 }
+            }
         }
         .task(id: holdExpanded) {
             guard collapsesWhenUnfocused, holdExpanded, !focused else { return }
@@ -608,12 +692,7 @@ struct ModulaComposer: View {
             size: ModulaLayout.minimumTouch,
             enabled: enabled
         ) {
-            if attachmentOptions.isEmpty {
-                onAttachment?()
-            } else {
-                attachMenuOpen.toggle()
-                if attachMenuOpen { focused = false; mediaPanelActive?.wrappedValue = false }
-            }
+            toggleAttachMenu()
             HapticEngine.shared.play(.lightImpact)
         }
         .modulaGlassID("composer.attach", in: glass)
@@ -759,12 +838,7 @@ struct ModulaComposer: View {
     /// "+" inside the pill; rotates into an × while the tray is open.
     private var inlineAttachButton: some View {
         Button {
-            if attachmentOptions.isEmpty {
-                onAttachment?()
-            } else {
-                attachMenuOpen.toggle()
-                if attachMenuOpen { focused = false; mediaPanelActive?.wrappedValue = false }
-            }
+            toggleAttachMenu()
             HapticEngine.shared.play(.lightImpact)
         } label: {
             Image(systemName: "plus")
@@ -1000,12 +1074,34 @@ struct ModulaComposer: View {
         }
     }
 
+    /// Find 379: one route for both "+" buttons. Opening over a live
+    /// keyboard never resigns it; opening docked behaves as before.
+    private func toggleAttachMenu() {
+        guard !attachmentOptions.isEmpty else {
+            onAttachment?()
+            return
+        }
+        if attachMenuOpen {
+            attachMenuOpen = false
+            return
+        }
+        attachPresentation = ComposerAttachPresentation.resolve(keyboardUp: focused)
+        mediaPanelActive?.wrappedValue = false
+        attachMenuOpen = true
+    }
+
     /// Options the composer handles itself (no host round-trip).
     private func handleOption(_ option: ModulaComposerAttachmentOption) {
         // A disabled tile must not record usage or run, however it was reached.
         guard option.unavailableReason == nil else { return }
         ComposerAttachUsage.shared.record(option.id)
         attachMenuOpen = false
+        // Find 379: browsing attachments kept the keyboard; leaving the
+        // field for a picker, camera or recording still resigns it first.
+        if attachPresentation == .keyboardPopover,
+           !ComposerAttachPresentation.optionKeepsKeyboard(id: option.id, showsFormatting: showsFormatting) {
+            focused = false
+        }
         HapticEngine.shared.play(.selection)
         switch option.id {
         case "link" where showsFormatting:

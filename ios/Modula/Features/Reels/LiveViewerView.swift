@@ -11,6 +11,26 @@ import SwiftUI
 // When the host ends the stream the view shows the ended state, with a link
 // to the replay Reel when the server has published one (`replayReelId`).
 
+/// Find 376: theatre mode sheds chrome in independent layers, never
+/// all-or-nothing. The top controls and the social panel (comments,
+/// reactions, comment field) each hide and restore on their own; the
+/// choice is device-local layout state, and an anchored restore control
+/// stays where the hidden layer was, so nothing is ever lost.
+struct LiveTheatreLayout: Equatable, Sendable {
+    var showsControls = true
+    var showsSocialPanel = true
+
+    static let controlsKey = "live.theatre.showsControls"
+    static let socialPanelKey = "live.theatre.showsSocialPanel"
+
+    var isFull: Bool { showsControls && showsSocialPanel }
+
+    mutating func hideControls() { showsControls = false }
+    mutating func showControls() { showsControls = true }
+    mutating func setSocialPanel(_ shown: Bool) { showsSocialPanel = shown }
+    mutating func showEverything() { self = LiveTheatreLayout() }
+}
+
 struct LiveViewerView: View {
     let stream: LiveStream
     let client: GreenfieldClient
@@ -38,6 +58,17 @@ struct LiveViewerView: View {
     /// change the scroll geometry and flip it to false.
     @State private var mergeWasAtBottom: Bool?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Find 376: remembered on this device, so a person who watches
+    /// without comments is not re-hiding them at every live.
+    @AppStorage(LiveTheatreLayout.controlsKey) private var theatreShowsControls = true
+    @AppStorage(LiveTheatreLayout.socialPanelKey) private var theatreShowsSocialPanel = true
+    private var theatre: LiveTheatreLayout {
+        get { LiveTheatreLayout(showsControls: theatreShowsControls, showsSocialPanel: theatreShowsSocialPanel) }
+        nonmutating set {
+            theatreShowsControls = newValue.showsControls
+            theatreShowsSocialPanel = newValue.showsSocialPanel
+        }
+    }
 
     private static let reactionEmojis = ["❤️", "👏", "🔥", "😂", "🎉"]
 
@@ -97,7 +128,19 @@ struct LiveViewerView: View {
                 .ignoresSafeArea().allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                topBar
+                // Find 376: each layer hides on its own. A hidden layer
+                // leaves its restore control anchored in its own corner;
+                // errors are in neither layer and always show.
+                if theatre.showsControls {
+                    topBar.transition(.opacity)
+                } else {
+                    theatreRestore(title: "Controls", symbol: "eye", identifier: "live.theatre.showControls") {
+                        var layout = theatre; layout.showControls(); theatre = layout
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .padding(.top, ModulaSpacing.xs)
+                }
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.caption)
@@ -106,13 +149,22 @@ struct LiveViewerView: View {
                         .background(.red.opacity(0.7), in: Capsule())
                 }
                 Spacer()
-                HStack(alignment: .bottom) {
-                    commentsList
-                    Spacer(minLength: 12)
-                    reactionBar
+                if theatre.showsSocialPanel {
+                    HStack(alignment: .bottom) {
+                        commentsList
+                        Spacer(minLength: 12)
+                        reactionBar
+                    }
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    inputBar
+                } else {
+                    theatreRestore(title: "Comments", symbol: "bubble.left", identifier: "live.theatre.showComments") {
+                        var layout = theatre; layout.setSocialPanel(true); theatre = layout
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .padding(.bottom, ModulaSpacing.xs)
                 }
-                .padding(.horizontal, ModulaSpacing.sm)
-                inputBar
             }
 
             ForEach(hearts) { heart in
@@ -149,6 +201,22 @@ struct LiveViewerView: View {
             }
             followButton
             Menu {
+                // Find 376: visible taps, one layer at a time.
+                Button("Hide controls", systemImage: "eye.slash") {
+                    setTheatre { $0.hideControls() }
+                }
+                Button {
+                    setTheatre { $0.setSocialPanel(!theatre.showsSocialPanel) }
+                } label: {
+                    Label(theatre.showsSocialPanel ? "Hide comments and reactions" : "Show comments and reactions",
+                          systemImage: theatre.showsSocialPanel ? "bubble.left" : "bubble.left.fill")
+                }
+                if !theatre.isFull {
+                    Button("Show everything", systemImage: "rectangle.inset.filled") {
+                        setTheatre { $0.showEverything() }
+                    }
+                }
+                Divider()
                 Button("Report this live", systemImage: "flag") { showReport = true }
             } label: {
                 Image(systemName: "ellipsis")
@@ -162,6 +230,32 @@ struct LiveViewerView: View {
         }
         .padding(.horizontal, ModulaSpacing.sm)
         .padding(.top, ModulaSpacing.xs)
+    }
+
+    private func setTheatre(_ change: (inout LiveTheatreLayout) -> Void) {
+        var layout = theatre
+        change(&layout)
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { theatre = layout }
+    }
+
+    /// The one control a hidden layer leaves behind: labelled, 44 pt, in
+    /// the layer's own corner, so restore is never a hidden gesture.
+    private func theatreRestore(title: String, symbol: String, identifier: String,
+                                action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { action() }
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                .modulaGlass(in: Capsule(), interactive: true, tint: .black.opacity(0.2))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show \(title.lowercased())")
+        .accessibilityIdentifier(identifier)
     }
 
     private var followButton: some View {

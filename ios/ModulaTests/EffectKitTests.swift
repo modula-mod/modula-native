@@ -166,3 +166,111 @@ final class EffectKitTests: XCTestCase {
             [session("a"), session("b", place: "Paris")]).count, 2)
     }
 }
+
+// MARK: - Finds 377 / 381
+//
+// The pure decisions only: bento plans, mode transitions and dust
+// arithmetic. What a phone shows -- the morph, the tiles under a
+// thumb, dust over a Form -- is a device check, not claimed here.
+
+final class Finds377And381Tests: XCTestCase {
+
+    // Find 377: every plan tiles the surface exactly, hero largest.
+    func testBentoPlansTileTheSurfaceWithoutGapsOrOverlap() {
+        for count in 1...PostGalleryBento.maximumTiles {
+            let slots = PostGalleryBento.slots(count: count)
+            XCTAssertEqual(slots.count, count, "count \(count)")
+            let area = slots.reduce(0) { $0 + $1.width * $1.height }
+            XCTAssertEqual(Double(area), 1, accuracy: 0.001, "count \(count) leaves no gap")
+            for slot in slots {
+                XCTAssertGreaterThanOrEqual(slot.minX, 0)
+                XCTAssertGreaterThanOrEqual(slot.minY, 0)
+                XCTAssertLessThanOrEqual(slot.maxX, 1.001)
+                XCTAssertLessThanOrEqual(slot.maxY, 1.001)
+                // A tile is a button: at least 44 points on a 240-point
+                // card, spacing included, in both directions.
+                let frame = PostGalleryBento.frame(slot: slot, in: CGSize(width: 240, height: 330))
+                XCTAssertGreaterThanOrEqual(frame.width, 43.9, "count \(count) tile width")
+                XCTAssertGreaterThanOrEqual(frame.height, 43.9, "count \(count) tile height")
+            }
+            for a in slots.indices {
+                for b in slots.indices where b > a {
+                    let shared = slots[a].intersection(slots[b])
+                    XCTAssertLessThanOrEqual(shared.isNull ? 0 : Double(shared.width * shared.height), 0.0001,
+                                             "count \(count) slots \(a) and \(b) overlap")
+                }
+            }
+            let hero = slots[0].width * slots[0].height
+            for slot in slots.dropFirst() {
+                XCTAssertGreaterThanOrEqual(hero, slot.width * slot.height,
+                                            "count \(count): the gathered-from page keeps the largest tile")
+            }
+        }
+        XCTAssertTrue(PostGalleryBento.slots(count: 0).isEmpty)
+        XCTAssertEqual(PostGalleryBento.slots(count: 99).count, PostGalleryBento.maximumTiles)
+    }
+
+    func testGatheringKeepsIdentityAndOrder() {
+        XCTAssertEqual(PostGalleryBento.orderedIndices(count: 6, hero: 3), [3, 0, 1, 2, 4, 5],
+                       "hero first, the rest never shuffled")
+        XCTAssertEqual(PostGalleryBento.orderedIndices(count: 6, hero: 99).first, 5)
+        XCTAssertEqual(PostGalleryBento.orderedIndices(count: 6, hero: -2).first, 0)
+        XCTAssertTrue(PostGalleryBento.orderedIndices(count: 0, hero: 0).isEmpty)
+    }
+
+    func testGalleryModesOnlyMoveTheWayTheControlsOffer() {
+        var surface = PostGallerySurfaceState()
+        XCTAssertEqual(surface.mode, .browse)
+        surface.focus("a")
+        XCTAssertEqual(surface.mode, .browse,
+                       "a carousel tap opens the viewer; focus comes from the gathered set")
+        surface.gather()
+        surface.focus("a")
+        XCTAssertEqual(surface.mode, .focused("a"))
+        surface.leaveFocus()
+        XCTAssertEqual(surface.mode, .gathered, "leaving focus returns to the set, not a lost place")
+        surface.browse()
+        XCTAssertEqual(surface.mode, .browse)
+        XCTAssertEqual(PostGalleryMode.browse.spokenState, "browsing")
+        XCTAssertEqual(PostGalleryMode.gathered.spokenState, "gathered")
+        XCTAssertEqual(PostGalleryMode.focused("a").spokenState, "focused")
+    }
+
+    // Find 381: bounded, deterministic, and nothing when motion is off.
+    func testValueDustIsBoundedAndObeysTheEffectsBudget() {
+        XCTAssertTrue(ModulaValueDust.make(scale: 0, seed: 7).isEmpty)
+        XCTAssertEqual(ModulaValueDust.make(scale: 1, seed: 7).count, ModulaValueDust.maximumParticles)
+        XCTAssertEqual(ModulaValueDust.make(scale: 5, seed: 7).count, ModulaValueDust.maximumParticles,
+                       "no caller can ask for more dust than the bound")
+        XCTAssertLessThan(ModulaValueDust.make(scale: 0.35, seed: 7).count,
+                          ModulaValueDust.maximumParticles)
+        XCTAssertEqual(ModulaValueDust.make(scale: 1, seed: 7), ModulaValueDust.make(scale: 1, seed: 7))
+        for budget in [ModulaEffectsBudget.resolve(intensity: .off, reduceMotion: false, lowPower: false),
+                       ModulaEffectsBudget.resolve(intensity: .full, reduceMotion: true, lowPower: false)] {
+            XCTAssertTrue(ModulaValueDust.make(scale: budget.particles, seed: 7).isEmpty,
+                          "Off and Reduce Motion draw no dust; the landed fact stands still")
+        }
+    }
+
+    func testValueDustLeavesTheSourceAndLandsOnTheDestination() throws {
+        let source = CGRect(x: 20, y: 40, width: 200, height: 44)
+        let destination = CGRect(x: 20, y: 260, width: 240, height: 30)
+        for particle in ModulaValueDust.make(scale: 1, seed: 11) {
+            let start = try XCTUnwrap(ModulaValueDust.state(particle, t: particle.delay,
+                                                            from: source, to: destination))
+            XCTAssertTrue(source.insetBy(dx: -0.001, dy: -0.001).contains(start.point),
+                          "a grain starts inside the value that moved")
+            let end = try XCTUnwrap(ModulaValueDust.state(particle, t: ModulaValueDust.lifetime,
+                                                          from: source, to: destination))
+            XCTAssertTrue(destination.insetBy(dx: -0.001, dy: -0.001).contains(end.point),
+                          "and reassembles inside the place it landed")
+            XCTAssertEqual(end.opacity, 0, accuracy: 0.001,
+                           "faded into the fact already shown there")
+            XCTAssertNil(ModulaValueDust.state(particle, t: ModulaValueDust.lifetime + 0.01,
+                                               from: source, to: destination))
+            if particle.delay > 0 {
+                XCTAssertNil(ModulaValueDust.state(particle, t: 0, from: source, to: destination))
+            }
+        }
+    }
+}

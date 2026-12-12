@@ -357,3 +357,127 @@ export function monthBreakdownRows(row: CurrencyMonth, hidden: boolean):
   return parts.filter(part => part.minor !== 0)
     .map(part => ({label: part.label, value: formatMoney(part.minor, row.currency)}));
 }
+
+/**
+ * Find 385: one invoice draft, three presentations. The draft is the exact
+ * text the person typed (amounts stay strings until the existing parsers
+ * and the server judge them); presentation is a separate field, so
+ * switching between fields, both and preview can never re-seed, trim,
+ * reorder or otherwise move the draft. There is no PDF route in Finance,
+ * so the preview never calls itself one, and nothing in it is sent,
+ * numbered or saved.
+ */
+export type InvoiceLineDraft = {description: string; quantity: string; price: string};
+export type InvoiceDraft = {
+  clientName: string; clientEmail: string; currency: string;
+  issueDate: string; dueDate: string; tax: string; discount: string;
+  notes: string; lines: InvoiceLineDraft[];
+};
+export type EditorPresentation = 'fields' | 'both' | 'preview';
+export type InvoiceEditorState = {draft: InvoiceDraft; presentation: EditorPresentation};
+
+/** The starting draft: the server invoice as typed text, or a blank draft. */
+export function invoiceDraftFrom(invoice: Invoice | null | undefined,
+                                 currency: string, today: string): InvoiceDraft {
+  return {
+    clientName: invoice?.clientName ?? '',
+    clientEmail: invoice?.clientEmail ?? '',
+    currency: invoice?.currency ?? currency,
+    issueDate: invoice?.issueDate ?? today,
+    dueDate: invoice?.dueDate ?? addDays(today, 14),
+    tax: invoice ? String(invoice.taxRateBps / 100) : '0',
+    discount: invoice ? amountText(invoice.discountMinor, invoice.currency) : '0',
+    notes: invoice?.notes ?? '',
+    lines: invoice?.lines?.length
+      ? invoice.lines.map(line => ({description: line.description,
+          quantity: String(line.quantityThousandths / 1000),
+          price: amountText(line.unitPriceMinor, invoice.currency)}))
+      : [{description: '', quantity: '1', price: ''}],
+  };
+}
+
+/** Switching presentation returns the same draft object, untouched. */
+export function switchEditorPresentation(state: InvoiceEditorState,
+                                         presentation: EditorPresentation): InvoiceEditorState {
+  return {draft: state.draft, presentation};
+}
+
+/**
+ * What a presentation shows at a given width. "Both" puts the preview
+ * beside the fields only where two usable columns fit; on a phone it
+ * stacks them in reading order rather than squeezing either. An
+ * unmeasured or non-finite width stacks, never guesses a wide screen.
+ */
+export const EDITOR_BESIDE_MIN_WIDTH = 720;
+export function editorLayout(presentation: EditorPresentation, width: number):
+  {showFields: boolean; showPreview: boolean; beside: boolean} {
+  return {
+    showFields: presentation !== 'preview',
+    showPreview: presentation !== 'fields',
+    beside: presentation === 'both' && Number.isFinite(width) && width >= EDITOR_BESIDE_MIN_WIDTH,
+  };
+}
+
+export type InvoiceDraftPreview = {
+  title: string;
+  detailRows: {label: string; value: string}[];
+  lineRows: {label: string; value: string}[];
+  totalRows: {label: string; value: string}[];
+  notes: string | null;
+};
+
+/**
+ * The draft as the client would read it, derived only from the typed
+ * draft. Incomplete lines say so instead of showing a figure, totals
+ * appear only when every line, the tax, the discount and the currency
+ * parse (through the same preview rounding the editor already used, and
+ * labelled a preview — the server computes the real total on save), and
+ * a discount larger than the subtotal is shown capped, as it is applied.
+ */
+export function invoiceDraftPreview(draft: InvoiceDraft): InvoiceDraftPreview {
+  const parsed = draft.lines.map(line => ({
+    description: line.description.trim(),
+    quantityThousandths: parseQuantity(line.quantity),
+    unitPriceMinor: parseAmount(line.price, draft.currency),
+  }));
+  const taxBps = parseTaxBps(draft.tax);
+  const discountMinor = parseAmount(draft.discount, draft.currency);
+  const linesParse = parsed.length > 0 && parsed.every(line =>
+    line.description && line.quantityThousandths !== null && line.unitPriceMinor !== null);
+  const totals = linesParse && taxBps !== null && discountMinor !== null
+      && /^[A-Z]{3}$/.test(draft.currency)
+    ? previewTotals(parsed.map(line => ({quantityThousandths: line.quantityThousandths!,
+        unitPriceMinor: line.unitPriceMinor!})), taxBps, discountMinor)
+    : null;
+  const appliedDiscount = totals && discountMinor !== null
+    ? Math.min(discountMinor, totals.subtotalMinor) : 0;
+  return {
+    title: draft.clientName.trim() || 'Client not named yet',
+    detailRows: [
+      ...(draft.clientEmail.trim() ? [{label: 'Client email', value: draft.clientEmail.trim()}] : []),
+      ...(draft.issueDate ? [{label: 'Issue date', value: draft.issueDate}] : []),
+      ...(draft.dueDate ? [{label: 'Due date', value: draft.dueDate}] : []),
+    ],
+    lineRows: parsed.map((line, index) => {
+      const complete = Boolean(line.description) && line.quantityThousandths !== null
+        && line.unitPriceMinor !== null && /^[A-Z]{3}$/.test(draft.currency);
+      return {
+        label: (line.description || `Line ${index + 1}`)
+          + (line.quantityThousandths !== null ? ` × ${line.quantityThousandths / 1000}` : ''),
+        value: complete
+          ? formatMoney(previewTotals([{quantityThousandths: line.quantityThousandths!,
+              unitPriceMinor: line.unitPriceMinor!}], 0, 0).subtotalMinor, draft.currency)
+          : 'Not complete yet',
+      };
+    }),
+    totalRows: totals ? [
+      {label: 'Subtotal', value: formatMoney(totals.subtotalMinor, draft.currency)},
+      ...(appliedDiscount ? [{label: 'Discount',
+        value: formatMoney(-appliedDiscount, draft.currency)}] : []),
+      ...(totals.taxMinor ? [{label: `Tax (${(taxBps ?? 0) / 100}%)`,
+        value: formatMoney(totals.taxMinor, draft.currency)}] : []),
+      {label: 'Preview total', value: formatMoney(totals.totalMinor, draft.currency)},
+    ] : [],
+    notes: draft.notes.trim() || null,
+  };
+}

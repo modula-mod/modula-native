@@ -264,3 +264,198 @@ enum ModulaCelebrationWords {
         return nil
     }
 }
+
+// MARK: - Find 381: a value dissolves and reassembles where it landed
+//
+// One motion in the language, for one meaning: a value the person
+// applied, completed or transferred has moved, and the dust shows
+// where it went. The rules are the point, not the particles:
+//
+// - Real state first. The caller sets the trigger only after the
+//   authoritative change has landed (a server response, a saved
+//   record) and the destination already shows the new fact. The dust
+//   never announces a success that has not happened, and never hides
+//   or delays the result -- it lands on a label that is already true.
+// - Rare by construction. Apply, complete and transfer only; ordinary
+//   saves, toggles and navigation keep their quieter motion, so this
+//   cannot become confetti on every tap.
+// - Bounded cost. At most 36 particles in one Canvas for under a
+//   second, scaled by the same effects budget as every burst: Off and
+//   Reduce Motion (system or Modula's own) draw nothing at all, Low
+//   Power draws a third. No Metal, no per-frame state -- a frame is
+//   arithmetic over particles generated once, deterministically.
+
+struct ModulaValueDustParticle: Equatable, Sendable {
+    /// Where in the source box this grain starts, in unit space.
+    var sourceX: Double
+    var sourceY: Double
+    /// Where in the destination box it reassembles, in unit space.
+    var destinationX: Double
+    var destinationY: Double
+    /// Sideways bow of the path, in points, so grains travel as a
+    /// loose stream rather than a ruled line.
+    var bow: Double
+    var size: Double
+    var colourIndex: Int
+    var delay: Double
+}
+
+enum ModulaValueDust {
+    static let lifetime: Double = 0.9
+    static let maximumParticles = 36
+
+    /// Deterministic grains for one transfer (same seed, same dust;
+    /// tests rely on this). `scale` is the effects budget's particle
+    /// multiplier, so 0 -- Off, or reduced motion -- is no dust.
+    nonisolated static func make(scale: Double, seed: UInt64) -> [ModulaValueDustParticle] {
+        let count = max(0, Int((Double(maximumParticles) * min(max(scale, 0), 1)).rounded()))
+        var rng = ModulaParticleField.SplitMix(seed: seed)
+        return (0..<count).map { _ in
+            ModulaValueDustParticle(
+                sourceX: rng.unit(), sourceY: rng.unit(),
+                destinationX: rng.unit(), destinationY: rng.unit(),
+                bow: (rng.unit() - 0.5) * 56,
+                size: 2 + rng.unit() * 3,
+                colourIndex: rng.int(3),
+                delay: rng.unit() * 0.18)
+        }
+    }
+
+    /// One grain `t` seconds in: it leaves its point in the source,
+    /// bows sideways mid-flight, and arrives at its point in the
+    /// destination, fading as it reassembles into the fact already
+    /// shown there. Nil before its delay and after the lifetime.
+    nonisolated static func state(_ particle: ModulaValueDustParticle, t: Double,
+                                  from source: CGRect, to destination: CGRect)
+        -> (point: CGPoint, opacity: Double)? {
+        guard t >= particle.delay, t <= lifetime else { return nil }
+        let span = lifetime - particle.delay
+        guard span > 0 else { return nil }
+        let progress = min(max((t - particle.delay) / span, 0), 1)
+        // Smoothstep: gentle leaving, gentle landing, no snap at either end.
+        let eased = progress * progress * (3 - 2 * progress)
+        let start = CGPoint(x: source.minX + particle.sourceX * source.width,
+                            y: source.minY + particle.sourceY * source.height)
+        let end = CGPoint(x: destination.minX + particle.destinationX * destination.width,
+                          y: destination.minY + particle.destinationY * destination.height)
+        var x = start.x + (end.x - start.x) * eased
+        var y = start.y + (end.y - start.y) * eased
+        // The bow rides the perpendicular of the journey and is zero at
+        // both ends, so a grain starts and lands exactly where it should.
+        let dx = end.x - start.x, dy = end.y - start.y
+        let length = (dx * dx + dy * dy).squareRoot()
+        if length > 0 {
+            let bow = particle.bow * sin(.pi * progress)
+            x += -dy / length * bow
+            y += dx / length * bow
+        }
+        let opacity: Double
+        switch progress {
+        case ..<0.12: opacity = progress / 0.12
+        case 0.82...: opacity = max(0, 1 - (progress - 0.82) / 0.18)
+        default: opacity = 1
+        }
+        return (CGPoint(x: x, y: y), opacity)
+    }
+}
+
+/// The two ends of a transfer. A surface marks the value that moved
+/// and the place it landed; the dust needs both, and draws nothing
+/// when either is absent.
+enum ModulaValueDustAnchor: Hashable, Sendable {
+    case source
+    case destination
+}
+
+private struct ModulaValueDustAnchorsKey: PreferenceKey {
+    static let defaultValue: [ModulaValueDustAnchor: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [ModulaValueDustAnchor: Anchor<CGRect>],
+                       nextValue: () -> [ModulaValueDustAnchor: Anchor<CGRect>]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// Draws one transfer for its lifetime over the surface that owns both
+/// anchors. The trigger is an identity, not a flag: each completed
+/// transfer brings a new one, and nil means nothing has landed.
+struct ModulaValueDustModifier: ViewModifier {
+    let trigger: String?
+    var colours: [Color] = ModulaBurstPalette.glow
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var active: Active?
+
+    private struct Active: Equatable {
+        let id: String
+        let started: Date
+        let particles: [ModulaValueDustParticle]
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .overlayPreferenceValue(ModulaValueDustAnchorsKey.self) { anchors in
+                GeometryReader { proxy in
+                    if let active,
+                       let source = anchors[.source],
+                       let destination = anchors[.destination] {
+                        dust(active, from: proxy[source], to: proxy[destination])
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .onChange(of: trigger) { _, new in
+                guard let new else { return }
+                let particles = ModulaValueDust.make(scale: budget.particles,
+                                                     seed: UInt64(bitPattern: Int64(new.hashValue)))
+                // Off or reduced motion: the landed fact simply stands.
+                guard !particles.isEmpty else { return }
+                active = Active(id: new, started: Date(), particles: particles)
+            }
+            .task(id: active?.id) {
+                guard let id = active?.id else { return }
+                try? await Task.sleep(for: .seconds(ModulaValueDust.lifetime + 0.1))
+                if active?.id == id { active = nil }
+            }
+    }
+
+    private var budget: ModulaEffectsBudget {
+        ModulaEffectsBudget.resolve(intensity: .stored(intensityRaw),
+                                    reduceMotion: ModulaEffectGate.reduceMotion(reduceMotion),
+                                    lowPower: ModulaPowerMonitor.shared.lowPower)
+    }
+
+    private func dust(_ active: Active, from source: CGRect, to destination: CGRect) -> some View {
+        TimelineView(.animation(minimumInterval: 1 / max(budget.fps > 0 ? budget.fps : 30, 15))) { context in
+            let t = context.date.timeIntervalSince(active.started)
+            Canvas { ctx, _ in
+                for particle in active.particles {
+                    guard let s = ModulaValueDust.state(particle, t: t, from: source, to: destination)
+                    else { continue }
+                    var layer = ctx
+                    layer.opacity = s.opacity
+                    let colour = colours.isEmpty ? Color.white : colours[particle.colourIndex % colours.count]
+                    let r = particle.size
+                    layer.fill(Path(ellipseIn: CGRect(x: s.point.x - r / 2, y: s.point.y - r / 2,
+                                                      width: r, height: r)),
+                               with: .color(colour))
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Marks one end of a value transfer (find 381). The source is the
+    /// value that moved; the destination is where its new fact stands.
+    func modulaValueDustAnchor(_ anchor: ModulaValueDustAnchor) -> some View {
+        anchorPreference(key: ModulaValueDustAnchorsKey.self, value: .bounds) { [anchor: $0] }
+    }
+
+    /// Dust from the marked source to the marked destination, once per
+    /// new trigger identity. Set the trigger only after the real
+    /// change has landed and the destination shows it.
+    func modulaValueDust(trigger: String?, colours: [Color] = ModulaBurstPalette.glow) -> some View {
+        modifier(ModulaValueDustModifier(trigger: trigger, colours: colours))
+    }
+}
