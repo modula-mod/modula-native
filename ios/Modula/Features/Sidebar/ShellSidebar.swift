@@ -211,10 +211,9 @@ struct ShellSidebarContainer<Content: View>: View {
                     // stretching rows across it. No card around it either way.
                     ShellSidebarView(width: min(fullWidth, 560), onSelect: open,
                                      onClose: { close(haptic: true) })
-                        // Landscape: the notch inset, carried by hand like
-                        // the panel's top and bottom (one inset source).
-                        .padding(.leading, insets.leading)
-                        .padding(.trailing, insets.trailing)
+                        // No hand-carried notch inset: the panel content
+                        // lives in the system safe area (one inset source),
+                        // so landscape is already clear of the notch.
                         .frame(maxWidth: 560, maxHeight: .infinity, alignment: .topLeading)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
@@ -363,6 +362,11 @@ struct ShellSidebarView: View {
             header
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, ModulaSpacing.sm)
+                // Anchored chrome (find 33): one fixed header geometry at
+                // every state -- searching or not, greeting or not -- so
+                // the wordmark, search and close controls never jump or
+                // collide, and only the list below moves.
+                .frame(minHeight: 56, alignment: .top)
             if searching {
                 searchField
                     .padding(.horizontal, ModulaLayout.contentInset)

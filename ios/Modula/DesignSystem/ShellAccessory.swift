@@ -1026,8 +1026,7 @@ struct AccessoryBarPanel: View {
         .padding(.horizontal, ModulaSpacing.md)
         .padding(.vertical, ModulaSpacing.sm)
         .frame(maxWidth: ShellTabBarMetrics.accessoryMaximumWidth)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
-                     interactive: false)
+        .modulaChromePanel(in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(contexts.map(\.title).joined(separator: ", "))
         .accessibilityIdentifier("tab.accessory.panel")
