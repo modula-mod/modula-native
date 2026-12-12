@@ -348,3 +348,113 @@ final class PrivateFileStoreBackupPolicyTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.directoryURL.path))
     }
 }
+
+/// Cluster 4 (communications): the in-memory and iOS-held copies the
+/// central defaults purge could not reach -- mail pins, chat locks,
+/// played voice notes, call favourites/recents, and local message
+/// reminders, which also ignored the server-backed preview choice.
+final class CommunicationAccountIsolationTests: XCTestCase {
+
+    func testReminderPreviewChoiceIsFailClosedUntilPrivacyLoads() {
+        XCTAssertEqual(MessageReminderPlanner.effectivePreview(
+            controlsAvailable: true, loaded: false, setting: .full), .none)
+        XCTAssertEqual(MessageReminderPlanner.effectivePreview(
+            controlsAvailable: true, loaded: true, setting: .nameOnly), .nameOnly)
+        XCTAssertEqual(MessageReminderPlanner.effectivePreview(
+            controlsAvailable: false, loaded: false, setting: .none), .full,
+            "no privacy controls on the server means no choice was offered")
+    }
+
+    func testReminderContentHonoursPreviewAndEncrypted() {
+        let full = MessageReminderPlanner.content(
+            messageText: "Bring the keys", senderName: "Sam Lee",
+            chatTitle: "Sam Lee", conversationID: "c1", preview: .full)
+        XCTAssertEqual(full.title, "Reminder: Sam Lee")
+        XCTAssertTrue(full.body.contains("Bring the keys"))
+
+        let nameOnly = MessageReminderPlanner.content(
+            messageText: "Bring the keys", senderName: "Sam Lee",
+            chatTitle: "Sam Lee", conversationID: "c1", preview: .nameOnly)
+        XCTAssertFalse(nameOnly.body.contains("keys"))
+
+        for content in [
+            MessageReminderPlanner.content(
+                messageText: "Bring the keys", senderName: "Sam Lee",
+                chatTitle: "Sam Lee", conversationID: "c1", preview: .none),
+            MessageReminderPlanner.content(
+                messageText: "Bring the keys", senderName: "Sam Lee",
+                chatTitle: "Sam Lee", conversationID: "c1", preview: .full, encrypted: true),
+        ] {
+            XCTAssertEqual(content.title, "Reminder")
+            XCTAssertFalse(content.body.contains("Sam"))
+            XCTAssertFalse(content.body.contains("keys"))
+        }
+    }
+
+    func testReminderPurgeFamiliesCoverBothPathsAndNothingElse() {
+        XCTAssertTrue(MessageReminderPlanner.isReminderIdentifier(
+            MessageReminderPlanner.identifier(for: "m1")))
+        XCTAssertTrue(MessageReminderPlanner.isReminderIdentifier("reminder.m1"))
+        XCTAssertFalse(MessageReminderPlanner.isReminderIdentifier("break-reminder.1"))
+        XCTAssertFalse(MessageReminderPlanner.isReminderIdentifier("messages.scheduled.m1"))
+    }
+
+    @MainActor
+    func testInMailResetDropsPinsSoTheNextToggleCannotResurrectThem() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "inmail.pinnedThreadIDs")
+        let store = InMailStore(client: GreenfieldClient(
+            baseURL: URL(string: "https://api.modula.digital")))
+        store.togglePin("old-thread")
+        XCTAssertTrue(store.isPinned("old-thread"))
+
+        store.resetForAccountChange()
+
+        XCTAssertFalse(store.isPinned("old-thread"))
+        XCTAssertNil(defaults.object(forKey: "inmail.pinnedThreadIDs"))
+        store.togglePin("new-thread")
+        XCTAssertEqual(defaults.stringArray(forKey: "inmail.pinnedThreadIDs"), ["new-thread"])
+        defaults.removeObject(forKey: "inmail.pinnedThreadIDs")
+    }
+
+    @MainActor
+    func testVoicePlayedResetDropsMemoryAndKey() {
+        let name = "cluster04.voice.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        let store = MessageVoicePlayedStore(defaults: defaults)
+        store.markPlayed("old-attachment")
+        store.resetForAccountChange()
+        XCTAssertFalse(store.isPlayed("old-attachment"))
+        store.markPlayed("new-attachment")
+        XCTAssertEqual(defaults.stringArray(forKey: MessageVoicePlayedStore.defaultsKey),
+                       ["new-attachment"])
+    }
+
+    @MainActor
+    func testChatLockAndCallResetsDropTheDepartingAccount() async {
+        let locks = ChatLockStore.shared
+        locks.resetForAccountChange()
+        _ = await locks.setLocked(true, "old-chat")
+        XCTAssertTrue(locks.isLocked("old-chat"))
+        locks.resetForAccountChange()
+        XCTAssertFalse(locks.isLocked("old-chat"))
+        XCTAssertNil(UserDefaults.standard.object(forKey: "messages.lockedChats.v1"))
+
+        let calls = CallManager.shared
+        calls.resetForAccountChange()
+        calls.toggleFavourite("old-chat")
+        calls.hideRecents(["old-call"])
+        XCTAssertTrue(calls.isFavourite("old-chat"))
+        calls.resetForAccountChange()
+        XCTAssertTrue(calls.favourites.isEmpty)
+        XCTAssertTrue(calls.recents.isEmpty)
+        XCTAssertNil(calls.myCallID)
+        XCTAssertNil(UserDefaults.standard.object(forKey: "calls.favourites.v1"))
+        XCTAssertNil(UserDefaults.standard.object(forKey: "calls.recents.hidden.v1"))
+        calls.toggleFavourite("new-chat")
+        XCTAssertEqual(UserDefaults.standard.stringArray(forKey: "calls.favourites.v1"),
+                       ["new-chat"], "the next save must not resurrect the old ids")
+        calls.resetForAccountChange()
+    }
+}

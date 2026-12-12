@@ -111,15 +111,22 @@ struct CallScreen: View {
                 topBar
                     .opacity(controlsHidden ? 0 : 1)
                     .allowsHitTesting(!controlsHidden)
+                    // Find 292A: invisible controls leave the accessibility tree too,
+                    // so dwell, VoiceOver and Voice Control cannot land on them.
+                    .accessibilityHidden(controlsHidden)
                 if !showsRemoteVideo { identity.padding(.top, 48).transition(.opacity) }
                 Spacer(minLength: 24)
                 controls
                     .padding(.bottom, 28)
                     .opacity(controlsHidden ? 0 : 1)
                     .allowsHitTesting(!controlsHidden)
+                    .accessibilityHidden(controlsHidden)
             }
             .padding(.horizontal, 24)
-            if controlsHidden, showsRemoteVideo {
+            // Find 292A: the pill is the labelled way back whenever controls are
+            // hidden. Voice calls used to have none at all -- only the unlabelled
+            // backdrop tap -- so hiding them there had no accessible return.
+            if controlsHidden {
                 hiddenStatusPill
             }
             if record.mediaKind == .video, let local = media?.localVideoTrack, media?.isCameraOn == true {
@@ -207,11 +214,23 @@ struct CallScreen: View {
                         radius: selfViewDragging && !reduceMotion ? 18 : 12,
                         y: selfViewDragging && !reduceMotion ? 10 : 6)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: selfViewDragging)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Your camera")
+                .accessibilityHint("Drag to move your video, or use the Move your video action")
+                // Find 292A: before position, so the element is the box itself.
+                // Drag is not the only way to move it. One named action
+                // cycles the corners; no new visible chrome.
+                .accessibilityAction(named: "Move your video") {
+                    let move = {
+                        selfViewCorner = selfViewCorner.next
+                        selfViewDrag = .zero
+                        selfViewDragging = false
+                    }
+                    if reduceMotion { move() } else { withAnimation(.smooth(duration: 0.25)) { move() } }
+                }
                 .position(selfViewCenter(in: proxy))
                 .gesture(selfViewDragGesture(in: proxy))
                 .transition(.opacity)
-                .accessibilityLabel("Your camera")
-                .accessibilityHint("Drag to move your video")
         }
     }
 
@@ -254,18 +273,29 @@ struct CallScreen: View {
             }
     }
 
-    /// Name + status/duration while the controls are hidden on a video call, so
-    /// the screen never looks dead and the user can still see the call is live.
-    /// Tapping anywhere (including the pill) brings the controls back.
+    /// Name + status/duration while the controls are hidden, so the screen never
+    /// looks dead and the user can still see the call is live. Tapping anywhere
+    /// brings the controls back for fingers; find 292A makes the pill itself a
+    /// real, labelled button so dwell, VoiceOver and Voice Control have a target
+    /// too. The full-screen frame sits outside the button, so the target is the
+    /// pill, not the whole screen. Visible text is unchanged.
     private var hiddenStatusPill: some View {
-        VStack(alignment: .center, spacing: 2) {
-            Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-            CallStatusText(session: session).font(.caption)
+        Button {
+            controlsHidden = false
+        } label: {
+            VStack(alignment: .center, spacing: 2) {
+                Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                CallStatusText(session: session).font(.caption)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Capsule())
+            .modulaGlass(in: Capsule(), interactive: false)
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .modulaGlass(in: Capsule(), interactive: false)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show call controls")
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, 12)
         .transition(.opacity)
@@ -471,9 +501,16 @@ struct CallScreen: View {
                                   style: .toggle(media?.isMuted == true)) { calls.toggleMute() }
             }
             .disabled(media == nil)
-            Button("Done") { showAudioPanel = false }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.85))
+            Button {
+                showAudioPanel = false
+            } label: {
+                Text("Done")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    // Find 292A: bare text was well under a 44pt target.
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
         }
     }
 }
@@ -482,7 +519,7 @@ struct CallScreen: View {
 /// call controls so the box never covers End; the top corners sit below the top
 /// bar. The corner — not an absolute point — is the source of truth, so rotation
 /// and size changes keep the box in the same corner.
-private enum CallSelfViewCorner: Equatable {
+enum CallSelfViewCorner: Equatable {
     case topLeading, topTrailing, bottomLeading, bottomTrailing
 
     static let width: CGFloat = 104
@@ -508,6 +545,18 @@ private enum CallSelfViewCorner: Equatable {
         let y = self == .topLeading || self == .topTrailing ? topY : max(bottomY, topY)
         let x = self == .topLeading || self == .bottomLeading ? leadingX : trailingX
         return CGPoint(x: x, y: y)
+    }
+
+    /// Find 292A: the next corner for the named Move your video action. One
+    /// fixed cycle through all four corners and back, so repeated use always
+    /// reaches every corner and never stays put.
+    nonisolated var next: CallSelfViewCorner {
+        switch self {
+        case .topLeading: .topTrailing
+        case .topTrailing: .bottomTrailing
+        case .bottomTrailing: .bottomLeading
+        case .bottomLeading: .topLeading
+        }
     }
 
     static func nearest(to point: CGPoint, in size: CGSize, safe: EdgeInsets) -> CallSelfViewCorner {
@@ -759,7 +808,10 @@ struct CallFloatingVideoWindow: View {
                         .lineLimit(1)
                     CallStatusText(session: session)
                         .font(.caption2)
-                    HStack(spacing: 16) {
+                    // Find 292A: three 44pt targets plus 8pt and 16pt gaps is
+                    // 156pt inside the 160pt padded window, so nothing overlaps,
+                    // Pop out stays, and End keeps the wider gap.
+                    HStack(spacing: 8) {
                         windowButton(symbol: media?.isMuted == true ? "mic.slash.fill" : "mic.fill",
                                      label: media?.isMuted == true ? "Unmute" : "Mute") {
                             calls.toggleMute()
@@ -771,6 +823,7 @@ struct CallFloatingVideoWindow: View {
                         windowButton(symbol: "phone.down.fill", label: "End call", destructive: true) {
                             calls.hangUp()
                         }
+                        .padding(.leading, 8)
                     }
                 }
                 .foregroundStyle(.white)
@@ -804,6 +857,9 @@ struct CallFloatingVideoWindow: View {
                 .foregroundStyle(.white)
                 .frame(width: 34, height: 34)
                 .background { if destructive { Circle().fill(Color.red) } else { Color.clear.modulaGlass(in: Circle(), interactive: false) } }
+                // Find 292A: the visible disc stays 34pt; the target is 44pt.
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(CallPressStyle())
         .accessibilityLabel(label)
