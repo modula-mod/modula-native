@@ -278,3 +278,127 @@ final class ModulaInteractionFoundationTests: XCTestCase {
         XCTAssertEqual(GubicDetailActionGate.primary(authoritative: true, isRunnable: true, availability: "unavailable"), .unavailable)
     }
 }
+
+
+// MARK: - Find 247: one keyboard shortcut registry
+
+/// Pure registry rules only. Whether a hardware keyboard really
+/// delivers a chord to the focused surface is Andrei's device check;
+/// what the registry claims, suppresses and lists is pinned here.
+final class ModulaShortcutRegistryTests: XCTestCase {
+    private let tabs = ["Home", "Discover", "Modules", "Activity", "Identity"]
+    private let filters = ["All", "Unread", "Pinned", "Groups"]
+
+    func testIDsAreUniqueAndNoScopeRegistersAChordTwice() {
+        let all = ModulaShortcutRegistry.entries(tabTitles: tabs, filterTitles: filters)
+        XCTAssertEqual(Set(all.map(\.id)).count, all.count)
+        for scope in ModulaShortcutScope.allCases {
+            let scoped = all.filter { $0.scope == scope }
+            XCTAssertEqual(Set(scoped.map(\.chord)).count, scoped.count, "\(scope)")
+        }
+    }
+
+    func testInboxAndChatClaimNoChordInCommon() {
+        // The iPad split view shows both at once, so a shared chord
+        // would be the old focus accident back again.
+        let inbox = ModulaShortcutRegistry.claimedChords(activeScopes: [.chatsInbox])
+        let chat = ModulaShortcutRegistry.claimedChords(activeScopes: [.chat])
+        XCTAssertTrue(inbox.isDisjoint(with: chat))
+    }
+
+    func testContextClaimSuppressesGlobalChord() {
+        let search = ModulaShortcutRegistry.search
+        let create = ModulaShortcutRegistry.create
+        XCTAssertFalse(ModulaShortcutRegistry.isSuppressed(search, activeScopes: []))
+        XCTAssertFalse(ModulaShortcutRegistry.isSuppressed(create, activeScopes: []))
+        XCTAssertTrue(ModulaShortcutRegistry.isSuppressed(search, activeScopes: [.chat]),
+                      "a registered chat claim suppresses global ⌘F")
+        XCTAssertTrue(ModulaShortcutRegistry.isSuppressed(search, activeScopes: [.browser]),
+                      "a registered browser claim suppresses global ⌘F")
+        XCTAssertTrue(ModulaShortcutRegistry.isSuppressed(create, activeScopes: [.chatsInbox]),
+                      "⌘N is New Message in Chats")
+        XCTAssertFalse(ModulaShortcutRegistry.isSuppressed(create, activeScopes: [.chat]),
+                       "a chat does not claim ⌘N, so Create still applies")
+        XCTAssertFalse(ModulaShortcutRegistry.isSuppressed(
+            ModulaShortcutRegistry.commandCentre,
+            activeScopes: [.browser, .chatsInbox, .chat]), "⌘K is never claimed")
+        // Context entries themselves are never suppressed.
+        XCTAssertFalse(ModulaShortcutRegistry.isSuppressed(
+            ModulaShortcutRegistry.chatFind, activeScopes: [.browser, .chat]))
+    }
+
+    func testTabsKeepCommandDigitsAndFiltersMovedToOption() throws {
+        let tab = try XCTUnwrap(ModulaShortcutRegistry.tab(index: 0, title: "Home"))
+        let filter = try XCTUnwrap(ModulaShortcutRegistry.inboxFilter(index: 0, title: "All"))
+        XCTAssertEqual(tab.chord.display, "⌘1")
+        XCTAssertEqual(filter.chord.display, "⌥⌘1")
+        XCTAssertFalse(ModulaShortcutRegistry.isSuppressed(tab, activeScopes: [.chatsInbox]),
+                       "the inbox no longer takes the tab chord")
+        XCTAssertNil(ModulaShortcutRegistry.tab(index: 9, title: "Tenth"),
+                     "no single-digit chord past nine — and no Character(10) trap")
+        XCTAssertNil(ModulaShortcutRegistry.inboxFilter(index: 4, title: "Fifth"))
+    }
+
+    func testRegistrationRouteSelectedByReportedIdiom() throws {
+        for entry in [ModulaShortcutRegistry.commandCentre,
+                      ModulaShortcutRegistry.create,
+                      ModulaShortcutRegistry.search] {
+            XCTAssertEqual(ModulaShortcutRegistry.registration(for: entry, isPad: true), .sceneCommands)
+            XCTAssertEqual(ModulaShortcutRegistry.registration(for: entry, isPad: false), .rootKeyHandler)
+        }
+        let tab = try XCTUnwrap(ModulaShortcutRegistry.tab(index: 0, title: "Home"))
+        XCTAssertEqual(ModulaShortcutRegistry.registration(for: tab, isPad: true), .sceneCommands)
+        XCTAssertEqual(ModulaShortcutRegistry.registration(for: tab, isPad: false), .none,
+                       "tab chords take the .pad Commands route only")
+        XCTAssertEqual(ModulaShortcutRegistry.registration(for: ModulaShortcutRegistry.chatFind, isPad: true), .contextView)
+        XCTAssertEqual(ModulaShortcutRegistry.registration(for: ModulaShortcutRegistry.chatFind, isPad: false), .contextView)
+    }
+
+    func testSettingsListIsTheRegistryForTheReportedIdiom() {
+        let pad = ModulaShortcutRegistry.listedEntries(tabTitles: tabs, filterTitles: filters, isPad: true)
+        let phone = ModulaShortcutRegistry.listedEntries(tabTitles: tabs, filterTitles: filters, isPad: false)
+        XCTAssertTrue(pad.contains { $0.id == "global.tab.1" && $0.title == "Home" })
+        XCTAssertTrue(pad.contains { $0.id == "chats.filter.2" && $0.title == "Unread" })
+        XCTAssertFalse(phone.contains { $0.id.hasPrefix("global.tab.") },
+                       "a phone-idiom list has no tab chords")
+        XCTAssertFalse(phone.contains { $0.id == "global.settings" })
+        XCTAssertTrue(phone.contains { $0.id == "global.search" })
+        XCTAssertTrue(phone.contains { $0.id == "chat.find" })
+        XCTAssertTrue(Set(phone.map(\.id)).isSubset(of: Set(pad.map(\.id))))
+    }
+
+    func testNoTextEditingOrDestructiveChord() {
+        let all = ModulaShortcutRegistry.entries(tabTitles: tabs, filterTitles: filters)
+        let editing = Set(["c", "v", "x", "z", "a"].map {
+            ModulaShortcutChord(key: .character(Character($0)), modifiers: [.command])
+        })
+        XCTAssertTrue(Set(all.map(\.chord)).isDisjoint(with: editing),
+                      "⌘C/⌘V/⌘X/⌘Z/⌘A stay iOS's")
+        for entry in all {
+            for word in ["delete", "remove", "pay", "publish", "password", "sign-out", "block"] {
+                XCTAssertFalse(entry.id.contains(word), "\(entry.id)")
+                XCTAssertFalse(entry.title.lowercased().contains(word), "\(entry.title)")
+            }
+        }
+    }
+
+    func testChordDisplay() {
+        XCTAssertEqual(ModulaShortcutRegistry.profile.chord.display, "⇧⌘P")
+        XCTAssertEqual(ModulaShortcutRegistry.chatCancel.chord.display, "Esc")
+        XCTAssertEqual(ModulaShortcutRegistry.chatSend.chord.display, "⌘↩")
+        XCTAssertEqual(ModulaShortcutRegistry.settings.chord.display, "⌘,")
+    }
+
+    @MainActor
+    func testContextTokensDoNotClearEachOther() {
+        let store = ModulaKeyboardContextStore()
+        let first = UUID(), second = UUID()
+        store.register(first, scope: .chat)
+        store.register(second, scope: .chat)
+        store.unregister(first)
+        XCTAssertEqual(store.activeScopes, [.chat],
+                       "one chat leaving does not drop the other's claim")
+        store.unregister(second)
+        XCTAssertTrue(store.activeScopes.isEmpty)
+    }
+}

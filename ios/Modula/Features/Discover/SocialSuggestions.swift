@@ -18,7 +18,9 @@ enum TrendingTagCounter {
     static func top(from texts: [String], limit: Int = 12, minimumPosts: Int = 2) -> [Tag] {
         guard let regex else { return [] }
         var counts: [String: (label: String, count: Int)] = [:]
-        for text in texts {
+        for raw in texts {
+            // Find 253a B1: a hidden tag must not surface as a trending tag.
+            let text = ModulaRichText.redactingHiddenContent(in: raw)
             var seenInPost = Set<String>()
             let range = NSRange(text.startIndex..., in: text)
             for match in regex.matches(in: text, range: range) {

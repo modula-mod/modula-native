@@ -2174,6 +2174,12 @@ struct StoryLayer: Identifiable, Equatable {
     var y: CGFloat = 0.42
     var scale: CGFloat = 1
     var rotation: Double = 0
+
+    /// Tap routes beside drag / pinch / rotate, so a layer is never
+    /// gesture-only. Steps match the gesture clamps exactly.
+    mutating func centre() { x = 0.5; y = 0.5 }
+    mutating func stepScale(_ factor: CGFloat) { scale = min(max(scale * factor, 0.3), 4) }
+    mutating func straighten() { rotation = 0 }
 }
 
 enum StoryBrush: String, CaseIterable, Identifiable, Sendable {
@@ -2887,7 +2893,9 @@ struct StoryCreateView: View {
         }
     }
 
-    private var canPublishVideo: Bool { app.stories.capabilities.video }
+    private var availability: StoryComposerAvailability {
+        StoryComposerAvailability.resolve(hasVideo: videoURL != nil, capabilities: app.stories.capabilities)
+    }
     private var hasMedia: Bool { sourceImage != nil || videoURL != nil || gradientBG != nil || collageLayout != nil }
     private var canShare: Bool {
         if collageLayout != nil && collageImages.isEmpty { return false }
@@ -3064,11 +3072,13 @@ struct StoryCreateView: View {
                     prepared = nil
                     gradientBG = nil
                     collageLayout = nil
+                    // Music and any photo tool left open do not travel
+                    // into a local video.
+                    musicTrack = nil
+                    tool = nil
                     showsCamera = false
                     HapticEngine.shared.play(.success)
-                    if !canPublishVideo {
-                        app.navigation.flash("Video sharing is coming soon — you can still edit and save it to Photos", symbol: "video")
-                    }
+                    app.navigation.flash("Video stories can’t be shared yet — edit it here, then save to Photos", symbol: "video")
                 }
             },
             onText: { startTextStory() },
@@ -3160,6 +3170,11 @@ struct StoryCreateView: View {
                             Button("Bring Forward", systemImage: "square.2.layers.3d.top.filled") { moveLayer(layer.id, .forward) }
                             Button("Send Backward", systemImage: "square.2.layers.3d.bottom.filled") { moveLayer(layer.id, .backward) }
                             Button("Send to Back", systemImage: "square.3.layers.3d.bottom.filled") { moveLayer(layer.id, .back) }
+                            Divider()
+                            Button("Centre", systemImage: "dot.scope") { adjustLayer(layer.id) { $0.centre() } }
+                            Button("Make Larger", systemImage: "plus.magnifyingglass") { adjustLayer(layer.id) { $0.stepScale(1.25) } }
+                            Button("Make Smaller", systemImage: "minus.magnifyingglass") { adjustLayer(layer.id) { $0.stepScale(0.8) } }
+                            Button("Straighten", systemImage: "level") { adjustLayer(layer.id) { $0.straighten() } }
                             Divider()
                             Button("Delete", systemImage: "trash", role: .destructive) {
                                 withAnimation(spring) { layers.removeAll { $0.id == layer.id }; gifImages[layer.id] = nil }
@@ -3369,7 +3384,9 @@ struct StoryCreateView: View {
             railButton("scribble.variable", label: "Draw", active: tool == .draw) { toggle(.draw) }
             if railExpanded {
                 Group {
-                    railButton("music.note", label: "Music", active: tool == .music) { toggle(.music) }
+                    if availability.showsMusic {
+                        railButton("music.note", label: "Music", active: tool == .music) { toggle(.music) }
+                    }
                     railButton("list.bullet", label: "Poll", active: sheet == .poll) {
                         noticeInteractive(for: .poll)
                         sheet = .poll
@@ -3408,7 +3425,7 @@ struct StoryCreateView: View {
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.white)
                     .rotationEffect(.degrees(railExpanded ? 180 : 0))
-                    .frame(width: 42, height: 32)
+                    .frame(width: 44, height: 44)
                     .modulaGlass(in: Capsule())
             }
             .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
@@ -3430,7 +3447,7 @@ struct StoryCreateView: View {
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(active ? Color.black : Color.white)
-                    .frame(width: 42, height: 42)
+                    .frame(width: 44, height: 44)
                     .background { if active { Circle().fill(.white) } }
                     .modulaGlass(in: Circle())
                     .contentTransition(.symbolEffect(.replace))
@@ -3470,6 +3487,13 @@ struct StoryCreateView: View {
                 scheduleBake()
             }
         return pinch.simultaneously(with: pan)
+    }
+
+    private func adjustLayer(_ id: String, _ change: (inout StoryLayer) -> Void) {
+        guard let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        withAnimation(spring) { change(&layers[index]) }
+        HapticEngine.shared.play(.selection)
+        scheduleBake()
     }
 
     private func toggle(_ next: Tool) {
@@ -3878,11 +3902,7 @@ struct StoryCreateView: View {
                     ForEach(StoryMusicCatalog.tracks, id: \.title) { track in
                         Button {
                             musicTrack = .houseTrack(title: track.title, artist: track.artist)
-                            if app.stories.capabilities.music {
-                                app.navigation.flash("Music added to story", symbol: "music.note")
-                            } else {
-                                app.navigation.flash("Music in stories is coming soon — track attached", symbol: "music.note")
-                            }
+                            app.navigation.flash("Music added to story", symbol: "music.note")
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "music.note")
@@ -4285,9 +4305,11 @@ struct StoryCreateView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Sticker from photo")
-                    interactiveChip("Music", symbol: "music.note") {
-                        sheet = nil
-                        withAnimation(spring) { tool = .music }
+                    if availability.showsMusic {
+                        interactiveChip("Music", symbol: "music.note") {
+                            sheet = nil
+                            withAnimation(spring) { tool = .music }
+                        }
                     }
                 
                 }
@@ -4388,7 +4410,7 @@ struct StoryCreateView: View {
             gifs = result.items
             gifStatus = result.items.isEmpty ? "No GIFs found." : nil
         } catch ModulaGifError.notConfigured {
-            gifStatus = "GIF stickers are coming soon."
+            gifStatus = "GIF stickers aren’t available right now."
         } catch {
             gifStatus = "Couldn’t load GIFs."
         }
@@ -4459,7 +4481,7 @@ struct StoryCreateView: View {
         // advertises them — no "coming soon" notice for those. The rest still bake.
         if let item, app.stories.capabilities.stickers, [.poll, .question, .quiz, .addYours].contains(item) { return }
         interactiveNoticeShown = true
-        app.navigation.flash("Live polls, questions, mentions and countdowns are coming soon — they post as part of the image", symbol: "sparkles")
+        app.navigation.flash("This sticker posts as part of the image — people can’t tap it", symbol: "sparkles")
     }
 
     // MARK: Bottom bar
@@ -4467,7 +4489,15 @@ struct StoryCreateView: View {
     /// One glass tray: caption on top; media buttons, audience and a black/white Share below.
     private var bottomBar: some View {
         VStack(spacing: 10) {
-            if hasMedia && !showsCamera {
+            if hasMedia && !showsCamera && availability.primaryAction == .saveVideoToPhotos {
+                Label("Video stories can’t be shared yet — this edit is yours to save", systemImage: "video")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .accessibilityIdentifier("story.create.videoLocalOnly")
+            }
+            if hasMedia && !showsCamera && availability.showsCaptionAndAudience {
                 HStack(alignment: .bottom, spacing: 10) {
                     TextField("Add a caption…", text: $caption, axis: .vertical)
                         .lineLimit(1...3)
@@ -4516,6 +4546,7 @@ struct StoryCreateView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Photo library")
 
+                    if availability.showsCaptionAndAudience {
                     Menu {
                         Picker("Audience", selection: $visibility) {
                             Label("Everyone", systemImage: "globe").tag("public")
@@ -4547,35 +4578,64 @@ struct StoryCreateView: View {
                     }
                     .disabled(busy)
                     .accessibilityLabel("Audience, \(audienceTitle)")
+                    }
                 }
 
                 Spacer(minLength: 0)
 
                 // Hidden while the camera is up so it never collides with the mode picker.
+                // A recording has no share path in this client, so its primary
+                // action is the real one — saving the edited video — in the
+                // same place, never a permanently grey Share.
                 if !showsCamera {
-                    Button {
-                        Task { await publish() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if busy {
-                                ProgressView().tint(.black)
-                            } else {
-                                Text("Share").font(.headline)
-                                Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold))
+                    if availability.primaryAction == .saveVideoToPhotos {
+                        Button {
+                            Task { await saveToPhotos() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if exporting {
+                                    ProgressView().tint(.black)
+                                } else {
+                                    Text("Save to Photos").font(.headline)
+                                    Image(systemName: "arrow.down.to.line").font(.system(size: 14, weight: .bold))
+                                }
                             }
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 18)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(.white))
+                            .contentShape(Capsule())
                         }
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 20)
-                        .frame(height: 44)
-                        .background(Capsule().fill(.white))
-                        .contentShape(Capsule())
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                        .disabled(exporting || captioning)
+                        .accessibilityLabel(exporting ? "Saving video to Photos" : "Save video to Photos")
+                        .accessibilityIdentifier("story.create.saveVideo")
+                        .transition(.opacity.combined(with: .scale(0.9)))
+                    } else {
+                        Button {
+                            Task { await publish() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if busy {
+                                    ProgressView().tint(.black)
+                                } else {
+                                    Text("Share").font(.headline)
+                                    Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold))
+                                }
+                            }
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(.white))
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: .success))
+                        .disabled(!canShare || busy)
+                        .opacity(!canShare ? 0.45 : 1)
+                        .accessibilityLabel("Share story")
+                        .accessibilityIdentifier("story.create.share")
+                        .transition(.opacity.combined(with: .scale(0.9)))
                     }
-                    .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: .success))
-                    .disabled(!canShare || busy)
-                    .opacity(!canShare ? 0.45 : 1)
-                    .accessibilityLabel("Share story")
-                    .accessibilityIdentifier("story.create.share")
-                    .transition(.opacity.combined(with: .scale(0.9)))
                 }
             }
         }
@@ -4938,11 +4998,9 @@ struct StoryCreateView: View {
             await accept(image: image)
             return
         }
-        if !canPublishVideo {
-            app.navigation.flash("Video stories are coming soon — pick a photo", symbol: "video.slash")
-            return
-        }
-        app.stories.setActionError("Couldn’t open that item. Try a photo.")
+        // This picker only offers images, so a decode failure is a
+        // photo that would not open — never blame a video for it.
+        app.stories.setActionError("Couldn’t open that photo. Try another one.")
     }
 
     private func publish() async {
@@ -4954,8 +5012,8 @@ struct StoryCreateView: View {
         guard !busy else { return }
         busy = true
         defer { busy = false }
-        if videoURL != nil, !canPublishVideo {
-            toast = "Video stories aren’t available yet — share a photo instead."
+        if videoURL != nil {
+            toast = "Video stories can’t be shared yet — save the video to Photos instead."
             HapticEngine.shared.play(.failure)
             return
         }

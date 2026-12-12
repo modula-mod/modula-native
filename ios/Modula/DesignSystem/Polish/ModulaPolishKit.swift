@@ -8,29 +8,91 @@ import UIKit
 
 // MARK: - Skeleton loader
 
+/// Find 202: how long a load may run before the shared skeleton is worth showing.
+/// A load that lands inside the threshold never flashes placeholder rows; one that
+/// runs past it gets them. Pure timing, so the boundary is unit-testable without a
+/// clock or a view. One constant on purpose — Andrei's phone check decides whether
+/// 300 ms is the right feel, and tuning it must stay a one-line change.
+enum ModulaSkeletonDelay {
+    static let threshold: Duration = .milliseconds(300)
+
+    /// Time still to wait before the skeleton may appear; zero once the threshold
+    /// has passed. Negative elapsed (a clock read before the start mark) counts as
+    /// no time passed, never as extra delay.
+    static func remaining(after elapsed: Duration) -> Duration {
+        let elapsed = max(elapsed, .zero)
+        return elapsed >= threshold ? .zero : threshold - elapsed
+    }
+
+    static func isVisible(after elapsed: Duration) -> Bool {
+        remaining(after: elapsed) == .zero
+    }
+}
+
 /// Content-shaped placeholder rows with the shared shimmer. Static under Reduce Motion.
 /// Replaces bare spinners so layout doesn't jump when real rows land (perceived performance).
+///
+/// Find 202: the rows stay invisible for ModulaSkeletonDelay.threshold, so a fast
+/// (or cached) load that resolves inside it shows real content with no placeholder
+/// flash. The rows still occupy their full height while invisible, so nothing below
+/// them moves when they appear — the only change at the threshold is opacity, and
+/// the shimmer clock does not run until then. Callers decide when loading is shown
+/// at all, so cached content, error and empty states are untouched: this primitive
+/// only delays its own placeholder, it never delays content. The accessibility
+/// label is present from the first frame, so VoiceOver is never left in silence.
 struct ModulaSkeletonList: View {
     var title: String = "Loading…"
     var rows: Int = 4
     var showsMedia: Bool = true
+    @State private var isVisible = false
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
             ForEach(0..<rows, id: \.self) { index in
-                ModulaSkeletonRow(showsMedia: showsMedia && index % 2 == 0)
+                ModulaSkeletonRow(
+                    showsMedia: showsMedia && index % 2 == 0,
+                    shimmerActive: isVisible
+                )
             }
         }
+        .opacity(isVisible ? 1 : 0)
+        // A short fade so the rows arrive rather than pop; Reduce Motion (system or
+        // Modula's extra reduction) gets them plainly, still fully static.
+        .animation(
+            ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.18),
+            value: isVisible
+        )
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, ModulaSpacing.md)
+        .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.updatesFrequently)
+        .task {
+            // Cancelled by SwiftUI when the skeleton leaves the screen — a load that
+            // resolves (or errors) inside the threshold simply never reveals it.
+            let clock = ContinuousClock()
+            let start = clock.now
+            while !ModulaSkeletonDelay.isVisible(after: start.duration(to: clock.now)) {
+                do {
+                    try await Task.sleep(
+                        for: ModulaSkeletonDelay.remaining(after: start.duration(to: clock.now))
+                    )
+                } catch {
+                    return
+                }
+            }
+            isVisible = true
+        }
     }
 }
 
 struct ModulaSkeletonRow: View {
     var showsMedia = false
+    /// Off while ModulaSkeletonList is inside its delay threshold, so no shimmer
+    /// clock runs for rows nobody can see. Direct row callers keep the shimmer.
+    var shimmerActive = true
     @ScaledMetric(relativeTo: .body) private var avatar: CGFloat = 40
     @ScaledMetric(relativeTo: .body) private var line: CGFloat = 12
 
@@ -51,7 +113,7 @@ struct ModulaSkeletonRow: View {
             }
         }
         .foregroundStyle(Color.secondary.opacity(0.18))
-        .modulaShimmer()
+        .modulaShimmer(shimmerActive)
     }
 }
 

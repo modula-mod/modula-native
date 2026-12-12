@@ -135,6 +135,38 @@ enum MediaPreparation {
         throw MediaPreparationError.exceedsByteBudget
     }
 
+    /// The image decoded upright (EXIF orientation applied), never
+    /// upscaled, long edge at most `maxPixel`. Find 167 redaction paints
+    /// on this, so boxes are in the coordinates the user saw.
+    nonisolated static func uprightBitmap(_ data: Data, maxPixel: CGFloat) throws -> CGImage {
+        guard !data.isEmpty, maxPixel > 0 else { throw MediaPreparationError.empty }
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let sourceWidth = properties[kCGImagePropertyPixelWidth] as? Int,
+              let sourceHeight = properties[kCGImagePropertyPixelHeight] as? Int else {
+            throw MediaPreparationError.unsupported
+        }
+        let longest = CGFloat(max(sourceWidth, sourceHeight))
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(min(maxPixel, longest).rounded()),
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw MediaPreparationError.unsupported
+        }
+        return image
+    }
+
+    /// A bitmap as a metadata-free JPEG: only pixels are written.
+    nonisolated static func preparedJPEG(_ image: CGImage, quality: CGFloat) throws -> PreparedImage {
+        PreparedImage(
+            data: try encodeJPEG(image, quality: quality),
+            width: image.width, height: image.height, mimeType: "image/jpeg"
+        )
+    }
+
     nonisolated private static func encodeJPEG(_ image: CGImage, quality: CGFloat) throws -> Data {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
