@@ -1318,7 +1318,7 @@ struct AppearancePreviewView: View {
                     ModulaAvatar(initials: "M")
                         .accessibilityHidden(true)
                     VStack(alignment: .leading) {
-                        ModulaText(text: app.auth.account?.primaryHandle.map { "@\($0)" } ?? "Your identity", role: .headline)
+                        ModulaText(text: app.auth.account.map { "@\($0.primaryHandle)" } ?? "Your identity", role: .headline)
                         Text("Just now · Preview").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()

@@ -609,6 +609,10 @@ struct AppearanceLivePreview: View {
         app.catalogue.products.first { app.catalogue.installations[$0.id]?.isPresent == true }?.name
     }
 
+    private var identityLine: String {
+        app.auth.account.map { "@\($0.primaryHandle) · preview" } ?? "Your identity · preview"
+    }
+
     private var phone: some View {
         let p = palette
         let spacing = 10 * store.density.spacingScale
@@ -620,7 +624,7 @@ struct AppearanceLivePreview: View {
                 Text("Following").font(.caption).foregroundStyle(p.secondary)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(app.auth.account?.primaryHandle.map { "@\($0) · preview" } ?? "Your identity · preview")
+                Text(identityLine)
                     .font(.caption2)
                     .foregroundStyle(p.tertiary)
                 Text("A space that feels like yours.")
