@@ -293,4 +293,80 @@ final class Round11Tests: XCTestCase {
         XCTAssertGreaterThan(nameHit, descHit)
         XCTAssertNotNil(accentHit)
     }
+
+    // MARK: Find 304A Live Text gate
+
+    func testLiveTextOnlyOnSupportedStills() {
+        XCTAssertTrue(ModulaLiveTextGate.isEligible(isSupported: true, isStill: true))
+        XCTAssertFalse(ModulaLiveTextGate.isEligible(isSupported: false, isStill: true))
+        XCTAssertFalse(ModulaLiveTextGate.isEligible(isSupported: true, isStill: false))
+        XCTAssertFalse(ModulaLiveTextGate.isEligible(isSupported: false, isStill: false))
+    }
+
+    func testLiveTextOnlyOnTheSelectedUnzoomedPage() {
+        XCTAssertTrue(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 1, settledScale: 1))
+        XCTAssertTrue(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 1.05, settledScale: 1))
+        // A neighbouring page is never analysed.
+        XCTAssertFalse(ModulaLiveTextGate.shouldAnalyse(isSelected: false, scale: 1, settledScale: 1))
+        // Pinching past the viewer's zoomed threshold clears the analysis,
+        // and a settled zoom (double-tap, accessibility zoom) keeps it off
+        // until the page is back to unzoomed.
+        XCTAssertFalse(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 1.06, settledScale: 1))
+        XCTAssertFalse(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 2.2, settledScale: 2.2))
+        XCTAssertFalse(ModulaLiveTextGate.shouldAnalyse(isSelected: true, scale: 1, settledScale: 2.2))
+    }
+
+    func testLiveTextNoTextAnalysisIsNeverApplied() {
+        XCTAssertTrue(ModulaLiveTextGate.shouldApplyAnalysis(hasTextResults: true))
+        XCTAssertFalse(ModulaLiveTextGate.shouldApplyAnalysis(hasTextResults: false),
+                       "a no-text photo must keep the viewer's own touches")
+    }
+
+    func testLiveTextTouchesOnlyInExplicitTextSelectionMode() {
+        // The one accepting combination: text found, selected unzoomed
+        // page, and the person explicitly entered the mode.
+        XCTAssertTrue(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: true, hasTextResults: true, isPageEligible: true))
+        // A text photo merely being viewed — letterboxed or full-bleed,
+        // controls shown or hidden — accepts nothing, so pinch, paging,
+        // tap and pull-to-dismiss are the viewer's exactly as on a
+        // no-text photo, and no system subview can be hit either.
+        XCTAssertFalse(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: false, hasTextResults: true, isPageEligible: true))
+        // No text means no door and no touches, mode or not.
+        XCTAssertFalse(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: true, hasTextResults: false, isPageEligible: true))
+        // Zoomed or paged away clears eligibility, and with it the touches.
+        XCTAssertFalse(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: true, hasTextResults: true, isPageEligible: false))
+        XCTAssertFalse(ModulaLiveTextGate.shouldAcceptTouches(
+            isTextSelectionActive: false, hasTextResults: false, isPageEligible: false))
+    }
+
+    func testLiveTextHitTestingIsThePhotoNeverTheLetterbox() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+        // A landscape photo letterboxed in a portrait page.
+        let landscape = CGSize(width: 1600, height: 900)
+        let rect = ModulaLiveTextGate.contentsRect(imageSize: landscape, in: bounds)
+        XCTAssertEqual(rect?.width ?? 0, 400, accuracy: 0.001)
+        XCTAssertEqual(rect?.height ?? 0, 225, accuracy: 0.001)
+        XCTAssertEqual(rect?.minY ?? 0, 287.5, accuracy: 0.001)
+        XCTAssertTrue(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 200, y: 400), imageSize: landscape, in: bounds))
+        XCTAssertFalse(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 200, y: 100), imageSize: landscape, in: bounds),
+            "the letterbox above the photo is the viewer's")
+        XCTAssertFalse(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 200, y: 700), imageSize: landscape, in: bounds))
+        // A portrait photo: side letterbox refused, photo accepted.
+        let portrait = CGSize(width: 900, height: 1600)
+        XCTAssertTrue(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 200, y: 400), imageSize: portrait, in: bounds))
+        XCTAssertFalse(ModulaLiveTextGate.acceptsTouch(
+            at: CGPoint(x: 10, y: 400), imageSize: CGSize(width: 600, height: 1600), in: bounds))
+        // Empty sizes accept nothing rather than dividing by zero.
+        XCTAssertNil(ModulaLiveTextGate.contentsRect(imageSize: .zero, in: bounds))
+        XCTAssertNil(ModulaLiveTextGate.contentsRect(imageSize: landscape, in: .zero))
+        XCTAssertFalse(ModulaLiveTextGate.acceptsTouch(at: .zero, imageSize: .zero, in: bounds))
+    }
 }
