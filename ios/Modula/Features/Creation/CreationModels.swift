@@ -545,6 +545,9 @@ enum CreationEntityParser {
     }
 
     static func firstURL(in text: String) -> URL? {
+        // Find 253a B1: a hidden link in the author's own draft must not
+        // be suggested as the post's structured link.
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         let detector = ModulaLinkDetector.shared
         let range = NSRange(text.startIndex..., in: text)
         guard let match = detector?.firstMatch(in: text, options: [], range: range), let url = match.url else {
@@ -554,6 +557,9 @@ enum CreationEntityParser {
     }
 
     private static func handles(in text: String, prefix: Character) -> [String] {
+        // Find 253a B1: hidden mentions and topics stay out of the draft's
+        // structured entities.
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         var result: [String] = []
         let tokens = text.split { $0.isWhitespace || $0.isNewline }
         for token in tokens {

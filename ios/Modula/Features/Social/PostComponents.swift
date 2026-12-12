@@ -438,17 +438,17 @@ struct PostBody: View {
                     // no-media posts; the manager dedupes by host. The scan
                     // runs once per appearance, not per render.
                     .task(id: text) {
-                        for url in ModulaLinkDetector.webURLs(in: text) {
+                        for url in ModulaLinkDetector.webURLs(in: ModulaRichText.redactingHiddenContent(in: text)) {
                             ModulaBrowserPreconnect.request(url)
                         }
                     }
                     .onDisappear {
-                        for url in ModulaLinkDetector.webURLs(in: text) {
+                        for url in ModulaLinkDetector.webURLs(in: ModulaRichText.redactingHiddenContent(in: text)) {
                             ModulaBrowserPreconnect.cancel(for: url)
                         }
                     }
                 // Rich preview for the first web link when the post has no structured link card.
-                if post.link == nil, !post.hasMedia, let url = ModulaLinkDetector.firstWebURL(in: text) {
+                if post.link == nil, !post.hasMedia, let url = ModulaLinkDetector.firstWebURL(in: ModulaRichText.redactingHiddenContent(in: text)) {
                     ModulaRichLinkCard(url: url)
                         .environment(\.openURL, OpenURLAction { ModulaLinkRouter.handle($0, source: linkSourceResolvingTap()) })
                 }
@@ -472,7 +472,7 @@ struct PostBody: View {
                         }
                     }
                 }
-                PostTranslationControl(text: text)
+                PostTranslationControl(text: ModulaRichText.plainText(text))
             }
         }
     }
@@ -497,8 +497,13 @@ struct PostBody: View {
 
     private func displayedText(_ text: String) -> String {
         guard allowsCollapse, !expanded, text.count > collapseThreshold else { return text }
-        let index = text.index(text.startIndex, offsetBy: collapseThreshold)
-        return String(text[..<index]) + "…"
+        // Find 253a: cut the redacted source, never the raw text. Cutting
+        // the raw text could remove a spoiler's closing marker and leave
+        // the hidden words as ordinary, readable text.
+        let safe = ModulaRichText.redactingHiddenContent(in: text)
+        guard safe.count > collapseThreshold else { return safe }
+        let index = safe.index(safe.startIndex, offsetBy: collapseThreshold)
+        return String(safe[..<index]) + "…"
     }
 
     private var bodyFont: Font {
@@ -1048,18 +1053,12 @@ struct SharedFeedPostCard: View {
                 id: post.id, authorName: post.author?.displayName, excerpt: post.text, hasMedia: !post.media.isEmpty
             ))
             Task { await app.postActions.recordShare(post) }
-        case "hide":
+        case "hide", "not-interested":
+            // Find 164A: in-memory only, nothing learns from it.
             app.postActions.hideLocally(post)
             app.home.syncVisibleEngagement()
             // Round 58: hiding was silent with no way back; now a toast with Undo.
-            app.navigation.flash("Post hidden", symbol: "eye.slash", actionTitle: "Undo") {
-                app.postActions.unhideLocally(post)
-                app.home.syncVisibleEngagement()
-            }
-        case "not-interested":
-            app.postActions.hideLocally(post)
-            app.home.syncVisibleEngagement()
-            app.navigation.flash("You’ll see fewer posts like this", symbol: "eye.slash", actionTitle: "Undo") {
+            app.navigation.flash(PostFeedbackTruth.postHiddenForNow, symbol: "eye.slash", actionTitle: "Undo") {
                 app.postActions.unhideLocally(post)
                 app.home.syncVisibleEngagement()
             }

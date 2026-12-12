@@ -24,6 +24,10 @@ enum MessageInlineContent: Equatable, Sendable {
     private static let memoLock = NSLock()
 
     static func firstURL(in text: String) -> URL? {
+        // Find 253a B1: display detection only (encryption untouched). A
+        // link inside a spoiler or details body must not become an inline
+        // image, a link preview, or an inbox/search link hit.
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         // Cheap reject: no dot and no scheme, no web link.
         guard text.contains(".") || text.contains("://"), let detector else { return nil }
         memoLock.lock()
@@ -697,7 +701,9 @@ enum MessagePreviewText {
     static func plain(_ raw: String) -> String {
         let split = MessageQuoteText.split(raw)
         let parsed = ModulaLocalSticker.extract(split.body)
-        var text = parsed.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Find 253a: a preview is visible text only, so hidden
+        // spoiler/details content becomes its fixed placeholder here too.
+        var text = ModulaRichText.plainText(parsed.text).trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty, !parsed.stickers.isEmpty {
             return parsed.stickers.count == 1 ? "Sticker" : "\(parsed.stickers.count) stickers"
         }
