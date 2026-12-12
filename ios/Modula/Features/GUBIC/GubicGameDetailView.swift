@@ -1,5 +1,19 @@
 import SwiftUI
 
+/// Find 82: the list copy paints the destination immediately, but it is not
+/// authority. Install, manage and library changes wait for the detail the
+/// server just returned; playing an already-installed, locally runnable game
+/// is local truth and stays available. Pure, so the gate is unit-tested.
+enum GubicDetailActionGate {
+    enum Primary: Equatable { case play, installOrManage, unavailable, waiting }
+
+    static func primary(authoritative: Bool, isRunnable: Bool, availability: String) -> Primary {
+        if !authoritative { return isRunnable ? .play : .waiting }
+        if availability != "available" { return .unavailable }
+        return isRunnable ? .play : .installOrManage
+    }
+}
+
 struct GubicGameDetailView: View {
     let gameId: String
     let initial: GubicGame?
@@ -10,6 +24,9 @@ struct GubicGameDetailView: View {
     @State private var state: GubicLoadState = .idle
     @State private var achievements: [GubicAchievement] = []
     @State private var message: String?
+    /// The detail request failed while a list copy is on screen: say so,
+    /// rather than presenting the stale copy as current.
+    @State private var refreshFailed = false
 
     private var inLibrary: Bool { store.library.contains { $0.gameId == gameId } }
 
@@ -18,6 +35,13 @@ struct GubicGameDetailView: View {
             VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
                 if let game = game ?? initial {
                     hero(game)
+                    if self.game == nil {
+                        Text(refreshFailed
+                             ? "Couldn't check the latest details. This is the list copy — installing waits until Modula can check."
+                             : "Checking the latest details…")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("gubic.detail.freshness")
+                    }
                     actions(game)
                     if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
                     facts(game)
@@ -53,11 +77,24 @@ struct GubicGameDetailView: View {
 
     private func load() async {
         state = .loading
+        // Detail and achievements are independent: one round trip wide, not
+        // two deep. No speculative prefetch of other games and no disk cache
+        // of the response — the API is no-store, and a visible-row sweep
+        // would spend data on games nobody opened (find 82).
+        async let detail = store.game(gameId)
+        async let rows = store.achievements(for: gameId)
         do {
-            game = try await store.game(gameId)
-            state = game == nil ? .failed("Unexpected response") : .loaded
-            achievements = (try? await store.achievements(for: gameId)) ?? []
+            let loaded = try await detail
+            let achievementRows = (try? await rows) ?? []
+            guard !Task.isCancelled else { return }
+            game = loaded
+            achievements = achievementRows
+            refreshFailed = loaded == nil
+            state = loaded == nil ? .failed("Unexpected response") : .loaded
         } catch {
+            _ = try? await rows
+            guard !Task.isCancelled else { return }
+            refreshFailed = true
             state = .from(error)
         }
     }
@@ -87,11 +124,18 @@ struct GubicGameDetailView: View {
             // runnable game plays; anything else goes to the one verified
             // install flow in the Hub; an unavailable game gets the plain
             // reason, never a dead button.
-            if game.availability != "available" {
+            let gate = GubicDetailActionGate.primary(
+                authoritative: self.game != nil,
+                isRunnable: app.catalogue.installations[game.id]?.isRunnable == true,
+                availability: game.availability)
+            if gate == .waiting {
+                // The freshness line above already says why; no dead button.
+                EmptyView()
+            } else if gate == .unavailable {
                 Text(ProductHubCatalogue.gameUnavailableReason(game.availability))
                     .font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            } else if app.catalogue.installations[game.id]?.isRunnable == true {
+            } else if gate == .play {
                 ModulaButton(title: "Play", symbol: "play.fill") {
                     ModulaFeedback.play(.open)
                     app.navigation.open(.module(game.id, localPath: nil))
@@ -104,6 +148,7 @@ struct GubicGameDetailView: View {
                 }
                 .accessibilityIdentifier("gubic.detail.get")
             }
+            if self.game != nil {
             GubicAccentButton(title: inLibrary ? "Remove from Library" : "Add to Library", symbol: inLibrary ? "minus.circle" : "plus.circle") {
                 Task {
                     do {
@@ -117,6 +162,7 @@ struct GubicGameDetailView: View {
                 }
             }
             .accessibilityIdentifier("gubic.detail.library")
+            }
         }
     }
 

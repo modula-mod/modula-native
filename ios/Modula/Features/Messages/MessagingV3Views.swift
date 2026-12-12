@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Speech
 import SwiftUI
 
@@ -199,7 +200,10 @@ enum MessageVoiceData {
 
 /// Voice transcripts. No server transcription capability exists, so this is on-device only
 /// (SFSpeechRecognizer with `requiresOnDeviceRecognition`; audio never leaves the phone).
-/// Permission is asked the first time someone opens a transcript. Results are cached on disk.
+/// Permission is asked the first time someone opens a transcript. Results are cached on disk
+/// under a hash of the attachment id with complete file protection (find 76) — the cache is
+/// the words of a private voice note, so it is never plaintext-named, never indexed, never
+/// sent anywhere, and the in-memory copy dies with the account like the directory does.
 @MainActor @Observable
 final class MessageVoiceTranscripts {
     static let shared = MessageVoiceTranscripts()
@@ -209,6 +213,23 @@ final class MessageVoiceTranscripts {
     private(set) var phases: [String: Phase] = [:]
     /// Attachments whose transcript is expanded under the bubble.
     var expanded: Set<String> = []
+    /// Bumped on account change: a recognition still running for the previous
+    /// identity can neither show nor re-cache its result after the purge.
+    private var generation = 0
+
+    func resetForAccountChange() {
+        generation += 1
+        phases = [:]
+        expanded = []
+    }
+
+    /// Delete this transcript from memory and disk; the voice note itself is untouched.
+    func remove(_ id: String) {
+        if let url = Self.fileURL(id) { try? FileManager.default.removeItem(at: url) }
+        if let legacy = Self.legacyFileURL(id) { try? FileManager.default.removeItem(at: legacy) }
+        phases[id] = nil
+        expanded.remove(id)
+    }
 
     func phase(_ id: String) -> Phase {
         if let phase = phases[id] { return phase }
@@ -233,8 +254,10 @@ final class MessageVoiceTranscripts {
         }
         guard let url = attachment.url else { phases[id] = .failed("This voice note isn't available."); return }
         phases[id] = .working
+        let startedGeneration = generation
         Task {
             let result = await Self.recognize(url: url, client: client)
+            guard startedGeneration == generation else { return }
             switch result {
             case .success(let text):
                 phases[id] = .done(text)
@@ -252,16 +275,20 @@ final class MessageVoiceTranscripts {
             ? await withCheckedContinuation { cont in SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) } }
             : SFSpeechRecognizer.authorizationStatus()
         guard status == .authorized else { return .failure(Failure(text: "Allow Speech Recognition in Settings to see transcripts.")) }
-        guard let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(),
-              recognizer.supportsOnDeviceRecognition else {
+        // Current locale only, and only when it truly works on-device: no
+        // silent fall-through to another language guessing at the words.
+        guard let recognizer = SFSpeechRecognizer(locale: Locale.current),
+              recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
             return .failure(Failure(text: "On-device transcription isn't available for this language."))
         }
         guard let data = await MessageVoiceData.load(url: url, client: client) else {
             return .failure(Failure(text: "Couldn't load this voice note."))
         }
-        let ext = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
+        let candidate = url.pathExtension.lowercased()
+        let ext = ["m4a", "caf", "wav", "mp3", "aac"].contains(candidate) ? candidate : "m4a"
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(UUID().uuidString).\(ext)")
-        guard (try? data.write(to: file)) != nil else { return .failure(Failure(text: "Couldn't read this voice note.")) }
+        // Decrypted audio, briefly: complete protection, deleted on the way out.
+        guard (try? data.write(to: file, options: [.completeFileProtection])) != nil else { return .failure(Failure(text: "Couldn't read this voice note.")) }
         defer { try? FileManager.default.removeItem(at: file) }
         let request = SFSpeechURLRecognitionRequest(url: file)
         request.requiresOnDeviceRecognition = true
@@ -288,21 +315,37 @@ final class MessageVoiceTranscripts {
         func claim() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
     }
 
-    private static func fileURL(_ id: String) -> URL? {
+    /// The attachment id never appears in the filename (find 76).
+    nonisolated static func cacheFileName(_ id: String) -> String {
+        SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined() + ".txt"
+    }
+
+    private static func folder() -> URL? {
         guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let folder = base.appendingPathComponent("VoiceTranscripts", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appendingPathComponent(id.replacingOccurrences(of: "/", with: "_") + ".txt")
+        return folder
+    }
+
+    private static func fileURL(_ id: String) -> URL? { folder()?.appendingPathComponent(cacheFileName(id)) }
+
+    /// Pre-find-76 name: the raw id, unprotected. Read once, rewritten hashed
+    /// and protected, then deleted — never left sitting beside the new copy.
+    private static func legacyFileURL(_ id: String) -> URL? {
+        folder()?.appendingPathComponent(id.replacingOccurrences(of: "/", with: "_") + ".txt")
     }
 
     private static func cached(_ id: String) -> String? {
-        guard let url = fileURL(id) else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
+        if let url = fileURL(id), let text = try? String(contentsOf: url, encoding: .utf8) { return text }
+        guard let legacy = legacyFileURL(id), let text = try? String(contentsOf: legacy, encoding: .utf8) else { return nil }
+        store(text, id: id)
+        try? FileManager.default.removeItem(at: legacy)
+        return text
     }
 
     private static func store(_ text: String, id: String) {
         guard let url = fileURL(id) else { return }
-        try? text.write(to: url, atomically: true, encoding: .utf8)
+        try? Data(text.utf8).write(to: url, options: [.atomic, .completeFileProtection])
     }
 }
 
@@ -424,7 +467,18 @@ struct MessageVoicePlayer: View {
                         Text("Transcribing on this iPhone…")
                     }
                 case .done(let text):
-                    Text(text).textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(text).textSelection(.enabled)
+                        // Recognition is a reading aid, not the message: names
+                        // and numbers are exactly what it gets wrong.
+                        Text("Made on this iPhone. Names and numbers may be wrong — listen before relying on it.")
+                            .font(.caption2)
+                            .foregroundStyle(accent.opacity(0.65))
+                        Button("Remove transcript") { transcripts.remove(attachment.id) }
+                            .font(.caption2.weight(.semibold))
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("messages.voice.transcript.remove")
+                    }
                 case .failed(let message):
                     Text(message)
                 }

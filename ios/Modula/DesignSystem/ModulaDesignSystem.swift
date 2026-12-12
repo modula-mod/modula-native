@@ -196,18 +196,82 @@ enum ModulaHapticTexture: String, CaseIterable, Sendable {
     case share
     /// Double buzz with a low rumble.
     case error
+    /// Find 81: a confirmed install settling into place — soft press, firm
+    /// seat, one crisp tick. Only after the install actually succeeded.
+    case installComplete
+    /// Find 81: the pack tear — a short rising rasp that snaps. Stoppable:
+    /// closing the pack mid-tear stops it (see `stop()`).
+    case packTear
 
     @MainActor static func play(_ texture: ModulaHapticTexture) {
         ModulaHapticTexturePlayer.shared.play(texture)
     }
+
+    /// Stop whatever texture is playing (cancel, close, disappear). A pattern
+    /// must never outlive the moment it belonged to.
+    @MainActor static func stop() { ModulaHapticTexturePlayer.shared.stop() }
+
+    /// One composed event, as data: the player renders it, tests bound it.
+    /// `duration` 0 is a transient; anything above is continuous.
+    struct EventSpec: Equatable, Sendable {
+        var time: TimeInterval
+        var duration: TimeInterval = 0
+        var intensity: Float
+        var sharpness: Float
+    }
+
+    var spec: [EventSpec] {
+        switch self {
+        case .like:
+            [EventSpec(time: 0, intensity: 0.5, sharpness: 0.35),
+             EventSpec(time: 0.085, intensity: 1, sharpness: 0.6)]
+        case .save:
+            [EventSpec(time: 0, duration: 0.07, intensity: 0.35, sharpness: 0.1),
+             EventSpec(time: 0.08, intensity: 0.95, sharpness: 0.95)]
+        case .repost:
+            [EventSpec(time: 0, intensity: 0.4, sharpness: 0.45),
+             EventSpec(time: 0.06, intensity: 0.65, sharpness: 0.6),
+             EventSpec(time: 0.12, intensity: 0.9, sharpness: 0.75)]
+        case .share:
+            [EventSpec(time: 0, duration: 0.14, intensity: 0.45, sharpness: 0.25),
+             EventSpec(time: 0.15, intensity: 0.6, sharpness: 0.9)]
+        case .error:
+            [EventSpec(time: 0, intensity: 1, sharpness: 0.2),
+             EventSpec(time: 0.11, intensity: 1, sharpness: 0.2),
+             EventSpec(time: 0.2, duration: 0.12, intensity: 0.55, sharpness: 0.05)]
+        case .installComplete:
+            [EventSpec(time: 0, duration: 0.09, intensity: 0.3, sharpness: 0.1),
+             EventSpec(time: 0.1, intensity: 0.85, sharpness: 0.35),
+             EventSpec(time: 0.2, intensity: 0.55, sharpness: 0.95)]
+        case .packTear:
+            [EventSpec(time: 0, duration: 0.16, intensity: 0.4, sharpness: 0.7),
+             EventSpec(time: 0.05, intensity: 0.35, sharpness: 0.9),
+             EventSpec(time: 0.1, intensity: 0.5, sharpness: 0.9),
+             EventSpec(time: 0.17, intensity: 0.95, sharpness: 0.55)]
+        }
+    }
+
+    /// End of the last event. Textures are punctuation, not vibration:
+    /// unit-tested at or below 0.4 s.
+    var totalDuration: TimeInterval { spec.map { $0.time + $0.duration }.max() ?? 0 }
 }
 
 @MainActor final class ModulaHapticTexturePlayer {
     static let shared = ModulaHapticTexturePlayer()
     private var engine: CHHapticEngine?
+    private var currentPlayer: CHHapticPatternPlayer?
+    private var fallbackTask: Task<Void, Never>?
     private let supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
 
+    func stop() {
+        try? currentPlayer?.stop(atTime: CHHapticTimeImmediate)
+        currentPlayer = nil
+        fallbackTask?.cancel()
+        fallbackTask = nil
+    }
+
     func play(_ texture: ModulaHapticTexture) {
+        stop()
         let setting = HapticEngine.shared.intensityProvider()
         guard HapticGate.allows(setting) else { return }
         let scale: Float = setting == .strong ? 1 : (setting == .light ? 0.55 : 0.82)
@@ -218,6 +282,7 @@ enum ModulaHapticTexture: String, CaseIterable, Sendable {
         do {
             let pattern = try CHHapticPattern(events: Self.events(texture, scale: scale), parameters: [])
             let player = try engine.makePlayer(with: pattern)
+            currentPlayer = player
             try player.start(atTime: CHHapticTimeImmediate)
         } catch {
             self.engine = nil
@@ -253,17 +318,20 @@ enum ModulaHapticTexture: String, CaseIterable, Sendable {
     }
 
     private static func events(_ texture: ModulaHapticTexture, scale: Float) -> [CHHapticEvent] {
-        switch texture {
-        case .like:
-            [tap(0, 0.5, 0.35, scale), tap(0.085, 1, 0.6, scale)]
-        case .save:
-            [hum(0, 0.07, 0.35, 0.1, scale), tap(0.08, 0.95, 0.95, scale)]
-        case .repost:
-            [tap(0, 0.4, 0.45, scale), tap(0.06, 0.65, 0.6, scale), tap(0.12, 0.9, 0.75, scale)]
-        case .share:
-            [hum(0, 0.14, 0.45, 0.25, scale), tap(0.15, 0.6, 0.9, scale)]
-        case .error:
-            [tap(0, 1, 0.2, scale), tap(0.11, 1, 0.2, scale), hum(0.2, 0.12, 0.55, 0.05, scale)]
+        texture.spec.map { event in
+            event.duration > 0
+                ? hum(event.time, event.duration, event.intensity, event.sharpness, scale)
+                : tap(event.time, event.intensity, event.sharpness, scale)
+        }
+    }
+
+    /// The second half of a UIKit fallback, cancellable by `stop()` like a
+    /// Core Haptics pattern is.
+    private func delayed(_ seconds: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+        fallbackTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            body()
         }
     }
 
@@ -271,20 +339,24 @@ enum ModulaHapticTexture: String, CaseIterable, Sendable {
         switch texture {
         case .like:
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.085) {
+            delayed(0.085) {
                 UIImpactFeedbackGenerator(style: setting == .light ? .light : .medium).impactOccurred()
             }
         case .save:
             UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
         case .repost:
             UISelectionFeedbackGenerator().selectionChanged()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) {
+            delayed(0.07) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
         case .share:
             UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.8)
         case .error:
             UINotificationFeedbackGenerator().notificationOccurred(.error)
+        case .installComplete:
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .packTear:
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.7)
         }
     }
 }

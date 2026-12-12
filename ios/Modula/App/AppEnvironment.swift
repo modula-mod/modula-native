@@ -654,6 +654,10 @@ final class AppEnvironment {
         // account's enabled/kind/autoSend/rules/context in memory first, then
         // the purge below removes the keys its didSets wrote.
         MascotAssistantStore.shared.resetForAccountChange()
+        // Find 76: the VoiceTranscripts directory was purged below, but the
+        // shared singleton kept the words in memory (and an in-flight
+        // recognition could re-cache them after the purge).
+        MessageVoiceTranscripts.shared.resetForAccountChange()
         SpatialRecents.clear()
         commandRecents.clear()
         AccountScopedDefaultsPurge.purge()
