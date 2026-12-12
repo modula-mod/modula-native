@@ -677,7 +677,7 @@ private struct MigrationIdentityPage: View {
                 }
             }
             SettingsGroup(title: "Security") {
-                SettingsNavigationRow(title: "Open Security Center", subtitle: "Passkeys, sessions and sign-in protection", symbol: "lock.shield") {
+                SettingsNavigationRow(title: "Open Security Centre", subtitle: "Passkeys, sessions and sign-in protection", symbol: "lock.shield") {
                     app.navigation.open(.settings(.privacy(.security)))
                 }
             }

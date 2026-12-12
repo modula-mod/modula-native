@@ -742,3 +742,88 @@ final class CommandPageTests: XCTestCase {
         XCTAssertTrue(matches.contains { $0.command.id.rawValue == "module.vault-notes.open" })
     }
 }
+
+/// SET1, sequenced after #672 (which owned the registry and this file) and
+/// #638 (the extra-pages row): revoked passkeys are never protection, the
+/// creation gate fails closed and stays tied to the real entitlements, and
+/// Settings search offers neither the old spelling as a title nor account
+/// details the app does not hold.
+@MainActor
+final class PasskeyTruthTests: XCTestCase {
+    private func passkey(_ id: String, revokedAt: String? = nil) -> RegisteredPasskey {
+        RegisteredPasskey(passkeyId: id, createdAt: "2026-12-01T00:00:00Z",
+                          lastUsedAt: nil, backupEligible: true,
+                          label: id, revokedAt: revokedAt)
+    }
+
+    func testRevokedPasskeysAreNeverCountedAsProtection() {
+        XCTAssertTrue(PasskeySupport.active([]).isEmpty, "empty stays empty")
+        let revokedOnly = [passkey("a", revokedAt: "2026-12-02T00:00:00Z"),
+                           passkey("b", revokedAt: "2026-12-03T00:00:00Z")]
+        XCTAssertTrue(PasskeySupport.active(revokedOnly).isEmpty,
+                      "a revoked-only account reads None, not protected")
+        XCTAssertFalse(revokedOnly.contains { $0.isActive })
+        let mixed = [passkey("a", revokedAt: "2026-12-02T00:00:00Z"),
+                     passkey("b"), passkey("c"),
+                     passkey("d", revokedAt: "2026-12-03T00:00:00Z")]
+        XCTAssertEqual(PasskeySupport.active(mixed).map(\.passkeyId), ["b", "c"],
+                       "only the active passkeys, in order")
+    }
+
+    func testCreationGateFailsClosedWithoutABundleID() {
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: true))
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: false))
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "", hasEntitlement: true))
+        // The one door gate is exactly that check on this build's real
+        // bundle ID and stated entitlement fact, nothing guessed.
+        XCTAssertEqual(PasskeySupport.currentBuildCreationReady,
+                       PasskeySupport.nativeCreationReady(
+                           bundleID: Bundle.main.bundleIdentifier,
+                           hasEntitlement: PasskeySupport.declaresModulaWebCredentials))
+        if !PasskeySupport.declaresModulaWebCredentials {
+            XCTAssertFalse(PasskeySupport.currentBuildCreationReady)
+        }
+    }
+
+    /// The flag is a stated build fact, so it must move only with the
+    /// entitlement it states: a future association-plus-flag change
+    /// without the entitlement, or the entitlement without the flag,
+    /// fails here instead of drifting silently.
+    func testWebCredentialsFlagMatchesTheEntitlementsFile() throws {
+        let entitlements = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Modula/Modula.entitlements"))
+        XCTAssertEqual(entitlements.contains("webcredentials:modula.digital"),
+                       PasskeySupport.declaresModulaWebCredentials,
+                       "declaresModulaWebCredentials and Modula.entitlements disagree")
+        if PasskeySupport.declaresModulaWebCredentials {
+            XCTAssertTrue(entitlements.contains("com.apple.developer.associated-domains"),
+                          "webcredentials belongs under the Associated Domains entitlement")
+        }
+    }
+
+    func testRegistrySaysSecurityCentreAndStillFindsIt() throws {
+        let security = try XCTUnwrap(SettingsRegistry.destination(for: .privacy(.security)))
+        XCTAssertEqual(security.title, "Security Centre")
+        XCTAssertFalse(SettingsRegistry.destinations.contains { $0.title.contains("Security Center") },
+                       "no user-visible Security Center title remains in the registry")
+        for query in ["security centre", "security center"] {
+            XCTAssertTrue(SettingsRegistry.search(query: query, includeDeveloper: false)
+                .contains { $0.route == .privacy(.security) },
+                "searching \(query) still lands on Security Centre")
+        }
+    }
+
+    func testPersonalInformationSearchPromisesNoBirthdayOrPhone() throws {
+        let personal = try XCTUnwrap(
+            SettingsRegistry.destination(for: .account(.personalInformation)))
+        XCTAssertFalse(personal.searchTerms.contains("birthday"))
+        XCTAssertFalse(personal.searchTerms.contains("phone"))
+        // The page holds neither, so neither word may route people to it.
+        for query in ["birthday", "phone"] {
+            XCTAssertFalse(SettingsRegistry.search(query: query, includeDeveloper: false)
+                .contains { $0.route == .account(.personalInformation) },
+                "searching \(query) must not promise it on Personal Information")
+        }
+    }
+}
