@@ -56,6 +56,9 @@ final class CallManager {
     @ObservationIgnored private var lastVoipRegistration: String?
     @ObservationIgnored private var historyLoadedAt: [String: Date] = [:]
     @ObservationIgnored private let defaults = UserDefaults.standard
+    /// Bumped on account change so a recents, history or call-ID load
+    /// that started for the previous account publishes nothing.
+    @ObservationIgnored private var accountGeneration = 0
 
     enum Keys {
         static let voipEnabled = "calls.voip.lastEnabled.v1"
@@ -85,10 +88,33 @@ final class CallManager {
         if signedIn {
             Task { await registerVoipIfPossible() }
         } else {
-            historyByConversation = [:]
-            historyLoadedAt = [:]
-            lastVoipRegistration = nil
+            resetForAccountChange()
         }
+    }
+
+    /// Sign-out or account switch: everything this singleton holds for
+    /// the departing account. History alone used to be cleared, so
+    /// Recents, the claimed call ID and the error stayed on screen, and
+    /// favourites / hidden recents lived on in memory after the central
+    /// purge removed their keys -- the next favourite toggle or swipe
+    /// wrote the previous account's ids back. A live call is not touched
+    /// here: explicit sign-out hangs up first, and ending media on a
+    /// forced session end is a call-behaviour decision, not a purge.
+    func resetForAccountChange() {
+        accountGeneration += 1
+        historyByConversation = [:]
+        historyLoadedAt = [:]
+        recents = []
+        recentsLoading = false
+        favourites = []
+        hiddenRecents = []
+        myCallID = nil
+        lastError = nil
+        endedLocally = []
+        myActorID = nil
+        lastVoipRegistration = nil
+        defaults.removeObject(forKey: "calls.favourites.v1")
+        defaults.removeObject(forKey: "calls.recents.hidden.v1")
     }
 
     /// Called before sign-out while the session can still authenticate.
@@ -98,9 +124,7 @@ final class CallManager {
             try? await repository.deleteVoip(registrationID: id)
         }
         defaults.removeObject(forKey: Keys.registration)
-        lastVoipRegistration = nil
-        historyByConversation = [:]
-        historyLoadedAt = [:]
+        resetForAccountChange()
         signedIn = false
     }
 
@@ -340,8 +364,10 @@ final class CallManager {
     func loadRecents() async {
         guard capabilities.enabled, let repository else { return }
         recentsLoading = true
-        defer { recentsLoading = false }
-        guard let page = try? await repository.history(conversationID: nil) else { return }
+        let generation = accountGeneration
+        defer { if generation == accountGeneration { recentsLoading = false } }
+        guard let page = try? await repository.history(conversationID: nil),
+              generation == accountGeneration else { return }
         recents = page.items.filter { !hiddenRecents.contains($0.id) }
     }
 
@@ -375,7 +401,10 @@ final class CallManager {
 
     func loadMyCallID() async {
         guard capabilities.callIDs, let repository else { return }
-        myCallID = try? await repository.myCallID()
+        let generation = accountGeneration
+        let loaded = try? await repository.myCallID()
+        guard generation == accountGeneration else { return }
+        myCallID = loaded
     }
 
     /// Returns an error message, or nil on success.
@@ -403,7 +432,9 @@ final class CallManager {
         guard capabilities.enabled, let repository else { return }
         if !force, let loaded = historyLoadedAt[conversationID], Date().timeIntervalSince(loaded) < 30 { return }
         historyLoadedAt[conversationID] = Date()
-        guard let page = try? await repository.history(conversationID: conversationID) else { return }
+        let generation = accountGeneration
+        guard let page = try? await repository.history(conversationID: conversationID),
+              generation == accountGeneration else { return }
         historyByConversation[conversationID] = page.items
     }
 

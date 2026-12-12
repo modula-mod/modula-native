@@ -471,7 +471,15 @@ struct SupportCaseComposer: View {
             }
         }
         .onAppear { network.start() }
-        .onDisappear { network.stop() }
+        .onDisappear {
+            // The capture lives only in this composer: dismissal
+            // keeps nothing for a later request or identity.
+            draft.discardDiagnostics()
+            network.stop()
+        }
+        .onChange(of: diagnosticsScope) { _, scope in
+            draft.diagnosticsScopeChanged(to: scope)
+        }
         .interactiveDismissDisabled(sending)
     }
 
@@ -510,13 +518,44 @@ struct SupportCaseComposer: View {
                                 .monospacedDigit()
             SettingsGroup(title: "", subtitle: "Device facts only: app version, iOS version, device model, network type, and display settings. No messages, contacts, location, or tokens.") {
                 SettingsToggleCard {
-                    Toggle("Attach diagnostics", isOn: $draft.attachDiagnostics.animation(motionPolicy.animation(.default)))
+                    Toggle("Attach diagnostics", isOn: diagnosticsBinding.animation(motionPolicy.animation(.default)))
+                        .disabled(sending)
                     if draft.attachDiagnostics {
-                        DisclosureGroup("Review what’s sent (\(diagnostics.count))") {
-                            ForEach(diagnostics) { item in
-                                LabeledContent(item.label, value: item.value)
-                                    .font(.footnote)
+                        if let capture = draft.diagnosticsCapture {
+                            Text("Captured \(capture.capturedAt.formatted(date: .omitted, time: .shortened)). Modula sends these values as shown and does not collect them again unless you refresh them.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            DisclosureGroup("Review what’s sent (\(capture.items.count))") {
+                                if capture.items.isEmpty {
+                                    Text("Nothing could be captured, so no diagnostics will be sent.")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    ForEach(capture.items) { item in
+                                        LabeledContent(item.label, value: item.value)
+                                            .font(.footnote)
+                                    }
+                                }
+                                if !capture.missing.isEmpty {
+                                    Text("Not included")
+                                        .font(.footnote.weight(.semibold))
+                                        .padding(.top, 6)
+                                    ForEach(capture.missing) { item in
+                                        LabeledContent(item.label, value: item.reason.label)
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
                             }
+                            Button("Refresh diagnostics", systemImage: "arrow.clockwise") {
+                                draft.refreshDiagnostics(scope: diagnosticsScope) { captureDiagnostics(scope: $0) }
+                            }
+                            .font(.subheadline)
+                            .disabled(sending)
+                        } else {
+                            Text("No diagnostics have been captured, so none will be sent.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                     }
             
@@ -568,14 +607,39 @@ struct SupportCaseComposer: View {
         .modulaCanvas()
     }
 
-    private var diagnostics: [SupportDiagnostic] {
+    /// The account and identity a capture would belong to right now.
+    private var diagnosticsScope: SupportDiagnosticsScope? {
+        app.auth.account.map {
+            SupportDiagnosticsScope(accountID: $0.accountId, actingIdentityID: app.actingActor.actingActorId)
+        }
+    }
+
+    /// The toggle is the choice: on captures once, off discards.
+    /// It never just flips a flag over values collected earlier or
+    /// values still to be collected at send time.
+    private var diagnosticsBinding: Binding<Bool> {
+        Binding(
+            get: { draft.attachDiagnostics },
+            set: { enabled in
+                if enabled, diagnosticsScope == nil {
+                    error = "Sign in again before attaching diagnostics."
+                }
+                draft.setAttachDiagnostics(enabled, scope: diagnosticsScope) { captureDiagnostics(scope: $0) }
+            }
+        )
+    }
+
+    /// The only place diagnostics are collected, called when the
+    /// person turns them on or explicitly refreshes them — never
+    /// from the review list and never from `send()`.
+    private func captureDiagnostics(scope: SupportDiagnosticsScope) -> SupportDiagnosticsCapture {
         let info = Bundle.main.infoDictionary
         #if DEBUG
         let debug = true
         #else
         let debug = false
         #endif
-        return SupportDiagnostics.make(
+        return SupportDiagnostics.capture(
             .init(
                 appVersion: info?["CFBundleShortVersionString"] as? String,
                 appBuild: info?["CFBundleVersion"] as? String,
@@ -593,7 +657,8 @@ struct SupportCaseComposer: View {
                 installedModules: app.runtime.manifests.count,
                 storageFreeBytes: SupportDiagnostics.freeStorageBytes()
             ),
-            allowed: contact?.diagnosticKeys ?? SupportDiagnostics.allowedKeys
+            allowed: contact?.diagnosticKeys ?? SupportDiagnostics.allowedKeys,
+            scope: scope
         )
     }
 
@@ -603,15 +668,40 @@ struct SupportCaseComposer: View {
             HapticEngine.shared.play(.warning)
             return
         }
+        guard let scope = diagnosticsScope else {
+            error = "Sign in again before sending this request."
+            HapticEngine.shared.play(.warning)
+            return
+        }
+        guard draft.diagnosticsAreSendable(currentScope: scope) else {
+            // Chosen, but no capture for this identity: explain and
+            // stop. Never compute unseen values to fill the gap.
+            draft.discardDiagnostics()
+            error = "The captured diagnostics no longer match this identity, so they were removed. Turn diagnostics on again to capture a fresh set, or send without them."
+            HapticEngine.shared.play(.warning)
+            return
+        }
         sending = true
         error = nil
         defer { sending = false }
         do {
+            // Bind the write to the account the capture was reviewed
+            // under, so a switch between here and the request being
+            // built refuses instead of adopting whoever is signed in.
+            guard let binding = await app.client.currentAccountBinding(),
+                  binding.accountID == scope.accountID,
+                  diagnosticsScope == scope else {
+                draft.diagnosticsScopeChanged(to: diagnosticsScope)
+                error = "Your account or identity changed, so nothing was sent. Review the request and send it again."
+                HapticEngine.shared.play(.warning)
+                return
+            }
             let value = try await app.client.authenticatedJSON(
                 "POST",
                 path: "/v1/support/cases",
-                body: draft.body(diagnostics: diagnostics),
-                idempotencyKey: idempotencyKey
+                body: draft.body(currentScope: scope),
+                idempotencyKey: idempotencyKey,
+                expectedAccount: binding
             )
             let summary = try GreenfieldValueDecoder.decode(SupportCaseSummary.self, from: value)
             HapticEngine.shared.play(.success)

@@ -140,8 +140,10 @@ final class InMailStore {
     /// account never sees it while its own first page loads (stores outlive the session).
     /// `loadState` / `foldersState` return to `.idle`, which re-arms `loadIfNeeded()` /
     /// `loadFoldersIfNeeded()` — their guards otherwise refuse to refresh over stale data.
-    /// Pins stay: they are device-local by design (see the pins note above) and hold only
-    /// thread IDs, which match nothing in the next account's inbox.
+    /// Pins go too: the central purge removes the key, but keeping the
+    /// in-memory ids meant a thread both accounts belong to arrived
+    /// pinned by the previous account, and the next pin toggle wrote
+    /// every old id back through the didSet.
     func resetForAccountChange() {
         threads = []
         loadState = .idle
@@ -158,6 +160,8 @@ final class InMailStore {
         replyingIDs = []
         replyAttempts = []
         locallyAcknowledged = [:]
+        pinnedThreadIDs = []
+        UserDefaults.standard.removeObject(forKey: Self.pinnedThreadIDsKey)
         threadEpoch += 1
         actionError = nil
         filter = InMailListFilter()

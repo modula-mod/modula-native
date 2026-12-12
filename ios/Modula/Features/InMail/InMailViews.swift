@@ -656,7 +656,8 @@ struct InMailThreadView: View {
                 ForEach(threadMessages) { message in
                     InMailMessageCard(
                         message: message,
-                        showSendStatus: message.id == latestOwnMessageID || message.sendStatus == .failed
+                        showSendStatus: message.id == latestOwnMessageID || message.sendStatus == .failed,
+                        onOpenSender: senderAction(for: message)
                     ) { attachment in
                         viewingAttachment = InMailViewableAttachment(attachment: attachment)
                     }
@@ -777,6 +778,22 @@ struct InMailThreadView: View {
                 viewingAttachment = nil
             }
         }
+        // Mail links use the chat inspector: plain https opens in the
+        // Modula browser, anything worth a second look (http, punycode,
+        // text before an @) shows the real host first. Nothing is fetched
+        // before a tap, and the person's link preference is honoured.
+        .messageLinkInspector()
+        }
+    }
+
+    /// Internal senders link to their identity; external mail, own mail
+    /// and the decoder's unknown placeholder never pretend to be one.
+    private func senderAction(for message: InMailMessage) -> (() -> Void)? {
+        guard !message.isExternal, !message.isOwn,
+              !message.sender.id.isEmpty, message.sender.id != "unknown" else { return nil }
+        return {
+            app.navigation.push(.profile(message.sender.id, .overview))
+            HapticEngine.shared.play(.navigation)
         }
     }
 
@@ -1075,6 +1092,55 @@ private struct InMailReplyAttemptCard: View {
     }
 }
 
+/// Explicit http(s) addresses in plain mail, and nothing else. The body
+/// stays byte-for-byte the plain text the server sent: no markup is parsed,
+/// no bare domain or address is guessed into a link, no HTML or remote
+/// image is loaded, and no preview is fetched. Trailing sentence
+/// punctuation and an unmatched closing bracket stay outside the link.
+enum InMailPlainTextLinks {
+    private static let regex = try? NSRegularExpression(pattern: #"(?i)\bhttps?://[^\s<>"']+"#)
+
+    static func urls(in text: String) -> [URL] { matches(in: text).map(\.url) }
+
+    static func attributed(_ text: String) -> AttributedString {
+        var result = AttributedString()
+        var cursor = text.startIndex
+        for match in matches(in: text) {
+            guard match.range.lowerBound >= cursor else { continue }
+            result.append(AttributedString(String(text[cursor..<match.range.lowerBound])))
+            var token = AttributedString(String(text[match.range]))
+            token.link = match.url
+            result.append(token)
+            cursor = match.range.upperBound
+        }
+        result.append(AttributedString(String(text[cursor...])))
+        return result
+    }
+
+    private struct Match { let range: Range<String.Index>; let url: URL }
+
+    private static func matches(in text: String) -> [Match] {
+        guard let regex else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { found in
+            guard let range = Range(found.range, in: text) else { return nil }
+            var candidate = String(text[range])
+            while let last = candidate.last {
+                if ".,;:!?".contains(last) { candidate.removeLast(); continue }
+                let pairs: [(Character, Character)] = [("(", ")"), ("[", "]"), ("{", "}")]
+                if let pair = pairs.first(where: { $0.1 == last }),
+                   candidate.filter({ $0 == pair.1 }).count > candidate.filter({ $0 == pair.0 }).count {
+                    candidate.removeLast(); continue
+                }
+                break
+            }
+            guard let url = URL(string: candidate), let host = url.host, !host.isEmpty,
+                  host == "localhost" || host.contains(".") else { return nil }
+            let end = text.index(range.lowerBound, offsetBy: candidate.count)
+            return Match(range: range.lowerBound..<end, url: url)
+        }
+    }
+}
+
 /// One message as a full-width card (D1: mail is not chat — cards, not
 /// bubbles). Sender row with avatar/initials, body, collapsed quote,
 /// attachments, send status. Own messages carry a faint accent tint over
@@ -1084,6 +1150,7 @@ private struct InMailReplyAttemptCard: View {
 private struct InMailMessageCard: View {
     let message: InMailMessage
     let showSendStatus: Bool
+    var onOpenSender: (() -> Void)? = nil
     let onOpenAttachment: (ModulaAttachment) -> Void
 
     private var parsed: InMailParsedBody { InMailQuoteParser.parse(message.body) }
@@ -1091,17 +1158,18 @@ private struct InMailMessageCard: View {
     var body: some View {
         ModulaCard(tint: message.isOwn ? Color.accentColor : nil) {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                    senderRow
-                    // Plain text only in v1 — no HTML rendering, no remote images.
-                    if !parsed.main.isEmpty {
-                        Text(parsed.main)
-                            .font(.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                senderRow
+                // Plain text only — no HTML rendering, no remote images,
+                // no fetched preview. Explicit http(s) addresses are the
+                // one tappable thing, through the link inspector; sender,
+                // body and links stay separate VoiceOver stops so a link
+                // can actually be reached and opened.
+                if !parsed.main.isEmpty {
+                    Text(InMailPlainTextLinks.attributed(parsed.main))
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("inmail.thread.body.\(message.id)")
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(message.senderDisplayName), \(ConversationRow.relative(message.createdAt)), \(message.body)")
                 if let quote = parsed.quote {
                     InMailQuoteBlock(quote: quote)
                 }
@@ -1117,15 +1185,13 @@ private struct InMailMessageCard: View {
 
     private var senderRow: some View {
         HStack(alignment: .top, spacing: 10) {
-            avatar
-            VStack(alignment: .leading, spacing: 2) {
-                Text(message.senderDisplayName)
-                    .font(.subheadline.weight(.semibold))
-                if let external = message.externalSender {
-                    Text(external.address)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+            if let onOpenSender {
+                Button(action: onOpenSender) { senderIdentity }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("View \(message.senderDisplayName)")
+                    .accessibilityIdentifier("inmail.thread.sender.\(message.id)")
+            } else {
+                senderIdentity
             }
             Spacer()
             if message.isExternal {
@@ -1141,6 +1207,28 @@ private struct InMailMessageCard: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var senderIdentity: some View {
+        HStack(alignment: .top, spacing: 10) {
+            avatar
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message.senderDisplayName)
+                    .font(.subheadline.weight(.semibold))
+                if let external = message.externalSender {
+                    Text(external.address)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if onOpenSender != nil {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 44, alignment: .top)
+        .contentShape(Rectangle())
     }
 
     /// Leading avatar: the real photo for internal participants, an initials
@@ -1202,10 +1290,10 @@ private struct InMailQuoteBlock: View {
                     ForEach(Array(quote.lines.enumerated()), id: \.offset) { _, line in
                         if line.hasPrefix(">") {
                             // Nested one level: the extra rule is an indent.
-                            Text(String(line.dropFirst()).trimmingCharacters(in: .whitespaces))
+                            Text(InMailPlainTextLinks.attributed(String(line.dropFirst()).trimmingCharacters(in: .whitespaces)))
                                 .padding(.leading, 8)
                         } else {
-                            Text(line)
+                            Text(InMailPlainTextLinks.attributed(line))
                         }
                     }
                     .font(.subheadline)
