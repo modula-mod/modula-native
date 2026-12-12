@@ -1186,6 +1186,22 @@ struct SettingsView: View {
     private var searchValues: SettingsSearchDetail.Values {
         let a = app.appearance
         func label(_ raw: String) -> String { raw == "oled" ? "OLED" : raw.capitalized }
+        // Switch expressions cannot be call arguments: bind them first.
+        let feedMode = switch ModulaPreferences.feedDefaultMode {
+            case .following: "Following"
+            case .forYou: "For You"
+            case .modules: "Modules"
+        }
+        let videoQuality = switch ModulaPreferences.videoQuality {
+            case .auto: "Auto"
+            case .saver: "Data saver"
+            case .high: "High"
+        }
+        let creatorAudience = switch ModulaPreferences.string(ModulaPreferences.Key.creatorDefaultAudience, "public") {
+            case "followers": "Followers"
+            case "private": "Only me"
+            default: "Everyone"
+        }
         return SettingsSearchDetail.Values(
             theme: label(a.theme.rawValue),
             darkStyle: label(a.darkStyle.rawValue),
@@ -1199,22 +1215,10 @@ struct SettingsView: View {
             interfaceShape: label(a.interfaceShape.rawValue),
             tabCount: a.tabBar.count,
             dataSaver: ModulaPreferences.dataSaver,
-            feedMode: switch ModulaPreferences.feedDefaultMode {
-                case .following: "Following"
-                case .forYou: "For You"
-                case .modules: "Modules"
-            },
-            videoQuality: switch ModulaPreferences.videoQuality {
-                case .auto: "Auto"
-                case .saver: "Data saver"
-                case .high: "High"
-            },
+            feedMode: feedMode,
+            videoQuality: videoQuality,
             autoplayPreviews: ModulaPreferences.audioAutoplayPreviews,
-            creatorAudience: switch ModulaPreferences.string(ModulaPreferences.Key.creatorDefaultAudience, "public") {
-                case "followers": "Followers"
-                case "private": "Only me"
-                default: "Everyone"
-            })
+            creatorAudience: creatorAudience)
     }
 
     private func openAccountOrLogin() {
