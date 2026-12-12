@@ -1,3 +1,4 @@
+import CoreSpotlight
 import XCTest
 @testable import Modula
 
@@ -97,7 +98,8 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
             defaults: defaults,
             widgetDefaults: widgetDefaults,
             diskDirectories: diskDirectories,
-            temporaryDirectory: tempRoot
+            temporaryDirectory: tempRoot,
+            spotlightPurge: {}
         )
 
         // Every account key is gone — iterated from the purge list itself.
@@ -157,12 +159,75 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
             defaults: defaults,
             widgetDefaults: widgetDefaults,
             diskDirectories: [],
-            temporaryDirectory: tempRoot
+            temporaryDirectory: tempRoot,
+            spotlightPurge: {}
         )
 
         XCTAssertNil(defaults.object(forKey: "account.dataExport.pending.v1"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: downloaded.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+    }
+
+    /// Find 229: the central purge is what every account exit runs, so it
+    /// must also clear the departing identity's installed-module names out
+    /// of iOS Search — exactly once per purge. Injected here; the default
+    /// is the real `SpotlightIndexPreparation.purgeAccountModules`.
+    func testPurgeInvokesSpotlightPurgeExactlyOnce() {
+        var spotlightPurges = 0
+        AccountScopedDefaultsPurge.purge(
+            defaults: defaults,
+            widgetDefaults: widgetDefaults,
+            diskDirectories: [],
+            temporaryDirectory: tempRoot,
+            spotlightPurge: { spotlightPurges += 1 }
+        )
+        XCTAssertEqual(spotlightPurges, 1)
+    }
+}
+
+/// Find 229 generation decision, pure: no CoreSpotlight is touched, so
+/// nothing here claims the system index itself behaves — sign out and
+/// search iOS Search on the phone is that gate.
+final class SpotlightIndexGenerationTests: XCTestCase {
+    private let installed = [(id: "vault-notes", name: "Vault Notes"),
+                             (id: "timer", name: "Timer")]
+
+    func testCurrentRefreshKeepsModulesAndSettings() {
+        let items = SpotlightIndexPreparation.itemsToIndex(
+            installedModules: installed, capturedGeneration: 3, currentGeneration: 3)
+        XCTAssertEqual(
+            Set(items.filter { $0.domainIdentifier == SpotlightIndexPreparation.domainModules }
+                .map(\.uniqueIdentifier)),
+            ["module:vault-notes", "module:timer"])
+        XCTAssertFalse(items.filter {
+            $0.domainIdentifier == SpotlightIndexPreparation.domainSettings }.isEmpty)
+    }
+
+    func testStaleRefreshDropsModulesButKeepsGenericSettings() {
+        // A purge (or a later refresh) advanced the generation while this
+        // refresh's delete was in flight: its modules are a departing or
+        // superseded identity's and must not be resurrected.
+        let items = SpotlightIndexPreparation.itemsToIndex(
+            installedModules: installed, capturedGeneration: 3, currentGeneration: 4)
+        XCTAssertTrue(items.allSatisfy {
+            $0.domainIdentifier == SpotlightIndexPreparation.domainSettings })
+        XCTAssertFalse(items.isEmpty)
+        XCTAssertFalse(items.contains { $0.attributeSet.title == "Vault Notes" })
+    }
+
+    func testModuleItemsCarryNameAndIDOnly() {
+        let items = SpotlightIndexPreparation.moduleItems(installed: installed)
+        XCTAssertEqual(items.count, 2)
+        let vault = items[0]
+        XCTAssertEqual(vault.uniqueIdentifier, "module:vault-notes")
+        XCTAssertEqual(vault.domainIdentifier, SpotlightIndexPreparation.domainModules)
+        XCTAssertEqual(vault.attributeSet.title, "Vault Notes")
+        XCTAssertEqual(vault.attributeSet.contentDescription, "Installed Modula module")
+        XCTAssertEqual(vault.attributeSet.keywords, ["modula", "module", "Vault Notes"])
+        // No content rides along: no URL, no thumbnail, no text body.
+        XCTAssertNil(vault.attributeSet.contentURL)
+        XCTAssertNil(vault.attributeSet.thumbnailData)
+        XCTAssertNil(vault.attributeSet.textContent)
     }
 }

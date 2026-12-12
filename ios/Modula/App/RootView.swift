@@ -132,11 +132,7 @@ struct RootView: View {
             }
             await refreshTabAvatar()
             app.refreshQuickActions()
-            let installed = app.catalogue.installedIDs.compactMap { id -> (id: String, name: String)? in
-                guard let product = app.catalogue.product(id) else { return (id, id) }
-                return (id, product.name)
-            }
-            SpotlightIndexPreparation.refresh(installedModules: installed)
+            refreshSpotlightModules()
             ModulaSpotlightDestinations.refresh()
         }
         .modulaCommandKeyboard(
@@ -194,6 +190,12 @@ struct RootView: View {
                 )
                 await refreshTabAvatar()
             }
+        }
+        .onChange(of: app.catalogue.installedIDs) { _, _ in
+            // Find 229: install/uninstall lands in iOS Search in-session,
+            // not at the next launch. The helper refuses while signed out,
+            // and the account purge invalidates anything in flight.
+            refreshSpotlightModules()
         }
         .onChange(of: app.profile.ownProfile?.avatarURL) { _, _ in
             Task { await refreshTabAvatar() }
@@ -463,6 +465,20 @@ struct RootView: View {
         }
     }
     #endif
+
+    /// Find 229: the one installed-modules Spotlight refresh, run at
+    /// launch and whenever the installed set changes in-session. Signed
+    /// in only — module names are the identity's, and after a sign-out or
+    /// switch the central purge has already removed them; nothing here
+    /// may put a departing (or not-yet-loaded) identity's modules back.
+    private func refreshSpotlightModules() {
+        guard app.auth.isSignedIn else { return }
+        let installed = app.catalogue.installedIDs.map { id -> (id: String, name: String) in
+            guard let product = app.catalogue.product(id) else { return (id, id) }
+            return (id, product.name)
+        }
+        SpotlightIndexPreparation.refresh(installedModules: installed)
+    }
 
     private func refreshTabAvatar() async {
         await app.profile.refreshTabBarAvatar(
