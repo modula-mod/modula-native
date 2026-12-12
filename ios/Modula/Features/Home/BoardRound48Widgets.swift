@@ -65,6 +65,16 @@ enum BoardChecklistStore {
         return record.done
     }
 
+    /// Which rows a tile with room for `limit` shows. Unticked first, in
+    /// the order they were written, then ticked ones if room is left:
+    /// a small tile used to show the first three lines for ever, so the
+    /// fourth and fifth things could never be seen or ticked from it.
+    static func visibleIndices(itemCount: Int, done: Set<Int>, limit: Int) -> [Int] {
+        let all = Array(0..<max(itemCount, 0))
+        guard limit < all.count else { return all }
+        return Array((all.filter { !done.contains($0) } + all.filter { done.contains($0) }).prefix(max(limit, 0)))
+    }
+
     @MainActor
     static func toggling(_ index: Int, for widgetID: String, in raw: String, daily: Bool, now: Date = .now) -> String {
         var records = decode(raw)
@@ -103,13 +113,33 @@ struct BoardChecklistFace: View {
                 switch BoardFamily(size) {
                 case .inline:
                     HStack(spacing: 10) {
-                        Image(systemName: count == items.count ? "checkmark.circle.fill" : "checklist").foregroundStyle(accent)
+                        // The pill can finish the next thing where it
+                        // stands; it used to be a read-only label whose
+                        // only tap opened widget settings.
+                        if let next = items.indices.first(where: { !done.contains($0) }) {
+                            Button {
+                                HapticEngine.shared.play(.success)
+                                withAnimation(reduceMotion ? nil : .snappy) {
+                                    raw = BoardChecklistStore.toggling(next, for: widgetID, in: raw, daily: daily)
+                                }
+                            } label: {
+                                Image(systemName: "circle")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Tick off \(items[next])")
+                        } else {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(accent)
+                        }
                         Text(nextUp(items, done) ?? "All done").font(.system(size: 15, weight: .semibold))
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         Text(verbatim: "\(count)/\(items.count)").font(.system(size: 14, weight: .bold, design: .rounded)).monospacedDigit()
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 12)
                 case .round:
                     ZStack {
                         Circle().stroke(Color.primary.opacity(0.12), lineWidth: 7)
@@ -123,10 +153,14 @@ struct BoardChecklistFace: View {
                 default:
                     VStack(alignment: .leading, spacing: 6) {
                         BoardFaceHeader(title: "Checklist", symbol: "checklist", trailing: "\(count)/\(items.count)")
-                        ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                            if index < visibleRows {
-                                row(item, index: index, ticked: done.contains(index))
-                            }
+                        ForEach(BoardChecklistStore.visibleIndices(itemCount: items.count, done: done, limit: visibleRows), id: \.self) { index in
+                            row(items[index], index: index, ticked: done.contains(index))
+                        }
+                        if items.count > visibleRows {
+                            Text("\(items.count - count) to do · \(count) done")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                         }
                         Spacer(minLength: 0)
                     }
@@ -135,7 +169,7 @@ struct BoardChecklistFace: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: BoardFamily(size) == .inline || BoardFamily(size) == .round ? .ignore : .contain)
+        .accessibilityElement(children: BoardFamily(size) == .round ? .ignore : .contain)
         .accessibilityLabel(items.isEmpty ? "Checklist, empty" : "Checklist, \(count) of \(items.count) done")
     }
 
