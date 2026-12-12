@@ -496,6 +496,41 @@ final class ProductHubOverhaulBTests: XCTestCase {
         XCTAssertEqual(store.homeState, .idle)
     }
 
+    func testGubicResultsSortIsStableAndFilteredOnly() {
+        func game(_ id: String, _ title: String, _ genre: String) -> GubicGame {
+            GubicGame(json: .object(["gameId": .string(id), "title": .string(title),
+                                     "genre": .string(genre)]))!
+        }
+        let games = [game("c", "Orbit Tap", "Puzzle"),
+                     game("a", "arena drift", "Racing"),
+                     game("b", "Orbit Tap", "Puzzle"),
+                     game("d", "Meadow", ""),
+                     game("e", "Beacon", "Puzzle")]
+        // Catalogue is the unchanged default: exactly the input order.
+        XCTAssertEqual(GubicResultsSort.catalogue.apply(games).map(\.id),
+                       ["c", "a", "b", "d", "e"])
+        // Title, case-insensitively, with the duplicate titles keeping
+        // their catalogue order (c before b) on every render.
+        XCTAssertEqual(GubicResultsSort.title.apply(games).map(\.id),
+                       ["a", "e", "d", "c", "b"])
+        // Genre, then title inside a genre, stable ties, and a game with
+        // no genre last rather than first under a blank.
+        XCTAssertEqual(GubicResultsSort.genre.apply(games).map(\.id),
+                       ["e", "c", "b", "a", "d"])
+        // No games in, none invented; one game is itself in every order.
+        for sort in GubicResultsSort.allCases {
+            XCTAssertTrue(sort.apply([]).isEmpty)
+            XCTAssertEqual(sort.apply([games[0]]).map(\.id), ["c"])
+        }
+        // Only the three real orders exist, and an unknown stored value
+        // falls back to catalogue order.
+        XCTAssertEqual(GubicResultsSort.allCases.map(\.label),
+                       ["Catalogue order", "Title", "Genre"])
+        XCTAssertEqual(GubicResultsSort.stored("popularity"), .catalogue)
+        XCTAssertEqual(GubicResultsSort.stored(""), .catalogue)
+        XCTAssertEqual(GubicResultsSort.stored("genre"), .genre)
+    }
+
     func testStudioLanguageNeverClaimsPublishing() {
         XCTAssertEqual(DeveloperStudioLanguage.projectLine(template: "records", version: "0.1.0",
                                                              installedHere: false),
