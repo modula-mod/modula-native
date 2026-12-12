@@ -887,10 +887,12 @@ struct ModulaVideoDockHost: View {
         let top = inset.top + 56 + size.height / 2
         // Clear whatever chrome the shell actually drew (find 40: the
         // media tile exists only for real playback, and it floats above
-        // the bar, never on it). The old magic 76 predated the accessory
-        // bar and subtracted a bottom inset this geometry already
-        // excludes, so the tile could land on the capsules.
-        let bottom = geometry.size.height - chromeMetrics.occupiedBottomHeight - margin - size.height / 2
+        // the bar, never on it) -- tab capsule, accessory bar and the
+        // acting-as pill. The old magic 76 predated the accessory bar and
+        // subtracted a bottom inset this geometry already excludes, so the
+        // tile could land on the capsules. RootView injects the metrics
+        // around this overlay; on the shell alone they read zero here.
+        let bottom = geometry.size.height - chromeMetrics.reservedBottomHeight - margin - size.height / 2
         switch corner {
         case .topLeading: return CGPoint(x: left, y: top)
         case .topTrailing: return CGPoint(x: right, y: top)

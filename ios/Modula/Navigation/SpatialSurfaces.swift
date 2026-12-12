@@ -111,7 +111,16 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         // Derived, not the old magic 120: the accessory
                         // bar made the chrome taller, and the strip must
                         // end above whatever the shell actually drew.
-                        .padding(.bottom, insets.bottom + chromeMetrics.occupiedBottomHeight + ModulaSpacing.xs)
+                        // Geometry change, deliberate (2026-12-12): the
+                        // metrics environment used to stop at the shell, so
+                        // this container read 0 and the strip ran all the
+                        // way down behind the bar. Now that RootView injects
+                        // the real metrics around the spatial surfaces, the
+                        // strip ends above the tab capsule, the accessory
+                        // bar and the acting-as pill -- the right-edge
+                        // profile swipe no longer starts in the chrome band,
+                        // and the tabs keep every tap there.
+                        .padding(.bottom, insets.bottom + chromeMetrics.reservedBottomHeight + ModulaSpacing.xs)
                         .ignoresSafeArea()
                 }
 

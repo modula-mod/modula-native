@@ -32,12 +32,18 @@ struct RootView: View {
             side: edgeSide,
             pickerVisible: false  // Edge picker removed; contexts live in the swipeable tab accessory.
         )
-        shell(navigation: navigation, policy: policy)
+        // One metrics value for the tab reservation and for every surface
+        // that has to clear the resting chrome -- see where it is injected
+        // below. The acting-as pill is in it, not added on by one caller.
+        let chromeMetrics = ShellChromeMetrics.resolve(
+            policy: policy, dynamicTypeSize: dynamicTypeSize,
+            accessoryVisible: accessoryVisible(policy: policy),
+            actingAsPillVisible: app.actingActor.actingIdentityName != nil)
+        shell(navigation: navigation, policy: policy, chromeMetrics: chromeMetrics)
         .fontDesign(appearance.fontDesign)
         .environment(\.trailingInteractionInset, clearance.trailing)
         .environment(\.leadingInteractionInset, clearance.leading)
         .environment(\.edgePickerSide, edgeSide)
-        .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize, accessoryVisible: accessoryVisible(policy: policy)))
         // ChatGPT-style push sidebar: the shell becomes a rounded card that slides right.
         .modulaSidebarContainer()
         // Gesture Navigation System: Profile slides in from the right over a dimmed Home.
@@ -51,6 +57,17 @@ struct RootView: View {
         .overlay { CelebrationHost() }
         // Persistent mini player (video dock): above every screen, below sheets.
         .overlay { ModulaVideoDockHost() }
+        // Chrome metrics go HERE, around the sidebar, the spatial surfaces
+        // and every overlay above -- not on the shell alone. On the shell
+        // alone (until 2026-12-12) the containers and overlays added around
+        // it never inherited them and read the zero environment default:
+        // the video tile cleared 0 pt and landed squarely on the tab
+        // capsule, and the spatial right-edge strip ran down behind the
+        // bar (its geometry change is called out in SpatialSurfaces).
+        // Before the sheet on purpose: a presented sheet draws no shell
+        // chrome, so it must not inherit a bar to clear. The spatial
+        // profile sheet still overrides this with its own route's metrics.
+        .environment(\.shellChromeMetrics, chromeMetrics)
         .sheet(item: $navigation.presented) { presentation in
             Group {
                 ModulaSheet(sizing: presentation.sheetSizing) { PresentationView(presentation: presentation) }
@@ -193,7 +210,7 @@ struct RootView: View {
     }
 
     @ViewBuilder
-    private func shell(navigation: NavigationCoordinator, policy: ShellChromePolicy) -> some View {
+    private func shell(navigation: NavigationCoordinator, policy: ShellChromePolicy, chromeMetrics: ShellChromeMetrics) -> some View {
         // One bar on every path (tab-bar DESIGN §5.2): the expandable bar is
         // Modula's own floating chrome over the system TabView's navigation
         // semantics, on iOS 26 and below alike. The system bar and the old
@@ -203,10 +220,7 @@ struct RootView: View {
         // The resting chrome's height, reserved as real layout below.
         // Zero while the chrome is hidden, so focused screens and the
         // keyboard get the full height.
-        let chromeClearance = chromeVisible
-            ? ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize, accessoryVisible: accessoryVisible(policy: policy)).occupiedBottomHeight
-                + (app.actingActor.actingIdentityName == nil ? 0 : ShellChromeMetrics.actingPillHeight)
-            : 0
+        let chromeClearance = chromeVisible ? chromeMetrics.reservedBottomHeight : 0
         ZStack(alignment: .bottom) {
             // The tabs END above the resting bar (2026-12-12 phone video).
             // A `safeAreaInset` outside the TabView plus bottom scroll
