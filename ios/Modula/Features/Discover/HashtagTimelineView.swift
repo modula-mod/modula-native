@@ -153,17 +153,17 @@ struct HashtagTimelineView: View {
             Button {
                 Task { await app.discover.setTopicPreference(.more, for: normalized) }
             } label: {
-                Label("See more of \(HashtagTag.display(normalized))", systemImage: current == .more ? "checkmark" : "arrow.up")
+                Label("See more of \(HashtagTag.display(normalized)) in Explore", systemImage: current == .more ? "checkmark" : "arrow.up")
             }
             Button {
                 Task { await app.discover.setTopicPreference(.less, for: normalized) }
             } label: {
-                Label("See less of \(HashtagTag.display(normalized))", systemImage: current == .less ? "checkmark" : "arrow.down")
+                Label("See less of \(HashtagTag.display(normalized)) in Explore", systemImage: current == .less ? "checkmark" : "arrow.down")
             }
             Button {
                 Task { await app.discover.setTopicPreference(.hidden, for: normalized) }
             } label: {
-                Label("Hide \(HashtagTag.display(normalized))", systemImage: current == .hidden ? "checkmark" : "eye.slash")
+                Label("Hide \(HashtagTag.display(normalized)) in Explore", systemImage: current == .hidden ? "checkmark" : "eye.slash")
             }
             if current != nil {
                 Button {

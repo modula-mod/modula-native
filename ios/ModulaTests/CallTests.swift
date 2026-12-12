@@ -200,4 +200,26 @@ final class CallTests: XCTestCase {
         XCTAssertEqual(CallHistoryPlacement.place(calls: [early], messages: [], hasOlder: false).trailing, [early])
         XCTAssertTrue(CallHistoryPlacement.place(calls: [early], messages: [], hasOlder: true).trailing.isEmpty)
     }
+
+    // MARK: Find 292A self-view corners
+
+    func testSelfViewCornerActionCyclesEveryCorner() {
+        XCTAssertEqual(CallSelfViewCorner.topLeading.next, .topTrailing)
+        XCTAssertEqual(CallSelfViewCorner.topTrailing.next, .bottomTrailing)
+        XCTAssertEqual(CallSelfViewCorner.bottomTrailing.next, .bottomLeading)
+        XCTAssertEqual(CallSelfViewCorner.bottomLeading.next, .topLeading)
+
+        // From the default corner, four uses visit all four and come back;
+        // no use ever leaves the video where it was.
+        var corner = CallSelfViewCorner.topTrailing
+        var visited: [CallSelfViewCorner] = [corner]
+        for _ in 0..<4 {
+            let moved = corner.next
+            XCTAssertNotEqual(moved, corner)
+            corner = moved
+            visited.append(corner)
+        }
+        XCTAssertEqual(Set(visited.dropLast()).count, 4)
+        XCTAssertEqual(corner, .topTrailing)
+    }
 }

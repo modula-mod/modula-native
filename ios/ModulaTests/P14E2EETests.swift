@@ -778,3 +778,68 @@ final class P14E2EETests: XCTestCase {
         XCTAssertFalse(E2EEService.shouldAttachHandshake(priorSession: established))
     }
 }
+
+/// Find 168 (native half): a switched-off receipt or typing signal
+/// is not sent. These pin the one policy both send sites consult —
+/// `MessagingStore.noteTyping` (the only typing sender, both
+/// transports) and the E2EE read loop (the only envelope read
+/// caller); neither has a network stub to count requests with, so
+/// the PR records that limit instead of claiming a wire test.
+final class Find168SignalPolicyTests: XCTestCase {
+    private func privacy(receipts: Bool, typing: Bool) -> MessagingPrivacy {
+        var value = MessagingPrivacy()
+        value.readReceipts = receipts
+        value.typingIndicators = typing
+        return value
+    }
+
+    func testOrdinaryE2EEReadOnlyWhenReceiptsKnownOn() {
+        let on = privacy(receipts: true, typing: true)
+        let off = privacy(receipts: false, typing: true)
+        XCTAssertTrue(MessagingSignalPolicy.maySendE2EERead(
+            privacyControls: true, privacyLoaded: true, privacy: on, disappearingSeconds: nil))
+        // Off: not sent.
+        XCTAssertFalse(MessagingSignalPolicy.maySendE2EERead(
+            privacyControls: true, privacyLoaded: true, privacy: off, disappearingSeconds: nil))
+        // The all-on defaults are not evidence: unloaded, or no
+        // privacy controls probed, fails closed.
+        XCTAssertFalse(MessagingSignalPolicy.maySendE2EERead(
+            privacyControls: true, privacyLoaded: false, privacy: MessagingPrivacy(), disappearingSeconds: nil))
+        XCTAssertFalse(MessagingSignalPolicy.maySendE2EERead(
+            privacyControls: false, privacyLoaded: false, privacy: MessagingPrivacy(), disappearingSeconds: nil))
+        XCTAssertFalse(MessagingSignalPolicy.maySendE2EERead(
+            privacyControls: false, privacyLoaded: true, privacy: on, disappearingSeconds: nil))
+        // Typing is a separate switch and cannot veto or permit this.
+        XCTAssertTrue(MessagingSignalPolicy.maySendE2EERead(
+            privacyControls: true, privacyLoaded: true,
+            privacy: privacy(receipts: true, typing: false), disappearingSeconds: nil))
+    }
+
+    func testDisappearingExceptionIsPositiveTimerOnly() {
+        let off = privacy(receipts: false, typing: false)
+        // The stated exception: the read call starts the server
+        // timer, so it goes out even with receipts off or unknown.
+        for controls in [true, false] {
+            XCTAssertTrue(MessagingSignalPolicy.maySendE2EERead(
+                privacyControls: controls, privacyLoaded: controls, privacy: off, disappearingSeconds: 3600))
+        }
+        // Zero or negative is not a timer and buys no exception.
+        for seconds in [0, -60] {
+            XCTAssertFalse(MessagingSignalPolicy.maySendE2EERead(
+                privacyControls: true, privacyLoaded: true, privacy: off, disappearingSeconds: seconds))
+        }
+    }
+
+    func testTypingNotSentWhenOffOrUnloaded() {
+        XCTAssertTrue(MessagingSignalPolicy.maySendTyping(
+            privacyControls: true, privacyLoaded: true, privacy: privacy(receipts: false, typing: true)))
+        XCTAssertFalse(MessagingSignalPolicy.maySendTyping(
+            privacyControls: true, privacyLoaded: true, privacy: privacy(receipts: true, typing: false)))
+        XCTAssertFalse(MessagingSignalPolicy.maySendTyping(
+            privacyControls: true, privacyLoaded: false, privacy: MessagingPrivacy()))
+        // Typing is only a capability after the probe, so no privacy
+        // controls means a server with no such setting.
+        XCTAssertTrue(MessagingSignalPolicy.maySendTyping(
+            privacyControls: false, privacyLoaded: false, privacy: MessagingPrivacy()))
+    }
+}

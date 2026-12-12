@@ -271,7 +271,11 @@ struct SupportCaseDraft: Equatable, Sendable {
     var category: SupportCategory = .help
     var subject = ""
     var message = ""
-    var attachDiagnostics = true
+    /// Off until the person chooses diagnostics (find 258A). Turning it
+    /// on captures one set of values through `setAttachDiagnostics`;
+    /// nothing here is recomputed at send time.
+    var attachDiagnostics = false
+    var diagnosticsCapture: SupportDiagnosticsCapture?
 
     var trimmedSubject: String { subject.trimmingCharacters(in: .whitespacesAndNewlines) }
     var trimmedMessage: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -286,17 +290,126 @@ struct SupportCaseDraft: Equatable, Sendable {
 
     var isValid: Bool { subjectProblem == nil && messageProblem == nil }
 
-    func body(diagnostics: [SupportDiagnostic]) -> JSONValue {
+    /// Turn diagnostics on or off. Turning them on collects exactly
+    /// once, for the account and identity in `scope`; asking again
+    /// while that capture is still current collects nothing new.
+    /// Turning them off discards the capture outright, and there is
+    /// no capture at all without a signed-in scope.
+    mutating func setAttachDiagnostics(
+        _ enabled: Bool,
+        scope: SupportDiagnosticsScope?,
+        collect: (SupportDiagnosticsScope) -> SupportDiagnosticsCapture
+    ) {
+        guard enabled, let scope else {
+            discardDiagnostics()
+            return
+        }
+        if attachDiagnostics, diagnosticsCapture?.scope == scope { return }
+        let fresh = collect(scope)
+        guard fresh.scope == scope else {
+            discardDiagnostics()
+            return
+        }
+        diagnosticsCapture = fresh
+        attachDiagnostics = true
+    }
+
+    /// The one deliberate way to replace a capture. A refresh never
+    /// quietly adopts a different account or identity: if the scope
+    /// has moved, the old capture goes and the person chooses again.
+    mutating func refreshDiagnostics(
+        scope: SupportDiagnosticsScope?,
+        collect: (SupportDiagnosticsScope) -> SupportDiagnosticsCapture
+    ) {
+        guard attachDiagnostics else { return }
+        guard let scope, diagnosticsCapture?.scope == scope else {
+            discardDiagnostics()
+            return
+        }
+        let fresh = collect(scope)
+        guard fresh.scope == scope else {
+            discardDiagnostics()
+            return
+        }
+        diagnosticsCapture = fresh
+    }
+
+    mutating func discardDiagnostics() {
+        attachDiagnostics = false
+        diagnosticsCapture = nil
+    }
+
+    /// Account or identity switch: a capture made for someone else
+    /// is not kept, let alone sent.
+    mutating func diagnosticsScopeChanged(to scope: SupportDiagnosticsScope?) {
+        if diagnosticsCapture == nil || diagnosticsCapture?.scope != scope { discardDiagnostics() }
+    }
+
+    /// False when diagnostics are switched on but there is no capture
+    /// for the current scope. The composer blocks and explains rather
+    /// than computing unseen values or dropping the choice silently.
+    func diagnosticsAreSendable(currentScope: SupportDiagnosticsScope?) -> Bool {
+        !attachDiagnostics || (diagnosticsCapture != nil && diagnosticsCapture?.scope == currentScope)
+    }
+
+    /// Sends the captured values verbatim, and only while the capture
+    /// still belongs to the current account and identity. Fail-closed
+    /// even if a caller skips `diagnosticsAreSendable`: a missing or
+    /// stale capture contributes no diagnostics, never fresh ones.
+    func body(currentScope: SupportDiagnosticsScope?) -> JSONValue {
         var object: [String: JSONValue] = [
             "category": .string(category.rawValue),
             "subject": .string(trimmedSubject),
             "message": .string(trimmedMessage),
         ]
-        if attachDiagnostics, !diagnostics.isEmpty {
-            object["diagnostics"] = .object(Dictionary(uniqueKeysWithValues: diagnostics.map { ($0.key, JSONValue.string($0.value)) }))
+        if attachDiagnostics, let capture = diagnosticsCapture,
+           capture.scope == currentScope, !capture.items.isEmpty {
+            object["diagnostics"] = .object(Dictionary(uniqueKeysWithValues: capture.items.map { ($0.key, JSONValue.string($0.value)) }))
         }
         return .object(object)
     }
+}
+
+/// Who a diagnostics capture was made for: the signed-in account and,
+/// when acting as another identity, that identity. `nil` identity is
+/// the account's own primary identity.
+struct SupportDiagnosticsScope: Equatable, Sendable {
+    let accountID: String
+    let actingIdentityID: String?
+}
+
+/// An allowed diagnostic that is not in a capture, with the plain
+/// reason. Shown to the person; never sent.
+struct SupportDiagnosticMissing: Identifiable, Equatable, Sendable {
+    enum Reason: Equatable, Sendable {
+        /// Allowed by the server, but this app has no collector for it.
+        case notCollected
+        /// A real collector exists, but it had no value at capture time.
+        case unavailableWhenCaptured
+
+        var label: String {
+            switch self {
+            case .notCollected: "Not collected by this app"
+            case .unavailableWhenCaptured: "Not available when captured"
+            }
+        }
+    }
+
+    let key: String
+    let label: String
+    let reason: Reason
+    var id: String { key }
+}
+
+/// One frozen set of diagnostics: the values reviewed are the values
+/// sent, until the person explicitly refreshes or discards them.
+/// This is deliberately not a checksum-bound support package — no
+/// hash, no receipt, no new fields (find 258A, not 258).
+struct SupportDiagnosticsCapture: Equatable, Sendable {
+    let scope: SupportDiagnosticsScope
+    let items: [SupportDiagnostic]
+    let missing: [SupportDiagnosticMissing]
+    let capturedAt: Date
 }
 
 /// One device fact the member can review before it is attached to a support case.
@@ -308,12 +421,36 @@ struct SupportDiagnostic: Identifiable, Equatable, Sendable {
 }
 
 enum SupportDiagnostics {
-    /// Keys the server accepts. Anything else is dropped client-side too.
-    static let allowedKeys: [String] = [
-        "appVersion", "appBuild", "buildConfiguration", "platform", "osVersion", "deviceModel",
-        "locale", "timeZone", "apiHost", "networkPath", "lowPowerMode", "reduceMotion",
-        "dynamicType", "theme", "installedModules", "runtimeState", "storageFree",
+    /// Every diagnostic the server allows, with the label the person
+    /// sees, in review order. One list, so the captured rows and the
+    /// not-included rows can never drift apart. `runtimeState` is
+    /// allowed by the server but has no collector in this app, so a
+    /// capture lists it as not collected rather than inventing a value.
+    static let catalogue: [(key: String, label: String)] = [
+        ("appVersion", "App version"),
+        ("appBuild", "Build"),
+        ("buildConfiguration", "Configuration"),
+        ("platform", "Platform"),
+        ("osVersion", "iOS version"),
+        ("deviceModel", "Device"),
+        ("locale", "Language"),
+        ("timeZone", "Time zone"),
+        ("apiHost", "Server"),
+        ("networkPath", "Network"),
+        ("lowPowerMode", "Low Power Mode"),
+        ("reduceMotion", "Reduce Motion"),
+        ("dynamicType", "Text size"),
+        ("theme", "Theme"),
+        ("installedModules", "Modules loaded"),
+        ("runtimeState", "Runtime state"),
+        ("storageFree", "Free storage"),
     ]
+
+    /// Keys the server accepts. Anything else is dropped client-side too.
+    static let allowedKeys: [String] = catalogue.map { $0.key }
+
+    /// Allowed keys this app deliberately does not collect.
+    static let notCollectedKeys: Set<String> = ["runtimeState"]
 
     struct Inputs: Sendable {
         var appVersion: String?
@@ -335,29 +472,54 @@ enum SupportDiagnostics {
 
     static func make(_ inputs: Inputs, allowed: [String] = allowedKeys) -> [SupportDiagnostic] {
         var items: [SupportDiagnostic] = []
-        func add(_ key: String, _ label: String, _ value: String?) {
-            guard let value, !value.isEmpty, allowed.contains(key) else { return }
+        func add(_ key: String, _ value: String?) {
+            guard let value, !value.isEmpty, allowed.contains(key),
+                  let label = catalogue.first(where: { $0.key == key })?.label else { return }
             items.append(SupportDiagnostic(key: key, label: label, value: String(value.prefix(200))))
         }
-        add("appVersion", "App version", inputs.appVersion)
-        add("appBuild", "Build", inputs.appBuild)
-        add("buildConfiguration", "Configuration", inputs.debugBuild ? "Debug" : "Release")
-        add("platform", "Platform", "iOS")
-        add("osVersion", "iOS version", inputs.osVersion)
-        add("deviceModel", "Device", inputs.deviceModel)
-        add("locale", "Language", inputs.locale)
-        add("timeZone", "Time zone", inputs.timeZone)
-        add("apiHost", "Server", inputs.apiHost)
-        add("networkPath", "Network", inputs.networkPath)
-        add("lowPowerMode", "Low Power Mode", inputs.lowPowerMode ? "On" : "Off")
-        add("reduceMotion", "Reduce Motion", inputs.reduceMotion ? "On" : "Off")
-        add("dynamicType", "Text size", inputs.dynamicType)
-        add("theme", "Theme", inputs.theme)
-        add("installedModules", "Modules loaded", String(inputs.installedModules))
+        add("appVersion", inputs.appVersion)
+        add("appBuild", inputs.appBuild)
+        add("buildConfiguration", inputs.debugBuild ? "Debug" : "Release")
+        add("platform", "iOS")
+        add("osVersion", inputs.osVersion)
+        add("deviceModel", inputs.deviceModel)
+        add("locale", inputs.locale)
+        add("timeZone", inputs.timeZone)
+        add("apiHost", inputs.apiHost)
+        add("networkPath", inputs.networkPath)
+        add("lowPowerMode", inputs.lowPowerMode ? "On" : "Off")
+        add("reduceMotion", inputs.reduceMotion ? "On" : "Off")
+        add("dynamicType", inputs.dynamicType)
+        add("theme", inputs.theme)
+        add("installedModules", String(inputs.installedModules))
         if let free = inputs.storageFreeBytes {
-            add("storageFree", "Free storage", ByteCountFormatter.string(fromByteCount: free, countStyle: .file))
+            add("storageFree", ByteCountFormatter.string(fromByteCount: free, countStyle: .file))
         }
         return items
+    }
+
+    /// Freeze one capture. The not-included list is derived, never
+    /// hand-written: every allowed catalogue entry that produced no
+    /// value, and only those. A key the server does not allow for
+    /// this case is neither sent nor listed as missing, and a server
+    /// key outside the catalogue is ignored rather than collected.
+    static func capture(
+        _ inputs: Inputs,
+        allowed: [String] = allowedKeys,
+        scope: SupportDiagnosticsScope,
+        capturedAt: Date = .now
+    ) -> SupportDiagnosticsCapture {
+        let items = make(inputs, allowed: allowed)
+        let capturedKeys = Set(items.map { $0.key })
+        let missing = catalogue.compactMap { entry -> SupportDiagnosticMissing? in
+            guard allowed.contains(entry.key), !capturedKeys.contains(entry.key) else { return nil }
+            return SupportDiagnosticMissing(
+                key: entry.key,
+                label: entry.label,
+                reason: notCollectedKeys.contains(entry.key) ? .notCollected : .unavailableWhenCaptured
+            )
+        }
+        return SupportDiagnosticsCapture(scope: scope, items: items, missing: missing, capturedAt: capturedAt)
     }
 
     @MainActor static func deviceModelIdentifier() -> String {

@@ -5,10 +5,10 @@ import UserNotifications
 
 // MARK: - Flag
 
-/// Push is behind a flag until the Greenfield push routes (`/v1/push/*`) and the
-/// APNs worker are deployed. Release reads `ModulaPushEnabled` from Info.plist
-/// (ships `NO`); Debug can also be switched on from Settings → Notifications or
-/// with the `--push-enabled` launch argument.
+/// Push sits behind a flag. Release reads `ModulaPushEnabled` from Info.plist
+/// (currently `true`); Debug can also be overridden from Settings → Notifications
+/// or switched on with the `--push-enabled` launch argument. With the flag off,
+/// no surface may show the iOS permission prompt.
 enum PushFeatureFlags {
     static let debugOverrideKey = "dev.push.enabled"
 
@@ -316,6 +316,21 @@ struct PushPrePromptPolicy: Equatable, Sendable {
         case .settings: return true
         }
     }
+
+    /// Whether a tap-through primer (onboarding, First Run) may offer the
+    /// one-time iOS prompt: same back-off as the soft pre-prompt — flag on,
+    /// still undecided, at most three "Another time", growing cool-down — so
+    /// a dismissal minutes earlier is never re-asked by the next screen.
+    /// Unlike `shouldOffer` there is no launch or sign-in condition: the user
+    /// reaches a primer by tapping through setup, never on launch.
+    func allowsPrimer(status: UNAuthorizationStatus, flagEnabled: Bool, now: Date = Date()) -> Bool {
+        guard flagEnabled, status == .notDetermined else { return false }
+        guard dismissals < Self.maxDismissals else { return false }
+        if let lastDismissedAt, now.timeIntervalSince(lastDismissedAt) < Self.coolDown * Double(max(1, dismissals)) {
+            return false
+        }
+        return true
+    }
 }
 
 extension Notification.Name {
@@ -421,14 +436,7 @@ final class PushNotificationController {
     /// launch: the user reaches it by tapping through onboarding. Allowed before sign-in;
     /// the token registers on the next sign-in via `accountChanged`.
     var offersOnboardingPrimer: Bool {
-        guard flagEnabled, authorization == .notDetermined else { return false }
-        let p = policy
-        guard p.dismissals < PushPrePromptPolicy.maxDismissals else { return false }
-        if let last = p.lastDismissedAt,
-           Date().timeIntervalSince(last) < PushPrePromptPolicy.coolDown * Double(max(1, p.dismissals)) {
-            return false
-        }
-        return true
+        policy.allowsPrimer(status: authorization, flagEnabled: flagEnabled)
     }
 
     /// "Turn On" in the soft pre-prompt: only now does iOS show its one-time alert.
