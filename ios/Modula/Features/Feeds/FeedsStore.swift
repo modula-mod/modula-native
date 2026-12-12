@@ -8,6 +8,10 @@ enum FeedsLoadState: Equatable {
     case refreshing
     case loadingMore
     case failed(String)
+
+    /// Only a feed that has never loaded loads itself on entry: a loaded
+    /// feed may honestly be empty, and a failed one offers Try Again.
+    var needsInitialLoad: Bool { self == .idle }
 }
 
 struct FeedDetailState: Equatable {
@@ -73,8 +77,12 @@ final class FeedsStore {
     }
 
     func loadMyFeedsIfNeeded() async {
-        if !myFeeds.isEmpty || myFeedsState == .loading { return }
-        await refreshMyFeeds()
+        // The list has no Try Again of its own on Home, so a failed list
+        // retries on the next entry; a loaded one, empty or not, does not.
+        switch myFeedsState {
+        case .idle, .failed: await refreshMyFeeds()
+        case .loading, .loaded, .refreshing, .loadingMore: return
+        }
     }
 
     func refreshMyFeeds() async {
@@ -84,14 +92,17 @@ final class FeedsStore {
             myFeeds = try await repository.myFeeds()
             myFeedsState = .loaded
         } catch {
-            myFeedsState = .failed((error as? APIError)?.userFacingMessage ?? "Could not load feeds.")
-            myFeedsError = (error as? APIError)?.userFacingMessage ?? "Could not load feeds."
+            let message = (error as? APIError)?.userFacingMessage ?? "Could not load feeds."
+            // A failed refresh over a list already on screen keeps that
+            // list loaded; marking it failed made every empty-state and
+            // membership check read a working switcher as broken.
+            myFeedsState = myFeeds.isEmpty ? .failed(message) : .loaded
+            myFeedsError = message
         }
     }
 
     func loadFeedIfNeeded(_ feedID: String) async {
-        let state = detailState(for: feedID)
-        if !state.items.isEmpty || state.loadState == .loading { return }
+        guard detailState(for: feedID).loadState.needsInitialLoad else { return }
         await refreshFeed(feedID)
     }
 
@@ -112,8 +123,13 @@ final class FeedsStore {
         } catch {
             guard generation == generations[feedID, default: 0] else { return }
             state = detailState(for: feedID)
-            state.loadState = .failed((error as? APIError)?.userFacingMessage ?? "Could not load this feed.")
-            state.lastError = (error as? APIError)?.userFacingMessage ?? "Could not load this feed."
+            let message = (error as? APIError)?.userFacingMessage ?? "Could not load this feed."
+            // Content on screen stays loaded: `.failed` here also stopped
+            // `loadMoreFeed` (which requires `.loaded`) for good, so one
+            // dropped refresh ended paging in a feed full of posts.
+            state.loadState = state.items.isEmpty ? .failed(message) : .loaded
+            state.lastError = message
+            if !state.items.isEmpty { actionError = message }
         }
         details[feedID] = state
     }
@@ -344,7 +360,7 @@ final class FeedsStore {
         do {
             return try await repository.resolveProfile(handle: handle)
         } catch {
-            actionError = (error as? APIError)?.userFacingMessage ?? "Could not find that profile."
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not find that identity."
             return nil
         }
     }

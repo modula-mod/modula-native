@@ -17,6 +17,8 @@ struct HomeView: View {
     /// True once the story tray has scrolled under the navigation bar; the
     /// tray then "folds" into a small avatar stack beside the title.
     @State private var storyTrayFolded = false
+    /// Find 32: the folded stack, opened into named avatars.
+    @State private var foldedStoriesExpanded = false
     /// True once the feed switcher has scrolled under the navigation bar; the
     /// pinned switcher then compacts into the feed pill in the same bar —
     /// the bar's content swaps, its position never moves.
@@ -53,10 +55,6 @@ struct HomeView: View {
     /// Header bottom edge in global space: the scroll view's top + its top safe-area inset (the
     /// nav bar with search/bell/chat). Passed to post cards so their action rail stays below it.
     @State private var topChromeBottom: CGFloat = 0
-    /// Clock tick for the hero (refreshed once a minute by the .task on
-    /// greetingHero) so the greeting, the Moliboo's mood and the briefing
-    /// follow the day instead of freezing at first render.
-    @State private var heroTick = Date()
     /// The equipped Moliboo's kind (same UserDefaults key the Home companion
     /// reads). Nil when the mascot is off or the value is unknown.
     @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
@@ -154,6 +152,7 @@ struct HomeView: View {
             } action: { _, folded in
                 withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
                     storyTrayFolded = folded
+                    if !folded { foldedStoriesExpanded = false }
                 }
             }
             .onScrollGeometryChange(for: Bool.self) { [feedSwitcherCollapsed] geometry in
@@ -539,10 +538,16 @@ struct HomeView: View {
     /// Greeting hero (reference: scenic card, name in display type, glass quick actions inside the card).
     /// Name comes from the signed-in profile, the scene/greeting from the device clock.
     private var greetingHero: some View {
-        // heroTick refreshes once a minute (see the .task at the end of this
-        // view) so the greeting, the Moliboo's mood and the briefing follow
-        // the day instead of freezing at first render.
-        let now = heroTick
+        // The minute tick is scoped to the hero by TimelineView. It used
+        // to be @State on HomeView, so once a minute the clock invalidated
+        // the whole page body — every section and the feed list with it —
+        // even while the hero itself was scrolled far off screen.
+        TimelineView(.everyMinute) { context in
+            greetingHeroContent(now: context.date)
+        }
+    }
+
+    private func greetingHeroContent(now: Date) -> some View {
         let name = HomeGreeting.name(
             displayName: app.profile.ownProfile?.displayName,
             handle: app.profile.ownProfile?.handle ?? app.auth.account?.primaryHandle
@@ -550,7 +555,8 @@ struct HomeView: View {
         let hour = Calendar.current.component(.hour, from: now)
         let scene = (hour >= 20 || hour < 6) ? "SceneMoonLake" : "SceneMountainLake"
         let kind = ModulaMascotKind(rawValue: mascotKindRaw)
-        let dayMood = MolibooDayMood.resolve(now: now, kind: kind, streak: MascotProgressStore.shared.streak)
+        let streak = MascotProgressStore.shared.streak
+        let dayMood = MolibooDayMood.resolve(now: now, kind: kind, streak: streak)
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center) {
@@ -595,8 +601,8 @@ struct HomeView: View {
                     .padding(.trailing, 80)
                     .accessibilityIdentifier("home.greeting.molibooMood")
                 HStack(spacing: 6) {
-                    if MascotProgressStore.shared.streak > 1 {
-                        Label("\(MascotProgressStore.shared.streak)-day streak", systemImage: "flame.fill")
+                    if streak > 1 {
+                        Label("\(streak)-day streak", systemImage: "flame.fill")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.white)
                             .symbolRenderingMode(.multicolor)
@@ -668,16 +674,6 @@ struct HomeView: View {
         .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.greeting")
-        .task {
-            // One-minute tick so the greeting, the Moliboo's mood and the
-            // briefing follow the day. The task is tied to the hero's
-            // lifetime; it restarts if the hero leaves and re-enters the
-            // hierarchy, and it never touches scroll or feed state.
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { break }
-                heroTick = Date()
-            }
-        }
     }
 
     private var greetingActions: some View {
@@ -911,8 +907,9 @@ struct HomeView: View {
     /// social-only, so a server feed follows the server's ranking as-is.
     private var serverFeedContent: some View {
         let detail = app.feeds.detailState(for: feedID)
+        let showsPost = app.home.postVisibility(for: feedID)
         let visibleItems = detail.items.filter { item in
-            if case .post(let post) = item.payload { return app.home.showsPost(post, for: feedID) }
+            if case .post(let post) = item.payload { return showsPost(post) }
             return true
         }
         return Group {
@@ -1000,7 +997,10 @@ struct HomeView: View {
                     ownID: app.auth.account?.accountId
                 )
                 if visiblePosts.isEmpty {
-                    ModulaEmptyState(title: "No \(feedFilter.title.lowercased()) yet", message: "Try another filter or pull to refresh.", symbol: feedFilter.symbol)
+                    ModulaEmptyState(title: "No \(feedFilter.title.lowercased()) yet", message: "Nothing loaded matches this filter.", symbol: feedFilter.symbol,
+                                     primaryTitle: feedFilter == .all ? nil : "Show everything",
+                                     primaryAction: feedFilter == .all ? nil : { feedFilter = .all },
+                                     primaryIdentifier: "home.filter.clear")
                         .padding(.horizontal, ModulaLayout.contentInset)
                         .padding(.top, 20)
                 }
@@ -1181,6 +1181,13 @@ struct HomeView: View {
                     .buttonStyle(.modulaPrimary)
                     .tint(.primary)
                     .accessibilityIdentifier("home.empty.discover")
+                    // A quiet Following feed is not a dead end: the public
+                    // feed is one tap away, in place.
+                    Button("See For You") {
+                        app.navigation.replaceContext(with: .home(HomeMode.forYou.rawValue))
+                        HapticEngine.shared.play(.navigation)
+                    }
+                    .accessibilityIdentifier("home.empty.for-you")
                 }
             } else {
                 ModulaEmptyState(
@@ -1263,38 +1270,123 @@ struct HomeView: View {
         return Array((unseen.isEmpty ? real : unseen).prefix(3))
     }
 
+    /// Find 32: the folded tray is anonymous circles until asked. One
+    /// tap opens it into the same people, named — each pill opens that
+    /// person's story, not whichever happened to be first. Order never
+    /// changes between the two states, so VoiceOver walks the same row;
+    /// names are the real first name, truncated at the tail rather than
+    /// shrunk, with the full name in the accessibility label.
+    @ViewBuilder
     private var foldedStoryTray: some View {
         let groups = foldedStoryGroups
         let unseenCount = app.stories.trayGroups.filter { !$0.isComposerPlaceholder && $0.ring == .unseen }.count
-        return Button {
-            guard let first = groups.first else { return }
-            Task { await openStory(first) }
-        } label: {
-            HStack(spacing: ModulaSpacing.xs) {
-                ModulaWordmark(height: 22)
-                HStack(spacing: -8) {
-                    ForEach(groups) { group in
-                        ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: 24)
-                            .padding(1.5)
-                            .background(
-                                Circle().strokeBorder(
-                                    group.ring == .unseen ? app.appearance.liveAccent : Color.secondary.opacity(0.4),
-                                    lineWidth: 1.5
+        if foldedStoriesExpanded {
+            HStack(spacing: 4) {
+                // Two named pills fit a toolbar beside the header capsule;
+                // a third would only truncate every name to a letter. The
+                // rest are one honest "+n" into Stories.
+                ForEach(Array(groups.prefix(2))) { group in
+                    Button {
+                        Task { await openStory(group) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: 24)
+                                .padding(1.5)
+                                .background(
+                                    Circle().strokeBorder(
+                                        group.ring == .unseen ? app.appearance.liveAccent : Color.secondary.opacity(0.4),
+                                        lineWidth: 1.5
+                                    )
                                 )
-                            )
+                            Text(Self.storyFirstName(group.author.displayName))
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: 56, alignment: .leading)
+                        }
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .modulaGlass(in: Capsule(), interactive: true)
+                    .accessibilityLabel("\(group.author.displayName), \(group.ring == .unseen ? "unseen story" : "story")")
+                    .accessibilityIdentifier("home.stories.folded.\(group.id)")
+                }
+                if groups.count > 2 {
+                    Button {
+                        app.navigation.open(.stories(.root))
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
+                        Text("+\(groups.count - 2)")
+                            .font(.caption.weight(.bold))
+                            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("All stories")
+                    .accessibilityIdentifier("home.stories.folded.all")
+                }
+                Button {
+                    withAnimation(ModulaMotion.animation(.railCollapse, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
+                        foldedStoriesExpanded = false
+                    }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.bold))
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Collapse stories")
+                .accessibilityIdentifier("home.stories.folded.collapse")
+            }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("home.stories.folded.expanded")
+        } else {
+            Button {
+                // An interruptible spring (find 43): tapping again mid-flight
+                // retargets it instead of restarting a fixed-duration ease.
+                withAnimation(ModulaMotion.animation(.railExpand, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
+                    foldedStoriesExpanded = true
+                }
+                HapticEngine.shared.play(.selection)
+            } label: {
+                HStack(spacing: ModulaSpacing.xs) {
+                    ModulaWordmark(height: 22)
+                    HStack(spacing: -8) {
+                        ForEach(groups) { group in
+                            ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: 24)
+                                .padding(1.5)
+                                .background(
+                                    Circle().strokeBorder(
+                                        group.ring == .unseen ? app.appearance.liveAccent : Color.secondary.opacity(0.4),
+                                        lineWidth: 1.5
+                                    )
+                                )
+                        }
                     }
                 }
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
             }
-            .frame(minHeight: ModulaLayout.minimumTouch)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .transition(reduceMotion ? .opacity : .scale(scale: 0.8, anchor: .top).combined(with: .opacity))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(unseenCount > 0 ? String(localized: "Stories, \(unseenCount) new") : String(localized: "Stories"))
+            .accessibilityHint("Shows whose stories these are")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("home.stories.folded")
         }
-        .buttonStyle(.plain)
-        .transition(reduceMotion ? .opacity : .scale(scale: 0.8, anchor: .top).combined(with: .opacity))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(unseenCount > 0 ? String(localized: "Stories, \(unseenCount) new") : String(localized: "Stories"))
-        .accessibilityHint("Opens the first story")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("home.stories.folded")
+    }
+
+    /// First name for a story pill; the whole name when it is one word,
+    /// and never an empty pill for a blank display name.
+    static func storyFirstName(_ displayName: String) -> String {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? "Story"
     }
 
     private func openStory(_ group: StoryGroup) async {
@@ -1478,11 +1570,13 @@ extension HomeView {
             }
             for media in next.media.prefix(2) {
                 let attachment = ModulaPostMapper.attachment(media)
-                // Round 12: video posters too (same key and size the feed player's poster uses), so a
-                // video card scrolls in with its frame instead of a grey placeholder.
+                // Round 12: video posters too, so a video card scrolls in with its
+                // frame instead of a grey placeholder. 800 px is the size the
+                // player actually asks for (ModulaVideoPlayer); prefetching at
+                // 1,600 decoded four times the pixels into the shared cache.
                 if attachment.kind == .video {
                     ModulaImagePrefetcher.prefetch(url: attachment.bestPreviewURL, cacheKey: "media:\(attachment.id):poster",
-                                                   maximumPixelSize: 1_600, client: app.client)
+                                                   maximumPixelSize: 800, client: app.client)
                     continue
                 }
                 guard attachment.kind == .image else { continue }
@@ -1662,7 +1756,22 @@ struct PostSwipeActions: ViewModifier {
             if dx < 0 { onShare() } else { onSave() }
         }
         armed = false
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.72)) { offset = 0 }
+        // Find 43: the card leaves at the speed the finger left it. The
+        // pan's velocity was already here for the commit decision and was
+        // then thrown away, so a flick and a slow release sprang back
+        // identically. Same response/damping as before, expressed as an
+        // interpolating spring so it can carry that velocity; the units
+        // conversion is the panel maths' (whole remaining distances per
+        // second, clamped), not a second copy of it.
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Self.settleSpring(offset: offset, velocity: velocity.x)) { offset = 0 }
+    }
+
+    /// Response 0.38 / damping 0.72 as stiffness and damping, with the
+    /// release velocity in `interpolatingSpring` units.
+    static func settleSpring(offset: CGFloat, velocity: CGFloat) -> Animation {
+        .interpolatingSpring(stiffness: 273.44, damping: 23.81,
+                             initialVelocity: Double(FullBodyPanelMath.relativeSpringVelocity(
+                                progressVelocity: velocity, progress: offset, target: 0)))
     }
 }
 
@@ -1851,11 +1960,10 @@ private struct HomeCatchUpSection: View {
         // (isEmpty + ForEach). Evaluated once now.
         let posts = self.posts
         return VStack(alignment: .leading, spacing: 10) {
-            ModulaSectionHeader(title: "Catch up", subtitle: "Suggested for you")
-            if posts.isEmpty {
-                Text("You're all caught up.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            // No header over nothing: "Catch up · Suggested for you" sat
+            // above an empty section whenever For You had nothing new.
+            if !posts.isEmpty {
+                ModulaSectionHeader(title: "Catch up", subtitle: "Suggested for you")
             }
             ForEach(posts) { post in
                 Button { onOpen(post) } label: {
@@ -2155,6 +2263,8 @@ struct HomeCaughtUpMarker: View {
                     .padding(.horizontal, 14)
                     .frame(height: 34)
                     .modulaGlass(in: Capsule(), interactive: true)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("home.caughtup.refresh")
@@ -2199,6 +2309,9 @@ struct HomeGlanceChips: View {
                 .padding(.horizontal, 10)
                 .frame(height: 26)
                 .modulaGlass(in: Capsule(), interactive: true)
+                // 44 pt to tap, 26 pt to look at.
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("home.glance.\(id)")
@@ -2327,8 +2440,12 @@ private struct HomeModulesBanner: View {
     private var products: [CatalogueProduct] {
         let installed = app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.moduleId) }
         let recent = ProductHubRecents.load()
-        let head = recent.compactMap { id in installed.first { $0.moduleId == id } }
-        let tail = installed.filter { !recent.contains($0.moduleId) }.sorted { $0.name < $1.name }
+        // Indexed once: a linear search per recent, then a linear
+        // `contains` per installed module, ran on every Home body pass.
+        let byID = Dictionary(installed.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
+        let recentIDs = Set(recent)
+        let head = recent.compactMap { byID[$0] }
+        let tail = installed.filter { !recentIDs.contains($0.moduleId) }.sorted { $0.name < $1.name }
         return head + tail
     }
 
@@ -2372,7 +2489,7 @@ private struct HomeModulesBanner: View {
                 .buttonStyle(.plain)
             } else {
                 ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 14) {
+                    LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(products) { product in
                             Button {
                                 // The guarded choke point: runnable +
@@ -2847,8 +2964,10 @@ struct HomeExtraSection: View {
     /// used to fall back to every installed module under a second
     /// "Your modules" header, duplicating the modules shelf above it.
     private var pinnedProducts: [CatalogueProduct] {
-        ModulesDockPrefs.decode(pinnedRaw)
-            .compactMap { id in app.catalogue.products.first { $0.moduleId == id } }
+        let pinned = ModulesDockPrefs.decode(pinnedRaw)
+        guard !pinned.isEmpty else { return [] }
+        let byID = Dictionary(app.catalogue.products.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
+        return pinned.compactMap { byID[$0] }
     }
 
     var body: some View {
@@ -2890,7 +3009,7 @@ struct HomeExtraSection: View {
             header("Pinned modules", action: "All", route: .productHub(.collection(.installed)))
             Group {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 14) {
+                    LazyHStack(spacing: 14) {
                         ForEach(products) { product in
                             Button {
                                 app.navigation.open(.module(product.moduleId, localPath: nil))
@@ -2923,7 +3042,7 @@ struct HomeExtraSection: View {
                 Text("Star people in Calls to call them from Home.").font(.footnote).foregroundStyle(.secondary)
             } else {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 14) {
+                    LazyHStack(spacing: 14) {
                         ForEach(favs) { c in
                             Button {
                                 if let id = c.conversationID { CallsActions.call(id, kind: .audio, app: app) }
@@ -2996,7 +3115,7 @@ struct HomeExtraSection: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Reels").font(.headline).foregroundStyle(.primary)
-                    Text("Short videos from people you follow").font(.caption).foregroundStyle(.secondary)
+                    Text("Short videos in Modula").font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Label("Watch", systemImage: "play.fill").font(.caption.weight(.bold))
                         .foregroundStyle(Color.modulaOnPrimary)
@@ -3171,9 +3290,18 @@ struct HomeBriefingCard: View {
         return out
     }
 
-    private func title(_ now: Date) -> String {
-        let h = Calendar.current.component(.hour, from: now)
-        return h < 12 ? "Morning briefing" : (h < 18 ? "Afternoon briefing" : "Evening briefing")
+    private func title(_ now: Date) -> String { Self.title(for: now) }
+
+    /// Same clock as the greeting above it. The briefing used `hour < 12`
+    /// alone, so at 03:11 the hero said "Good night" over a "Morning
+    /// briefing" (2026-12-12 video).
+    static func title(for date: Date, calendar: Calendar = .current) -> String {
+        switch calendar.component(.hour, from: date) {
+        case 5..<12: "Morning briefing"
+        case 12..<17: "Afternoon briefing"
+        case 17..<22: "Evening briefing"
+        default: "Night briefing"
+        }
     }
 
     var body: some View {
@@ -3185,7 +3313,7 @@ struct HomeBriefingCard: View {
                 HapticEngine.shared.play(.selection)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "sun.horizon.fill").symbolRenderingMode(.multicolor)
+                    Image(systemName: HomeGreeting.symbol(for: now)).symbolRenderingMode(.multicolor)
                     Text(title(now)).font(.caption.weight(.bold))
                     if !expanded, let first = list.first {
                         Text("· \(first.text)").font(.caption).lineLimit(1).opacity(0.9)
@@ -3202,13 +3330,24 @@ struct HomeBriefingCard: View {
             .accessibilityValue(expanded ? "Expanded" : (list.first?.text ?? ""))
             if expanded {
                 ForEach(Array(list.enumerated()), id: \.element.id) { index, item in
-                    Button { item.action?() } label: {
-                        Label(item.text, systemImage: item.symbol)
-                            .font(.caption.weight(.semibold)).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    // Only the row that goes somewhere is a button; the
+                    // rest were disabled buttons, which VoiceOver reads
+                    // as dimmed controls instead of plain facts.
+                    Group {
+                        if let action = item.action {
+                            Button(action: action) {
+                                Label(item.text, systemImage: item.symbol)
+                                    .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Label(item.text, systemImage: item.symbol)
+                                .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(item.action == nil)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
                     .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82).delay(Double(index) * 0.04), value: expanded)
                 }
@@ -3424,10 +3563,10 @@ enum MolibooSaysNote {
         let care = MolibooCareStore.shared.state(for: kind.rawValue)
         let life = MolibooCareStore.shared.life(for: kind.rawValue)
         let streak = MascotProgressStore.shared.streak
-        switch dayMood.tone {
-        case .needsCare, .sleepy, .missedYou, .celebrate: return dayMood.line
-        case .happy, .calm: break
-        }
+        // Never the hero's own line: the mood line is already on screen
+        // a few cards up, and this card repeated it word for word
+        // ("Pip is getting sleepy…" twice in one scroll, 2026-12-12
+        // video). The note below is the second true thing, or a quiet one.
         if let moment = life.moments.first {
             return moment.text
         }

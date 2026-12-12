@@ -531,7 +531,13 @@ enum ModulaImageDiskCache {
     nonisolated static func read(_ key: String) -> Data? {
         let url = file(for: key)
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        // LRU touch, at most daily: this was a filesystem write on every
+        // cache hit — every avatar, every card, every scroll back — to
+        // maintain an ordering the trim only reads at 250 MB.
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        if modified.map({ Date().timeIntervalSince($0) > 86_400 }) ?? true {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        }
         return data
     }
 

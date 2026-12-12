@@ -41,7 +41,7 @@ enum CustomFeedRule: Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .profiles: "Profiles"
+        case .profiles: "Identities"
         case .following: "People you follow"
         case .hashtags: "Hashtags"
         case .topics: "Topics"
@@ -228,7 +228,7 @@ struct FeedBuilderDraft: Hashable, Sendable {
             errors.append("The description must be at most 280 characters.")
         }
         if rules.isEmpty {
-            errors.append("Add at least one rule — a hashtag, topic, keyword, profile, or people you follow.")
+            errors.append("Add at least one rule — a hashtag, topic, keyword, identity, or people you follow.")
         } else if rules.count > Self.maxRules {
             errors.append("A feed can have at most 20 rules.")
         }
