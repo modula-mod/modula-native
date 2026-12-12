@@ -192,11 +192,11 @@ final class LiveTests: XCTestCase {
         )
         XCTAssertEqual(
             LiveError.from(APIError.rejected(403, "LIVE_FOLLOWERS_REQUIRED")).userFacingMessage,
-            "You need 1,000 followers to go live."
+            "You don't have enough followers to go live yet."
         )
         XCTAssertEqual(
             LiveError.from(APIError.rejected(403, "LIVE_AGE_REQUIRED")).userFacingMessage,
-            "You must be 18 or over to go live."
+            "You don't meet the minimum age to go live."
         )
         XCTAssertEqual(
             LiveError.from(APIError.rejected(503, "CAPABILITY_UNAVAILABLE")).userFacingMessage,
@@ -328,12 +328,12 @@ final class LiveTests: XCTestCase {
         )
         XCTAssertEqual(
             LiveError.from(APIError.rejected(403, "LIVE_UNDERAGE")).userFacingMessage,
-            "You must be 18 or over to go live."
+            "You don't meet the minimum age to go live."
         )
         // Server codes the first review found unmapped (server #371).
         XCTAssertEqual(
             LiveError.from(APIError.rejected(403, "LIVE_MIN_FOLLOWERS")).userFacingMessage,
-            "You need 1,000 followers to go live."
+            "You don't have enough followers to go live yet."
         )
         XCTAssertEqual(
             LiveError.from(APIError.rejected(409, "LIVE_INVALID_STATE")).userFacingMessage,
@@ -547,5 +547,36 @@ final class LiveChatSendStateTests: XCTestCase {
         XCTAssertFalse(LiveError.missingLiveKitURL.chatOutcomeUnknown)
         XCTAssertFalse(LiveError.notFound.chatOutcomeUnknown)
         XCTAssertFalse(LiveError.rateLimited.chatOutcomeUnknown)
+    }
+
+    func testCM3EligibilityCopyIsProbeDriven() {
+        let custom = LiveCapabilities(enabled: true, liveKitURL: nil, maxDurationSeconds: 3600, maxCoHosts: 0, minFollowers: 250, minAge: 21)
+        XCTAssertEqual(LiveError.notEligible("LIVE_FOLLOWERS_REQUIRED").userFacingMessage(capabilities: custom),
+                       "You need 250 followers to go live.")
+        XCTAssertEqual(LiveError.notEligible("LIVE_UNDERAGE").userFacingMessage(capabilities: custom),
+                       "You must be 21 or over to go live.")
+        let zero = LiveCapabilities(enabled: true, liveKitURL: nil, maxDurationSeconds: 3600, maxCoHosts: 0, minFollowers: 0, minAge: 0)
+        XCTAssertFalse(LiveError.notEligible("LIVE_MIN_FOLLOWERS").userFacingMessage(capabilities: zero).contains("0"))
+        XCTAssertFalse(LiveError.notEligible("LIVE_AGE_REQUIRED").userFacingMessage(capabilities: zero).contains("18"))
+        // Generic ineligibility is never guessed, even with a probe.
+        XCTAssertEqual(LiveError.notEligible("LIVE_NOT_ELIGIBLE").userFacingMessage(capabilities: custom),
+                       "Your account can't go live yet.")
+        XCTAssertFalse(LiveCapabilities.disabled.enabled)
+    }
+
+    func testCM3ChatScrollPolicy() {
+        XCTAssertTrue(LiveChatScrollPolicy.isAtBottom(offsetY: 0, containerHeight: 260, contentHeight: 100))
+        XCTAssertTrue(LiveChatScrollPolicy.isAtBottom(offsetY: 720, containerHeight: 260, contentHeight: 1000))
+        XCTAssertFalse(LiveChatScrollPolicy.isAtBottom(offsetY: 100, containerHeight: 260, contentHeight: 1000))
+        XCTAssertTrue(LiveChatScrollPolicy.shouldFollow(atBottom: true, oldCount: 3, newCount: 4))
+        XCTAssertFalse(LiveChatScrollPolicy.shouldFollow(atBottom: false, oldCount: 3, newCount: 4))
+        XCTAssertTrue(LiveChatScrollPolicy.shouldOfferNewComments(atBottom: false, oldCount: 3, newCount: 4))
+        XCTAssertFalse(LiveChatScrollPolicy.shouldOfferNewComments(atBottom: false, oldCount: 4, newCount: 4))
+    }
+
+    func testCM3HeartMotion() {
+        XCTAssertEqual(LiveHeartMotion.make(reduceMotion: true, risen: true, xJitter: 5, drift: 20),
+                       LiveHeartMotion(offsetX: 5, offsetY: 0, scale: 1, opacity: 0))
+        XCTAssertEqual(LiveHeartMotion.make(reduceMotion: false, risen: true, xJitter: 5, drift: 20).offsetX, 25)
     }
 }

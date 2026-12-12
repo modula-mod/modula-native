@@ -98,6 +98,9 @@ struct LiveNowView: View {
 
     private func content(store: LiveNowStore) -> some View {
         List {
+            if (store.loadState == .loading || store.loadState == .idle) && store.liveStreams.isEmpty && store.scheduledStreams.isEmpty {
+                Section { ProgressView("Loading live\u{2026}") }
+            }
             if store.loadState == .failed {
                 Section {
                     Text(store.errorMessage ?? "Couldn't load live streams.")

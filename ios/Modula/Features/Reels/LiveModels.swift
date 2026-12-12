@@ -215,7 +215,7 @@ struct LiveCapabilities: Equatable, Sendable {
     var minAge: Int
 
     static let disabled = LiveCapabilities(enabled: false, liveKitURL: nil, maxDurationSeconds: 4 * 3600, maxCoHosts: 0, minFollowers: 0, minAge: 0)
-    static let `default` = LiveCapabilities(enabled: true, liveKitURL: nil, maxDurationSeconds: 4 * 3600, maxCoHosts: 0, minFollowers: 0, minAge: 0)
+    // Deliberately no enabled `default`: only the server probe can say Live is on.
 
     var maxDurationText: String {
         let hours = maxDurationSeconds / 3600
@@ -259,16 +259,30 @@ enum LiveError: Error, LocalizedError, Equatable {
 
     var errorDescription: String? { userFacingMessage }
 
-    var userFacingMessage: String {
+    var userFacingMessage: String { userFacingMessage(capabilities: nil) }
+
+    /// CM3: eligibility numbers come only from the probe that admitted the
+    /// flow. APIError.rejected carries status+code only (no counts), so a
+    /// missing/zero threshold stays number-free and generic ineligibility
+    /// is never guessed to be followers.
+    func userFacingMessage(capabilities: LiveCapabilities?) -> String {
         switch self {
         case .capabilityUnavailable(_):
             "Live isn't available yet. The streaming service is still being set up."
         case .notEligible(let code):
             switch code {
-            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS", "LIVE_NOT_ELIGIBLE":
-                "You need 1,000 followers to go live."
+            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS":
+                if let n = capabilities?.minFollowers, n > 0 {
+                    "You need \(n.formatted()) followers to go live."
+                } else {
+                    "You don't have enough followers to go live yet."
+                }
             case "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE":
-                "You must be 18 or over to go live."
+                if let n = capabilities?.minAge, n > 0 {
+                    "You must be \(n) or over to go live."
+                } else {
+                    "You don't meet the minimum age to go live."
+                }
             case "LIVE_AGE_DECLARATION_REQUIRED":
                 "Confirm your date of birth to go live."
             case "LIVE_AGE_DECLARATION_EXISTS":
@@ -377,6 +391,36 @@ enum LiveError: Error, LocalizedError, Equatable {
             }
         }
         return .underlying(api)
+    }
+}
+
+// MARK: - CM3 chat / motion policies (pure, tested)
+
+enum LiveChatScrollPolicy {
+    static func isAtBottom(offsetY: Double, containerHeight: Double, contentHeight: Double, bottomInset: Double = 0, threshold: Double = 48) -> Bool {
+        contentHeight <= containerHeight || offsetY + containerHeight >= contentHeight + bottomInset - threshold
+    }
+    /// Follow only growth the reader is already watching; never yank
+    /// someone reading older chat to the bottom.
+    static func shouldFollow(atBottom: Bool, oldCount: Int, newCount: Int) -> Bool {
+        atBottom && newCount > oldCount
+    }
+    static func shouldOfferNewComments(atBottom: Bool, oldCount: Int, newCount: Int) -> Bool {
+        !atBottom && newCount > oldCount
+    }
+}
+
+struct LiveHeartMotion: Equatable {
+    var offsetX: Double; var offsetY: Double; var scale: Double; var opacity: Double
+    static func make(reduceMotion: Bool, risen: Bool, xJitter: Double, drift: Double) -> LiveHeartMotion {
+        if reduceMotion {
+            // Opacity only: no travel or scale.
+            return LiveHeartMotion(offsetX: xJitter, offsetY: 0, scale: 1, opacity: risen ? 0 : 1)
+        }
+        return LiveHeartMotion(offsetX: xJitter + (risen ? drift : 0),
+                               offsetY: risen ? -260 : 0,
+                               scale: risen ? 1.2 : 0.6,
+                               opacity: risen ? 0 : 1)
     }
 }
 

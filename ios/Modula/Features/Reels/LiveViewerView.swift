@@ -31,6 +31,8 @@ struct LiveViewerView: View {
     @State private var showReport = false
     @State private var reportSent = false
     @State private var followBusy = false
+    @State private var chatAtBottom = true
+    @State private var hasNewComments = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let reactionEmojis = ["❤️", "👏", "🔥", "😂", "🎉"]
@@ -148,7 +150,7 @@ struct LiveViewerView: View {
                 Image(systemName: "ellipsis")
                     .font(.headline)
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                     .modulaGlass(in: Circle(), interactive: true)
             }
             .accessibilityIdentifier("live.viewer.more")
@@ -166,7 +168,7 @@ struct LiveViewerView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
-                .frame(height: 30)
+                .frame(minHeight: ModulaLayout.minimumTouch)
                 .modulaGlass(in: Capsule(), interactive: true, tint: isFollowing == true ? .white.opacity(0.25) : .red)
         }
         .buttonStyle(.plain)
@@ -192,16 +194,39 @@ struct LiveViewerView: View {
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                         .id(comment.id)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
             .frame(maxWidth: 280, maxHeight: 260)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)], startPoint: .top, endPoint: .bottom))
-            .onChange(of: comments.count) { _, _ in
-                if let last = comments.filter({ !$0.isDeleted }).last {
-                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                LiveChatScrollPolicy.isAtBottom(offsetY: Double(geo.contentOffset.y), containerHeight: Double(geo.containerSize.height), contentHeight: Double(geo.contentSize.height), bottomInset: Double(geo.contentInsets.bottom))
+            } action: { _, atBottom in
+                chatAtBottom = atBottom
+                if atBottom { hasNewComments = false }
+            }
+            .onChange(of: comments.count) { old, new in
+                if LiveChatScrollPolicy.shouldFollow(atBottom: chatAtBottom, oldCount: old, newCount: new),
+                   let last = comments.filter({ !$0.isDeleted }).last {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(last.id, anchor: .bottom) }
+                } else if LiveChatScrollPolicy.shouldOfferNewComments(atBottom: chatAtBottom, oldCount: old, newCount: new) {
+                    hasNewComments = true
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if hasNewComments {
+                    Button("New comments") {
+                        hasNewComments = false
+                        if let last = comments.filter({ !$0.isDeleted }).last {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(minHeight: ModulaLayout.minimumTouch)
+                    .modulaGlass(in: Capsule(), interactive: true)
+                    .accessibilityIdentifier("live.comments.new")
                 }
             }
         }

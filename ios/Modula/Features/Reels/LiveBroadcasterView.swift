@@ -33,6 +33,7 @@ struct LiveBroadcasterView: View {
     @State private var birthdate = Calendar.current.date(byAdding: .year, value: -25, to: Date()) ?? Date()
     @State private var birthdateConfirmed: Bool = UserDefaults.standard.bool(forKey: LiveBirthdateDefaults.confirmedKey)
     @State private var stats = LiveSessionStats()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Phase { case setup, live, summary }
 
@@ -120,13 +121,13 @@ struct LiveBroadcasterView: View {
             try await engine.connect(url: token.url, token: token.token, publish: true)
             stream = live
             stats.startedAt = Date()
-            withAnimation { phase = .live }
+            withAnimation(reduceMotion ? nil : .default) { phase = .live }
         } catch {
             // A failed start must not leave a half-connected room or an
             // orphaned scheduled stream behind.
             await engine.disconnect()
             if let created { try? await repository.cancelStream(id: created.id) }
-            errorMessage = (error as? LiveError)?.userFacingMessage
+            errorMessage = (error as? LiveError)?.userFacingMessage(capabilities: capabilities)
                 ?? (error as? LocalizedError)?.errorDescription
                 ?? "Couldn't start your live. Try again."
         }
@@ -144,7 +145,7 @@ struct LiveBroadcasterView: View {
         }
         stats.duration = Date().timeIntervalSince(stats.startedAt ?? Date())
         await engine.disconnect()
-        withAnimation { phase = .summary }
+        withAnimation(reduceMotion ? nil : .default) { phase = .summary }
     }
 }
 
@@ -271,7 +272,7 @@ private struct LiveBroadcasterSetupView: View {
                     .font(.system(size: 120, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .contentTransition(.numericText(countsDown: true))
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                     .accessibilityLabel("Going live in \(countdown)")
             }
         }
@@ -324,7 +325,7 @@ private struct LiveBroadcasterSetupView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.8))
                     .padding(.horizontal, 10)
-                    .frame(height: 34)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
                     .modulaGlass(in: Capsule(), interactive: false)
                     .accessibilityLabel("Everyone can watch this live")
             }
@@ -338,7 +339,7 @@ private struct LiveBroadcasterSetupView: View {
             .lineLimit(1)
             .foregroundStyle(.white)
             .padding(.horizontal, 10)
-            .frame(height: 34)
+            .frame(minHeight: ModulaLayout.minimumTouch)
             .modulaGlass(in: Capsule(), interactive: true, tint: on ? .white.opacity(0.25) : nil)
             .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -382,6 +383,8 @@ private struct LiveBroadcasterRoomView: View {
     @State private var modError: String?
     @State private var elapsed: TimeInterval = 0
     @State private var endedRemotely = false
+    @State private var chatAtBottom = true
+    @State private var hasNewComments = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -486,7 +489,7 @@ private struct LiveBroadcasterRoomView: View {
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(comments.filter { !$0.isDeleted }) { comment in
-                        Button { modTarget = comment } label: {
+                        HStack(alignment: .center, spacing: 6) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(comment.authorHandle.isEmpty ? "viewer" : comment.authorHandle)
                                     .font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.8))
@@ -494,23 +497,53 @@ private struct LiveBroadcasterRoomView: View {
                             }
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
+                            Button { modTarget = comment } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .foregroundStyle(.white)
+                                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Moderate comment from \(comment.authorHandle.isEmpty ? "viewer" : comment.authorHandle)")
                         }
-                        .buttonStyle(.plain)
                         .id(comment.id)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
             .frame(maxWidth: 280, maxHeight: 260)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)], startPoint: .top, endPoint: .bottom))
-            .onChange(of: comments.count) { _, _ in
-                if let last = comments.filter({ !$0.isDeleted }).last {
-                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                LiveChatScrollPolicy.isAtBottom(offsetY: Double(geo.contentOffset.y), containerHeight: Double(geo.containerSize.height), contentHeight: Double(geo.contentSize.height), bottomInset: Double(geo.contentInsets.bottom))
+            } action: { _, atBottom in
+                chatAtBottom = atBottom
+                if atBottom { hasNewComments = false }
+            }
+            .onChange(of: comments.count) { old, new in
+                if LiveChatScrollPolicy.shouldFollow(atBottom: chatAtBottom, oldCount: old, newCount: new),
+                   let last = comments.filter({ !$0.isDeleted }).last {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(last.id, anchor: .bottom) }
+                } else if LiveChatScrollPolicy.shouldOfferNewComments(atBottom: chatAtBottom, oldCount: old, newCount: new) {
+                    hasNewComments = true
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if hasNewComments {
+                    Button("New comments") {
+                        hasNewComments = false
+                        if let last = comments.filter({ !$0.isDeleted }).last {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(minHeight: ModulaLayout.minimumTouch)
+                    .modulaGlass(in: Capsule(), interactive: true)
+                    .accessibilityIdentifier("live.comments.new")
                 }
             }
         }
-        .accessibilityLabel("Live comments. Long-press a comment to moderate it.")
+        .accessibilityLabel("Live comments")
     }
 
     private var sideActions: some View {
@@ -524,14 +557,20 @@ private struct LiveBroadcasterRoomView: View {
                 systemImage: engine.isMicrophoneEnabled ? "mic.fill" : "mic.slash.fill",
                 foreground: .white
             ) {
-                Task { try? await engine.setMicrophoneEnabled(!engine.isMicrophoneEnabled) }
+                Task {
+                    do { try await engine.setMicrophoneEnabled(!engine.isMicrophoneEnabled); modError = nil }
+                    catch { modError = engine.isMicrophoneEnabled ? "Couldn't mute the microphone. It is still on." : "Couldn't unmute the microphone. It is still off." }
+                }
             }
             ModulaGlassIconButton(
                 title: engine.isCameraEnabled ? "Turn camera off" : "Turn camera on",
                 systemImage: engine.isCameraEnabled ? "video.fill" : "video.slash.fill",
                 foreground: .white
             ) {
-                Task { try? await engine.setCameraEnabled(!engine.isCameraEnabled) }
+                Task {
+                    do { try await engine.setCameraEnabled(!engine.isCameraEnabled); modError = nil }
+                    catch { modError = engine.isCameraEnabled ? "Couldn't turn the camera off. It is still on." : "Couldn't turn the camera on. It is still off." }
+                }
             }
             ModulaGlassIconButton(title: "Flip camera", systemImage: "arrow.triangle.2.circlepath.camera", foreground: .white) {
                 Task { await engine.flipCamera() }
