@@ -429,6 +429,12 @@ final class E2EEService {
         /// silently re-trusted. The UI surfaces the blocking key-change
         /// warning from this flag.
         var identityKeyChanged: Bool = false
+        /// Find 168: the server's disappearing timer for this
+        /// envelope, if any. Plumbed through so the read-signal
+        /// decision can tell an ordinary envelope from one whose
+        /// expiry that signal starts — never guessed from the
+        /// conversation's current timer, which may have changed.
+        var disappearingSeconds: Int? = nil
     }
 
     /// The result of one receive pass: the decrypted envelopes plus the
@@ -539,7 +545,8 @@ final class E2EEService {
                 text: text,
                 createdAt: item["createdAt"]?.string,
                 targetEnvelopeID: item["targetEnvelopeId"]?.string,
-                identityKeyChanged: keyChanged
+                identityKeyChanged: keyChanged,
+                disappearingSeconds: item["disappearingSeconds"]?.int
             ))
         }
         return ReceiveBatch(envelopes: received, tombstonedEnvelopeIDs: page.tombstonedEnvelopeIDs)

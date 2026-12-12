@@ -239,4 +239,70 @@ final class MolibooGenesisTests: XCTestCase {
         XCTAssertEqual(
             MolibooCertificateVerificationState(serverValue: nil), .unknown)
     }
+
+    // MARK: - Certificate presentation (2026-12-12 UI overhaul)
+
+    /// The keepsake card prints the server's facts, humanises the wire
+    /// transfer value, and gives each copy button its own VoiceOver name.
+    func testCertificatePresentationPrintsServerFactsOnly() throws {
+        let companion = try XCTUnwrap(MolibooGenesisCompanion(json: companionJSON(name: .string("Nebbi"))))
+        let fields = MolibooCertificatePresentation.fields(
+            genesis: companion, certificate: companion.embeddedCertificate)
+        XCTAssertEqual(fields.map(\.label),
+                       ["Registry ID", "Certificate ID", "Born", "Origin", "Family",
+                        "Bond", "Transfer status", "Issued"])
+        XCTAssertEqual(fields.first { $0.label == "Transfer status" }?.value, "Non-transferable")
+        XCTAssertEqual(fields.first { $0.label == "Registry ID" }?.copyLabel, "Copy registry id")
+        XCTAssertEqual(fields.first { $0.label == "Certificate ID" }?.copyLabel, "Copy certificate id")
+        XCTAssertEqual(fields.filter(\.copyable).map(\.label), ["Registry ID", "Certificate ID"])
+    }
+
+    /// A payload that omits origin, bond, dates and the certificate must
+    /// produce no invented rows — the old card defaulted "Modula Genesis"
+    /// and "Original" into the record.
+    func testCertificatePresentationOmitsMissingFields() throws {
+        let companion = try XCTUnwrap(MolibooGenesisCompanion(json: .object([
+            "registryId": .string("MLB-GEN-1"),
+            "transferStatus": .string("non-transferable"),
+        ])))
+        let fields = MolibooCertificatePresentation.fields(genesis: companion, certificate: nil)
+        // No Family row (no server, DNA, certificate or canon-number
+        // source) and no Transfer row (no certificate status; the
+        // companion flag also reads false when the field is omitted).
+        XCTAssertEqual(fields.map(\.label), ["Registry ID"])
+        XCTAssertFalse(fields.contains {
+            ["Modula Genesis", "Original", "Unique lineage", "Non-transferable"].contains($0.value)
+        })
+    }
+
+    /// A server-sent character number is a real family source (canon
+    /// label); a number the canon does not cover produces no Family row.
+    func testCertificatePresentationFamilyFromCanonNumberOnly() throws {
+        let numbered = try XCTUnwrap(MolibooGenesisCompanion(json: .object([
+            "registryId": .string("MLB-GEN-2"),
+            "characterNumber": .number(72),
+        ])))
+        let fields = MolibooCertificatePresentation.fields(genesis: numbered, certificate: nil)
+        XCTAssertEqual(fields.first { $0.label == "Family" }?.value, "Stardust / Cosmic")
+        let uncovered = try XCTUnwrap(MolibooGenesisCompanion(json: .object([
+            "registryId": .string("MLB-GEN-3"),
+            "characterNumber": .number(999),
+        ])))
+        XCTAssertFalse(MolibooCertificatePresentation.fields(genesis: uncovered, certificate: nil)
+            .contains { $0.label == "Family" })
+    }
+
+    /// Only the signed state may say signed or verified. The recorded,
+    /// unsigned certificate is stated plainly.
+    func testCertificateVerificationCopyNeverClaimsUnsignedIsSigned() {
+        for state in [MolibooCertificateVerificationState.pending, .invalid, .unknown] {
+            let copy = MolibooCertificatePresentation.verificationTitle(state)
+                + " " + MolibooCertificatePresentation.verificationDetail(state)
+            XCTAssertFalse(copy.contains("Verified by"), "\(state) must not claim verification")
+            XCTAssertFalse(copy.hasPrefix("Signed"), "\(state) must not claim a signature")
+        }
+        XCTAssertTrue(MolibooCertificatePresentation.verificationTitle(.pending)
+            .contains("awaiting countersignature"))
+        XCTAssertTrue(MolibooCertificatePresentation.verificationTitle(.signed).hasPrefix("Signed"))
+    }
 }

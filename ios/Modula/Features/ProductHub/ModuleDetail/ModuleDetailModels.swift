@@ -797,3 +797,78 @@ enum ProductHubPermissionLanguage {
         return "\(joined.prefix(1).uppercased())\(joined.dropFirst()) the data it stores in your account."
     }
 }
+
+// MARK: - Reviews (real, read-only)
+
+/// One review from `GET /v1/registry/modules/:id/reviews`: a person's own
+/// rating and words, for the version they reviewed. The server returns
+/// only the public handle, excludes hidden reviews, and (#442) counts one
+/// rating per account in the listing aggregate — so this section never
+/// restates an aggregate of its own, which on an older server could
+/// disagree with the listing. Individual reviews are shown as what they
+/// are, however few; the honesty threshold governs averages, not people.
+struct ProductReview: Equatable, Sendable, Identifiable {
+    let id: String
+    let version: String
+    let rating: Int
+    let text: String?
+    let authorHandle: String?
+    let isOwn: Bool
+    let createdAt: Date?
+
+    init?(json: JSONValue) {
+        guard let id = json["reviewId"]?.string, !id.isEmpty,
+              let rating = json["rating"]?.int, (1...5).contains(rating) else { return nil }
+        self.id = id
+        version = json["version"]?.string ?? ""
+        self.rating = rating
+        let raw = json["reviewText"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = (raw?.isEmpty ?? true) ? nil : raw.map { String($0.prefix(2000)) }
+        let handle = json["authorHandle"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        authorHandle = (handle?.isEmpty ?? true) ? nil : handle
+        isOwn = json["isOwnReview"]?.bool ?? false
+        createdAt = ModuleListing.date(json["createdAt"]?.string)
+    }
+
+    /// Who wrote it, in words. A missing handle is not dressed up as a
+    /// name, and your own review says so.
+    var authorLine: String {
+        if isOwn { return "Your review" }
+        guard let authorHandle else { return "A Modula member" }
+        return authorHandle.hasPrefix("@") ? authorHandle : "@\(authorHandle)"
+    }
+}
+
+struct ProductReviewPage: Equatable, Sendable {
+    let reviews: [ProductReview]
+    let nextCursor: String?
+
+    init(json: JSONValue) {
+        reviews = (json["reviews"]?.array ?? []).prefix(100).compactMap(ProductReview.init(json:))
+        let cursor = json["nextCursor"]?.string
+        nextCursor = (cursor?.isEmpty ?? true) ? nil : cursor
+    }
+
+    /// A later page appended without ever showing one review twice.
+    static func merging(_ existing: [ProductReview], _ page: [ProductReview]) -> [ProductReview] {
+        var seen = Set(existing.map(\.id))
+        return existing + page.filter { seen.insert($0.id).inserted }
+    }
+}
+
+extension GreenfieldClient {
+    /// Reviews need an account on the server (any account may read them);
+    /// the caller only asks when signed in.
+    func productReviews(_ moduleID: String, cursor: String? = nil) async throws -> ProductReviewPage {
+        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
+        var route = "/v1/registry/modules/\(path)/reviews?limit=10"
+        if let cursor {
+            let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+            guard let encoded = cursor.addingPercentEncoding(withAllowedCharacters: safe) else {
+                throw APIError.invalidResponse
+            }
+            route += "&cursor=\(encoded)"
+        }
+        return ProductReviewPage(json: try await authenticatedJSON("GET", path: route))
+    }
+}

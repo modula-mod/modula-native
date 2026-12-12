@@ -363,4 +363,107 @@ final class Round47Tests: XCTestCase {
         home.ingestPublished(post("public", "public"))
         XCTAssertEqual(home.state(for: .following).items.map(\.id), ["public"])
     }
+
+    // MARK: - Find 226: article reader images + trust context
+
+    private func find226Article(imageUrls: String?) throws -> SocialArticle {
+        let map = imageUrls.map { ",\"imageUrls\":\($0)" } ?? ""
+        let json = """
+        {"title":"Pictures","headerImageUrl":"https://api.modula.digital/h.png",
+         "excerpt":"x","readingTimeMinutes":1,"wordCount":3\(map),
+         "body":[{"type":"paragraph","spans":[{"text":"Before."}]},
+                 {"type":"image","attachmentId":"att-1","altText":"Uploaded","caption":"Mine"},
+                 {"type":"image","url":"https://example.com/external.png","altText":"External"}]}
+        """
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        return try XCTUnwrap(SocialArticle(json: value))
+    }
+
+    private func find226Images(_ article: SocialArticle) -> [SocialPostMedia] {
+        article.blocks.compactMap { if case .image(let media, _) = $0 { media } else { nil } }
+    }
+
+    func testFind226ImageUrlsMapResolvesAttachmentBlocksOnly() throws {
+        let article = try find226Article(
+            imageUrls: "{\"att-1\":\"https://api.modula.digital/v1/attachments/att-1/content\",\"head-1\":\"https://api.modula.digital/h.png\"}"
+        )
+        let images = find226Images(article)
+        XCTAssertEqual(images.count, 2)
+        XCTAssertEqual(images[0].id, "att-1")
+        XCTAssertEqual(images[0].url?.absoluteString, "https://api.modula.digital/v1/attachments/att-1/content")
+        XCTAssertEqual(images[1].url?.absoluteString, "https://example.com/external.png", "external blocks untouched")
+
+        // An explicit block URL always wins over the map.
+        let both = try XCTUnwrap(SocialArticleBlock(
+            json: .object(["type": .string("image"), "attachmentId": .string("att-1"),
+                           "url": .string("https://example.com/wins.png")]),
+            imageUrls: ["att-1": "https://api.modula.digital/loses.png"]
+        ))
+        if case .image(let media, _) = both {
+            XCTAssertEqual(media.url?.absoluteString, "https://example.com/wins.png")
+        } else { XCTFail("expected image block") }
+    }
+
+    func testFind226AbsentMapKeepsHonestPlaceholderAndEncoderSendsAttachmentOnly() throws {
+        let old = try find226Article(imageUrls: nil)
+        XCTAssertNil(find226Images(old)[0].url, "older server: no URL invented")
+        XCTAssertEqual(find226Images(old)[1].url?.absoluteString, "https://example.com/external.png")
+
+        // A resolved block re-encodes as attachmentId only — never both,
+        // which the server's attachmentId XOR url input would refuse.
+        let resolved = try find226Article(imageUrls: "{\"att-1\":\"https://api.modula.digital/a.png\"}")
+        let encoded = resolved.blocks[1].jsonValue()
+        XCTAssertEqual(encoded["attachmentId"]?.string, "att-1")
+        XCTAssertNil(encoded["url"])
+    }
+
+    func testFind226TrustContextComesOnlyFromThePostDTO() {
+        let created = Date(timeIntervalSince1970: 1_700_000_000)
+        func post(author: SocialAuthor?, edited: Bool, note: CommunityNote?) -> SocialPost {
+            var post = SocialPost(
+                id: "p226", author: author, createdAt: created,
+                editedAt: edited ? created.addingTimeInterval(3_600) : nil,
+                feed: nil, text: "x", kind: .article, visibility: .public, audience: "public",
+                media: [], link: nil, module: nil, glowColour: nil,
+                engagement: .init(liked: false, saved: false, reposted: false, viewerReaction: nil,
+                                  likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0,
+                                  reactionCount: 0))
+            post.communityNote = note
+            return post
+        }
+        let author = SocialAuthor(
+            id: "a1", handle: "writer", displayName: "Writer", avatarURL: nil, isVerified: true,
+            affiliations: [AffiliationByline(pageActorId: "pg1", pageHandle: "paper",
+                                             pageDisplayName: "The Paper", title: "Editor")],
+            page: ProfilePageBlock(category: "media", about: nil, links: [],
+                                   verifiedOrganisation: true, teamCount: 1))
+        let full = ArticleReaderTrustContext(post: post(
+            author: author, edited: true,
+            note: CommunityNote(id: "n1", text: "Context.", shown: true)))
+        XCTAssertEqual(full.displayName, "Writer"); XCTAssertEqual(full.handle, "writer")
+        XCTAssertTrue(full.showsVerificationBadge); XCTAssertEqual(full.affiliationCount, 1)
+        XCTAssertTrue(full.isPage); XCTAssertTrue(full.isEdited); XCTAssertTrue(full.showsCommunityNote)
+
+        // Nothing in the DTO, nothing in the header; an unshown note and an
+        // unverified person stay exactly that.
+        let bare = ArticleReaderTrustContext(post: post(author: nil, edited: false, note: nil))
+        XCTAssertNil(bare.displayName); XCTAssertNil(bare.handle)
+        XCTAssertFalse(bare.showsVerificationBadge); XCTAssertEqual(bare.affiliationCount, 0)
+        XCTAssertFalse(bare.isPage); XCTAssertFalse(bare.isEdited); XCTAssertFalse(bare.showsCommunityNote)
+        let unshown = ArticleReaderTrustContext(post: post(
+            author: SocialAuthor(id: "a2", handle: "", displayName: "Plain", avatarURL: nil),
+            edited: false, note: CommunityNote(id: "n2", text: "Pending.", shown: false)))
+        XCTAssertNil(unshown.handle, "empty handle renders no @")
+        XCTAssertFalse(unshown.showsVerificationBadge)
+        XCTAssertFalse(unshown.showsCommunityNote, "server decides shown, never the reader")
+    }
+
+    func testFind226RememberedTextScaleValidates() {
+        for choice in ArticleReaderTextScale.choices {
+            XCTAssertEqual(ArticleReaderTextScale.validated(Double(choice)), choice)
+        }
+        XCTAssertEqual(ArticleReaderTextScale.validated(0), 1.0)
+        XCTAssertEqual(ArticleReaderTextScale.validated(4.2), 1.0)
+        XCTAssertEqual(ArticleReaderTextScale.validated(-1), 1.0)
+    }
 }

@@ -37,6 +37,10 @@ enum AccountScopedDefaultsPurge {
         // Search
         "search.recentPeople.v1",
         "search.saved.v1",
+        // Find 262A: the sidebar's own recent searches are content too.
+        // This key was missing, so the terms survived an identity switch
+        // while every other recent-search key was purged.
+        "shell.sidebar.recentSearches",
 
         // Discover / social suggestions
         "discover.search.recents.v1",

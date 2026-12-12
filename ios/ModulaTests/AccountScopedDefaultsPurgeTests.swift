@@ -143,6 +143,65 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
         }
     }
 
+    /// Find 262A: the sidebar's recent searches were the one recent-search
+    /// key the purge missed, so the terms -- content -- survived an
+    /// identity switch. The exact key is pinned against the owning store,
+    /// the purge removes it beside the adjacent recent-search keys, and
+    /// because the sidebar reads UserDefaults on every render with no
+    /// cached copy, the next identity's first remembered search cannot
+    /// resurrect the departing identity's terms.
+    func testPurgeRemovesSidebarRecentSearchesAndLaterSearchCannotResurrectThem() {
+        XCTAssertEqual(ShellSidebarRecentSearches.key, "shell.sidebar.recentSearches")
+        XCTAssertEqual(
+            AccountScopedDefaultsPurge.accountKeys.filter { $0 == ShellSidebarRecentSearches.key }.count, 1,
+            "the sidebar recent-search key must be in the purge exactly once")
+        ShellSidebarRecentSearches.record("departing term", defaults: defaults)
+        ShellSidebarRecentSearches.record("older term", defaults: defaults)
+        let adjacentRecentSearchKeys = [
+            "settings.search.recent", "discover.search.recents.v1",
+            "search.recentPeople.v1", "search.saved.v1",
+        ]
+        for key in adjacentRecentSearchKeys { defaults.set("account-a", forKey: key) }
+
+        AccountScopedDefaultsPurge.purge(
+            defaults: defaults,
+            widgetDefaults: widgetDefaults,
+            diskDirectories: [],
+            temporaryDirectory: tempRoot
+        )
+
+        XCTAssertNil(defaults.object(forKey: ShellSidebarRecentSearches.key))
+        XCTAssertEqual(ShellSidebarRecentSearches.load(defaults: defaults), [])
+        for key in adjacentRecentSearchKeys {
+            XCTAssertNil(defaults.object(forKey: key), "adjacent recent-search key survived: \(key)")
+        }
+        // The next identity searches: only its own term is stored, with no
+        // stale in-memory list written back alongside it.
+        ShellSidebarRecentSearches.record("next term", defaults: defaults)
+        XCTAssertEqual(ShellSidebarRecentSearches.load(defaults: defaults), ["next term"])
+    }
+
+    /// Find 262A keeps the sidebar recents exactly as they behaved before
+    /// the store was extracted: two characters minimum, newest first, a
+    /// repeat in any case moves to the front, six at most, and removing or
+    /// clearing the last term leaves no key behind.
+    func testSidebarRecentSearchesKeepTheirExistingBehaviour() {
+        XCTAssertFalse(ShellSidebarRecentSearches.record(" x ", defaults: defaults))
+        XCTAssertNil(defaults.object(forKey: ShellSidebarRecentSearches.key))
+        for term in ["one", "two", "three", "four", "five", "six", "seven"] {
+            XCTAssertTrue(ShellSidebarRecentSearches.record(term, defaults: defaults))
+        }
+        XCTAssertEqual(ShellSidebarRecentSearches.load(defaults: defaults),
+                       ["seven", "six", "five", "four", "three", "two"])
+        ShellSidebarRecentSearches.record("FOUR", defaults: defaults)
+        XCTAssertEqual(ShellSidebarRecentSearches.load(defaults: defaults),
+                       ["FOUR", "seven", "six", "five", "three", "two"])
+        ShellSidebarRecentSearches.remove("FOUR", defaults: defaults)
+        XCTAssertEqual(ShellSidebarRecentSearches.load(defaults: defaults).first, "seven")
+        ShellSidebarRecentSearches.clear(defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: ShellSidebarRecentSearches.key))
+    }
+
     /// Settings audit S09: a downloaded export is a complete copy of the
     /// departing identity, so the switch removes the pending record, the
     /// export temporary directory and the legacy minute-stamped files the old

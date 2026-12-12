@@ -1232,3 +1232,93 @@ final class Finds6063Tests: XCTestCase {
             "Settings › Content · Posts you kept", "top-level results keep their old line")
     }
 }
+
+// MARK: - Finds 134/136: Downloads actions you can see, toast account safety
+
+@MainActor
+final class Find134136Tests: XCTestCase {
+    private func item(kind: String = "pdf", bytes: Int64 = 2_048) -> DownloadedMedia {
+        DownloadedMedia(filename: "private-on-disk-name.pdf",
+                        url: URL(fileURLWithPath: "/private/downloads/private-on-disk-name.pdf"),
+                        title: "Contract.pdf", kind: kind, bytes: bytes,
+                        savedAt: Date(timeIntervalSince1970: 1_700_000_000))
+    }
+
+    func testDownloadsMenusShareOneOrderWithDeleteDestructiveAndLast() {
+        // Both the visible ellipsis and the long-press menu iterate this
+        // one list, so this order is the order of each.
+        XCTAssertEqual(DownloadedMedia.menuActions, [.share, .delete])
+        XCTAssertEqual(DownloadedMedia.menuActions.last, .delete)
+        XCTAssertEqual(DownloadedMedia.menuActions.filter(\.isDestructive), [.delete])
+    }
+
+    func testDownloadsPreviewIsMetadataOnly() {
+        let metadata = item().previewMetadata
+        XCTAssertEqual(metadata.title, "Contract.pdf")
+        XCTAssertEqual(metadata.kind, "PDF")
+        XCTAssertEqual(metadata.size, ByteCountFormatter.string(fromByteCount: 2_048, countStyle: .file))
+        XCTAssertEqual(metadata.savedAt, Date(timeIntervalSince1970: 1_700_000_000))
+        // Nothing about where the private file lives reaches the preview.
+        for field in [metadata.title, metadata.kind, metadata.size] {
+            XCTAssertFalse(field.contains("private-on-disk-name"), field)
+            XCTAssertFalse(field.contains("/private/"), field)
+        }
+        XCTAssertEqual(item(kind: "image").kindLabel, "Photo")
+        XCTAssertEqual(item(kind: "voice").kindLabel, "Audio")
+        XCTAssertEqual(item(kind: "something-else").kindLabel, "File")
+    }
+
+    func testAccountChangePurgesCurrentQueuePausedAndAction() {
+        let center = ModulaToastCenter()
+        var fired: [String] = []
+        center.show("Archived chat", symbol: "archivebox", actionTitle: "Undo") { fired.append("current") }
+        center.show("Activity dismissed", symbol: "bell", actionTitle: "Undo") { fired.append("queued") }
+        center.setPaused(true)
+        XCTAssertNotNil(center.current)
+        XCTAssertTrue(center.paused)
+
+        center.resetForAccountChange()
+
+        XCTAssertNil(center.current)
+        XCTAssertFalse(center.paused, "a paused toast must not hold the next account's timer")
+        center.performAction()
+        center.dismiss()
+        XCTAssertNil(center.current, "the queued toast went with the account")
+        XCTAssertTrue(fired.isEmpty, "no previous-account closure may fire")
+    }
+
+    func testDismissAlreadySleepingCannotLandAfterAccountChange() async throws {
+        let center = ModulaToastCenter()
+        var fired = false
+        center.show("First", symbol: "checkmark.circle")
+        center.show("Queued undo", symbol: "bell", actionTitle: "Undo") { fired = true }
+        center.dismiss()  // the queued toast is now sleeping outside current and queue
+        center.resetForAccountChange()
+        center.show("Next account", symbol: "checkmark.circle")
+
+        try await Task.sleep(for: .milliseconds(500))
+
+        XCTAssertEqual(center.current?.message, "Next account",
+                       "the sleeping toast is dropped, not re-queued behind the next account's")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(center.current)
+        XCTAssertFalse(fired)
+    }
+
+    func testToastsWorkNormallyInTheNewGeneration() {
+        let center = ModulaToastCenter()
+        center.show("Saved", symbol: "checkmark.circle")
+        let before = center.generation
+        center.resetForAccountChange()
+        XCTAssertEqual(center.generation, before + 1)
+
+        var fired = false
+        center.show("Saved", symbol: "checkmark.circle", actionTitle: "Undo") { fired = true }
+        XCTAssertEqual(center.current?.count, 1, "same words, new account: no coalescing with the old toast")
+        XCTAssertEqual(center.current?.generation, center.generation)
+        center.performAction()
+        XCTAssertTrue(fired)
+        XCTAssertNil(center.current)
+    }
+}
