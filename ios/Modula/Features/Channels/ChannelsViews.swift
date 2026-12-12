@@ -285,9 +285,14 @@ struct ChannelDetailView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    Text("\(channel.followerCount) followers")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Label("Public channel", systemImage: "globe")
+                        Text("·")
+                            .accessibilityHidden(true)
+                        Text("\(channel.followerCount) followers")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -825,7 +830,7 @@ struct ChannelCreateView: View {
                     .accessibilityIdentifier("channels.create.description")
             }
             Section {
-                Text("A broadcast channel is one-to-many: only you can post. Followers react and vote, they cannot reply.")
+                Text("This is a public channel: anyone can read it, even without following or signing in. It is not private and not end-to-end encrypted. Only you can post; followers react and vote, they cannot reply. Followers are not shown to each other or to you — only the follower count.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -914,6 +919,10 @@ struct ChannelComposerSheet: View {
                     title: { $0.title }
                 )
                 .accessibilityIdentifier("channels.composer.kind")
+                Label("Public — anyone can read this", systemImage: "globe")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("channels.composer.public")
                 TextEditor(text: $text)
                     .frame(minHeight: 90)
                     .accessibilityIdentifier("channels.composer.text")
@@ -1070,7 +1079,7 @@ struct ChannelComposerSheet: View {
                     recorder.discard()
                 }
             }
-            Text("Voice notes play inline for followers. Keep it short — the server caps audio at 50 MB.")
+            Text("Voice notes play inline in the channel. Keep it short — the server caps audio at 50 MB.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

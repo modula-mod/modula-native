@@ -23,7 +23,7 @@ enum MolibooMarketCardState: Equatable {
         case .update(let v): "Update \(v)"
         case .installed: "Installed"
         case .owned: "Owned · ready to install"
-        case .locked: "Not owned"
+        case .locked: "Preview · not owned"
         }
     }
 

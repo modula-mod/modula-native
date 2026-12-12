@@ -31,6 +31,9 @@ enum MessageOneTimeCode {
     }
 
     static func scan(_ text: String) -> String? {
+        // Find 253a B1: the chip shows the digits, so a code inside a
+        // spoiler or details body must not be extracted.
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         let range = NSRange(text.startIndex..., in: text)
         guard let keywords, keywords.firstMatch(in: text, range: range) != nil, let pattern else { return nil }
         let candidates = pattern.matches(in: text, range: range).compactMap { match -> String? in
