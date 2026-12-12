@@ -137,7 +137,14 @@ struct ActivityCluster: Identifiable, Hashable {
             if buckets[k] == nil { order.append(k) }
             buckets[k, default: []].append(e)
         }
-        return order.compactMap { buckets[$0].map(ActivityCluster.init(events:)) }
+        let clusters = order.compactMap { buckets[$0].map(ActivityCluster.init(events:)) }
+        // Find 30: priority by position as well as label. Stable within a
+        // tier (server order kept); unlabelled rows keep the normal place.
+        return clusters.enumerated().sorted { a, b in
+            let ra = a.element.lead.priority?.tier.rank ?? NotificationPriorityTier.standard.rank
+            let rb = b.element.lead.priority?.tier.rank ?? NotificationPriorityTier.standard.rank
+            return ra == rb ? a.offset < b.offset : ra < rb
+        }.map(\.element)
     }
 }
 
@@ -388,6 +395,17 @@ struct ActivityClusterCard: View {
                         } else if cluster.thumbnails.isEmpty {
                             Text(t).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                         }
+                    }
+                    if let priority = lead.priority, !cluster.isStack {
+                        Label {
+                            Text("\(priority.tier.label) — \(priority.reason)")
+                        } icon: {
+                            Image(systemName: priority.tier.symbol)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("activity.priority.\(lead.id)")
                     }
                     if showRequestActions {
                         ActivityRequestActions(busy: busy, onAccept: onAccept, onDecline: onDecline).padding(.top, 2)
@@ -997,9 +1015,41 @@ struct ActivityClusterFeed: View {
             Button("View \(a.displayName)", systemImage: "person.crop.circle") { app.navigation.push(.profile(a.id, .overview)) }
             Button("Mute \(a.displayName)", systemImage: "speaker.slash") { onMute(cluster) }
         }
+        if cluster.lead.priority != nil, !cluster.isStack {
+            Divider()
+            Button("Snooze Like This for a Day", systemImage: "moon.zzz") { correct(cluster.lead, action: "snooze") }
+            Button("Less Like This", systemImage: "tray.full") { correct(cluster.lead, action: "less_like_this") }
+            Button("Always Interrupt", systemImage: "bell.badge") { correct(cluster.lead, action: "always_interrupt") }
+        }
         Button("Remove Notification", systemImage: "trash", role: .destructive) { onDelete(cluster.events) }
         Divider()
         Button("Notification Settings", systemImage: "bell.badge") { app.navigation.open(.settings(.notifications(.root))) }
+    }
+
+    /// Inline correction (find 30): the server derives the scope from the
+    /// recorded row and answers with the saved rule; future notifications
+    /// change, this row keeps the reason it arrived with. Always interrupt
+    /// still obeys Focus, quiet hours and iOS settings.
+    private func correct(_ event: ActivityEvent, action: String) {
+        Task {
+            do {
+                var body: [String: JSONValue] = ["action": .string(action)]
+                if action == "snooze" { body["snoozeHours"] = .number(24) }
+                let value = try await app.client.authenticatedJSON(
+                    "POST",
+                    path: "/v1/notifications/\(event.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? event.id)/priority-correction",
+                    body: .object(body)
+                )
+                let label = value["rule"]?["scopeLabel"]?.string ?? "notifications like this"
+                HapticEngine.shared.play(.success)
+                app.navigation.flash("Saved for \(label). Manage it in Notification Settings.", symbol: "bell.badge")
+            } catch APIError.routeNotFound {
+                app.navigation.flash("Notification rules are not on this server yet.", symbol: "exclamationmark.triangle")
+            } catch {
+                HapticEngine.shared.play(.failure)
+                app.navigation.flash((error as? APIError)?.userFacingMessage ?? "Couldn't save that rule", symbol: "exclamationmark.triangle")
+            }
+        }
     }
 
     private func open(_ event: ActivityEvent, cluster: ActivityCluster) {
