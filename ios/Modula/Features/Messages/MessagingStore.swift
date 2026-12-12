@@ -110,6 +110,53 @@ final class MessagingStore {
         if drafts[id] ?? "" != value { drafts[id] = value }
         return true
     }
+
+    /// Whether work begun under `generation` may still land. The reset
+    /// clears the store, but it cannot cancel a request already in
+    /// flight, so every landing after an await re-asks this (PR 636
+    /// review blocker).
+    func isCurrentAccountGeneration(_ generation: Int) -> Bool {
+        generation == accountGeneration
+    }
+
+    /// The one privacy-response write for a patch begun under
+    /// `generation` (its success, or the fresh copy a 409 fetches).
+    /// Refused once the account has changed: landing it would mark the
+    /// previous account's receipt/typing settings loaded on the next
+    /// account, which `loadPrivacyIfNeeded` then trusts all session.
+    @discardableResult
+    func landPrivacyResponse(_ response: MessagingPrivacy, markLoaded: Bool, generation: Int) -> Bool {
+        guard isCurrentAccountGeneration(generation) else { return false }
+        privacy = response
+        if markLoaded { privacyState = .loaded }
+        return true
+    }
+
+    /// A privacy patch's error banner, refused on the same terms: the
+    /// next account is not shown the previous account's failure.
+    @discardableResult
+    func landPrivacyError(_ message: String, generation: Int) -> Bool {
+        guard isCurrentAccountGeneration(generation) else { return false }
+        actionError = message
+        return true
+    }
+
+    /// The one write of a merged encrypted batch begun under
+    /// `generation`: the applied-control record and the thread itself,
+    /// together or not at all. Refused once the account has changed, so
+    /// a batch received (or voice-fetched) across a switch cannot
+    /// resurrect the previous account's thread after the reset cleared
+    /// it, nor persist its control envelopes.
+    @discardableResult
+    func landEncryptedMerge(_ result: E2EEEnvelopeMerger.Result, into id: ConversationID, generation: Int) -> Bool {
+        guard isCurrentAccountGeneration(generation) else { return false }
+        if !result.newlyAppliedControlEnvelopeIDs.isEmpty {
+            E2EEAppliedControlStore.recordApplied(result.newlyAppliedControlEnvelopeIDs, conversationID: id)
+        }
+        if result.changed { threads[id] = MessagingOrdering.messagesChronological(result.items) }
+        return true
+    }
+
     /// Chats pinned to the top of the inbox. Device-only: Greenfield has no conversation pin route.
     private(set) var pinnedIDs: [ConversationID] = MessagingPinStore.load()
     /// Device-only archive list. The mute/archive route already exists; the client previously dropped
@@ -725,6 +772,25 @@ final class MessagingStore {
         }
     }
 
+    /// Find 181a: the search side of the same guard. The typed query in
+    /// an encrypted chat is itself the plaintext the chat exists to
+    /// protect, so it is never sent to server search — checked in
+    /// searchThread itself, not only in the view, so no future caller
+    /// reopens it. The companion server change excludes encrypted
+    /// conversations outright, but a chat this iPhone treats as encrypted on its local
+    /// record alone may not be marked e2ee server-side yet, so global
+    /// hits are filtered here too. Pure, so the rule is unit-testable.
+    static let encryptedSearchCaption = "Encrypted chat \u{2014} search covers the messages on this iPhone."
+
+    static func serverSearchAllowed(treatedAsEncrypted: Bool) -> Bool { !treatedAsEncrypted }
+
+    static func searchHitsExcludingEncrypted(
+        _ hits: [HistorySearchHit],
+        treatedAsEncrypted: (ConversationID) -> Bool
+    ) -> [HistorySearchHit] {
+        hits.filter { !treatedAsEncrypted($0.conversationID) }
+    }
+
     /// Merges the newest server page with what is on screen. Older pages already loaded and local
     /// (sending / failed) bubbles are kept, so a refresh or poll never makes messages vanish or jump.
     /// Returns the server messages that were not on screen before.
@@ -768,11 +834,17 @@ final class MessagingStore {
     /// added.
     @discardableResult
     private func mergeEncryptedEnvelopes(into id: ConversationID) async -> Int {
+        // Captured at entry (PR 636 review blocker): receive, the voice
+        // fetches and the privacy resolve below are all awaits an account
+        // switch can land inside, and nothing begun for the previous
+        // account may write a thread or send a read call for the next.
+        let generation = accountGeneration
         guard isTreatedAsEncrypted(id),
               let conversation = conversation(id: id), conversation.kind == .direct,
               let remote = conversation.participants.first else { return 0 }
         let service = E2EEService(client: client)
         guard let batch = try? await service.receive(conversationID: id, remoteActorID: remote.id) else { return 0 }
+        guard isCurrentAccountGeneration(generation) else { return 0 }
         var inputs: [E2EEEnvelopeMerger.Input] = []
         for envelope in batch.envelopes {
             var input = E2EEEnvelopeMerger.Input(
@@ -794,6 +866,9 @@ final class MessagingStore {
             }
             inputs.append(input)
         }
+        // The voice fetches above await too: re-check before the batch is
+        // merged against, or written into, whatever account is current now.
+        guard isCurrentAccountGeneration(generation) else { return 0 }
         let result = E2EEEnvelopeMerger.apply(
             envelopes: inputs,
             tombstonedEnvelopeIDs: batch.tombstonedEnvelopeIDs,
@@ -802,11 +877,31 @@ final class MessagingStore {
             remote: remote,
             alreadyAppliedControlEnvelopeIDs: E2EEAppliedControlStore.appliedEnvelopeIDs(conversationID: id)
         )
-        if !result.newlyAppliedControlEnvelopeIDs.isEmpty {
-            E2EEAppliedControlStore.recordApplied(result.newlyAppliedControlEnvelopeIDs, conversationID: id)
-        }
-        if result.changed { threads[id] = MessagingOrdering.messagesChronological(result.items) }
-        for envelopeID in result.readableEnvelopeIDs {
+        guard landEncryptedMerge(result, into: id, generation: generation) else { return 0 }
+        // Find 168: no read call at all for an ordinary envelope
+        // unless receipts are known to be on (see
+        // MessagingSignalPolicy, including the disappearing
+        // exception). Resolve the settings first when we can, so a
+        // chat opened before the probe finished is not needlessly
+        // receipt-less; still unknown fails closed.
+        if !result.readableEnvelopeIDs.isEmpty { await loadPrivacyIfNeeded() }
+        // A switch during that resolve must not let the read loop decide
+        // the previous account's envelopes under the next account's
+        // settings and credentials.
+        guard isCurrentAccountGeneration(generation) else { return 0 }
+        let disappearingByEnvelope = Dictionary(
+            batch.envelopes.map { ($0.envelopeID, $0.disappearingSeconds) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for envelopeID in result.readableEnvelopeIDs where MessagingSignalPolicy.maySendE2EERead(
+            privacyControls: capabilities.privacyControls,
+            privacyLoaded: privacyState == .loaded,
+            privacy: privacy,
+            disappearingSeconds: disappearingByEnvelope[envelopeID] ?? nil
+        ) {
+            // Each read call awaits, so a switch mid-loop stops the rest
+            // rather than sending them under the next account.
+            guard isCurrentAccountGeneration(generation) else { return 0 }
             await service.markRead(envelopeID: envelopeID)
         }
         return result.added
@@ -1102,7 +1197,13 @@ final class MessagingStore {
     /// Throttled "I'm typing" ping (at most every 3 s while the composer changes).
     func noteTyping(_ id: ConversationID) {
         guard capabilities.typing, !id.hasPrefix("pending-direct:") else { return }
-        if capabilities.privacyControls, !privacy.typingIndicators { return }
+        // Find 168: off — or not yet loaded — means the ping is
+        // never sent, on either transport below.
+        guard MessagingSignalPolicy.maySendTyping(
+            privacyControls: capabilities.privacyControls,
+            privacyLoaded: privacyState == .loaded,
+            privacy: privacy
+        ) else { return }
         let now = Date()
         if let last = lastTypingPing[id], now.timeIntervalSince(last) < 3 { return }
         lastTypingPing[id] = now
@@ -2038,6 +2139,12 @@ final class MessagingStore {
         typingPeople = [:]
         requests = []
         requestState = .idle
+        // Find 168: chat privacy was the previous account's too, and
+        // `loadPrivacyIfNeeded` trusts a loaded state — left alone,
+        // the next account inherited their receipt/typing settings
+        // for the whole session and never loaded its own.
+        privacy = MessagingPrivacy()
+        privacyState = .idle
         accountUnreadCount = nil
         presenceByActor = [:]
         groups = [:]
@@ -2652,10 +2759,16 @@ extension MessagingStore {
         guard capabilities.privacyControls else { return }
         if privacyState == .loaded || privacyState == .loading { return }
         privacyState = .loading
+        let generation = accountGeneration
         do {
-            privacy = try await repository.privacy()
+            let loaded = try await repository.privacy()
+            // A load that started under the previous account must not
+            // land on the next one (find 168).
+            guard generation == accountGeneration else { return }
+            privacy = loaded
             privacyState = .loaded
         } catch {
+            guard generation == accountGeneration else { return }
             privacyState = .failed("Couldn't load chat privacy.")
         }
     }
@@ -2671,17 +2784,29 @@ extension MessagingStore {
 
     private func patchPrivacy(_ fields: [String: JSONValue]) async {
         guard capabilities.privacyControls else { return }
+        // Captured before the patch (PR 636 review blocker): the reset
+        // clears privacy to idle, but a patch already in flight under the
+        // previous account could otherwise land its response afterwards
+        // and mark those settings loaded on the next account. Success,
+        // the 409 re-fetch and the error banner all land through the
+        // guarded seams.
+        let generation = accountGeneration
         var body = fields
         if privacy.version > 0 { body["version"] = .number(Double(privacy.version)) }
         do {
-            privacy = try await repository.updatePrivacy(body)
-            privacyState = .loaded
+            let updated = try await repository.updatePrivacy(body)
+            guard landPrivacyResponse(updated, markLoaded: true, generation: generation) else { return }
             HapticEngine.shared.play(.confirmation)
         } catch APIError.rejected(409, _) {
-            if let fresh = try? await repository.privacy() { privacy = fresh }
-            actionError = "Chat privacy was updated on another device. Try again."
+            // Already switched: do not even re-fetch, that would read the
+            // next account's settings to settle the previous account's patch.
+            guard isCurrentAccountGeneration(generation) else { return }
+            if let fresh = try? await repository.privacy() {
+                landPrivacyResponse(fresh, markLoaded: false, generation: generation)
+            }
+            landPrivacyError("Chat privacy was updated on another device. Try again.", generation: generation)
         } catch {
-            actionError = "Couldn't update chat privacy."
+            landPrivacyError("Couldn't update chat privacy.", generation: generation)
         }
     }
 
@@ -2830,6 +2955,95 @@ extension MessagingStore {
 
     // MARK: History search
 
+    /// Find 181a B1: filtering chats treated as encrypted here can empty
+    /// a whole global page while the server still has older plaintext
+    /// hits. Global paging used to be triggered only by the last visible
+    /// hit appearing, so an empty first page hid the block and stranded
+    /// everything older. A batch now keeps fetching while a page adds no
+    /// new allowed hits, but never without bound: at most this many
+    /// pages (30 hits each) per search or explicit continuation. If the
+    /// cap is reached with older pages left, the cursor and hasMore stay
+    /// and the view says older messages have not been searched yet, with
+    /// a control that runs one more bounded batch. Encrypted hits are
+    /// dropped at response time and never stored. Pure decisions, so the
+    /// empty-page, cap and bad-cursor cases are unit-testable.
+    static let historySearchPagesPerBatch = 10
+
+    static func historySearchHasContinuation(
+        hasMore: Bool, nextCursor: String?, previousCursor: String?
+    ) -> Bool {
+        // A missing or unadvanced cursor cannot page anywhere new;
+        // treating it as more would loop on the same page.
+        hasMore && nextCursor != nil && nextCursor != previousCursor
+    }
+
+    static func historySearchShouldFetchNextPage(
+        newAllowedHitCount: Int, pagesFetched: Int,
+        hasMore: Bool, nextCursor: String?, previousCursor: String?
+    ) -> Bool {
+        newAllowedHitCount == 0
+            && pagesFetched < historySearchPagesPerBatch
+            && historySearchHasContinuation(
+                hasMore: hasMore, nextCursor: nextCursor, previousCursor: previousCursor)
+    }
+
+    /// Whether the explicit older-messages control can run another batch.
+    var historySearchCanSearchOlder: Bool {
+        historyHasMore && historyCursor != nil && historyState != .loading
+    }
+
+    /// Drops already-loaded global hits whose chat is treated as
+    /// encrypted now (it may have been encrypted since the page arrived).
+    /// Treatment is read once per conversation, not once per hit, because
+    /// the records live in the Keychain; called on return to the inbox and
+    /// around every batch, never from view rendering.
+    func pruneEncryptedHistoryHits() {
+        guard !historyHits.isEmpty else { return }
+        var treatedByConversation: [ConversationID: Bool] = [:]
+        historyHits = Self.searchHitsExcludingEncrypted(historyHits) { id in
+            if let treated = treatedByConversation[id] { return treated }
+            let treated = isTreatedAsEncrypted(id)
+            treatedByConversation[id] = treated
+            return treated
+        }
+    }
+
+    /// One bounded batch. Each page is re-checked against the account
+    /// generation and the query it was fetched for, before the request
+    /// and after it, so a superseded search or a previous account never
+    /// lands hits or a cursor. Cancellation stops before the next page
+    /// and keeps the last good cursor, so the continuation control can
+    /// resume. Returns false only when this batch is no longer current.
+    private func fetchHistorySearchBatch(
+        query: String, startingCursor: String?, generation: Int
+    ) async throws -> Bool {
+        var cursor = startingCursor
+        var pagesFetched = 0
+        while true {
+            guard generation == accountGeneration, historyQuery == query else { return false }
+            if Task.isCancelled { return true }
+            let page = try await repository.searchMessages(query: query, conversationID: nil, cursor: cursor)
+            guard generation == accountGeneration, historyQuery == query else { return false }
+            pagesFetched += 1
+            // A chat encrypted while the request was in flight loses its
+            // already-loaded hits too, and this page is filtered against
+            // treatment at response time.
+            pruneEncryptedHistoryHits()
+            let seen = Set(historyHits.map(\.id))
+            let newHits = Self.searchHitsExcludingEncrypted(page.items) { isTreatedAsEncrypted($0) }
+                .filter { !seen.contains($0.id) }
+            historyHits.append(contentsOf: newHits)
+            historyCursor = page.nextCursor
+            historyHasMore = Self.historySearchHasContinuation(
+                hasMore: page.hasMore, nextCursor: page.nextCursor, previousCursor: cursor)
+            guard Self.historySearchShouldFetchNextPage(
+                newAllowedHitCount: newHits.count, pagesFetched: pagesFetched,
+                hasMore: page.hasMore, nextCursor: page.nextCursor, previousCursor: cursor
+            ) else { return true }
+            cursor = page.nextCursor
+        }
+    }
+
     func searchHistory(_ query: String) async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         historyQuery = q
@@ -2841,29 +3055,35 @@ extension MessagingStore {
             historyHits = []; historyHasMore = false; historyCursor = nil; historyState = .idle
             return
         }
+        let generation = accountGeneration
+        // A new query starts clean: the previous query's hits and cursor
+        // must never be continued under this one.
+        historyHits = []; historyHasMore = false; historyCursor = nil
         historyState = .loading
         do {
-            let page = try await repository.searchMessages(query: q, conversationID: nil, cursor: nil)
-            historyHits = page.items
-            historyCursor = page.nextCursor
-            historyHasMore = page.hasMore
+            guard try await fetchHistorySearchBatch(query: q, startingCursor: nil, generation: generation)
+            else { return }
             historyState = .loaded
         } catch {
+            guard generation == accountGeneration, historyQuery == q else { return }
+            // A later page failing keeps the last good cursor, so the
+            // older-messages control can retry from there.
             historyState = .failed("Couldn't search message history.")
         }
     }
 
     func loadMoreHistory() async {
         guard capabilities.historySearch, historyHasMore, let cursor = historyCursor, historyState != .loading else { return }
+        pruneEncryptedHistoryHits()
+        let generation = accountGeneration
+        let query = historyQuery
         historyState = .loading
         do {
-            let page = try await repository.searchMessages(query: historyQuery, conversationID: nil, cursor: cursor)
-            let seen = Set(historyHits.map(\.id))
-            historyHits.append(contentsOf: page.items.filter { !seen.contains($0.id) })
-            historyCursor = page.nextCursor
-            historyHasMore = page.hasMore
+            guard try await fetchHistorySearchBatch(query: query, startingCursor: cursor, generation: generation)
+            else { return }
             historyState = .loaded
         } catch {
+            guard generation == accountGeneration, historyQuery == query else { return }
             historyState = .loaded
         }
     }
@@ -2875,9 +3095,22 @@ extension MessagingStore {
     /// history search (`GET /v1/messages/search?conversationId=`); the server
     /// re-checks membership and only searches message bodies (no voice transcripts
     /// exist to search — see MessageThreadSearchScope.voice).
+    ///
+    /// Find 181a: a chat treated as encrypted never reaches the server
+    /// at all — the query terms are the plaintext the chat exists to
+    /// protect, and they used to travel in the query string. The guard
+    /// lives here, not only in the view, the query is not even retained,
+    /// and the result is re-checked after the request in case the chat
+    /// became encrypted while it was in flight. Loaded-message search
+    /// over the decrypted messages on this iPhone is untouched.
     func searchThread(_ query: String, conversationID: ConversationID) async {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         threadSearchConversationID = conversationID
+        guard Self.serverSearchAllowed(treatedAsEncrypted: isTreatedAsEncrypted(conversationID)) else {
+            threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil
+            threadSearchState = .idle; threadSearchQuery = ""
+            return
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         threadSearchQuery = q
         guard capabilities.historySearch else {
             threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil; threadSearchState = .idle
@@ -2892,6 +3125,13 @@ extension MessagingStore {
             let page = try await repository.searchMessages(query: q, conversationID: conversationID, cursor: nil)
             // The user may have switched chats while the request was in flight.
             guard threadSearchConversationID == conversationID else { return }
+            // Or turned encryption on: the returned snippets are dropped,
+            // not shown, and the query is not kept.
+            guard Self.serverSearchAllowed(treatedAsEncrypted: isTreatedAsEncrypted(conversationID)) else {
+                threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil
+                threadSearchState = .idle; threadSearchQuery = ""
+                return
+            }
             threadSearchHits = page.items
             threadSearchCursor = page.nextCursor
             threadSearchHasMore = page.hasMore
@@ -2905,10 +3145,23 @@ extension MessagingStore {
     func loadMoreThreadSearch() async {
         guard capabilities.historySearch, threadSearchHasMore, let cursor = threadSearchCursor,
               let conversationID = threadSearchConversationID, threadSearchState != .loading else { return }
+        // Find 181a: paging re-sends the query, so it takes the same
+        // guard as the first page — a chat encrypted since the first
+        // page loses its server hits instead of fetching more.
+        guard Self.serverSearchAllowed(treatedAsEncrypted: isTreatedAsEncrypted(conversationID)) else {
+            threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil
+            threadSearchState = .idle; threadSearchQuery = ""
+            return
+        }
         threadSearchState = .loading
         do {
             let page = try await repository.searchMessages(query: threadSearchQuery, conversationID: conversationID, cursor: cursor)
             guard threadSearchConversationID == conversationID else { return }
+            guard Self.serverSearchAllowed(treatedAsEncrypted: isTreatedAsEncrypted(conversationID)) else {
+                threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil
+                threadSearchState = .idle; threadSearchQuery = ""
+                return
+            }
             let seen = Set(threadSearchHits.map(\.id))
             threadSearchHits.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             threadSearchCursor = page.nextCursor
