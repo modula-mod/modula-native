@@ -196,6 +196,44 @@ final class MolibooPresenceTests: XCTestCase {
         }
     }
 
+    // MARK: - Premium door honesty
+
+    func testPremiumDoorWithoutEntitlementOffersNothingToBuy() {
+        let copy = MolibooPremiumDoor.copy(name: "Test Character", hasEntitlement: false)
+        XCTAssertEqual(copy.status, "Not available yet")
+        XCTAssertEqual(copy.title, "Test Character is not available yet")
+        XCTAssertEqual(copy.closeLabel, "Close")
+        XCTAssertFalse(copy.showsUpgradeAction,
+                       "No entitlement exists, so the sheet must not show an upgrade action.")
+        XCTAssertTrue(copy.explanation.contains("Premium is not available yet"))
+        XCTAssertTrue(copy.explanation.contains("nothing to buy or upgrade"))
+        XCTAssertTrue(copy.bondedNote.contains("bonded Moliboo is never sold"))
+        // None of the stale placeholder claims may come back: no hard-coded
+        // count, no invented benefits, no character-class claim, no price.
+        let all = [copy.status, copy.title, copy.explanation, copy.bondedNote, copy.closeLabel]
+            .joined(separator: " ")
+        for banned in ["Upgrade to Premium", "Premium Moliboo", "All 15", "Exclusive",
+                       "seasonal", "coming soon", "Not now", "£", "$", "€"] {
+            XCTAssertFalse(all.contains(banned), "Premium copy must not claim: \(banned)")
+        }
+    }
+
+    func testPremiumDoorWithEntitlementStillShowsNoUpgrade() {
+        let copy = MolibooPremiumDoor.copy(name: "Test Character", hasEntitlement: true)
+        XCTAssertEqual(copy.status, "Available")
+        XCTAssertFalse(copy.showsUpgradeAction)
+        XCTAssertTrue(copy.bondedNote.contains("never sold"))
+    }
+
+    func testPremiumAccessibilitySuffixNamesTheLock() {
+        XCTAssertEqual(MolibooPremiumDoor.accessibilitySuffix(isPremium: false, hasEntitlement: false), "")
+        XCTAssertEqual(MolibooPremiumDoor.accessibilitySuffix(isPremium: false, hasEntitlement: true), "")
+        XCTAssertEqual(MolibooPremiumDoor.accessibilitySuffix(isPremium: true, hasEntitlement: false),
+                       ", locked, Premium not available yet")
+        XCTAssertEqual(MolibooPremiumDoor.accessibilitySuffix(isPremium: true, hasEntitlement: true),
+                       ", Premium")
+    }
+
     func testBoardWidgetCeilingIsStatic() {
         XCTAssertEqual(MolibooPresenceMotionPolicy.boardMode(sceneActive: true), .still,
                        "The Board shows a static/near-static render — at most the blink, never stage animation.")
