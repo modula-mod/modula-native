@@ -481,7 +481,7 @@ struct MolibooIntelligenceChatBackend: MolibooChatBackend {
     func reply(to text: String, as character: String) async throws -> (text: String, provider: String) {
         var memoryBlock = ""
         if let memory {
-            let matches = await memory.retrieve(query: text, conversationID: nil, topK: 3)
+            let matches = await memory.retrieve(query: text, conversationID: nil, topK: 3, partition: .personal, surface: .molibooChat)
             if !matches.isEmpty {
                 let lines = matches.enumerated().map { "[MEMORY \($0.offset + 1)] \($0.element.item.kind.rawValue): \($0.element.item.text)" }
                 memoryBlock = "\nWhat you remember about the user:\n" + lines.joined(separator: "\n")

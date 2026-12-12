@@ -791,32 +791,21 @@ final class NodusChatViewModel {
         }
     }
 
-    /// Proposes memory candidates from the user's just-sent turn. Candidates
-    /// go through `suggest()` (which drops anything above `.normal`
-    /// sensitivity) and are never persisted without the user's approval in
-    /// the suggestion queue. Skips anything already stored or already
-    /// pending, so the same fact is never proposed twice.
+    /// Learns memory candidates from the user's just-sent turn through
+    /// the person's learning mode (find 23): manual only learns nothing,
+    /// suggested queues for approval, automatic saves. The store drops
+    /// anything sensitive and anything already known in every mode.
+    /// This is the Personal Moliboo's chat, so it writes only the
+    /// Personal partition — never a specialist casebook.
     private static func proposeMemories(from question: String, conversationID: UUID, using app: AppEnvironment) async {
         let candidates = NodusMemoryExtractor.candidates(question: question)
         guard !candidates.isEmpty else { return }
         let store = app.nodusMemoryStore
-        let existing = await store.items().map { $0.text.lowercased() }
-        let pending = await store.snapshot().suggestions.map { $0.text.lowercased() }
-        var proposed = 0
-        for candidate in candidates {
-            guard proposed < 2 else { break }
-            let key = candidate.text.lowercased()
-            let duplicate = existing.contains(where: { $0.contains(key) || key.contains($0) })
-                || pending.contains(where: { $0.contains(key) || key.contains($0) })
-            guard !duplicate else { continue }
-            do {
-                if try await store.suggest(
-                    text: candidate.text, kind: candidate.kind, scope: candidate.scope,
-                    conversationID: candidate.scope == .conversation ? conversationID : nil
-                ) != nil {
-                    proposed += 1
-                }
-            } catch { continue }
+        for candidate in candidates.prefix(2) {
+            _ = try? await store.learn(
+                text: candidate.text, kind: candidate.kind, scope: candidate.scope,
+                conversationID: candidate.scope == .conversation ? conversationID : nil,
+                originConversationID: conversationID, partition: .personal)
         }
     }
 

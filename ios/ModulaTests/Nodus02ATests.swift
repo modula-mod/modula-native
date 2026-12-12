@@ -206,6 +206,121 @@ final class Nodus02AMemoryTests: XCTestCase {
         XCTAssertNil(suggestion)
         XCTAssertTrue(snapshot.suggestions.isEmpty)
     }
+
+    // Find 23 — user-governed memory centre over the canonical store.
+    private func memoryStore() -> (NodusMemoryStore, PrivateFileStore, String) {
+        let files = PrivateFileStore(domain: .nodusMemory)
+        let filename = "tests-\(UUID().uuidString).json"
+        return (NodusMemoryStore(files: files, filename: filename), files, filename)
+    }
+
+    func testLearningModesGateWhatChatsMayLearn() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let chat = UUID()
+        // Default is the shipped behaviour: queued, not saved.
+        var outcome = try await store.learn(text: "I like metric units.", kind: .preference,
+                                            scope: .global, originConversationID: chat)
+        XCTAssertEqual(outcome, .queuedForApproval)
+        var snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.items.isEmpty)
+        XCTAssertEqual(snapshot.suggestions.first?.originConversationID, chat)
+
+        try await store.setLearningMode(.manualOnly)
+        outcome = try await store.learn(text: "I like early mornings.", kind: .preference, scope: .global)
+        XCTAssertEqual(outcome, .skippedManualOnly)
+
+        try await store.setLearningMode(.automatic)
+        outcome = try await store.learn(text: "I like early mornings.", kind: .preference,
+                                        scope: .global, originConversationID: chat)
+        XCTAssertEqual(outcome, .saved)
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items.first?.learnedVia, "automatic")
+        XCTAssertEqual(snapshot.items.first?.originConversationID, chat)
+        // Sensitive and duplicate candidates never land, in any mode.
+        outcome = try await store.learn(text: "My password is hunter2.", kind: .generalFact, scope: .global)
+        XCTAssertEqual(outcome, .skippedSensitive)
+        outcome = try await store.learn(text: "i like early mornings", kind: .preference, scope: .global)
+        XCTAssertEqual(outcome, .duplicate)
+        // The mode itself persists.
+        let relaunched = NodusMemoryStore(files: files, filename: filename)
+        let mode = await relaunched.snapshot().mode
+        XCTAssertEqual(mode, .automatic)
+    }
+
+    func testSpecialistCasebookNeverSeesPersonalMemoryAndReverse() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let ember = NodusMemoryPartition.specialist(id: "ember")
+        _ = try await store.add(text: "My sister is a doctor in Porto", kind: .personReference, scope: .global)
+        _ = try await store.add(text: "The Porto build uses CMake presets", kind: .project,
+                                scope: .global, partition: ember)
+        let casebook = await store.retrieve(query: "Porto", conversationID: nil, partition: ember)
+        XCTAssertEqual(casebook.map(\.item.text), ["The Porto build uses CMake presets"])
+        let personal = await store.retrieve(query: "Porto", conversationID: nil)
+        XCTAssertEqual(personal.map(\.item.text), ["My sister is a doctor in Porto"])
+        // Learning into a casebook writes no Personal memory.
+        try await store.setLearningMode(.automatic)
+        _ = try await store.learn(text: "Prefer clang-format in this repo.", kind: .preference,
+                                  scope: .global, partition: ember)
+        let personalAfter = await store.retrieve(query: "clang-format repo", conversationID: nil)
+        XCTAssertTrue(personalAfter.isEmpty)
+    }
+
+    func testPinRecallLogDedupeExportAndDeleteActuallyDeletes() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let chat = UUID()
+        let pinned = try await store.add(text: "Always use en-GB spelling", kind: .instruction, scope: .global)
+        try await store.setPinned(id: pinned.id, pinned: true)
+        // Pinned and active: recalled even without keyword overlap.
+        var matches = await store.retrieve(query: "unrelated zebras", conversationID: chat)
+        XCTAssertEqual(matches.map(\.item.id), [pinned.id])
+        var snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.recalls.last?.conversationID, chat)
+        XCTAssertEqual(snapshot.recalls.last?.itemIDs, [pinned.id])
+        // Disabled is kept but never recalled.
+        try await store.setActive(id: pinned.id, active: false)
+        matches = await store.retrieve(query: "en-GB spelling", conversationID: chat)
+        XCTAssertTrue(matches.isEmpty)
+        snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.items.contains { $0.id == pinned.id })
+
+        _ = try await store.add(text: "Prefer metric units", kind: .preference, scope: .global)
+        _ = try await store.add(text: "prefer  metric units.", kind: .preference, scope: .global)
+        let duplicates = await store.duplicateCount()
+        XCTAssertEqual(duplicates, 1)
+        let removed = try await store.deduplicate()
+        XCTAssertEqual(removed, 1)
+
+        let export = try await store.exportJSON()
+        XCTAssertTrue(export.contains("Always use en-GB spelling"))
+        XCTAssertTrue(export.contains("recallLog"))
+
+        try await store.delete(id: pinned.id)
+        snapshot = await store.snapshot()
+        XCTAssertFalse(snapshot.items.contains { $0.id == pinned.id })
+        XCTAssertFalse(snapshot.recalls.contains { $0.itemIDs.contains(pinned.id) })
+    }
+
+    func testPreMemoryCentreFileStillDecodes() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let old = """
+        {"schemaVersion":1,"items":[{"id":"\(UUID().uuidString)","scope":"global","kind":"preference",
+        "text":"Prefer metric units","source":"manual","createdAt":"2026-12-01T10:00:00Z",
+        "updatedAt":"2026-12-01T10:00:00Z","confirmedAt":"2026-12-01T10:00:00Z","active":true,
+        "sensitivity":"normal"}],"suggestions":[]}
+        """
+        try files.saveData(Data(old.utf8), filename: filename)
+        _ = store
+        let relaunched = NodusMemoryStore(files: files, filename: filename)
+        let snapshot = await relaunched.snapshot()
+        XCTAssertEqual(snapshot.items.map(\.text), ["Prefer metric units"])
+        XCTAssertEqual(snapshot.mode, .suggested)
+        XCTAssertTrue(snapshot.recalls.isEmpty)
+        XCTAssertEqual(snapshot.items.first?.partition, .personal)
+    }
 }
 
 final class Nodus02ASearchAndReasoningTests: XCTestCase {

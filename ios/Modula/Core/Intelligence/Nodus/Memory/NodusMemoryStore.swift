@@ -4,6 +4,13 @@ struct NodusMemorySnapshot: Sendable, Codable, Equatable {
     var schemaVersion = 1
     var items: [NodusMemoryItem] = []
     var suggestions: [NodusMemorySuggestion] = []
+    // Optional so pre-memory-centre files decode: nil mode = suggested
+    // (the shipped behaviour), nil log = empty.
+    var learningMode: NodusMemoryLearningMode? = nil
+    var recallLog: [NodusMemoryRecallEvent]? = nil
+
+    var mode: NodusMemoryLearningMode { learningMode ?? .suggested }
+    var recalls: [NodusMemoryRecallEvent] { recallLog ?? [] }
 }
 
 actor NodusMemoryStore {
@@ -38,7 +45,10 @@ actor NodusMemoryStore {
         conversationID: UUID? = nil,
         source: NodusMemorySource = .manual,
         sensitivity: NodusMemorySensitivity? = nil,
-        now: Date = Date()
+        now: Date = Date(),
+        partition: NodusMemoryPartition = .personal,
+        originConversationID: UUID? = nil,
+        learnedVia: String? = nil
     ) throws -> NodusMemoryItem {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw NodusMemoryError.empty }
@@ -49,7 +59,9 @@ actor NodusMemoryStore {
             conversationID: scope == .conversation ? conversationID : nil,
             kind: kind, text: clean, source: source,
             createdAt: now, updatedAt: now, confirmedAt: now,
-            active: true, sensitivity: classification
+            active: true, sensitivity: classification,
+            partitionKey: partition.key, originConversationID: originConversationID,
+            learnedVia: learnedVia ?? (source == .manual ? "manual" : source.rawValue)
         )
         state.items.append(item)
         try persist()
@@ -62,7 +74,9 @@ actor NodusMemoryStore {
         kind: NodusMemoryKind,
         scope: NodusMemoryScope,
         conversationID: UUID? = nil,
-        now: Date = Date()
+        now: Date = Date(),
+        partition: NodusMemoryPartition = .personal,
+        originConversationID: UUID? = nil
     ) throws -> NodusMemorySuggestion? {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw NodusMemoryError.empty }
@@ -71,7 +85,8 @@ actor NodusMemoryStore {
         guard classification == .normal else { return nil }
         let suggestion = NodusMemorySuggestion(
             id: UUID(), scope: scope, conversationID: scope == .conversation ? conversationID : nil,
-            kind: kind, text: clean, createdAt: now, sensitivity: classification
+            kind: kind, text: clean, createdAt: now, sensitivity: classification,
+            partitionKey: partition.key, originConversationID: originConversationID
         )
         state.suggestions.append(suggestion)
         try persist()
@@ -85,7 +100,10 @@ actor NodusMemoryStore {
         let item = try add(
             text: text, kind: suggestion.kind, scope: suggestion.scope,
             conversationID: suggestion.conversationID, source: .suggestion,
-            sensitivity: NodusSensitiveMemoryClassifier.classify(text), now: now
+            sensitivity: NodusSensitiveMemoryClassifier.classify(text), now: now,
+            partition: suggestion.partition,
+            originConversationID: suggestion.originConversationID,
+            learnedVia: "approved_suggestion"
         )
         state.suggestions.removeAll { $0.id == id }
         try persist()
@@ -115,14 +133,130 @@ actor NodusMemoryStore {
         try persist()
     }
 
+    /// Delete actually deletes: the entry and every recall-log reference
+    /// to it. Disabled (setActive false) is the reversible choice and is
+    /// labelled differently everywhere.
     func delete(id: UUID) throws {
         state.items.removeAll { $0.id == id }
+        state.recallLog = state.recalls.compactMap { event in
+            var event = event
+            event.itemIDs.removeAll { $0 == id }
+            return event.itemIDs.isEmpty ? nil : event
+        }
         try persist()
+    }
+
+    func setPinned(id: UUID, pinned: Bool, now: Date = Date()) throws {
+        guard let index = state.items.firstIndex(where: { $0.id == id }) else { return }
+        state.items[index].pinned = pinned
+        state.items[index].updatedAt = now
+        try persist()
+    }
+
+    func setLearningMode(_ mode: NodusMemoryLearningMode) throws {
+        state.learningMode = mode
+        try persist()
+    }
+
+    /// One extracted candidate through the person's learning mode.
+    /// Manual only learns nothing; suggested queues; automatic saves.
+    /// Sensitive candidates are never saved or queued in any mode, and a
+    /// fact already stored or pending in the same partition is never
+    /// learned twice. Partition-scoped: a specialist thread learning
+    /// into its casebook cannot write Personal memory, or the reverse.
+    @discardableResult
+    func learn(
+        text: String,
+        kind: NodusMemoryKind,
+        scope: NodusMemoryScope,
+        conversationID: UUID? = nil,
+        originConversationID: UUID? = nil,
+        partition: NodusMemoryPartition = .personal,
+        now: Date = Date()
+    ) throws -> NodusMemoryLearnOutcome {
+        guard state.mode != .manualOnly else { return .skippedManualOnly }
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw NodusMemoryError.empty }
+        guard NodusSensitiveMemoryClassifier.classify(clean) == .normal else { return .skippedSensitive }
+        let key = Self.normalised(clean)
+        let known = state.items.filter { $0.partition == partition }.map { Self.normalised($0.text) }
+            + state.suggestions.filter { $0.partition == partition }.map { Self.normalised($0.text) }
+        guard !known.contains(where: { $0.contains(key) || key.contains($0) }) else { return .duplicate }
+        switch state.mode {
+        case .automatic:
+            _ = try add(text: clean, kind: kind, scope: scope, conversationID: conversationID,
+                        source: .suggestion, now: now, partition: partition,
+                        originConversationID: originConversationID, learnedVia: "automatic")
+            return .saved
+        case .suggested:
+            _ = try suggest(text: clean, kind: kind, scope: scope, conversationID: conversationID,
+                            now: now, partition: partition, originConversationID: originConversationID)
+            return .queuedForApproval
+        case .manualOnly:
+            return .skippedManualOnly
+        }
+    }
+
+    /// Exact duplicates (same normalised text, partition, scope and
+    /// conversation), however they got in.
+    func duplicateCount() -> Int {
+        duplicateGroups().reduce(0) { $0 + $1.count - 1 }
+    }
+
+    /// Keeps one of each duplicate set — pinned first, then the oldest,
+    /// so provenance survives — and deletes the rest for real.
+    @discardableResult
+    func deduplicate() throws -> Int {
+        var removed = 0
+        for group in duplicateGroups() {
+            let ordered = group.sorted {
+                if $0.isPinned != $1.isPinned { return $0.isPinned }
+                return $0.createdAt < $1.createdAt
+            }
+            for extra in ordered.dropFirst() {
+                try delete(id: extra.id)
+                removed += 1
+            }
+        }
+        return removed
+    }
+
+    private func duplicateGroups() -> [[NodusMemoryItem]] {
+        Dictionary(grouping: state.items) {
+            "\($0.partition.key)|\($0.scope.rawValue)|\($0.conversationID?.uuidString ?? "-")|\(Self.normalised($0.text))"
+        }.values.filter { $0.count > 1 }
+    }
+
+    static func normalised(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    }
+
+    /// The person's own copy: mode, entries with provenance, the approval
+    /// queue and the recall log, as readable JSON. Generated on device;
+    /// where it goes next is the person's choice in the share sheet.
+    func exportJSON(now: Date = Date()) throws -> String {
+        struct Export: Codable {
+            var exportedAt: Date
+            var learningMode: NodusMemoryLearningMode
+            var items: [NodusMemoryItem]
+            var suggestions: [NodusMemorySuggestion]
+            var recallLog: [NodusMemoryRecallEvent]
+        }
+        let encoder = Self.encoder
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(Export(
+            exportedAt: now, learningMode: state.mode, items: state.items,
+            suggestions: state.suggestions, recallLog: state.recalls))
+        return String(decoding: data, as: UTF8.self)
     }
 
     func clear() throws {
         state.items = []
         state.suggestions = []
+        state.recallLog = []
         try persist()
     }
 
@@ -134,8 +268,27 @@ actor NodusMemoryStore {
         try? files.remove(filename: filename)
     }
 
-    func retrieve(query: String, conversationID: UUID?, topK: Int = 5) -> [NodusMemoryMatch] {
-        NodusMemoryRetriever().retrieve(query: query, snapshot: state, conversationID: conversationID, topK: topK)
+    /// Retrieval is the recall: what this returns is what the model is
+    /// handed, so the log is written here rather than trusted to callers.
+    /// Capped, on-device, and purged with the entries it names.
+    func retrieve(
+        query: String, conversationID: UUID?, topK: Int = 5,
+        partition: NodusMemoryPartition = .personal,
+        surface: NodusMemoryRecallSurface = .nodusChat,
+        now: Date = Date()
+    ) -> [NodusMemoryMatch] {
+        let matches = NodusMemoryRetriever().retrieve(
+            query: query, snapshot: state, conversationID: conversationID,
+            topK: topK, partition: partition)
+        if !matches.isEmpty {
+            var log = state.recalls
+            log.append(NodusMemoryRecallEvent(
+                id: UUID(), at: now, surface: surface, conversationID: conversationID,
+                partitionKey: partition.key, itemIDs: matches.map(\.item.id)))
+            state.recallLog = Array(log.suffix(200))
+            try? persist()
+        }
+        return matches
     }
 
     private func persist() throws {
@@ -179,9 +332,10 @@ enum NodusSensitiveMemoryClassifier {
 //
 // Deterministic, high-precision extraction of memory candidates from a user
 // turn. Only the user's own words are mined; the assistant's reply is never
-// a source. Candidates are proposed through `suggest()` — which silently
-// drops anything classified above `.normal` — and are never saved without
-// the user's approval in the suggestion queue. At most two candidates per
+// a source. Candidates go through `learn()`, which drops anything
+// classified above `.normal` in every mode and then follows the person's
+// learning mode: manual only saves nothing, suggested waits for approval
+// in the queue, automatic saves. At most two candidates per
 // turn, and only from clear statement patterns ("my birthday is…",
 // "I like…", "remember that…") so questions and small talk never become
 // memories. No model call, no new dependency: pure string matching.
