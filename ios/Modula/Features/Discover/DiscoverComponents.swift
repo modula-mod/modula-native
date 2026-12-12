@@ -1,5 +1,4 @@
 import SwiftUI
-import os
 
 struct DiscoverSearchEntry: View {
     var compact: Bool = false
@@ -491,40 +490,48 @@ struct DiscoverSkeleton: View {
 }
 
 
+/// Discover and Search recent terms: local only, newest first, never
+/// synced. Deliberately cache-free (find 262B). Round 13 kept a static
+/// in-memory copy so the typeahead and the idle list need not touch
+/// UserDefaults on every keystroke, but no account-change path cleared
+/// that copy: the central purge removed the key while the cache kept the
+/// departing identity's terms for the rest of the launch, showed them
+/// again, and wrote them back on the next recorded search. A clear call
+/// wired into one reset would leave the same trap for the next exit route
+/// or a load already in flight, so there is no copy to clear: every read
+/// goes to UserDefaults, and once the purge removes the key a mounted
+/// idle list or typeahead can neither show the previous terms on its next
+/// render nor build a new list from them. The cost is one string-array
+/// read of at most twelve terms; the list is capped, so that stays small.
+/// Every caller is a view and the account-change funnel runs
+/// synchronously on the main actor, so no recorded search can interleave
+/// with the purge itself.
 enum DiscoverSearchRecents {
-    private static let key = "discover.search.recents.v1"
-    /// Speed (round 13): Search's typeahead and the idle list read recents on every keystroke and
-    /// body pass; they now come from memory, and UserDefaults is only touched on load and change.
-    private static let cache = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+    static let key = "discover.search.recents.v1"
+    static let limit = 12
 
-    static func load() -> [String] {
-        if let hit = cache.withLock({ $0 }) { return hit }
-        let stored = UserDefaults.standard.stringArray(forKey: key) ?? []
-        cache.withLock { $0 = stored }
-        return stored
+    static func load(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: key) ?? []
     }
 
-    private static func store(_ items: [String]) {
-        cache.withLock { $0 = items }
-        UserDefaults.standard.set(items, forKey: key)
+    private static func store(_ items: [String], defaults: UserDefaults) {
+        defaults.set(items, forKey: key)
     }
 
-    static func record(_ query: String) {
+    static func record(_ query: String, defaults: UserDefaults = .standard) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return }
-        var items = load().filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
+        var items = load(defaults: defaults)
+            .filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
         items.insert(trimmed, at: 0)
-        store(Array(items.prefix(12)))
+        store(Array(items.prefix(limit)), defaults: defaults)
     }
-    static func clear() {
-        cache.withLock { $0 = [] }
-        UserDefaults.standard.removeObject(forKey: key)
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
     }
-    static func remove(_ query: String) {
-        store(load().filter { $0 != query })
+    static func remove(_ query: String, defaults: UserDefaults = .standard) {
+        store(load(defaults: defaults).filter { $0 != query }, defaults: defaults)
     }
-    /// Tests only: forget the in-memory copy so the next load re-reads UserDefaults.
-    static func resetCacheForTesting() { cache.withLock { $0 = nil } }
 }
 
 struct DiscoverSearchIdle: View {
