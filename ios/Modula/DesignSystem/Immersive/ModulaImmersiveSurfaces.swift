@@ -115,12 +115,14 @@ struct FloatingHeroButton: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.regular)
+                .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
         } else {
             Button(title, systemImage: symbol, action: action)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
                 .frame(width: ModulaChromeMetrics.iconHit, height: ModulaChromeMetrics.iconHit)
                 .modulaChrome(in: Circle(), opaque: opaque)
+                .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
         }
     }
 }
@@ -158,6 +160,9 @@ struct ModulaChromeIconButton: View {
             .frame(width: ModulaChromeMetrics.iconHit, height: ModulaChromeMetrics.iconHit)
             .contentShape(Rectangle())
             .accessibilityLabel(title)
+            // This chrome caps Dynamic Type at AX3, so the Large Content
+            // Viewer is how an AX5 user reads what the icon does (find 56).
+            .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
     }
 }
 

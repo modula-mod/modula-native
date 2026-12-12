@@ -445,14 +445,9 @@ struct CreationStudioView: View {
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                             Spacer(minLength: 0)
-                            Button {
+                            ModulaCloseButton(title: "Dismiss tip", size: 28, style: .inline) {
                                 store.composerTip = nil
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.tertiary)
                             }
-                            .buttonStyle(.plain)
                         }
                         .padding(ModulaSpacing.sm)
                         .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
