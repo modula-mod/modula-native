@@ -772,6 +772,25 @@ final class MessagingStore {
         }
     }
 
+    /// Find 181a: the search side of the same guard. The typed query in
+    /// an encrypted chat is itself the plaintext the chat exists to
+    /// protect, so it is never sent to server search — checked in
+    /// searchThread itself, not only in the view, so no future caller
+    /// reopens it. The companion server change excludes encrypted
+    /// conversations outright, but a chat this iPhone treats as encrypted on its local
+    /// record alone may not be marked e2ee server-side yet, so global
+    /// hits are filtered here too. Pure, so the rule is unit-testable.
+    static let encryptedSearchCaption = "Encrypted chat \u{2014} search covers the messages on this iPhone."
+
+    static func serverSearchAllowed(treatedAsEncrypted: Bool) -> Bool { !treatedAsEncrypted }
+
+    static func searchHitsExcludingEncrypted(
+        _ hits: [HistorySearchHit],
+        treatedAsEncrypted: (ConversationID) -> Bool
+    ) -> [HistorySearchHit] {
+        hits.filter { !treatedAsEncrypted($0.conversationID) }
+    }
+
     /// Merges the newest server page with what is on screen. Older pages already loaded and local
     /// (sending / failed) bubbles are kept, so a refresh or poll never makes messages vanish or jump.
     /// Returns the server messages that were not on screen before.
@@ -2936,6 +2955,95 @@ extension MessagingStore {
 
     // MARK: History search
 
+    /// Find 181a B1: filtering chats treated as encrypted here can empty
+    /// a whole global page while the server still has older plaintext
+    /// hits. Global paging used to be triggered only by the last visible
+    /// hit appearing, so an empty first page hid the block and stranded
+    /// everything older. A batch now keeps fetching while a page adds no
+    /// new allowed hits, but never without bound: at most this many
+    /// pages (30 hits each) per search or explicit continuation. If the
+    /// cap is reached with older pages left, the cursor and hasMore stay
+    /// and the view says older messages have not been searched yet, with
+    /// a control that runs one more bounded batch. Encrypted hits are
+    /// dropped at response time and never stored. Pure decisions, so the
+    /// empty-page, cap and bad-cursor cases are unit-testable.
+    static let historySearchPagesPerBatch = 10
+
+    static func historySearchHasContinuation(
+        hasMore: Bool, nextCursor: String?, previousCursor: String?
+    ) -> Bool {
+        // A missing or unadvanced cursor cannot page anywhere new;
+        // treating it as more would loop on the same page.
+        hasMore && nextCursor != nil && nextCursor != previousCursor
+    }
+
+    static func historySearchShouldFetchNextPage(
+        newAllowedHitCount: Int, pagesFetched: Int,
+        hasMore: Bool, nextCursor: String?, previousCursor: String?
+    ) -> Bool {
+        newAllowedHitCount == 0
+            && pagesFetched < historySearchPagesPerBatch
+            && historySearchHasContinuation(
+                hasMore: hasMore, nextCursor: nextCursor, previousCursor: previousCursor)
+    }
+
+    /// Whether the explicit older-messages control can run another batch.
+    var historySearchCanSearchOlder: Bool {
+        historyHasMore && historyCursor != nil && historyState != .loading
+    }
+
+    /// Drops already-loaded global hits whose chat is treated as
+    /// encrypted now (it may have been encrypted since the page arrived).
+    /// Treatment is read once per conversation, not once per hit, because
+    /// the records live in the Keychain; called on return to the inbox and
+    /// around every batch, never from view rendering.
+    func pruneEncryptedHistoryHits() {
+        guard !historyHits.isEmpty else { return }
+        var treatedByConversation: [ConversationID: Bool] = [:]
+        historyHits = Self.searchHitsExcludingEncrypted(historyHits) { id in
+            if let treated = treatedByConversation[id] { return treated }
+            let treated = isTreatedAsEncrypted(id)
+            treatedByConversation[id] = treated
+            return treated
+        }
+    }
+
+    /// One bounded batch. Each page is re-checked against the account
+    /// generation and the query it was fetched for, before the request
+    /// and after it, so a superseded search or a previous account never
+    /// lands hits or a cursor. Cancellation stops before the next page
+    /// and keeps the last good cursor, so the continuation control can
+    /// resume. Returns false only when this batch is no longer current.
+    private func fetchHistorySearchBatch(
+        query: String, startingCursor: String?, generation: Int
+    ) async throws -> Bool {
+        var cursor = startingCursor
+        var pagesFetched = 0
+        while true {
+            guard generation == accountGeneration, historyQuery == query else { return false }
+            if Task.isCancelled { return true }
+            let page = try await repository.searchMessages(query: query, conversationID: nil, cursor: cursor)
+            guard generation == accountGeneration, historyQuery == query else { return false }
+            pagesFetched += 1
+            // A chat encrypted while the request was in flight loses its
+            // already-loaded hits too, and this page is filtered against
+            // treatment at response time.
+            pruneEncryptedHistoryHits()
+            let seen = Set(historyHits.map(\.id))
+            let newHits = Self.searchHitsExcludingEncrypted(page.items) { isTreatedAsEncrypted($0) }
+                .filter { !seen.contains($0.id) }
+            historyHits.append(contentsOf: newHits)
+            historyCursor = page.nextCursor
+            historyHasMore = Self.historySearchHasContinuation(
+                hasMore: page.hasMore, nextCursor: page.nextCursor, previousCursor: cursor)
+            guard Self.historySearchShouldFetchNextPage(
+                newAllowedHitCount: newHits.count, pagesFetched: pagesFetched,
+                hasMore: page.hasMore, nextCursor: page.nextCursor, previousCursor: cursor
+            ) else { return true }
+            cursor = page.nextCursor
+        }
+    }
+
     func searchHistory(_ query: String) async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         historyQuery = q
@@ -2947,29 +3055,35 @@ extension MessagingStore {
             historyHits = []; historyHasMore = false; historyCursor = nil; historyState = .idle
             return
         }
+        let generation = accountGeneration
+        // A new query starts clean: the previous query's hits and cursor
+        // must never be continued under this one.
+        historyHits = []; historyHasMore = false; historyCursor = nil
         historyState = .loading
         do {
-            let page = try await repository.searchMessages(query: q, conversationID: nil, cursor: nil)
-            historyHits = page.items
-            historyCursor = page.nextCursor
-            historyHasMore = page.hasMore
+            guard try await fetchHistorySearchBatch(query: q, startingCursor: nil, generation: generation)
+            else { return }
             historyState = .loaded
         } catch {
+            guard generation == accountGeneration, historyQuery == q else { return }
+            // A later page failing keeps the last good cursor, so the
+            // older-messages control can retry from there.
             historyState = .failed("Couldn't search message history.")
         }
     }
 
     func loadMoreHistory() async {
         guard capabilities.historySearch, historyHasMore, let cursor = historyCursor, historyState != .loading else { return }
+        pruneEncryptedHistoryHits()
+        let generation = accountGeneration
+        let query = historyQuery
         historyState = .loading
         do {
-            let page = try await repository.searchMessages(query: historyQuery, conversationID: nil, cursor: cursor)
-            let seen = Set(historyHits.map(\.id))
-            historyHits.append(contentsOf: page.items.filter { !seen.contains($0.id) })
-            historyCursor = page.nextCursor
-            historyHasMore = page.hasMore
+            guard try await fetchHistorySearchBatch(query: query, startingCursor: cursor, generation: generation)
+            else { return }
             historyState = .loaded
         } catch {
+            guard generation == accountGeneration, historyQuery == query else { return }
             historyState = .loaded
         }
     }
@@ -2981,9 +3095,22 @@ extension MessagingStore {
     /// history search (`GET /v1/messages/search?conversationId=`); the server
     /// re-checks membership and only searches message bodies (no voice transcripts
     /// exist to search — see MessageThreadSearchScope.voice).
+    ///
+    /// Find 181a: a chat treated as encrypted never reaches the server
+    /// at all — the query terms are the plaintext the chat exists to
+    /// protect, and they used to travel in the query string. The guard
+    /// lives here, not only in the view, the query is not even retained,
+    /// and the result is re-checked after the request in case the chat
+    /// became encrypted while it was in flight. Loaded-message search
+    /// over the decrypted messages on this iPhone is untouched.
     func searchThread(_ query: String, conversationID: ConversationID) async {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         threadSearchConversationID = conversationID
+        guard Self.serverSearchAllowed(treatedAsEncrypted: isTreatedAsEncrypted(conversationID)) else {
+            threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil
+            threadSearchState = .idle; threadSearchQuery = ""
+            return
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         threadSearchQuery = q
         guard capabilities.historySearch else {
             threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil; threadSearchState = .idle
@@ -2998,6 +3125,13 @@ extension MessagingStore {
             let page = try await repository.searchMessages(query: q, conversationID: conversationID, cursor: nil)
             // The user may have switched chats while the request was in flight.
             guard threadSearchConversationID == conversationID else { return }
+            // Or turned encryption on: the returned snippets are dropped,
+            // not shown, and the query is not kept.
+            guard Self.serverSearchAllowed(treatedAsEncrypted: isTreatedAsEncrypted(conversationID)) else {
+                threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil
+                threadSearchState = .idle; threadSearchQuery = ""
+                return
+            }
             threadSearchHits = page.items
             threadSearchCursor = page.nextCursor
             threadSearchHasMore = page.hasMore
@@ -3011,10 +3145,23 @@ extension MessagingStore {
     func loadMoreThreadSearch() async {
         guard capabilities.historySearch, threadSearchHasMore, let cursor = threadSearchCursor,
               let conversationID = threadSearchConversationID, threadSearchState != .loading else { return }
+        // Find 181a: paging re-sends the query, so it takes the same
+        // guard as the first page — a chat encrypted since the first
+        // page loses its server hits instead of fetching more.
+        guard Self.serverSearchAllowed(treatedAsEncrypted: isTreatedAsEncrypted(conversationID)) else {
+            threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil
+            threadSearchState = .idle; threadSearchQuery = ""
+            return
+        }
         threadSearchState = .loading
         do {
             let page = try await repository.searchMessages(query: threadSearchQuery, conversationID: conversationID, cursor: cursor)
             guard threadSearchConversationID == conversationID else { return }
+            guard Self.serverSearchAllowed(treatedAsEncrypted: isTreatedAsEncrypted(conversationID)) else {
+                threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil
+                threadSearchState = .idle; threadSearchQuery = ""
+                return
+            }
             let seen = Set(threadSearchHits.map(\.id))
             threadSearchHits.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             threadSearchCursor = page.nextCursor
