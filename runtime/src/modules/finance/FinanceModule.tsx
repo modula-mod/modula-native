@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
-import {Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import type {Host, ModuleContext} from '@modula/module-sdk';
 import {moduleTheme, type ModuleTheme} from '../../ui/theme';
 import {LoadingRow, ModuleButton, ModuleCard, ThemedText} from '../../ui/components';
@@ -7,12 +7,12 @@ import {Badge, InlineNotice, SearchField, SegmentedControl, ToggleRow} from '../
 import {FormField, KeyValueList, Section} from '../../ui/records';
 import {useAlive, useDebounced} from '../../ui/hooks';
 import {
-  DATE_ONLY, Intent, activityDetailRows, activitySourceLabel, addDays, amountText, confirmedMoment,
+  DATE_ONLY, Intent, activityDetailRows, activitySourceLabel, amountText, confirmedMoment, editorLayout,
   countUpFrames, destructiveConfirmation, displayMoney, financeError, formatMoney, invoiceStatusLabel,
   keypadPress, localMonth, monthBars, monthBreakdownRows, localTimeZone, localToday, parseAmount, parseQuantity, parseTaxBps,
-  paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice,
-  slideConfirmProgress, slideConfirmRelease, type ActivityItem, type ConfirmedMoment, type CursorPage,
-  type DevicePreferences, type FinanceDestructiveAction, type FinanceSettings, type Invoice,
+  invoiceDraftFrom, invoiceDraftPreview, paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, shareSheetNotice,
+  slideConfirmProgress, slideConfirmRelease, switchEditorPresentation, type ActivityItem, type ConfirmedMoment, type CursorPage,
+  type DevicePreferences, type EditorPresentation, type FinanceDestructiveAction, type FinanceSettings, type Invoice, type InvoiceDraft,
   type Overview, type PaymentMethod, type ShareSheetResult,
 } from './model';
 
@@ -628,21 +628,49 @@ function InvoiceDetail({theme, host, prefs, go, id}: Props & {id: string}) {
   </>;
 }
 
-type LineDraft = {description: string; quantity: string; price: string};
+/**
+ * Find 385: the invoice editor in three presentations over one draft.
+ * Fields, Both and Preview all read the same typed draft state held here;
+ * switching changes only the presentation field (see
+ * switchEditorPresentation), so no field is re-seeded or lost, and the
+ * save below is the same versioned server write whichever presentation
+ * it is tapped from. The preview is the unsaved draft as the client
+ * would read it — not a PDF (Finance has none), not sent, not numbered.
+ */
+function InvoicePreview({theme, draft}: {theme: ModuleTheme; draft: InvoiceDraft}) {
+  const preview = invoiceDraftPreview(draft);
+  return <ModuleCard theme={theme}>
+    <View style={{gap: theme.spacing.sm}}>
+      <View style={[styles.row, {gap: theme.spacing.sm}]}>
+        <ThemedText theme={theme} role="title" style={{flex: 1}}>{preview.title}</ThemedText>
+        <Badge theme={theme} label="Unsaved draft" tone="neutral"/>
+      </View>
+      {preview.detailRows.length ? <KeyValueList theme={theme} items={preview.detailRows}/> : null}
+      <KeyValueList theme={theme} items={preview.lineRows}/>
+      {preview.totalRows.length
+        ? <KeyValueList theme={theme} items={preview.totalRows}/>
+        : <ThemedText theme={theme} secondary>
+            No total yet — a line, the tax, the discount or the currency is not complete.</ThemedText>}
+      {preview.notes ? <ThemedText theme={theme} secondary>{preview.notes}</ThemedText> : null}
+      <ThemedText theme={theme} role="caption" secondary>
+        Preview of the unsaved draft only. The server computes the real total on save;
+        nothing here has been sent or numbered.</ThemedText>
+    </View>
+  </ModuleCard>;
+}
+
 function InvoiceEditor({theme, host, go, currency: initial, invoice}: Props & {invoice?: Invoice}) {
   const intent = useRef(new Intent()).current;
-  const [clientName, setClientName] = useState(invoice?.clientName ?? '');
-  const [clientEmail, setClientEmail] = useState(invoice?.clientEmail ?? '');
-  const [currency, setCurrency] = useState(invoice?.currency ?? initial);
-  const [issueDate, setIssueDate] = useState(invoice?.issueDate ?? localToday());
-  const [dueDate, setDueDate] = useState(invoice?.dueDate ?? addDays(localToday(), 14));
-  const [tax, setTax] = useState(invoice ? String(invoice.taxRateBps / 100) : '0');
-  const [discount, setDiscount] = useState(invoice ? amountText(invoice.discountMinor, invoice.currency) : '0');
-  const [notes, setNotes] = useState(invoice?.notes ?? '');
-  const [lines, setLines] = useState<LineDraft[]>(invoice?.lines?.length
-    ? invoice.lines.map(l => ({description: l.description, quantity: String(l.quantityThousandths / 1000),
-        price: amountText(l.unitPriceMinor, invoice.currency)}))
-    : [{description: '', quantity: '1', price: ''}]);
+  const {width} = useWindowDimensions();
+  const [editor, setEditor] = useState(() => ({
+    draft: invoiceDraftFrom(invoice, initial, localToday()),
+    presentation: 'fields' as EditorPresentation,
+  }));
+  const {draft, presentation} = editor;
+  const {clientName, clientEmail, currency, issueDate, dueDate, tax, discount, notes, lines} = draft;
+  const set = (patch: Partial<InvoiceDraft>) =>
+    setEditor(old => ({...old, draft: {...old.draft, ...patch}}));
+  const layout = editorLayout(presentation, width);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const parsed = lines.map(line => ({description: line.description.trim(),
@@ -653,9 +681,6 @@ function InvoiceEditor({theme, host, go, currency: initial, invoice}: Props & {i
     && DATE_ONLY.test(issueDate) && DATE_ONLY.test(dueDate) && dueDate >= issueDate
     && taxBps !== null && discountMinor !== null && parsed.length > 0
     && parsed.every(l => l.description && l.quantityThousandths !== null && l.unitPriceMinor !== null);
-  const preview = valid ? previewTotals(
-    parsed.map(l => ({quantityThousandths: l.quantityThousandths!, unitPriceMinor: l.unitPriceMinor!})),
-    taxBps!, discountMinor!) : null;
   const save = async () => {
     if (!valid) return;
     setBusy(true); setError(null);
@@ -673,33 +698,45 @@ function InvoiceEditor({theme, host, go, currency: initial, invoice}: Props & {i
       go({name: 'invoice', id: saved.id});
     } catch (e) { setError(financeError(e)); setBusy(false); }
   };
-  return <Page theme={theme} title={invoice ? 'Edit draft' : 'New invoice'}
-    onBack={() => go(invoice ? {name: 'invoice', id: invoice.id} : {name: 'home'})}>
-    <FormField theme={theme} label="Client" value={clientName} onChangeText={setClientName}/>
-    <FormField theme={theme} label="Client email (optional)" value={clientEmail} onChangeText={setClientEmail} keyboardType="email-address"/>
-    <FormField theme={theme} label="Currency (ISO code)" value={currency} onChangeText={v => setCurrency(v.toUpperCase().slice(0, 3))}/>
-    <FormField theme={theme} label="Issue date (YYYY-MM-DD)" value={issueDate} onChangeText={setIssueDate}/>
-    <FormField theme={theme} label="Due date (YYYY-MM-DD)" value={dueDate} onChangeText={setDueDate}
+  const fields = <View style={{flex: layout.beside ? 1 : undefined, gap: theme.spacing.md}}>
+    <FormField theme={theme} label="Client" value={clientName} onChangeText={v => set({clientName: v})}/>
+    <FormField theme={theme} label="Client email (optional)" value={clientEmail} onChangeText={v => set({clientEmail: v})} keyboardType="email-address"/>
+    <FormField theme={theme} label="Currency (ISO code)" value={currency} onChangeText={v => set({currency: v.toUpperCase().slice(0, 3)})}/>
+    <FormField theme={theme} label="Issue date (YYYY-MM-DD)" value={issueDate} onChangeText={v => set({issueDate: v})}/>
+    <FormField theme={theme} label="Due date (YYYY-MM-DD)" value={dueDate} onChangeText={v => set({dueDate: v})}
       error={dueDate >= issueDate ? undefined : 'Due date is before the issue date'}/>
     <Section theme={theme} title="Lines">
       {lines.map((line, index) => <ModuleCard key={index} theme={theme}>
         <FormField theme={theme} label={`Line ${index + 1}`} value={line.description}
-          onChangeText={v => setLines(old => old.map((l, i) => i === index ? {...l, description: v} : l))}/>
+          onChangeText={v => set({lines: lines.map((l, i) => i === index ? {...l, description: v} : l)})}/>
         <FormField theme={theme} label="Quantity" value={line.quantity} keyboardType="numeric"
-          onChangeText={v => setLines(old => old.map((l, i) => i === index ? {...l, quantity: v} : l))}/>
+          onChangeText={v => set({lines: lines.map((l, i) => i === index ? {...l, quantity: v} : l)})}/>
         <FormField theme={theme} label={`Unit price (${currency})`} value={line.price} keyboardType="numeric"
-          onChangeText={v => setLines(old => old.map((l, i) => i === index ? {...l, price: v} : l))}/>
+          onChangeText={v => set({lines: lines.map((l, i) => i === index ? {...l, price: v} : l)})}/>
         {lines.length > 1 ? <ModuleButton theme={theme} title="Remove line" variant="destructive"
-          onPress={() => setLines(old => old.filter((_, i) => i !== index))}/> : null}
+          onPress={() => set({lines: lines.filter((_, i) => i !== index)})}/> : null}
       </ModuleCard>)}
       {lines.length < 50 ? <ModuleButton theme={theme} title="Add line" variant="secondary"
-        onPress={() => setLines(old => [...old, {description: '', quantity: '1', price: ''}])}/> : null}
+        onPress={() => set({lines: [...lines, {description: '', quantity: '1', price: ''}]})}/> : null}
     </Section>
-    <FormField theme={theme} label="Tax rate (%)" value={tax} onChangeText={setTax} keyboardType="numeric"/>
-    <FormField theme={theme} label={`Discount (${currency})`} value={discount} onChangeText={setDiscount} keyboardType="numeric"/>
-    <FormField theme={theme} label="Notes on the invoice (optional)" value={notes} onChangeText={setNotes} multiline/>
-    {preview ? <ThemedText theme={theme} secondary>
-      Preview total {formatMoney(preview.totalMinor, currency)} — the server computes the real total on save.</ThemedText> : null}
+    <FormField theme={theme} label="Tax rate (%)" value={tax} onChangeText={v => set({tax: v})} keyboardType="numeric"/>
+    <FormField theme={theme} label={`Discount (${currency})`} value={discount} onChangeText={v => set({discount: v})} keyboardType="numeric"/>
+    <FormField theme={theme} label="Notes on the invoice (optional)" value={notes} onChangeText={v => set({notes: v})} multiline/>
+  </View>;
+  return <Page theme={theme} title={invoice ? 'Edit draft' : 'New invoice'}
+    onBack={() => go(invoice ? {name: 'invoice', id: invoice.id} : {name: 'home'})}>
+    <SegmentedControl theme={theme} label="Editor presentation" value={presentation}
+      onChange={next => setEditor(old => switchEditorPresentation(old, next))}
+      options={[{value: 'fields', label: 'Fields'}, {value: 'both', label: 'Both'},
+        {value: 'preview', label: 'Preview'}]}/>
+    <View style={{flexDirection: layout.beside ? 'row' : 'column',
+        alignItems: layout.beside ? 'flex-start' : 'stretch', gap: theme.spacing.md}}>
+      {layout.showFields ? fields : null}
+      {layout.showPreview
+        ? <View style={{flex: layout.beside ? 1 : undefined}}>
+            <InvoicePreview theme={theme} draft={draft}/></View>
+        : null}
+    </View>
     {error ? <InlineNotice theme={theme} message={error}/> : null}
     <ModuleButton theme={theme} title={busy ? 'Saving…' : 'Save draft'} disabled={!valid || busy} onPress={() => void save()}/>
   </Page>;

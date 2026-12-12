@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  Intent, activityDetailRows, activitySourceLabel, confirmedMoment, countUpFrames,
+  EDITOR_BESIDE_MIN_WIDTH, Intent, activityDetailRows, activitySourceLabel, confirmedMoment, countUpFrames, editorLayout,
   destructiveConfirmation, displayMoney, financeError,
   formatMoney, invoiceStatusLabel, monthBars, monthBreakdownRows, keypadPress, parseAmount, parseQuantity, parseTaxBps,
-  paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice,
-  slideConfirmProgress, slideConfirmRelease, SLIDE_CONFIRM_THRESHOLD,
+  invoiceDraftFrom, invoiceDraftPreview, paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice,
+  slideConfirmProgress, slideConfirmRelease, switchEditorPresentation, SLIDE_CONFIRM_THRESHOLD,
   type ActivityItem, type CreatorSummary,
 } from '../src/modules/finance/model';
 
@@ -200,4 +200,70 @@ test('month chart is server totals per currency, with words, and hides fully', (
     inBreakdown: {manualIncomeMinor: 0, invoicePaymentsMinor: 0, creatorEarningsMinor: -1500}};
   assert.deepEqual(monthBars(refunds, false), []);
   assert.equal(monthBreakdownRows(refunds, false)[0]?.value, '-£15.00');
+});
+
+test('find 385: switching presentation never moves the draft', () => {
+  const draft = {...invoiceDraftFrom(null, 'GBP', '2026-12-12'),
+    clientName: '  Ada  ', notes: 'Half typed',
+    lines: [{description: 'Work', quantity: '1.5', price: '12.50'},
+      {description: '', quantity: '1', price: ''}]};
+  let state: {draft: typeof draft; presentation: 'fields' | 'both' | 'preview'} = {draft, presentation: 'fields'};
+  for (const next of ['both', 'preview', 'fields', 'preview', 'both'] as const) {
+    state = switchEditorPresentation(state, next);
+    // The same object, not a re-seeded copy: untrimmed text and the
+    // half-typed second line survive every switch exactly.
+    assert.equal(state.draft, draft);
+  }
+  assert.equal(state.draft.clientName, '  Ada  ');
+  assert.equal(state.draft.lines.length, 2);
+  // A blank draft is blank, dated from today, and an existing invoice
+  // comes back as its own typed text (minor units, thousandths, bps).
+  assert.equal(invoiceDraftFrom(null, 'GBP', '2026-12-12').dueDate, '2026-12-26');
+  const seeded = invoiceDraftFrom({clientName: 'Ada', clientEmail: null, currency: 'GBP',
+    issueDate: '2026-12-01', dueDate: '2026-12-15', taxRateBps: 750, discountMinor: 500,
+    notes: null, lines: [{id: 'l1', description: 'Work', quantityThousandths: 1500,
+      unitPriceMinor: 1250, lineTotalMinor: 1875}]} as never, 'EUR', '2026-12-12');
+  assert.deepEqual([seeded.currency, seeded.tax, seeded.discount, seeded.lines[0]],
+    ['GBP', '7.5', '5.00', {description: 'Work', quantity: '1.5', price: '12.50'}]);
+});
+
+test('find 385: both is beside only where two columns fit, stacked otherwise', () => {
+  assert.deepEqual(editorLayout('fields', 1200),
+    {showFields: true, showPreview: false, beside: false});
+  assert.deepEqual(editorLayout('preview', 1200),
+    {showFields: false, showPreview: true, beside: false});
+  assert.equal(editorLayout('both', EDITOR_BESIDE_MIN_WIDTH).beside, true);
+  assert.equal(editorLayout('both', EDITOR_BESIDE_MIN_WIDTH - 1).beside, false);
+  assert.equal(editorLayout('both', 390).beside, false); // a phone stacks
+  assert.equal(editorLayout('both', Number.NaN).beside, false);
+  assert.deepEqual([editorLayout('both', 390).showFields, editorLayout('both', 390).showPreview],
+    [true, true]);
+});
+
+test('find 385: preview is the typed draft only, incomplete says so, totals are a preview', () => {
+  const base = invoiceDraftFrom(null, 'GBP', '2026-12-12');
+  const blank = invoiceDraftPreview(base);
+  assert.equal(blank.title, 'Client not named yet');
+  assert.deepEqual(blank.totalRows, []); // no invented total
+  assert.equal(blank.lineRows[0]?.value, 'Not complete yet');
+  const full = invoiceDraftPreview({...base, clientName: 'Ada', tax: '20', discount: '5.00',
+    notes: 'Thank you', lines: [{description: 'Work', quantity: '2', price: '50.00'}]});
+  assert.deepEqual(full.lineRows, [{label: 'Work × 2', value: '£100.00'}]);
+  assert.deepEqual(full.totalRows.map(row => [row.label, row.value]),
+    [['Subtotal', '£100.00'], ['Discount', '-£5.00'], ['Tax (20%)', '£19.00'],
+     ['Preview total', '£114.00']]);
+  assert.equal(full.notes, 'Thank you');
+  // A discount beyond the subtotal is shown as applied, capped, never
+  // as money back; one incomplete line removes the total entirely.
+  const capped = invoiceDraftPreview({...base, clientName: 'Ada', discount: '500.00',
+    lines: [{description: 'Work', quantity: '1', price: '10.00'}]});
+  assert.deepEqual(capped.totalRows.map(row => row.value), ['£10.00', '-£10.00', '£0.00']);
+  const partial = invoiceDraftPreview({...base, clientName: 'Ada',
+    lines: [{description: 'Work', quantity: '1', price: '10.00'},
+      {description: 'Later', quantity: '1', price: ''}]});
+  assert.deepEqual(partial.totalRows, []);
+  assert.equal(partial.lineRows[1]?.value, 'Not complete yet');
+  // A currency that is not an ISO code yet shows no figures at all.
+  assert.deepEqual(invoiceDraftPreview({...base, currency: 'GB', clientName: 'Ada',
+    lines: [{description: 'Work', quantity: '1', price: '10.00'}]}).totalRows, []);
 });
