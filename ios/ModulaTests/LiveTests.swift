@@ -191,12 +191,12 @@ final class LiveTests: XCTestCase {
             "You're already live. End your current live before starting another."
         )
         XCTAssertEqual(
-            LiveError.from(APIError.rejected(403, "LIVE_FOLLOWERS_REQUIRED")).userFacingMessage,
-            "You need 1,000 followers to go live."
+            LiveError.from(APIError.rejected(403, "LIVE_MIN_FOLLOWERS")).userFacingMessage,
+            "You don't have enough followers to go live yet."
         )
         XCTAssertEqual(
-            LiveError.from(APIError.rejected(403, "LIVE_AGE_REQUIRED")).userFacingMessage,
-            "You must be 18 or over to go live."
+            LiveError.from(APIError.rejected(403, "LIVE_UNDERAGE")).userFacingMessage,
+            "You don't meet the minimum age to go live."
         )
         XCTAssertEqual(
             LiveError.from(APIError.rejected(503, "CAPABILITY_UNAVAILABLE")).userFacingMessage,
@@ -211,6 +211,100 @@ final class LiveTests: XCTestCase {
         } else {
             XCTFail("Unknown codes should stay as the underlying APIError")
         }
+    }
+
+
+    /// A real server envelope: frozen top-level code, Live meaning in
+    /// details.reason (register-live-routes), decoded by the client.
+    private func envelopeError(status: Int, code: String, reason: String?, extra: String = "") -> APIError {
+        let details = reason.map { ",\"details\":{\"reason\":\"\($0)\"\($0.isEmpty ? "" : extra)}" } ?? ""
+        let raw = "{\"ok\":false,\"error\":{\"code\":\"\(code)\"\(details)}}"
+        return GreenfieldClient.decodedError(from: Data(raw.utf8), status: status)
+    }
+
+    func testLiveEligibilityReasonsReachTheCopyFromARealEnvelope() {
+        let followers = LiveError.from(envelopeError(
+            status: 403, code: "FORBIDDEN", reason: "LIVE_MIN_FOLLOWERS",
+            extra: ",\"followers\":12,\"minFollowers\":250"))
+        XCTAssertEqual(followers.userFacingMessage, "You need 250 followers to go live.",
+                       "the refusal's own counts, never a local constant")
+        let underage = LiveError.from(envelopeError(status: 403, code: "FORBIDDEN", reason: "LIVE_UNDERAGE"))
+        XCTAssertEqual(underage.userFacingMessage, "You don't meet the minimum age to go live.")
+        let custom = LiveCapabilities(enabled: true, liveKitURL: nil, maxDurationSeconds: 3600,
+                                      maxCoHosts: 0, minFollowers: 250, minAge: 21)
+        XCTAssertEqual(underage.userFacingMessage(capabilities: custom), "You must be 21 or over to go live.")
+        // Bare FORBIDDEN is never guessed to be eligibility, and never
+        // gets module-permissions wording through a Live reason.
+        let bare = LiveError.from(envelopeError(status: 403, code: "FORBIDDEN", reason: nil))
+        if case .notEligible = bare { XCTFail("bare FORBIDDEN must not become eligibility") }
+        XCTAssertFalse(LiveError.from(envelopeError(
+            status: 403, code: "FORBIDDEN", reason: "LIVE_VIEWER_LIMIT")).userFacingMessage.contains("module"))
+        XCTAssertEqual(LiveError.from(envelopeError(
+            status: 403, code: "FORBIDDEN", reason: "LIVE_VIEWER_LIMIT")).userFacingMessage,
+            "This live is full right now.")
+        XCTAssertEqual(LiveError.from(envelopeError(
+            status: 409, code: "CONFLICT", reason: "LIVE_ALREADY_ACTIVE")).userFacingMessage,
+            "You're already live. End your current live before starting another.")
+        XCTAssertEqual(LiveError.from(envelopeError(
+            status: 403, code: "FORBIDDEN", reason: "LIVE_CHAT_OFF")).userFacingMessage,
+            "Comments are off for this live.")
+        XCTAssertEqual(LiveError.from(envelopeError(
+            status: 400, code: "VALIDATION_FAILED", reason: "LIVE_AGE_DECLARATION_REQUIRED")).userFacingMessage,
+            "Confirm your date of birth to go live.")
+        // A non-Live reason changes no other caller's error shape.
+        XCTAssertEqual(envelopeError(status: 403, code: "FORBIDDEN", reason: "SOMETHING_ELSE"),
+                       .rejected(403, "FORBIDDEN"))
+        // A 5xx reason is still an unconfirmed chat outcome.
+        XCTAssertTrue(LiveError.from(envelopeError(
+            status: 500, code: "SERVER_ERROR", reason: "LIVE_CHAT_OFF")).chatOutcomeUnknown)
+        XCTAssertFalse(LiveCapabilities.disabled.enabled)
+    }
+
+    private func chat(_ id: String, at seconds: TimeInterval) -> LiveChatMessage {
+        LiveChatMessage(id: id, streamId: "s", actorId: "a", authorHandle: "ana",
+                        authorDisplayName: nil, body: id,
+                        createdAt: Date(timeIntervalSince1970: seconds),
+                        deletedAt: nil, deletedBy: nil)
+    }
+
+    func testChatMergeCapDeletionWindowAndOwnSend() {
+        let existing = (0..<100).map { chat("m\($0)", at: TimeInterval($0)) }
+        let page = (51...100).map { chat("m\($0)", at: TimeInterval($0)) }
+        let merged = LiveChatMerge.polled(existing: existing, page: page, isComplete: false)
+        XCTAssertEqual(merged.count, 100)
+        XCTAssertEqual(merged.last?.id, "m100")
+        XCTAssertEqual(LiveChatScrollPolicy.newlySeenIDs(
+            old: existing.map(\.id), new: merged.map(\.id)), ["m100"],
+            "identity sees growth at the cap where count cannot")
+        XCTAssertTrue(LiveChatScrollPolicy.shouldFollow(
+            atBottom: true, old: existing.map(\.id), new: merged.map(\.id)))
+
+        // Deleted inside the window goes; older than the window proves
+        // nothing; a complete page is the whole history.
+        let three = [chat("a", at: 1), chat("b", at: 2), chat("c", at: 3)]
+        XCTAssertEqual(LiveChatMerge.polled(
+            existing: three, page: [chat("c", at: 3)], isComplete: false).map(\.id),
+            ["a", "b", "c"], "absence older than the window is not deletion")
+        XCTAssertEqual(LiveChatMerge.polled(
+            existing: three, page: [chat("a", at: 1), chat("c", at: 3)], isComplete: false).map(\.id),
+            ["a", "c"], "absent inside the window was deleted")
+        XCTAssertEqual(LiveChatMerge.polled(
+            existing: three, page: [chat("c", at: 3)], isComplete: true).map(\.id), ["c"])
+        // An own send the poll could not have seen survives it, empty or not.
+        let own = chat("own", at: 10)
+        XCTAssertEqual(LiveChatMerge.polled(
+            existing: three + [own], page: [], isComplete: true,
+            pollStartedAt: Date(timeIntervalSince1970: 5)).map(\.id), ["own"])
+        XCTAssertEqual(LiveChatMerge.own(existing: three, message: chat("b", at: 2)).map(\.id),
+                       ["a", "b", "c"], "own upsert never deletes anyone else")
+    }
+
+    func testChatScrollAndHeartPolicies() {
+        XCTAssertTrue(LiveChatScrollPolicy.isAtBottom(offsetY: 0, containerHeight: 260, contentHeight: 100))
+        XCTAssertFalse(LiveChatScrollPolicy.isAtBottom(offsetY: 100, containerHeight: 260, contentHeight: 1000))
+        XCTAssertFalse(LiveChatScrollPolicy.shouldFollow(atBottom: false, old: ["a"], new: ["a", "b"]))
+        XCTAssertEqual(LiveHeartMotion.make(reduceMotion: true, risen: true, xJitter: 5, drift: 20),
+                       LiveHeartMotion(offsetX: 5, offsetY: 0, scale: 1, opacity: 0))
     }
 
     func testBirthdateHelpers() {
@@ -323,17 +417,13 @@ final class LiveTests: XCTestCase {
             "You're going live too often. Try again in a bit."
         )
         XCTAssertEqual(
-            LiveError.from(APIError.rejected(403, "LIVE_ACCOUNT_NOT_PUBLIC")).userFacingMessage,
-            "Only public accounts can go live."
-        )
-        XCTAssertEqual(
             LiveError.from(APIError.rejected(403, "LIVE_UNDERAGE")).userFacingMessage,
-            "You must be 18 or over to go live."
+            "You don't meet the minimum age to go live."
         )
         // Server codes the first review found unmapped (server #371).
         XCTAssertEqual(
             LiveError.from(APIError.rejected(403, "LIVE_MIN_FOLLOWERS")).userFacingMessage,
-            "You need 1,000 followers to go live."
+            "You don't have enough followers to go live yet."
         )
         XCTAssertEqual(
             LiveError.from(APIError.rejected(409, "LIVE_INVALID_STATE")).userFacingMessage,
@@ -353,7 +443,7 @@ final class LiveTests: XCTestCase {
         )
         XCTAssertEqual(
             LiveError.from(APIError.rejected(409, "LIVE_AGE_DECLARATION_EXISTS")).userFacingMessage,
-            "Your date of birth is already set on your account and can't be changed."
+            "Your date of birth is already set on your identity and can't be changed."
         )
         // Status fallbacks when the code is unknown.
         XCTAssertEqual(

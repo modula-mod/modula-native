@@ -822,7 +822,8 @@ enum UsernameChangeOutcome: Equatable {
         switch api {
         case .invalidResponse, .routeNotFound, .accountChanged, .secureStorage:
             return true
-        case .rejected(let status, _), .dependencyRejected(let status, _, _):
+        case .rejected(let status, _), .dependencyRejected(let status, _, _),
+             .reasonRejected(let status, _, _):
             return status >= 500
         case .unconfigured, .unauthenticated, .stepUpRequired:
             return false

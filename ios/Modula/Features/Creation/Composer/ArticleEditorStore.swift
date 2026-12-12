@@ -699,7 +699,8 @@ enum ArticlePublishIdentity {
         switch api {
         case .invalidResponse, .routeNotFound, .accountChanged:
             return true
-        case .rejected(let status, _), .dependencyRejected(let status, _, _):
+        case .rejected(let status, _), .dependencyRejected(let status, _, _),
+             .reasonRejected(let status, _, _):
             return status >= 500 || status == 408 || status == 409
         case .unconfigured, .unauthenticated, .secureStorage, .stepUpRequired:
             return false
