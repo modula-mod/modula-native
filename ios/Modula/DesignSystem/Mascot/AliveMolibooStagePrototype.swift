@@ -1,0 +1,486 @@
+import SwiftUI
+
+// Alive Moliboo A2 — one grounded blob, alive on an isolated stage.
+//
+// This is a proof component, not a resident. It is wired to nothing: no
+// Genesis, no catalogue, no care, no memory, no account and no saved
+// state, because A0 (Genesis-only resident authority) has not landed and
+// a prototype must never pretend to be somebody's Personal Moliboo. The
+// figure is the A1 grounded-blob family skeleton with original vector
+// parts drawn here; it claims no character, and its form label is not a
+// name. A Moliboo is born unnamed — the caller may inject the name the
+// person chose, and without one this reads "Your Moliboo".
+//
+// Art said plainly: the A1 audit found eyes only in normal/happy/spiral,
+// no brows, static ellipse feet and nub arms. The narrow eye, brows,
+// open grin, paws and toed feet below are new original vector parts, not
+// final character art; wink, proud, curious, surprised, thinking and
+// focused faces still do not exist, so work is a still figure and a
+// label rather than mimed typing. A human judges charm before any scale.
+//
+// Sleep, work and celebration have no buttons here on purpose: they
+// exist only when a caller hands in a real `AliveMolibooSignal`.
+
+struct AliveMolibooStagePrototypeView: View {
+    let rig: MolibooRig
+    var providedName: String?
+    var signal: AliveMolibooSignal
+    var focusOrDND: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var teasing: AliveMolibooTeasing
+    @State private var movement: AliveMolibooMovement = .rest
+    @State private var expression: AliveMolibooExpression = .neutral
+    @State private var movementStartedAt = Date()
+    @State private var expressionStartedAt = Date()
+    @State private var expressionUntil: Date?
+    @State private var fromFraction = 0.5
+    @State private var targetFraction = 0.5
+    @State private var travelStartedAt = Date()
+    @State private var travelDuration: Double = 0
+    @State private var facing: Double = 1
+    @State private var gazeFrom = MolibooRigPoint(x: 0, y: 0)
+    @State private var gazeTo = MolibooRigPoint(x: 0, y: 0)
+    @State private var gazeChangedAt = Date()
+    @State private var impulseAt: Date?
+    @State private var impulses: [String: Double] = [:]
+    @State private var tickleBurst = 0
+    @State private var lastTickleAt: Date?
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    init(rig: MolibooRig, providedName: String? = nil, signal: AliveMolibooSignal = .none,
+         focusOrDND: Bool = false, teasing: AliveMolibooTeasing = .gentle) {
+        self.rig = rig
+        self.providedName = providedName
+        self.signal = signal
+        self.focusOrDND = focusOrDND
+        _teasing = State(initialValue: teasing)
+    }
+
+    private var name: String { AliveMolibooNaming.displayName(provided: providedName) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.headline)
+                // A form label, never a personal name.
+                Text("Grounded blob · Alive prototype")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            stage
+            controls
+        }
+        .padding()
+        .onReceive(NotificationCenter.default.publisher(
+            for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .onChange(of: signal) { _, _ in
+            movementStartedAt = Date()
+            expressionStartedAt = Date()
+        }
+    }
+
+    // MARK: - Stage
+
+    private var stage: some View {
+        // 60 fps at most, 15 in Low Power, a held pose in Reduce Motion,
+        // and paused entirely when the scene is not active.
+        TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (lowPower ? 1.0 / 15 : 1.0 / 60),
+                                paused: scenePhase != .active)) { timeline in
+            GeometryReader { geometry in
+                let scene = makeScene(at: timeline.date)
+                ZStack(alignment: .bottomLeading) {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(LinearGradient(
+                            colors: [Color(red: 0.86, green: 0.93, blue: 0.97),
+                                     Color(red: 0.96, green: 0.94, blue: 0.86)],
+                            startPoint: .top, endPoint: .bottom))
+                    Canvas { context, size in
+                        AliveMolibooRigRenderer.draw(rig: rig, frame: scene.frame,
+                                                     in: context, size: size,
+                                                     centreFraction: scene.centreFraction,
+                                                     facing: facing)
+                    }
+                    .accessibilityLabel("\(name). \(scene.plan.statusLabel).")
+                    Text(scene.plan.statusLabel)
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.thinMaterial, in: Capsule())
+                        .padding(12)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .gesture(touchGesture(scene: scene, size: geometry.size))
+            }
+        }
+        .frame(height: 330)
+    }
+
+    private struct Scene {
+        var plan: AliveMolibooPlan
+        var frame: MolibooRigFrame
+        var centreFraction: Double
+        var gaze: MolibooRigPoint
+    }
+
+    private func makeScene(at date: Date) -> Scene {
+        let centre = currentFraction(at: date)
+        var effectiveMovement = movement
+        if (movement == .walk || movement == .run), travelDuration <= 0
+            || date.timeIntervalSince(travelStartedAt) >= travelDuration {
+            effectiveMovement = .rest
+        }
+        if movement == .jump, date.timeIntervalSince(movementStartedAt) > 0.85 {
+            effectiveMovement = .rest
+        }
+        let effectiveExpression = (expressionUntil.map { date > $0 } ?? false) ? .neutral : expression
+        let plan = AliveMolibooBehaviour.plan(AliveMolibooContext(
+            movement: effectiveMovement, expression: effectiveExpression, signal: signal,
+            teasing: teasing, focusOrDND: focusOrDND,
+            reduceMotion: reduceMotion, lowPower: lowPower))
+
+        let playing: [MolibooRigPlaying]
+        if plan.isStill {
+            playing = plan.playing(at: 0)
+        } else {
+            playing = plan.clipIDs.enumerated().map { index, clip in
+                MolibooRigPlaying(clip: clip, time: date.timeIntervalSince(
+                    index == 0 ? movementStartedAt : expressionStartedAt))
+            }
+        }
+        let gaze = smoothedGaze(at: date)
+        let frame = MolibooRigEvaluator.evaluate(rig, input: MolibooRigInput(
+            playing: playing,
+            gaze: reduceMotion ? nil : gaze,
+            blink: AliveMolibooBehaviour.blink(
+                at: date.timeIntervalSinceReferenceDate,
+                interval: MolibooRigPersonality.neutral.blinkInterval,
+                enabled: !reduceMotion && signal != .quietHours),
+            springOffsets: reduceMotion ? [:] : springOffsets(at: date)))
+        return Scene(plan: plan, frame: frame, centreFraction: centre, gaze: gaze)
+    }
+
+    private func currentFraction(at date: Date) -> Double {
+        guard travelDuration > 0 else { return targetFraction }
+        let progress = min(1, max(0, date.timeIntervalSince(travelStartedAt) / travelDuration))
+        // Ease the arrival so feet settle instead of stopping dead.
+        let eased = progress < 0.85 ? progress : 0.85 + (1 - pow(1 - (progress - 0.85) / 0.15, 2)) * 0.15
+        return fromFraction + (targetFraction - fromFraction) * eased
+    }
+
+    private func smoothedGaze(at date: Date) -> MolibooRigPoint {
+        let lag = MolibooRigPersonality.neutral.gazeLag
+        let progress = min(1, max(0, date.timeIntervalSince(gazeChangedAt) / max(lag, 0.01)))
+        let eased = 1 - pow(1 - progress, 2)
+        return MolibooRigPoint(x: gazeFrom.x + (gazeTo.x - gazeFrom.x) * eased,
+                               y: gazeFrom.y + (gazeTo.y - gazeFrom.y) * eased)
+    }
+
+    /// Springs from the latest poke, stepped deterministically from the
+    /// impulse so rendering never mutates state. Bounded to 2.5 seconds.
+    private func springOffsets(at date: Date) -> [String: Double] {
+        guard let impulseAt, !impulses.isEmpty else { return [:] }
+        let elapsed = date.timeIntervalSince(impulseAt)
+        guard elapsed >= 0, elapsed < 2.5 else { return [:] }
+        var state: [String: MolibooRigEvaluator.SpringState] = [:]
+        var offsets: [String: Double] = [:]
+        var remaining = elapsed
+        var first = true
+        while remaining > 0 || first {
+            let step = min(1.0 / 60, max(remaining, 0))
+            let result = MolibooRigEvaluator.stepSprings(
+                rig, state: state, dt: step, impulses: first ? impulses : [:])
+            state = result.state
+            offsets = result.offsets
+            remaining -= step
+            first = false
+            if step == 0 { break }
+        }
+        return offsets
+    }
+
+    // MARK: - Touch
+
+    private func touchGesture(scene: Scene, size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                look(toward: value.location, in: size, from: scene)
+                let travelled = hypot(value.translation.width, value.translation.height)
+                guard travelled > 18,
+                      region(at: value.location, scene: scene, size: size) == "belly" else { return }
+                let now = Date()
+                if let lastTickleAt, now.timeIntervalSince(lastTickleAt) < 0.35 { return }
+                if let lastTickleAt, now.timeIntervalSince(lastTickleAt) > 2.5 { tickleBurst = 0 }
+                tickleBurst += 1
+                lastTickleAt = now
+                apply(AliveMolibooBehaviour.tickle(burstCount: tickleBurst), for: 1.2)
+            }
+            .onEnded { value in
+                guard hypot(value.translation.width, value.translation.height) < 10 else { return }
+                if let region = region(at: value.location, scene: scene, size: size),
+                   let response = AliveMolibooBehaviour.poke(region: region) {
+                    apply(response, for: 1.0)
+                } else if !reduceMotion, !lowPower, !signal.isReal {
+                    travel(toFraction: Double(value.location.x / max(size.width, 1)),
+                           fast: nil)
+                }
+            }
+    }
+
+    private func region(at point: CGPoint, scene: Scene, size: CGSize) -> String? {
+        let figure = AliveMolibooRigRenderer.figureSize(in: size)
+        let centre = AliveMolibooRigRenderer.centre(in: size, fraction: scene.centreFraction)
+        // Undo the facing flip so the rig is hit in its own coordinates.
+        let rigPoint = MolibooRigPoint(
+            x: Double(point.x - centre.x) / figure * facing,
+            y: Double(point.y - centre.y) / figure)
+        return MolibooRigEvaluator.hitTest(rig, world: scene.frame.world, point: rigPoint)
+    }
+
+    private func look(toward point: CGPoint, in size: CGSize, from scene: Scene) {
+        let centre = AliveMolibooRigRenderer.centre(in: size, fraction: scene.centreFraction)
+        let figure = AliveMolibooRigRenderer.figureSize(in: size)
+        gazeFrom = scene.gaze
+        gazeTo = MolibooRigPoint(
+            x: min(1, max(-1, Double(point.x - centre.x) / (figure * 1.4) * facing)),
+            y: min(1, max(-1, Double(point.y - centre.y) / (figure * 1.4))))
+        gazeChangedAt = Date()
+    }
+
+    private func apply(_ response: AliveMolibooBehaviour.TouchResponse, for seconds: Double) {
+        expression = response.expression
+        expressionStartedAt = Date()
+        expressionUntil = Date().addingTimeInterval(seconds)
+        impulses = response.impulses
+        impulseAt = Date()
+    }
+
+    private func travel(toFraction destination: Double, fast: Bool?) {
+        let now = Date()
+        let start = currentFraction(at: now)
+        let target = min(0.82, max(0.18, destination))
+        let distance = abs(target - start)
+        guard distance > 0.02 else { return }
+        let running = fast ?? (distance > 0.38)
+        fromFraction = start
+        targetFraction = target
+        facing = target >= start ? 1 : -1
+        travelStartedAt = now
+        movementStartedAt = now
+        travelDuration = distance / (running ? 0.42 : 0.18)
+        movement = running ? .run : .walk
+    }
+
+    // MARK: - Prototype controls
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button("Rest") { settle() }
+                Button("Walk") { travel(toFraction: targetFraction < 0.5 ? 0.78 : 0.22, fast: false) }
+                Button("Run") { travel(toFraction: targetFraction < 0.5 ? 0.82 : 0.18, fast: true) }
+                Button("Jump") {
+                    settle()
+                    movement = .jump
+                    movementStartedAt = Date()
+                }
+            }
+            .disabled(reduceMotion || lowPower || signal.isReal)
+            HStack(spacing: 8) {
+                Button("Smile") { show(.smile, for: 1.6) }
+                Button("Laugh") { show(.laugh, for: 1.6) }
+                Button("Tease") { show(.tease, for: 1.0) }
+                    .disabled(teasing == .off || focusOrDND || signal.isReal)
+            }
+            Picker("Teasing", selection: $teasing) {
+                ForEach(AliveMolibooTeasing.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Text("Tap the stage to walk there, tap the figure to poke it, rub its belly to tickle it. Sleep, work and celebrations only come from real signals.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private func settle() {
+        let here = currentFraction(at: Date())
+        fromFraction = here
+        targetFraction = here
+        travelDuration = 0
+        movement = .rest
+        movementStartedAt = Date()
+    }
+
+    private func show(_ newExpression: AliveMolibooExpression, for seconds: Double) {
+        expression = newExpression
+        expressionStartedAt = Date()
+        expressionUntil = Date().addingTimeInterval(seconds)
+    }
+}
+
+// MARK: - Original vector parts
+
+/// Draws evaluated slots in draw order. Parts are the rig's named native
+/// shapes; an unknown ref draws nothing rather than a placeholder being.
+enum AliveMolibooRigRenderer {
+    static func figureSize(in size: CGSize) -> Double {
+        Double(min(size.width * 0.46, size.height * 0.62))
+    }
+
+    static func centre(in size: CGSize, fraction: Double) -> CGPoint {
+        let figure = figureSize(in: size)
+        return CGPoint(x: size.width * CGFloat(fraction),
+                       y: size.height * 0.86 - CGFloat(0.52 * figure))
+    }
+
+    private static let light = Color(red: 0.62, green: 0.90, blue: 0.82)
+    private static let mid = Color(red: 0.22, green: 0.72, blue: 0.66)
+    private static let dark = Color(red: 0.08, green: 0.45, blue: 0.44)
+    private static let ink = Color(red: 0.07, green: 0.13, blue: 0.16)
+    private static let coral = Color(red: 0.98, green: 0.55, blue: 0.45)
+
+    static func draw(rig: MolibooRig, frame: MolibooRigFrame, in context: GraphicsContext,
+                     size: CGSize, centreFraction: Double, facing: Double) {
+        let figure = figureSize(in: size)
+        let centre = centre(in: size, fraction: centreFraction)
+
+        // Ground and a shadow that answers the body's real height.
+        var ground = context
+        ground.fill(Path(ellipseIn: CGRect(x: size.width * 0.06, y: size.height * 0.80,
+                                           width: size.width * 0.88, height: size.height * 0.13)),
+                    with: .color(Color(red: 0.72, green: 0.84, blue: 0.68).opacity(0.75)))
+        let lift = max(0, 0.06 - (frame.world["body"]?.y ?? 0.06))
+        let shadowWidth = figure * (0.78 - min(lift, 0.4) * 0.7)
+        ground.fill(Path(ellipseIn: CGRect(
+                        x: centre.x - CGFloat(shadowWidth / 2), y: size.height * 0.845,
+                        width: CGFloat(shadowWidth), height: CGFloat(figure * 0.09))),
+                    with: .color(.black.opacity(0.18 - min(lift, 0.4) * 0.2)))
+
+        let parts = Dictionary((rig.parts ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        let slots = (rig.slots ?? []).enumerated().sorted {
+            $0.element.drawOrder == $1.element.drawOrder
+                ? $0.offset < $1.offset : $0.element.drawOrder < $1.element.drawOrder
+        }
+        for entry in slots {
+            let slot = entry.element
+            guard let partID = frame.slots[slot.id] ?? nil, let part = parts[partID],
+                  part.size.count == 2, let world = frame.world[slot.bone] else { continue }
+            var ctx = context
+            ctx.translateBy(x: centre.x + CGFloat(world.x * figure * facing),
+                            y: centre.y + CGFloat(world.y * figure))
+            ctx.rotate(by: .degrees(world.rotationDeg * facing))
+            ctx.scaleBy(x: CGFloat(world.scaleX * facing), y: CGFloat(world.scaleY))
+            ctx.opacity = world.opacity
+            draw(part: part, slot: slot.id, in: ctx,
+                 width: part.size[0] * figure, height: part.size[1] * figure)
+        }
+    }
+
+    private static func rect(_ w: Double, _ h: Double, dx: Double = 0, dy: Double = 0) -> CGRect {
+        CGRect(x: -w / 2 + dx, y: -h / 2 + dy, width: w, height: h)
+    }
+
+    private static func arc(_ w: Double, _ h: Double, down: Bool) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: -w / 2, y: down ? -h / 2 : h / 2))
+            path.addQuadCurve(to: CGPoint(x: w / 2, y: down ? -h / 2 : h / 2),
+                              control: CGPoint(x: 0, y: down ? h : -h))
+        }
+    }
+
+    private static func draw(part: MolibooRig.Part, slot: String, in ctx: GraphicsContext,
+                             width w: Double, height h: Double) {
+        var ctx = ctx
+        let line = max(2, w * 0.11)
+        switch (slot, part.ref) {
+        case ("body", _):
+            ctx.fill(Path(ellipseIn: rect(w, h)), with: .linearGradient(
+                Gradient(colors: [light, mid, dark]),
+                startPoint: CGPoint(x: -w * 0.25, y: -h / 2), endPoint: CGPoint(x: w * 0.2, y: h / 2)))
+            // Belly and a soft crown highlight: one body, not a flat disc.
+            ctx.fill(Path(ellipseIn: rect(w * 0.62, h * 0.52, dy: h * 0.18)),
+                     with: .color(Color(red: 0.90, green: 0.98, blue: 0.93).opacity(0.9)))
+            ctx.fill(Path(ellipseIn: rect(w * 0.34, h * 0.16, dx: -w * 0.14, dy: -h * 0.34)),
+                     with: .color(.white.opacity(0.35)))
+            for side in [-1.0, 1.0] {
+                ctx.fill(Path(ellipseIn: rect(w * 0.16, h * 0.08, dx: side * w * 0.30, dy: h * 0.05)),
+                         with: .color(coral.opacity(0.45)))
+            }
+        case ("armL", _), ("armR", _):
+            ctx.fill(Path(ellipseIn: rect(w, h)), with: .color(dark))
+            ctx.fill(Path(ellipseIn: rect(w * 0.82, h * 0.42, dy: h * 0.30)), with: .color(mid))
+        case ("footL", _), ("footR", _):
+            ctx.fill(Path(ellipseIn: rect(w, h)), with: .color(dark))
+            // Toes, so a step reads as a foot landing, not an ellipse sliding.
+            for offset in [-0.22, 0.0, 0.22] {
+                var toe = Path()
+                toe.move(to: CGPoint(x: w * offset, y: -h * 0.32))
+                toe.addLine(to: CGPoint(x: w * offset, y: h * 0.05))
+                ctx.stroke(toe, with: .color(ink.opacity(0.45)),
+                           style: StrokeStyle(lineWidth: max(1.5, w * 0.05), lineCap: .round))
+            }
+        case (_, "native:eye/bead"):
+            ctx.fill(Path(ellipseIn: rect(w, h)), with: .color(ink))
+            ctx.fill(Path(ellipseIn: rect(w * 0.58, h * 0.58, dy: h * 0.08)),
+                     with: .color(Color(red: 0.10, green: 0.35, blue: 0.42)))
+            ctx.fill(Path(ellipseIn: rect(w * 0.34, h * 0.34, dx: -w * 0.12, dy: -h * 0.16)),
+                     with: .color(.white))
+            ctx.fill(Path(ellipseIn: rect(w * 0.14, h * 0.14, dx: w * 0.16, dy: h * 0.14)),
+                     with: .color(.white.opacity(0.85)))
+        case (_, "native:eye/happy"):
+            ctx.stroke(arc(w, h, down: false), with: .color(ink),
+                       style: StrokeStyle(lineWidth: line, lineCap: .round))
+        case (_, "native:eye/narrow"):
+            // New in A2: a lidded, knowing eye — the tease the art could
+            // not draw before. Heavy lid, small pupil under it.
+            ctx.fill(Path(ellipseIn: rect(w * 0.42, h * 0.9, dy: h * 0.18)), with: .color(ink))
+            ctx.stroke(arc(w, h * 0.8, down: true), with: .color(ink),
+                       style: StrokeStyle(lineWidth: line * 1.15, lineCap: .round))
+        case (_, "native:brow"):
+            // New in A2. Brows mirror, so an expression can be lopsided.
+            let rise = slot == "browL" ? -h * 0.7 : h * 0.7
+            var brow = Path()
+            brow.move(to: CGPoint(x: -w / 2, y: rise))
+            brow.addQuadCurve(to: CGPoint(x: w / 2, y: -rise), control: CGPoint(x: 0, y: -h * 1.4))
+            ctx.stroke(brow, with: .color(ink.opacity(0.8)),
+                       style: StrokeStyle(lineWidth: max(2, h * 0.55), lineCap: .round))
+        case (_, "native:mouth/open-smile"):
+            var mouth = Path()
+            mouth.move(to: CGPoint(x: -w / 2, y: -h * 0.35))
+            mouth.addQuadCurve(to: CGPoint(x: w / 2, y: -h * 0.35), control: CGPoint(x: 0, y: -h * 0.05))
+            mouth.addQuadCurve(to: CGPoint(x: -w / 2, y: -h * 0.35), control: CGPoint(x: 0, y: h * 1.15))
+            ctx.fill(mouth, with: .color(Color(red: 0.25, green: 0.08, blue: 0.12)))
+            ctx.fill(Path(ellipseIn: rect(w * 0.52, h * 0.42, dy: h * 0.28)), with: .color(coral))
+        case (_, "native:mouth/small"):
+            ctx.stroke(arc(w, h, down: true), with: .color(ink),
+                       style: StrokeStyle(lineWidth: max(2, w * 0.14), lineCap: .round))
+        case (_, "native:mouth/smile"):
+            ctx.stroke(arc(w, h * 1.4, down: true), with: .color(ink),
+                       style: StrokeStyle(lineWidth: line, lineCap: .round))
+        default:
+            break
+        }
+    }
+}
+
+#if DEBUG
+/// Isolated debug entry: no account, no resident, no navigation wiring.
+/// Whoever integrates this after A0 replaces the prototype rig with the
+/// Genesis resident's real family and the name the person chose.
+struct AliveMolibooStageDebugView: View {
+    var body: some View {
+        if let rig = MolibooRig.groundedBlobPrototype() {
+            AliveMolibooStagePrototypeView(rig: rig)
+        } else {
+            Text("The grounded-blob prototype rig is missing from this build.")
+                .font(.callout).foregroundStyle(.secondary).padding()
+        }
+    }
+}
+
+#Preview {
+    AliveMolibooStageDebugView()
+}
+#endif

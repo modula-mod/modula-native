@@ -1,0 +1,196 @@
+import XCTest
+@testable import Modula
+
+/// Alive Moliboo A2: the Swift evaluator is the same being as the A1
+/// reference, and the behaviour policy keeps its honesty fences.
+/// Golden frames are read from the single source in `Tools/moliboo/rig`,
+/// never copied here, so a drift in either place fails loudly.
+final class AliveMolibooRigTests: XCTestCase {
+    private struct Golden: Decodable {
+        struct Frame: Decodable {
+            var rig: String
+            var rigVersion: String
+            var slots: [String: String?]
+            var world: [String: MolibooRigTransform]
+        }
+        struct Case: Decodable {
+            var rig: String
+            var input: MolibooRigInput
+            var frame: Frame
+        }
+        var cases: [String: Case]
+    }
+
+    private func repoFile(_ path: String) throws -> Data {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try Data(contentsOf: repo.appending(path: path))
+    }
+
+    private func rigs() throws -> [String: MolibooRig] {
+        ["grounded": try MolibooRig.decode(repoFile("Tools/moliboo/rig/examples/grounded-blob.rig.json")),
+         "wisp": try MolibooRig.decode(repoFile("Tools/moliboo/rig/examples/wisp-drop.rig.json"))]
+    }
+
+    func testGoldenFramesMatchTheReferenceExactly() throws {
+        let golden = try JSONDecoder().decode(
+            Golden.self, from: repoFile("Tools/moliboo/rig/tests/golden-frames.json"))
+        let rigs = try rigs()
+        XCTAssertEqual(golden.cases.count, 6, "a golden case appeared or vanished; review it, do not skip it")
+        for (name, testCase) in golden.cases {
+            let rig = try XCTUnwrap(rigs[testCase.rig], name)
+            XCTAssertEqual(rig.id, testCase.frame.rig, name)
+            XCTAssertEqual(rig.rigVersion, testCase.frame.rigVersion, name)
+            let result = MolibooRigEvaluator.goldenWorld(rig, input: testCase.input)
+            XCTAssertEqual(result.slots, testCase.frame.slots, name)
+            XCTAssertEqual(Set(result.world.keys), Set(testCase.frame.world.keys), name)
+            for (bone, expected) in testCase.frame.world {
+                let actual = try XCTUnwrap(result.world[bone], "\(name).\(bone)")
+                for channel in MolibooRigEvaluator.channels {
+                    XCTAssertEqual(actual[channel], expected[channel], accuracy: 1e-9,
+                                   "\(name).\(bone).\(channel)")
+                }
+            }
+        }
+    }
+
+    func testUnknownSchemaIsRefusedNotGuessed() throws {
+        var json = try XCTUnwrap(String(
+            data: repoFile("Tools/moliboo/rig/examples/grounded-blob.rig.json"), encoding: .utf8))
+        json = json.replacingOccurrences(of: "modula.moliboo.rig.1", with: "modula.moliboo.rig.99")
+        XCTAssertThrowsError(try MolibooRig.decode(Data(json.utf8))) {
+            XCTAssertEqual($0 as? MolibooRig.DecodeError, .unsupportedSchema("modula.moliboo.rig.99"))
+        }
+    }
+
+    func testHitRegionsSpringsAndJointLimits() throws {
+        let rig = try XCTUnwrap(rigs()["grounded"])
+        let frame = MolibooRigEvaluator.evaluate(rig)
+        XCTAssertEqual(MolibooRigEvaluator.hitTest(rig, world: frame.world,
+                                                   point: MolibooRigPoint(x: 0, y: -0.05)), "head")
+        XCTAssertEqual(MolibooRigEvaluator.hitTest(rig, world: frame.world,
+                                                   point: MolibooRigPoint(x: 0, y: 0.34)), "belly")
+        XCTAssertNil(MolibooRigEvaluator.hitTest(rig, world: frame.world,
+                                                 point: MolibooRigPoint(x: 0.9, y: 0.9)))
+
+        var state: [String: MolibooRigEvaluator.SpringState] = [:]
+        var offsets: [String: Double] = [:]
+        (state, offsets) = MolibooRigEvaluator.stepSprings(rig, state: state, dt: 1.0 / 60,
+                                                           impulses: ["bodySquash": 4])
+        XCTAssertLessThanOrEqual(abs(offsets["bodySquash"] ?? 1), 0.16)
+        for _ in 0..<240 {
+            (state, offsets) = MolibooRigEvaluator.stepSprings(rig, state: state, dt: 1.0 / 60)
+        }
+        XCTAssertLessThan(abs(offsets["bodySquash"] ?? 1), 0.002, "a poke settles")
+
+        // A wild spring offset still cannot break the body's joint limit.
+        let wild = MolibooRigEvaluator.evaluate(
+            rig, input: MolibooRigInput(springOffsets: ["bodySquash": 9]))
+        XCTAssertLessThanOrEqual(wild.pose["body"]?.scaleY ?? 99, 1.22)
+    }
+
+    func testDNABecomesBoundedMotionOnly() {
+        let playful = MolibooRigEvaluator.personalityFromDNA(
+            curiosity: 90, energy: 90, sociability: 90, humour: "playful", patience: "low")
+        let gentle = MolibooRigEvaluator.personalityFromDNA(
+            curiosity: 20, energy: 15, sociability: 10, humour: "gentle", patience: "high")
+        XCTAssertGreaterThan(playful.tempo, gentle.tempo)
+        XCTAssertGreaterThan(playful.mischief, gentle.mischief * 3)
+        XCTAssertGreaterThan(gentle.shyness, playful.shyness)
+        let wild = MolibooRigEvaluator.personalityFromDNA(energy: 999, humour: "???")
+        XCTAssertTrue((0.7...1.4).contains(wild.tempo) && (0...1).contains(wild.mischief))
+    }
+
+    // MARK: - Naming
+
+    func testBornUnnamedAndNeverSomebodyElsesName() {
+        XCTAssertEqual(AliveMolibooNaming.displayName(provided: nil), "Your Moliboo")
+        XCTAssertEqual(AliveMolibooNaming.displayName(provided: "   "), "Your Moliboo")
+        XCTAssertNotEqual(AliveMolibooNaming.displayName(provided: nil), "Nebbi")
+        XCTAssertEqual(AliveMolibooNaming.displayName(provided: "  Puf  "), "Puf",
+                       "the name the person chose, trimmed and otherwise untouched")
+    }
+
+    // MARK: - Behaviour fences
+
+    func testNoSignalMeansNoWorkSleepOrCelebration() {
+        for signal in [AliveMolibooSignal.none, .working(runID: ""), .milestone(id: "  ")] {
+            let plan = AliveMolibooBehaviour.plan(AliveMolibooContext(signal: signal))
+            XCTAssertEqual(plan.clipIDs, ["idle"], "\(signal) is not a real signal")
+            XCTAssertEqual(plan.statusLabel, "Here with you")
+        }
+    }
+
+    func testRealSignalsOutrankPlay() {
+        let playing = AliveMolibooContext(movement: .run, expression: .tease, teasing: .playful)
+        var context = playing
+        context.signal = .quietHours
+        XCTAssertEqual(AliveMolibooBehaviour.plan(context).clipIDs, ["idle", "sleepy"])
+        XCTAssertFalse(AliveMolibooBehaviour.plan(context).allowsRoaming)
+        context.signal = .working(runID: "run-1")
+        XCTAssertEqual(AliveMolibooBehaviour.plan(context).clipIDs, ["idle"])
+        XCTAssertEqual(AliveMolibooBehaviour.plan(context).statusLabel, "Working")
+        context.signal = .blocked
+        XCTAssertTrue(AliveMolibooBehaviour.plan(context).isStill)
+        context.signal = .milestone(id: "first-module")
+        XCTAssertEqual(AliveMolibooBehaviour.plan(context).clipIDs, ["jump", "laugh"])
+        context.reduceMotion = true
+        let calm = AliveMolibooBehaviour.plan(context)
+        XCTAssertEqual(calm.clipIDs, ["idle", "smile"], "a celebration survives Reduce Motion as a pose")
+        XCTAssertTrue(calm.isStill)
+    }
+
+    func testTeasingIsThePersonsOptionAndStops() {
+        func tease(_ mutate: (inout AliveMolibooContext) -> Void) -> [String] {
+            var context = AliveMolibooContext(expression: .tease, teasing: .playful)
+            mutate(&context)
+            return AliveMolibooBehaviour.plan(context).clipIDs
+        }
+        XCTAssertEqual(tease { _ in }, ["idle", "tease"])
+        XCTAssertEqual(tease { $0.teasing = .off }, ["idle"])
+        XCTAssertEqual(tease { $0.teasing = .gentle; $0.ignoredTeases = 1 }, ["idle"],
+                       "gentle stops after one unanswered tease")
+        XCTAssertEqual(tease { $0.ignoredTeases = 2 }, ["idle"], "playful still stops")
+        XCTAssertEqual(tease { $0.focusOrDND = true }, ["idle"])
+        XCTAssertEqual(tease { $0.signal = .working(runID: "run-1") }, ["idle"])
+    }
+
+    func testReduceMotionAndLowPowerNeverRoam() {
+        let reduced = AliveMolibooBehaviour.plan(AliveMolibooContext(
+            movement: .run, expression: .smile, reduceMotion: true))
+        XCTAssertEqual(reduced.clipIDs, ["idle", "smile"])
+        XCTAssertTrue(reduced.isStill && !reduced.allowsRoaming)
+        XCTAssertEqual(reduced.playing(at: 99).map(\.time), reduced.playing(at: 0).map(\.time),
+                       "a still pose holds its frame")
+        let low = AliveMolibooBehaviour.plan(AliveMolibooContext(movement: .run, lowPower: true))
+        XCTAssertEqual(low.clipIDs, ["idle"])
+        XCTAssertFalse(low.allowsRoaming)
+    }
+
+    func testLocomotionAndTouch() {
+        XCTAssertEqual(AliveMolibooBehaviour.plan(
+            AliveMolibooContext(movement: .walk)).clipIDs, ["walk"])
+        XCTAssertTrue(AliveMolibooBehaviour.plan(
+            AliveMolibooContext(movement: .run)).allowsRoaming)
+        XCTAssertEqual(AliveMolibooBehaviour.plan(
+            AliveMolibooContext(movement: .jump, expression: .laugh)).clipIDs, ["jump", "laugh"])
+        XCTAssertEqual(AliveMolibooBehaviour.poke(region: "belly")?.expression, .smile)
+        XCTAssertNil(AliveMolibooBehaviour.poke(region: "nowhere"))
+        XCTAssertEqual(AliveMolibooBehaviour.tickle(burstCount: 1).expression, .laugh)
+        XCTAssertEqual(AliveMolibooBehaviour.tickle(burstCount: 4).expression, .shy,
+                       "too much tickling is enough, not louder")
+        XCTAssertEqual(AliveMolibooBehaviour.blink(at: 0.07, interval: 3.7, enabled: true), 1, accuracy: 1e-9)
+        XCTAssertEqual(AliveMolibooBehaviour.blink(at: 0.07, interval: 3.7, enabled: false), 0)
+    }
+
+    /// The prototype rig ships from the A1 source file, so the stage can
+    /// never be a different skeleton from the golden frames.
+    func testGroundedPrototypeIsBundledWithItsClips() throws {
+        let rig = try XCTUnwrap(MolibooRig.groundedBlobPrototype(),
+                                "grounded-blob.rig.json must be in the app bundle")
+        XCTAssertEqual(rig.family, "groundedBlob")
+        XCTAssertTrue(Set(["idle", "walk", "run", "jump", "smile", "laugh", "tease", "sleepy"])
+            .isSubset(of: Set((rig.clips ?? []).map(\.id))))
+        XCTAssertEqual(rig.expressions?.contains("sad"), false, "no sad-face punishment")
+    }
+}

@@ -1,0 +1,265 @@
+import Foundation
+
+// Alive Moliboo A2 — behaviour policy for the first grounded-blob proof.
+//
+// Pure and testable on purpose: the SwiftUI stage renders what this file
+// decides, so the honesty rules can be pinned without a phone.
+//
+// - Real signals only. Working, quiet hours and a celebration exist only
+//   when a caller hands in a real, identified signal; there is no timer
+//   that mimes work, no ambient "mood", no sad-face punishment and no
+//   guilt theatre. No signal means resting, walking or playing because
+//   the person asked, and nothing else.
+// - Teasing is the person's option (Off / Gentle / Playful), never a DNA
+//   verdict. It stops when ignored, never runs in Focus/DND, quiet hours,
+//   work or a blocked state, and never blocks a task. A friend teases;
+//   a mascot nags.
+// - Reduce Motion means still poses, no running. Low Power means no
+//   roaming and a slower surface. Motion is never the only meaning: the
+//   stage labels its state in text as well.
+//
+// Naming seam, deliberately clean: a Moliboo is born unnamed and the
+// person names their own. No form, family or character label is ever a
+// default personal name, and this file stores no name of its own — the
+// caller injects the name the person chose, or nil. Inventory, scrolls
+// and enhancements are not modelled here at all; nothing is invented for
+// them to clean up later. Certificate and DNA are never read or rewritten.
+
+enum AliveMolibooNaming {
+    /// The name the person chose, or the honest unnamed form. Never a
+    /// character's name: no user's Moliboo defaults to anybody else's.
+    static func displayName(provided: String?) -> String {
+        let trimmed = provided?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "Your Moliboo" : trimmed
+    }
+}
+
+enum AliveMolibooTeasing: String, CaseIterable, Equatable, Sendable {
+    case off, gentle, playful
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .gentle: return "Gentle"
+        case .playful: return "Playful"
+        }
+    }
+
+    /// How many unanswered teases before it simply stops.
+    var ignoredLimit: Int {
+        switch self {
+        case .off: return 0
+        case .gentle: return 1
+        case .playful: return 2
+        }
+    }
+}
+
+/// A real state of the world, identified so a caller cannot hand in a
+/// vague truthy flag. An empty identifier is not a signal.
+enum AliveMolibooSignal: Equatable, Sendable {
+    case none
+    /// A real run is in progress (gathering, planning, writing…).
+    case working(runID: String)
+    /// Night or Do Not Disturb, as verified by the caller.
+    case quietHours
+    /// A real milestone that actually happened, celebrated once.
+    case milestone(id: String)
+    /// Something is blocked or failed: still, present, never teasing.
+    case blocked
+
+    var isReal: Bool {
+        switch self {
+        case .none: return false
+        case .working(let id), .milestone(let id):
+            return !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .quietHours, .blocked: return true
+        }
+    }
+}
+
+enum AliveMolibooMovement: String, CaseIterable, Equatable, Sendable {
+    case rest, walk, run, jump
+}
+
+enum AliveMolibooExpression: String, Equatable, Sendable {
+    case neutral, smile, laugh, tease, shy
+}
+
+struct AliveMolibooContext: Equatable, Sendable {
+    var movement: AliveMolibooMovement = .rest
+    var expression: AliveMolibooExpression = .neutral
+    var signal: AliveMolibooSignal = .none
+    var teasing: AliveMolibooTeasing = .gentle
+    /// Teases the person did not answer. The caller resets this on any
+    /// real interaction; the policy only ever stops, never escalates.
+    var ignoredTeases: Int = 0
+    var focusOrDND: Bool = false
+    var reduceMotion: Bool = false
+    var lowPower: Bool = false
+}
+
+struct AliveMolibooPlan: Equatable, Sendable {
+    var clipIDs: [String]
+    /// Whether the figure may travel across the stage at all.
+    var allowsRoaming: Bool
+    /// A still pose: clip time is held, so meaning survives without motion.
+    var isStill: Bool
+    /// Plain words for the state, so motion is never the only meaning.
+    var statusLabel: String
+
+    /// Playing items at one stage time. A still pose holds a readable
+    /// frame of each clip instead of freezing at an arbitrary instant.
+    func playing(at time: Double) -> [MolibooRigPlaying] {
+        clipIDs.map { MolibooRigPlaying(clip: $0, time: isStill ? Self.stillTime(for: $0) : time) }
+    }
+
+    private static func stillTime(for clip: String) -> Double {
+        switch clip {
+        case "smile": return 0.4
+        case "laugh": return 0.125
+        case "tease": return 0.3
+        case "shy": return 0.6
+        case "sleepy": return 1.2
+        default: return 0
+        }
+    }
+}
+
+enum AliveMolibooBehaviour {
+    static func plan(_ context: AliveMolibooContext) -> AliveMolibooPlan {
+        let calm = context.reduceMotion || context.lowPower
+
+        // Real signals outrank play, in this order. An unidentified
+        // "signal" is no signal at all.
+        if context.signal.isReal {
+            switch context.signal {
+            case .quietHours:
+                return AliveMolibooPlan(clipIDs: ["idle", "sleepy"], allowsRoaming: false,
+                                        isStill: context.reduceMotion, statusLabel: "Resting")
+            case .working:
+                // The focused face does not exist in the art yet (A1 said
+                // so plainly), so work is a still, present figure and a
+                // text label — never mimed typing.
+                return AliveMolibooPlan(clipIDs: ["idle"], allowsRoaming: false,
+                                        isStill: context.reduceMotion, statusLabel: "Working")
+            case .blocked:
+                return AliveMolibooPlan(clipIDs: ["idle"], allowsRoaming: false,
+                                        isStill: true, statusLabel: "Waiting with you")
+            case .milestone:
+                return calm
+                    ? AliveMolibooPlan(clipIDs: ["idle", "smile"], allowsRoaming: false,
+                                       isStill: true, statusLabel: "Celebrating")
+                    : AliveMolibooPlan(clipIDs: ["jump", "laugh"], allowsRoaming: false,
+                                       isStill: false, statusLabel: "Celebrating")
+            case .none:
+                break
+            }
+        }
+
+        if context.reduceMotion {
+            // Pose, not travel: expressions stay readable, teasing rests.
+            let expression = context.expression == .tease ? .neutral : context.expression
+            return AliveMolibooPlan(clipIDs: ["idle"] + clip(for: expression),
+                                    allowsRoaming: false, isStill: true,
+                                    statusLabel: label(movement: .rest, expression: expression))
+        }
+        if context.lowPower {
+            // Battery first: no roaming, no running, life stays in the face.
+            let expression = permitted(context.expression, in: context)
+            return AliveMolibooPlan(clipIDs: ["idle"] + clip(for: expression),
+                                    allowsRoaming: false, isStill: false,
+                                    statusLabel: label(movement: .rest, expression: expression))
+        }
+
+        let expression = permitted(context.expression, in: context)
+        let locomotion: String
+        switch context.movement {
+        case .rest: locomotion = "idle"
+        case .walk: locomotion = "walk"
+        case .run: locomotion = "run"
+        case .jump: locomotion = "jump"
+        }
+        return AliveMolibooPlan(
+            clipIDs: [locomotion] + clip(for: expression),
+            allowsRoaming: context.movement == .walk || context.movement == .run,
+            isStill: false,
+            statusLabel: label(movement: context.movement, expression: expression))
+    }
+
+    /// Teasing, fenced. Everything else the person asked for stands.
+    static func permitted(_ expression: AliveMolibooExpression,
+                          in context: AliveMolibooContext) -> AliveMolibooExpression {
+        guard expression == .tease else { return expression }
+        guard context.teasing != .off,
+              context.ignoredTeases < context.teasing.ignoredLimit,
+              !context.focusOrDND, !context.reduceMotion,
+              !context.signal.isReal else { return .neutral }
+        return .tease
+    }
+
+    private static func clip(for expression: AliveMolibooExpression) -> [String] {
+        expression == .neutral ? [] : [expression.rawValue]
+    }
+
+    private static func label(movement: AliveMolibooMovement,
+                              expression: AliveMolibooExpression) -> String {
+        switch expression {
+        case .laugh: return "Laughing"
+        case .tease: return "Teasing you, gently"
+        case .shy: return "A little shy"
+        case .smile, .neutral: break
+        }
+        switch movement {
+        case .rest: return expression == .smile ? "Smiling" : "Here with you"
+        case .walk: return "Walking"
+        case .run: return "Running"
+        case .jump: return "Jumping"
+        }
+    }
+
+    // MARK: - Touch
+
+    struct TouchResponse: Equatable, Sendable {
+        var expression: AliveMolibooExpression
+        var impulses: [String: Double]
+    }
+
+    /// A poke answers from the part actually touched. Feet hop, the head
+    /// lags and smiles, the belly squashes. Unknown regions do nothing.
+    static func poke(region: String) -> TouchResponse? {
+        switch region {
+        case "head":
+            return TouchResponse(expression: .smile, impulses: ["faceLag": 26, "bodySquash": -1.2])
+        case "belly":
+            return TouchResponse(expression: .smile,
+                                 impulses: ["bodySquash": -2.4, "armFollowL": -40, "armFollowR": 40])
+        case "feet":
+            return TouchResponse(expression: .shy, impulses: ["bodySquash": 1.8, "faceLag": -14])
+        default:
+            return nil
+        }
+    }
+
+    /// Tickling escalates to laughter and then, kindly, to enough: the
+    /// fourth tickle in a burst is shy and still, not louder. The caller
+    /// resets the burst after a quiet pause.
+    static func tickle(burstCount: Int) -> TouchResponse {
+        if burstCount >= 4 {
+            return TouchResponse(expression: .shy, impulses: ["bodySquash": -0.6])
+        }
+        return TouchResponse(expression: .laugh,
+                             impulses: ["bodySquash": -2.0 - Double(max(0, burstCount)) * 0.4,
+                                        "armFollowL": -55, "armFollowR": 55, "faceLag": 18])
+    }
+
+    /// Deterministic blink: closed briefly once per personality interval.
+    /// Reduce Motion and quiet hours keep the eyes as the pose drew them.
+    static func blink(at time: Double, interval: Double, enabled: Bool) -> Double {
+        guard enabled, interval > 0, time.isFinite else { return 0 }
+        let phase = time.truncatingRemainder(dividingBy: interval)
+        let inCycle = phase < 0 ? phase + interval : phase
+        guard inCycle < 0.14 else { return 0 }
+        return inCycle < 0.07 ? inCycle / 0.07 : (0.14 - inCycle) / 0.07
+    }
+}

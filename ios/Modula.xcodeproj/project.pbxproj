@@ -197,6 +197,11 @@
 		C147C44B90908E004470E7C63A /* MascotScenes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C047C44B90908E004470E7C63A /* MascotScenes.swift */; };
 		C16C1E8640AC8FEA7E8EBA4C1D /* MascotProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06C1E8640AC8FEA7E8EBA4C1D /* MascotProgress.swift */; };
 		C18E871C00879B8E66C5673FB3 /* MascotRig.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E871C00879B8E66C5673FB3 /* MascotRig.swift */; };
+		A21212000000000000000002 /* MolibooRigEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A21212000000000000000001 /* MolibooRigEvaluator.swift */; };
+		A21212000000000000000004 /* AliveMolibooBehaviour.swift in Sources */ = {isa = PBXBuildFile; fileRef = A21212000000000000000003 /* AliveMolibooBehaviour.swift */; };
+		A21212000000000000000006 /* AliveMolibooStagePrototype.swift in Sources */ = {isa = PBXBuildFile; fileRef = A21212000000000000000005 /* AliveMolibooStagePrototype.swift */; };
+		A21212000000000000000008 /* grounded-blob.rig.json in Resources */ = {isa = PBXBuildFile; fileRef = A21212000000000000000007 /* grounded-blob.rig.json */; };
+		A2121200000000000000000A /* AliveMolibooRigTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A21212000000000000000009 /* AliveMolibooRigTests.swift */; };
 		C18E871C00879B8E66C5673FC4 /* MolibooLegends.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E871C00879B8E66C5673FC4 /* MolibooLegends.swift */; };
 		C18E871C00879B8E66C5674A02 /* MolibooSeries2.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E871C00879B8E66C5674A02 /* MolibooSeries2.swift */; };
 		C14B413EE2CA03DFFC2B64FF /* CommentRichContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04B413EE2CA03DFFC2B64FF /* CommentRichContent.swift */; };
@@ -1111,6 +1116,11 @@
 		C047C44B90908E004470E7C63A /* MascotScenes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MascotScenes.swift; path = DesignSystem/Mascot/MascotScenes.swift; sourceTree = "<group>"; };
 		C06C1E8640AC8FEA7E8EBA4C1D /* MascotProgress.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MascotProgress.swift; path = DesignSystem/Mascot/MascotProgress.swift; sourceTree = "<group>"; };
 		C08E871C00879B8E66C5673FB3 /* MascotRig.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MascotRig.swift; path = DesignSystem/Mascot/MascotRig.swift; sourceTree = "<group>"; };
+		A21212000000000000000001 /* MolibooRigEvaluator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooRigEvaluator.swift; path = DesignSystem/Mascot/MolibooRigEvaluator.swift; sourceTree = "<group>"; };
+		A21212000000000000000003 /* AliveMolibooBehaviour.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AliveMolibooBehaviour.swift; path = DesignSystem/Mascot/AliveMolibooBehaviour.swift; sourceTree = "<group>"; };
+		A21212000000000000000005 /* AliveMolibooStagePrototype.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AliveMolibooStagePrototype.swift; path = DesignSystem/Mascot/AliveMolibooStagePrototype.swift; sourceTree = "<group>"; };
+		A21212000000000000000007 /* grounded-blob.rig.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "grounded-blob.rig.json"; path = "../../Tools/moliboo/rig/examples/grounded-blob.rig.json"; sourceTree = "<group>"; };
+		A21212000000000000000009 /* AliveMolibooRigTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AliveMolibooRigTests.swift; path = AliveMolibooRigTests.swift; sourceTree = "<group>"; };
 		C08E871C00879B8E66C5673FC4 /* MolibooLegends.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooLegends.swift; path = DesignSystem/Mascot/MolibooLegends.swift; sourceTree = "<group>"; };
 		C08E871C00879B8E66C5674A02 /* MolibooSeries2.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooSeries2.swift; path = DesignSystem/Mascot/MolibooSeries2.swift; sourceTree = "<group>"; };
 		C04B413EE2CA03DFFC2B64FF /* CommentRichContent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommentRichContent.swift; path = Features/Social/CommentRichContent.swift; sourceTree = "<group>"; };
@@ -1885,6 +1895,7 @@
 				3427042EF308FB884AB67F5B /* Round8Tests.swift */,
 				070BAA7319A75D8794DB08A2 /* Round17Tests.swift */,
 				B24100000000000000000003 /* BreakReminderTests.swift */,
+				A21212000000000000000009 /* AliveMolibooRigTests.swift */,
 				C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */,
 				9E97E3943BDC49978A3904D5 /* MessageMenuGroupsTests.swift */,
 				33759A463B3C33ABCCBE936A /* Round16Tests.swift */,
@@ -2486,6 +2497,10 @@
 				C047C44B90908E004470E7C63A /* MascotScenes.swift */,
 				C06C1E8640AC8FEA7E8EBA4C1D /* MascotProgress.swift */,
 				C08E871C00879B8E66C5673FB3 /* MascotRig.swift */,
+				A21212000000000000000001 /* MolibooRigEvaluator.swift */,
+				A21212000000000000000003 /* AliveMolibooBehaviour.swift */,
+				A21212000000000000000005 /* AliveMolibooStagePrototype.swift */,
+				A21212000000000000000007 /* grounded-blob.rig.json */,
 				C08E871C00879B8E66C5673FC4 /* MolibooLegends.swift */,
 				C08E871C00879B8E66C5674A02 /* MolibooSeries2.swift */,
 				C04B413EE2CA03DFFC2B64FF /* CommentRichContent.swift */,
@@ -2957,6 +2972,7 @@
 				7BDF21E5F8D2925DD163E0DF /* moliboo_manifest.json in Resources */,
 				2E3050F2410271342EDE5828 /* moliboo_accessory_fits.json in Resources */,
 				2AAC3B5CB443680E8DE5081B /* moliboo_registry.json in Resources */,
+				A21212000000000000000008 /* grounded-blob.rig.json in Resources */,
 				72122BA903AA9E1111C090B9 /* MolibooWardrobe in Resources */,
 				2570C4484CF1884585A4AC77 /* moliboo_wardrobe_fits.json in Resources */,
 				8847C56025B5FF23E6A2F4CB /* Localizable.xcstrings in Resources */,
@@ -3146,6 +3162,7 @@
 				F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */,
 				19A75D8794DB08A28E4EF12D /* Round17Tests.swift in Sources */,
 				B24100000000000000000004 /* BreakReminderTests.swift in Sources */,
+				A2121200000000000000000A /* AliveMolibooRigTests.swift in Sources */,
 				C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */,
 				C6C0415B564B4AF99F04577A /* MessageMenuGroupsTests.swift in Sources */,
 				3B3C33ABCCBE936ACA739CB8 /* Round16Tests.swift in Sources */,
@@ -3629,6 +3646,9 @@
 				C147C44B90908E004470E7C63A /* MascotScenes.swift in Sources */,
 				C16C1E8640AC8FEA7E8EBA4C1D /* MascotProgress.swift in Sources */,
 				C18E871C00879B8E66C5673FB3 /* MascotRig.swift in Sources */,
+				A21212000000000000000002 /* MolibooRigEvaluator.swift in Sources */,
+				A21212000000000000000004 /* AliveMolibooBehaviour.swift in Sources */,
+				A21212000000000000000006 /* AliveMolibooStagePrototype.swift in Sources */,
 				C18E871C00879B8E66C5673FC4 /* MolibooLegends.swift in Sources */,
 				C18E871C00879B8E66C5674A02 /* MolibooSeries2.swift in Sources */,
 				C14B413EE2CA03DFFC2B64FF /* CommentRichContent.swift in Sources */,
