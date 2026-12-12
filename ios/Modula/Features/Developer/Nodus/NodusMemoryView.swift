@@ -14,10 +14,15 @@ struct NodusMemoryView: View {
     @State private var snapshot = NodusMemorySnapshot()
     @State private var query = ""
     @State private var showingAdd = false
-    @State private var editing: NodusMemoryItem?
+    // A UUID alone is never an identity here: the target carries the
+    // partition the row was shown in, and whether it is a suggestion,
+    // decided by the control that was tapped rather than guessed later
+    // from id presence.
+    @State private var editing: NodusMemoryEditingTarget?
     @State private var confirmingClear: NodusMemoryPartition?
     @State private var confirmingQuarantineDelete = false
     @State private var status: String?
+    @State private var exportFailure: String?
     @State private var exportText = ""
     @State private var duplicates = 0
     // Per-casebook, keyed by partition key, for the casebooks that
@@ -25,15 +30,20 @@ struct NodusMemoryView: View {
     // producer writes one yet, and none is invented here.
     @State private var casebookExports: [String: String] = [:]
     @State private var casebookDuplicates: [String: Int] = [:]
-    @State private var confirmingDelete: NodusMemoryItem?
+    @State private var confirmingDelete: NodusMemoryDeleteTarget?
 
     var body: some View {
         List {
-            if let status { Section { Text(status).font(.footnote).foregroundStyle(.secondary) } }
+            if status != nil || exportFailure != nil {
+                Section {
+                    if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+                    if let exportFailure { Text(exportFailure).font(.footnote).foregroundStyle(.secondary) }
+                }
+            }
             Section {
                 Picker("Learning", selection: Binding(
                     get: { snapshot.mode },
-                    set: { mode in Task { try? await app.nodusMemoryStore.setLearningMode(mode); await refresh() } }
+                    set: { mode in Task { await perform { try await app.nodusMemoryStore.setLearningMode(mode); return nil } } }
                 )) {
                     ForEach(NodusMemoryLearningMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
@@ -45,7 +55,7 @@ struct NodusMemoryView: View {
             if conversationID != nil { thisChatSection }
             if !snapshot.suggestions(in: .personal).isEmpty {
                 Section {
-                    suggestionStack(snapshot.suggestions(in: .personal))
+                    suggestionStack(snapshot.suggestions(in: .personal), partition: .personal)
                 } header: {
                     Text("Suggested Memories")
                 } footer: {
@@ -56,8 +66,8 @@ struct NodusMemoryView: View {
                 if activeItems.isEmpty {
                     Text("No stored Personal memory").foregroundStyle(.secondary)
                 }
-                ForEach(activeItems) { item in
-                    memoryRow(item)
+                ForEach(activeItems, id: \.partitionScopedID) { item in
+                    memoryRow(item, partition: .personal)
                 }
             } header: {
                 Text("Personal memory")
@@ -66,32 +76,35 @@ struct NodusMemoryView: View {
             }
             if !archivedItems.isEmpty {
                 Section("Disabled Personal memory") {
-                    ForEach(archivedItems) { item in
-                        memoryRow(item)
+                    ForEach(archivedItems, id: \.partitionScopedID) { item in
+                        memoryRow(item, partition: .personal)
                     }
                 }
             }
             if conversationID == nil, !snapshot.recalls(in: .personal).isEmpty {
                 Section("Recently recalled") {
-                    ForEach(snapshot.recalls(in: .personal).suffix(10).reversed()) { event in recallRow(event) }
+                    ForEach(snapshot.recalls(in: .personal).suffix(10).reversed(), id: \.partitionScopedID) { event in recallRow(event) }
                 }
             }
             Section {
                 if duplicates > 0 {
                     Button("Remove \(duplicates) duplicate\(duplicates == 1 ? "" : "s")") {
                         Task {
-                            let removed = (try? await app.nodusMemoryStore.deduplicate()) ?? 0
-                            status = "Removed \(removed) duplicate\(removed == 1 ? "" : "s"). One copy of each memory was kept."
-                            await refresh()
+                            await perform {
+                                let removed = try await app.nodusMemoryStore.deduplicate()
+                                return removed == 0
+                                    ? "No duplicates were left to remove."
+                                    : "Removed \(removed) duplicate\(removed == 1 ? "" : "s"). One copy of each memory was kept."
+                            }
                         }
                     }
                 }
                 if !exportText.isEmpty {
-                    ShareLink(item: NodusMemoryExportFile(json: exportText), preview: SwiftUI.SharePreview("modula-memory.json")) { Label("Export Personal memory", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: NodusMemoryExportFile(json: exportText, filename: exportFilename(for: .personal)), preview: SwiftUI.SharePreview(exportFilename(for: .personal))) { Label("Export Personal memory", systemImage: "square.and.arrow.up") }
                 }
                 Button("Clear Personal Memory", role: .destructive) { confirmingClear = .personal }
             } footer: {
-                Text("Memory is stored on this device and is never sent to Modula servers\(NodusBackupPreference.isIncluded() ? "; it may be included in your own device backup" : ""). It is not model training data. Disabled memories are kept but never recalled; deleted memories are gone, including their recall-log entries. The export includes the recall log, so treat it as private. This export and this clear cover Personal memory only — a Specialist casebook, when one exists, is separate below with its own.")
+                Text("Memory is stored on this device and is never sent to Modula servers\(NodusBackupPreference.isIncluded() ? "; it may be included in your own device backup" : ""). It is not model training data. Disabled memories are kept but never recalled; deleted memories are gone, including their recall-log entries. The export includes the recall entries that still match a saved memory, so treat it as private. This export and this clear cover Personal memory only — a Specialist casebook, when one exists, is separate below with its own.")
             }
             ForEach(snapshot.specialistPartitions, id: \.key) { partition in
                 casebookSection(partition)
@@ -112,6 +125,7 @@ struct NodusMemoryView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showingAdd = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("Add memory")
             }
         }
         .task { await refresh() }
@@ -119,26 +133,31 @@ struct NodusMemoryView: View {
             Group {
                 NodusMemoryEditor(item: nil) { text, kind, scope in
                     Task {
-                        do {
+                        await perform {
                             _ = try await app.nodusMemoryStore.add(text: text, kind: kind, scope: scope)
-                            status = "Memory added with confirmation"
-                            await refresh()
-                        } catch { status = error.localizedDescription }
+                            return "Memory added with confirmation"
+                        }
                     }
                 }
             }
             .modulaSheetStyle()
         }
-        .sheet(item: $editing) { item in
+        .sheet(item: $editing) { target in
             Group {
-                NodusMemoryEditor(item: item) { text, kind, _ in
+                NodusMemoryEditor(item: target.item) { text, kind, _ in
                     Task {
-                        if let partition = item.partition, snapshot.suggestions(in: partition).contains(where: { $0.id == item.id }) {
-                            _ = try? await app.nodusMemoryStore.approveSuggestion(id: item.id, editedText: text)
-                        } else {
-                            try? await app.nodusMemoryStore.edit(id: item.id, text: text, kind: kind)
+                        await perform {
+                            if target.isSuggestion {
+                                let added = try await app.nodusMemoryStore.approveSuggestion(
+                                    id: target.item.id, partition: target.partition, editedText: text)
+                                return added == nil
+                                    ? "That suggestion is no longer waiting, so nothing was added."
+                                    : "Memory added with confirmation"
+                            }
+                            try await app.nodusMemoryStore.edit(
+                                id: target.item.id, partition: target.partition, text: text, kind: kind)
+                            return nil
                         }
-                        await refresh()
                     }
                 }
             }
@@ -150,7 +169,14 @@ struct NodusMemoryView: View {
         ), presenting: confirmingClear) { partition in
             Button("Cancel", role: .cancel) {}
             Button(partition == .personal ? "Clear" : "Delete", role: .destructive) {
-                Task { try? await app.nodusMemoryStore.clear(partition: partition); await refresh() }
+                Task {
+                    await perform {
+                        try await app.nodusMemoryStore.clear(partition: partition)
+                        return partition == .personal
+                            ? "Personal memory cleared."
+                            : "That casebook was deleted. Personal memory was not touched."
+                    }
+                }
             }
         } message: { partition in
             Text(partition == .personal
@@ -160,7 +186,12 @@ struct NodusMemoryView: View {
         .alert("Delete quarantined entries?", isPresented: $confirmingQuarantineDelete) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                Task { try? await app.nodusMemoryStore.deleteQuarantined(); await refresh() }
+                Task {
+                    await perform {
+                        try await app.nodusMemoryStore.deleteQuarantined()
+                        return "Quarantined entries deleted."
+                    }
+                }
             }
         } message: {
             Text("Only the entries that could not be matched to a partition are removed. Personal memory and Specialist casebooks are unaffected.")
@@ -168,15 +199,45 @@ struct NodusMemoryView: View {
         .alert("Delete this memory?", isPresented: Binding(
             get: { confirmingDelete != nil },
             set: { if !$0 { confirmingDelete = nil } }
-        ), presenting: confirmingDelete) { item in
+        ), presenting: confirmingDelete) { target in
             Button("Delete", role: .destructive) {
-                Task { try? await app.nodusMemoryStore.delete(id: item.id); await refresh() }
+                Task {
+                    await perform {
+                        try await app.nodusMemoryStore.delete(id: target.item.id, partition: target.partition)
+                        return nil
+                    }
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Deletion is permanent and also removes it from the recall log. Disable it instead if you may want it back.")
         }
         .accessibilityIdentifier("nodus.memory")
+    }
+
+    /// Every memory change goes through here. The store persists a
+    /// candidate before committing it, so a throw means nothing changed
+    /// on disk or on screen; the person is told that plainly instead of
+    /// a destructive control looking like it succeeded. The refresh runs
+    /// either way, so the rows always show the stored truth.
+    private func perform(_ operation: () async throws -> String?) async {
+        do {
+            if let message = try await operation() { status = message }
+        } catch {
+            status = "That memory change could not be saved, so nothing was changed. \(error.localizedDescription)"
+        }
+        await refresh()
+    }
+
+    /// Partition-aware, so a Personal export and a casebook export can
+    /// never be mistaken for each other in Files or a share sheet. A
+    /// Specialist identifier is already bounded to letters, digits, "-",
+    /// "_" and "." by the store, so it is safe in a filename.
+    private func exportFilename(for partition: NodusMemoryPartition) -> String {
+        switch partition {
+        case .personal: "modula-personal-memory.json"
+        case .specialist(let id): "modula-casebook-\(id)-memory.json"
+        }
     }
 
     private func matchingItems(in partition: NodusMemoryPartition) -> [NodusMemoryItem] {
@@ -198,14 +259,23 @@ struct NodusMemoryView: View {
         }
     }
 
-    private func suggestionStack(_ suggestions: [NodusMemorySuggestion]) -> some View {
+    private func suggestionStack(
+        _ suggestions: [NodusMemorySuggestion], partition: NodusMemoryPartition
+    ) -> some View {
         NodusSuggestionCardStack(
             suggestions: suggestions,
             onAdd: { suggestion in
-                Task { _ = try? await app.nodusMemoryStore.approveSuggestion(id: suggestion.id); await refresh() }
+                await perform {
+                    let added = try await app.nodusMemoryStore.approveSuggestion(
+                        id: suggestion.id, partition: partition)
+                    return added == nil
+                        ? "That suggestion is no longer waiting, so nothing was added."
+                        : nil
+                }
             },
             onEdit: { suggestion in
-                editing = NodusMemoryItem(
+                editing = NodusMemoryEditingTarget(
+                    item: NodusMemoryItem(
                     id: suggestion.id, scope: suggestion.scope,
                     conversationID: suggestion.conversationID, kind: suggestion.kind,
                     text: suggestion.text, source: .suggestion,
@@ -214,10 +284,14 @@ struct NodusMemoryView: View {
                     sensitivity: suggestion.sensitivity,
                     partitionKey: suggestion.partitionKey,
                     originConversationID: suggestion.originConversationID
-                )
+                    ),
+                    partition: partition, isSuggestion: true)
             },
             onReject: { suggestion in
-                Task { try? await app.nodusMemoryStore.rejectSuggestion(id: suggestion.id); await refresh() }
+                await perform {
+                    try await app.nodusMemoryStore.rejectSuggestion(id: suggestion.id, partition: partition)
+                    return nil
+                }
             }
         )
         .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
@@ -233,39 +307,42 @@ struct NodusMemoryView: View {
         let recalled = snapshot.recalls(in: partition)
         let duplicates = casebookDuplicates[partition.key] ?? 0
         Section {
-            if !pending.isEmpty { suggestionStack(pending) }
+            if !pending.isEmpty { suggestionStack(pending, partition: partition) }
             if entries.isEmpty {
                 Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? "No confirmed casebook entries."
                     : "No casebook entries match your search.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(entries) { item in memoryRow(item) }
+            ForEach(entries, id: \.partitionScopedID) { item in memoryRow(item, partition: partition) }
             if !recalled.isEmpty {
                 Text("Recently recalled").font(.subheadline.weight(.semibold))
-                ForEach(recalled.suffix(10).reversed()) { event in recallRow(event, partition: partition) }
+                ForEach(recalled.suffix(10).reversed(), id: \.partitionScopedID) { event in recallRow(event, partition: partition) }
             }
             if duplicates > 0 {
                 Button("Remove \(duplicates) duplicate\(duplicates == 1 ? "" : "s")") {
                     Task {
-                        let removed = (try? await app.nodusMemoryStore.deduplicate(partition: partition)) ?? 0
-                        status = "Removed \(removed) duplicate\(removed == 1 ? "" : "s") from this casebook. One copy of each entry was kept."
-                        await refresh()
+                        await perform {
+                            let removed = try await app.nodusMemoryStore.deduplicate(partition: partition)
+                            return removed == 0
+                                ? "No duplicates were left to remove from this casebook."
+                                : "Removed \(removed) duplicate\(removed == 1 ? "" : "s") from this casebook. One copy of each entry was kept."
+                        }
                     }
                 }
             }
             if let text = casebookExports[partition.key], !text.isEmpty {
-                ShareLink(item: NodusMemoryExportFile(json: text), preview: SwiftUI.SharePreview("modula-memory.json")) { Label("Export this casebook", systemImage: "square.and.arrow.up") }
+                ShareLink(item: NodusMemoryExportFile(json: text, filename: exportFilename(for: partition)), preview: SwiftUI.SharePreview(exportFilename(for: partition))) { Label("Export this casebook", systemImage: "square.and.arrow.up") }
             }
             Button("Delete This Casebook", role: .destructive) { confirmingClear = partition }
         } header: {
             Text(partitionName(partition))
         } footer: {
-            Text("A Specialist\u{2019}s domain casebook only: its own consultations, never your Personal memory, and your Personal Moliboo never learns from it. The export includes this casebook\u{2019}s recall log, so treat it as private.")
+            Text("A Specialist\u{2019}s domain casebook only: its own consultations, never your Personal memory, and your Personal Moliboo never learns from it. The export includes the recall entries that still match a saved casebook entry, so treat it as private.")
         }
     }
 
-    private func memoryRow(_ item: NodusMemoryItem) -> some View {
+    private func memoryRow(_ item: NodusMemoryItem, partition: NodusMemoryPartition) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(item.text).foregroundStyle(item.active ? .primary : .secondary)
             Text("\(item.kind.displayName) · \(item.scope.rawValue.capitalized) · \(item.active ? "Active" : "Disabled")\(item.isPinned ? " · Pinned" : "")")
@@ -274,10 +351,10 @@ struct NodusMemoryView: View {
         }
         .padding(.vertical, ModulaSpacing.hairline)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = item }
+            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = NodusMemoryDeleteTarget(item: item, partition: partition) }
             if item.active {
                 Button("Disable", systemImage: "pause.circle") {
-                    Task { try? await app.nodusMemoryStore.setActive(id: item.id, active: false); await refresh() }
+                    Task { await perform { try await app.nodusMemoryStore.setActive(id: item.id, partition: partition, active: false); return nil } }
                 }
                 .tint(.indigo)
             }
@@ -285,21 +362,21 @@ struct NodusMemoryView: View {
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !item.active {
                 Button("Enable", systemImage: "play.circle") {
-                    Task { try? await app.nodusMemoryStore.setActive(id: item.id, active: true); await refresh() }
+                    Task { await perform { try await app.nodusMemoryStore.setActive(id: item.id, partition: partition, active: true); return nil } }
                 }
                 .tint(.green)
             }
         }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
-            Button("Edit", systemImage: "pencil") { editing = item }
+            Button("Edit", systemImage: "pencil") { editing = NodusMemoryEditingTarget(item: item, partition: partition, isSuggestion: false) }
             Button(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin") {
-                Task { try? await app.nodusMemoryStore.setPinned(id: item.id, pinned: !item.isPinned); await refresh() }
+                Task { await perform { try await app.nodusMemoryStore.setPinned(id: item.id, partition: partition, pinned: !item.isPinned); return nil } }
             }
             Button(item.active ? "Disable" : "Enable", systemImage: item.active ? "pause.circle" : "play.circle") {
-                Task { try? await app.nodusMemoryStore.setActive(id: item.id, active: !item.active); await refresh() }
+                Task { await perform { try await app.nodusMemoryStore.setActive(id: item.id, partition: partition, active: !item.active); return nil } }
             }
-            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = item }
+            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = NodusMemoryDeleteTarget(item: item, partition: partition) }
         }
         .accessibilityIdentifier("nodus.memory.item")
     }
@@ -333,13 +410,13 @@ struct NodusMemoryView: View {
             if learned.isEmpty, pending.isEmpty, recalled.isEmpty {
                 Text("Nothing has been learned or recalled in this chat yet.").foregroundStyle(.secondary)
             }
-            ForEach(learned) { item in
+            ForEach(learned, id: \.partitionScopedID) { item in
                 Label(item.text, systemImage: item.active ? "brain" : "pause.circle").font(.footnote)
             }
-            ForEach(pending) { suggestion in
+            ForEach(pending, id: \.partitionScopedID) { suggestion in
                 Label("Waiting for your approval: \(suggestion.text)", systemImage: "clock").font(.footnote)
             }
-            ForEach(recalled.suffix(10).reversed()) { event in recallRow(event) }
+            ForEach(recalled.suffix(10).reversed(), id: \.partitionScopedID) { event in recallRow(event) }
         } header: {
             Text("This chat")
         } footer: {
@@ -350,26 +427,64 @@ struct NodusMemoryView: View {
     private func refresh() async {
         snapshot = await app.nodusMemoryStore.snapshot()
         duplicates = await app.nodusMemoryStore.duplicateCount()
-        exportText = (try? await app.nodusMemoryStore.exportJSON()) ?? ""
+        // An export that cannot be prepared says so and offers no share
+        // control, rather than the button silently vanishing. It is kept
+        // apart from the change status so neither message hides the other.
+        var failure: String?
+        do {
+            exportText = try await app.nodusMemoryStore.exportJSON()
+        } catch {
+            exportText = ""
+            failure = "The Personal memory export could not be prepared. \(error.localizedDescription)"
+        }
         var exports: [String: String] = [:]
         var counts: [String: Int] = [:]
         for partition in snapshot.specialistPartitions {
-            exports[partition.key] = (try? await app.nodusMemoryStore.exportJSON(partition: partition)) ?? ""
+            do {
+                exports[partition.key] = try await app.nodusMemoryStore.exportJSON(partition: partition)
+            } catch {
+                if failure == nil {
+                    failure = "A casebook export could not be prepared. \(error.localizedDescription)"
+                }
+            }
             counts[partition.key] = await app.nodusMemoryStore.duplicateCount(partition: partition)
         }
         casebookExports = exports
         casebookDuplicates = counts
+        exportFailure = failure
     }
 }
 
+/// What the editor was opened on, decided by the control that was
+/// tapped. Carrying the partition and the suggestion/entry distinction
+/// explicitly means an entry sharing a UUID with a suggestion, or with
+/// another partition's entry, can never be approved or edited as the
+/// wrong thing.
+private struct NodusMemoryEditingTarget: Identifiable {
+    let item: NodusMemoryItem
+    let partition: NodusMemoryPartition
+    let isSuggestion: Bool
+    var id: String {
+        "\(isSuggestion ? "suggestion" : "item")|\(partition.key)|\(item.id.uuidString)"
+    }
+}
+
+private struct NodusMemoryDeleteTarget: Identifiable {
+    let item: NodusMemoryItem
+    let partition: NodusMemoryPartition
+    var id: String { "item|\(partition.key)|\(item.id.uuidString)" }
+}
+
 /// The export as a named .json file rather than a shared text string.
+/// The filename names the partition, as the JSON itself does.
 private struct NodusMemoryExportFile: Transferable {
     let json: String
+    let filename: String
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .json) { file in
             Data(file.json.utf8)
         }
-        .suggestedFileName("modula-memory.json")
+        .suggestedFileName { $0.filename }
     }
 }
 
@@ -414,9 +529,9 @@ private struct NodusMemoryEditor: View {
 /// Reduce Motion removes the fling/tilt.
 private struct NodusSuggestionCardStack: View {
     let suggestions: [NodusMemorySuggestion]
-    var onAdd: (NodusMemorySuggestion) -> Void
+    var onAdd: (NodusMemorySuggestion) async -> Void
     var onEdit: (NodusMemorySuggestion) -> Void
-    var onReject: (NodusMemorySuggestion) -> Void
+    var onReject: (NodusMemorySuggestion) async -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drag: CGSize = .zero
@@ -427,7 +542,7 @@ private struct NodusSuggestionCardStack: View {
     var body: some View {
         let visible = Array(suggestions.filter { $0.id != leaving }.prefix(3))
         ZStack {
-            ForEach(Array(visible.enumerated().reversed()), id: \.element.id) { index, suggestion in
+            ForEach(Array(visible.enumerated().reversed()), id: \.element.partitionScopedID) { index, suggestion in
                 card(suggestion, isTop: index == 0)
                     .scaleEffect(index == 0 ? 1 : 1 - CGFloat(index) * 0.04, anchor: .bottom)
                     .offset(y: CGFloat(index) * 8)
@@ -439,7 +554,7 @@ private struct NodusSuggestionCardStack: View {
             }
         }
         .padding(.bottom, CGFloat(max(0, visible.count - 1)) * 8)
-        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82), value: suggestions.map(\.id))
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82), value: suggestions.map(\.partitionScopedID))
     }
 
     private func card(_ suggestion: NodusMemorySuggestion, isTop: Bool) -> some View {
@@ -462,14 +577,16 @@ private struct NodusSuggestionCardStack: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: ModulaSpacing.xs) {
                 Button("Reject", role: .destructive) { fling(suggestion, add: false) }
+                    .frame(minHeight: 44)
                 Spacer()
                 Button("Edit & Add") { onEdit(suggestion) }
+                    .frame(minHeight: 44)
                 Button("Add") { fling(suggestion, add: true) }
                     .buttonStyle(.modulaPrimary)
                     .tint(.primary)
+                    .frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
         }
         .padding(ModulaSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -506,7 +623,13 @@ private struct NodusSuggestionCardStack: View {
         let finish = {
             leaving = suggestion.id
             drag = .zero
-            add ? onAdd(suggestion) : onReject(suggestion)
+            Task {
+                if add { await onAdd(suggestion) } else { await onReject(suggestion) }
+                // Whatever happened, the card is no longer leaving: on
+                // success the refresh has removed it, and on a failed
+                // write it must come back rather than look decided.
+                leaving = nil
+            }
         }
         if reduceMotion {
             finish()

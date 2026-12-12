@@ -93,7 +93,7 @@ struct IntelligenceSettingsRootView: View {
                     if memory.items(in: .personal).isEmpty {
                         Text("No stored memory.").font(.subheadline).foregroundStyle(.secondary).padding(ModulaSpacing.sm)
                     } else {
-                        ForEach(memory.items(in: .personal).prefix(6)) { item in
+                        ForEach(memory.items(in: .personal).prefix(6), id: \.partitionScopedID) { item in
                             SettingsDivider()
                             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(item.text).font(.subheadline).lineLimit(2)
