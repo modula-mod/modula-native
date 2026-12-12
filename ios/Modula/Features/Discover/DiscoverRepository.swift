@@ -332,17 +332,42 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
         if cursor == nil, let cached = searchCache[cacheKey(query: trimmed, entityType: entityType)] {
             return cached
         }
+        let page = try await fetchSearch(trimmed: trimmed,
+                                         typeParam: entityType.flatMap { $0.isEmpty ? nil : ("entityType", $0) },
+                                         cursor: cursor, ephemeral: false)
+        if cursor == nil { searchCache[cacheKey(query: trimmed, entityType: entityType)] = page }
+        return page
+    }
+
+    /// One scoped, no-history search for surfaces whose words must not
+    /// become the account's search history (the chat composer's Moliboo
+    /// sheet). The server parser takes comma-separated `entityTypes`, so
+    /// this is one call asking for exactly the kinds the caller can use —
+    /// never the unscoped index, where private kinds crowd out the
+    /// linkable ones and module records take an audit path for nothing.
+    /// `ephemeral=true` asks the server to record no recent; the page
+    /// carries its acknowledgement (nil on a server too old to know the
+    /// field). Never cached, here or anywhere.
+    func searchEphemeral(query: String, entityTypes: [String]) async throws -> SearchPage {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !entityTypes.isEmpty else { return SearchPage(results: [], nextCursor: nil) }
+        return try await fetchSearch(trimmed: trimmed,
+                                     typeParam: ("entityTypes", entityTypes.joined(separator: ",")),
+                                     cursor: nil, ephemeral: true)
+    }
+
+    private func fetchSearch(trimmed: String, typeParam: (String, String)?,
+                             cursor: String?, ephemeral: Bool) async throws -> SearchPage {
         var params = "q=\(Self.queryEscaped(trimmed) ?? trimmed)&limit=20"
-        if let entityType, !entityType.isEmpty, let encoded = Self.queryEscaped(entityType) {
-            params += "&entityType=\(encoded)"
+        if let typeParam, let encoded = Self.queryEscaped(typeParam.1) {
+            params += "&\(typeParam.0)=\(encoded)"
         }
         if let cursor, let encoded = Self.queryEscaped(cursor) {
             params += "&cursor=\(encoded)"
         }
+        if ephemeral { params += "&ephemeral=true" }
         let value = try await client.json("GET", path: "/v1/search?\(params)")
-        let page = DiscoverPayloadDecoder.searchPage(from: value)
-        if cursor == nil { searchCache[cacheKey(query: trimmed, entityType: entityType)] = page }
-        return page
+        return DiscoverPayloadDecoder.searchPage(from: value)
     }
 
     func follow(person: DiscoverPerson) async throws {

@@ -3500,6 +3500,7 @@ struct ConversationComposerDock: View {
     @State private var mentionQuery: String?
     @State private var schedulingText: String?
     @State private var showsScheduled = false
+    @State private var showsMoliboo = false
     /// The account generation this field and strip were loaded under.
     /// Nil until the first load, so nothing is ever written unowned.
     @State private var draftGeneration: Int?
@@ -3552,6 +3553,23 @@ struct ConversationComposerDock: View {
                 }
             .modulaSheetStyle()
         }
+        .sheet(isPresented: $showsMoliboo) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    // Only the encryption fact crosses into the sheet, and
+                    // Insert lands in the draft at the caret through the
+                    // same path as every other composer pick. Nothing here
+                    // can send: Send stays the user's own tap.
+                    MolibooComposerSheet(
+                        isEncrypted: app.messaging.isTreatedAsEncrypted(conversationID)
+                    ) { piece in
+                        insert(piece)
+                        focus.wrappedValue = true
+                    }
+                }
+                }
+            .modulaSheetStyle()
+        }
         .onChange(of: conversationID) { _, _ in
             flushDraft()
             loadDraftIntoComposer()
@@ -3579,6 +3597,20 @@ struct ConversationComposerDock: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             ModulaGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
+                    // Find 28: Moliboo summoned in the composer. The sheet
+                    // is handed no chat content at all (MolibooComposer.swift).
+                    Button { showsMoliboo = true } label: {
+                        Label("Moliboo", systemImage: "sparkles")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: .selection))
+                    .modulaGlass(in: Capsule(), interactive: true)
+                    .accessibilityLabel("Ask Moliboo to find")
+                    .accessibilityHint("Finds identities, posts and modules to put in your draft")
+                    .accessibilityIdentifier("messages.composer.moliboo")
                     Button { panelTabRequest = .gifs } label: {
                         Text("GIF")
                             .font(.subheadline.weight(.bold))

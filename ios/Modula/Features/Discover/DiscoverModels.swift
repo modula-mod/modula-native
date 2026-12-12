@@ -480,6 +480,11 @@ struct SearchHit: Identifiable, Hashable, Sendable {
 struct SearchPage: Hashable, Sendable {
     var results: [SearchHit]
     var nextCursor: String?
+    /// The server's acknowledgement of an ephemeral (no-history) search:
+    /// true only when it honoured the request and recorded no recent.
+    /// Nil means a server too old to know the field, which ignores it and
+    /// records as usual — callers that promised privacy must say so.
+    var ephemeral: Bool? = nil
 }
 
 struct PeopleFilters: Equatable, Hashable, Sendable {
@@ -542,7 +547,7 @@ enum DiscoverPayloadDecoder {
     static func searchPage(from value: JSONValue) -> SearchPage {
         let results = (value["results"]?.array ?? []).compactMap(searchHit)
         let cursor = value["nextCursor"]?.string ?? value["next_cursor"]?.string
-        return SearchPage(results: results, nextCursor: cursor)
+        return SearchPage(results: results, nextCursor: cursor, ephemeral: value["ephemeral"]?.bool)
     }
 
     static func postsPage(from value: JSONValue) -> PostsPage {
@@ -868,9 +873,18 @@ enum DiscoverPayloadDecoder {
             post = nil
         }
         let moduleID: String?
-        if entityType == "module" || entityType == "module-release" {
+        switch entityType {
+        case "module":
             moduleID = id
-        } else {
+        case "module-release":
+            // The release document's entityId is the RELEASE id
+            // (module-release:<moduleId>:<version>), never a module id;
+            // the worker puts the real one in metadata.moduleId. Absent
+            // or blank fails closed to nil, so no surface links to a
+            // guessed module — destination and card builders already
+            // treat nil as unlinkable.
+            moduleID = emptyToNil(meta?["moduleId"]?.string)
+        default:
             moduleID = nil
         }
         return SearchHit(
