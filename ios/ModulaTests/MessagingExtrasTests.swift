@@ -584,4 +584,220 @@ final class ChatPendingStickersTests: XCTestCase {
         store.markReadLocally("m-stale-in-turn", in: conversation, generation: current)
         XCTAssertNotEqual(store.lastReadIDs[conversation], "m-stale-in-turn")
     }
+
+    /// PR 636 review blocker, at the seams patchPrivacy lands through:
+    /// the reset clears chat privacy to idle, but a patch begun under
+    /// the previous account is still in flight. Its success must not
+    /// mark that account's receipt/typing settings loaded on the next
+    /// account (loadPrivacyIfNeeded trusts loaded all session), the
+    /// fresh copy a 409 fetches must not land either, and neither may
+    /// its error banner. No network stub exists, so the request itself
+    /// is not driven here; these are the only writes it can land by.
+    @MainActor
+    func testStaleAccountGenerationPrivacyPatchLandingsAreRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let previous = store.accountGeneration
+        var old = MessagingPrivacy()
+        old.readReceipts = false
+        old.typingIndicators = false
+        old.version = 7
+        XCTAssertTrue(store.landPrivacyResponse(old, markLoaded: true, generation: previous))
+        XCTAssertEqual(store.privacy, old)
+        XCTAssertEqual(store.privacyState, .loaded)
+
+        store.resetForAccountChange()
+        XCTAssertFalse(store.isCurrentAccountGeneration(previous))
+        XCTAssertEqual(store.privacy, MessagingPrivacy())
+        XCTAssertEqual(store.privacyState, .idle)
+        // The in-flight patch's success, its 409 re-fetch, and its error.
+        XCTAssertFalse(store.landPrivacyResponse(old, markLoaded: true, generation: previous))
+        XCTAssertFalse(store.landPrivacyResponse(old, markLoaded: false, generation: previous))
+        XCTAssertFalse(store.landPrivacyError("Couldn't update chat privacy.", generation: previous))
+        XCTAssertEqual(store.privacy, MessagingPrivacy())
+        XCTAssertEqual(store.privacyState, .idle)
+        XCTAssertNil(store.actionError)
+
+        // The next account's own patch lands normally, error included.
+        let current = store.accountGeneration
+        XCTAssertTrue(store.isCurrentAccountGeneration(current))
+        XCTAssertTrue(store.landPrivacyError("Couldn't update chat privacy.", generation: current))
+        XCTAssertEqual(store.actionError, "Couldn't update chat privacy.")
+        var own = MessagingPrivacy()
+        own.readReceipts = false
+        own.version = 1
+        XCTAssertTrue(store.landPrivacyResponse(own, markLoaded: true, generation: current))
+        XCTAssertEqual(store.privacy, own)
+        XCTAssertEqual(store.privacyState, .loaded)
+        // And a stale landing still cannot overwrite it.
+        XCTAssertFalse(store.landPrivacyResponse(old, markLoaded: true, generation: previous))
+        XCTAssertEqual(store.privacy, own)
+        store.resetForAccountChange()
+    }
+
+    /// PR 636 review blocker, at the seam mergeEncryptedEnvelopes writes
+    /// through: a batch received or voice-fetched across an account
+    /// switch must not resurrect the previous account's thread (or its
+    /// applied-control record, which the same refusal covers) after the
+    /// reset cleared it. The read loop's own re-checks use
+    /// isCurrentAccountGeneration, pinned here and above; with no
+    /// network stub the markRead wire call itself is not driven.
+    @MainActor
+    func testStaleAccountGenerationEncryptedMergeIsRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let conversation = "c-encrypted-" + UUID().uuidString
+        let previous = store.accountGeneration
+        let sam = ConversationParticipant(id: "a-sam", handle: "sam", displayName: "Sam Lee", avatarURL: nil)
+        func item(_ id: String, _ text: String) -> Message {
+            Message(id: id, conversationID: conversation, sender: sam, body: .text(text),
+                    sentAt: Date(timeIntervalSince1970: 1_784_000_000),
+                    delivery: .sent, isOwn: false, localDraft: nil)
+        }
+        let oldBatch = E2EEEnvelopeMerger.Result(
+            items: [item("e2ee-old", "Previous account words")],
+            added: 1, changed: true, readableEnvelopeIDs: ["old"],
+            newlyAppliedControlEnvelopeIDs: ["old-control"])
+
+        store.resetForAccountChange()
+        XCTAssertFalse(store.isCurrentAccountGeneration(previous))
+        XCTAssertFalse(store.landEncryptedMerge(oldBatch, into: conversation, generation: previous))
+        XCTAssertNil(store.threads[conversation])
+
+        let current = store.accountGeneration
+        let ownBatch = E2EEEnvelopeMerger.Result(
+            items: [item("e2ee-own", "Next account words")],
+            added: 1, changed: true, readableEnvelopeIDs: ["own"])
+        XCTAssertTrue(store.landEncryptedMerge(ownBatch, into: conversation, generation: current))
+        XCTAssertEqual(store.threads[conversation]?.map(\.id), ["e2ee-own"])
+        // A late old batch cannot overwrite the next account's thread.
+        XCTAssertFalse(store.landEncryptedMerge(oldBatch, into: conversation, generation: previous))
+        XCTAssertEqual(store.threads[conversation]?.map(\.id), ["e2ee-own"])
+
+        store.resetForAccountChange()
+        XCTAssertFalse(store.isCurrentAccountGeneration(current))
+        XCTAssertFalse(store.landEncryptedMerge(ownBatch, into: conversation, generation: current))
+        XCTAssertNil(store.threads[conversation])
+    }
+}
+
+/// Find 181a: in-chat search used to send an encrypted chat's typed
+/// query to GET /v1/messages/search, and server hits could surface
+/// plaintext snippets the thread guard hides. The store now refuses
+/// the call itself and filters treated chats out of global hits.
+/// No network: a nil base URL means any attempted request would land
+/// in the failed state, so idle with no retained query is the refusal.
+@MainActor
+final class Find181EncryptedSearchTests: XCTestCase {
+    private func storeWithHistorySearch() -> MessagingStore {
+        var caps = MessagingBackendCapabilities.production
+        caps.historySearch = true
+        return MessagingStore(client: GreenfieldClient(baseURL: nil), capabilities: caps)
+    }
+
+    private func hit(_ id: String, in chat: String) -> HistorySearchHit {
+        HistorySearchHit(
+            id: id, conversationID: chat, conversationKind: .direct, groupTitle: nil,
+            sender: ConversationParticipant(id: "a-sam", handle: "sam", displayName: "Sam Lee", avatarURL: nil),
+            isOwn: false, snippet: "words the guard hides", kind: .text,
+            sentAt: Date(timeIntervalSince1970: 1_784_000_000)
+        )
+    }
+
+    func testPolicyAndCaption() {
+        XCTAssertFalse(MessagingStore.serverSearchAllowed(treatedAsEncrypted: true))
+        XCTAssertTrue(MessagingStore.serverSearchAllowed(treatedAsEncrypted: false))
+        XCTAssertEqual(
+            MessagingStore.encryptedSearchCaption,
+            "Encrypted chat \u{2014} search covers the messages on this iPhone."
+        )
+        XCTAssertFalse(MessagingStore.encryptedSearchCaption.contains("server"))
+        XCTAssertFalse(MessagingStore.encryptedSearchCaption.contains("full history"))
+    }
+
+    func testGlobalHitsDropTreatedChatsAndKeepPlaintextOrder() {
+        let hits = [hit("m1", in: "sealed"), hit("m2", in: "plain"), hit("m3", in: "local-only"), hit("m4", in: "plain")]
+        let kept = MessagingStore.searchHitsExcludingEncrypted(hits) { $0 != "plain" }
+        XCTAssertEqual(kept.map(\.id), ["m2", "m4"])
+        XCTAssertEqual(MessagingStore.searchHitsExcludingEncrypted(hits) { _ in false }.map(\.id),
+                       ["m1", "m2", "m3", "m4"])
+        XCTAssertTrue(MessagingStore.searchHitsExcludingEncrypted(hits) { _ in true }.isEmpty)
+    }
+
+    /// B1: a page filtered to empty while the server has more must keep
+    /// searching older pages, within a bound, and the explicit
+    /// continuation must still be available when the bound is reached.
+    /// Pure decision only — no network stub, so no wire claim.
+    func testEmptyFilteredGlobalPageKeepsSearchingWithinBound() {
+        // First page all encrypted here: no allowed hits, hasMore, a
+        // fresh cursor. This is the case that used to strand everything.
+        XCTAssertTrue(MessagingStore.historySearchShouldFetchNextPage(
+            newAllowedHitCount: 0, pagesFetched: 1,
+            hasMore: true, nextCursor: "c2", previousCursor: nil))
+        // Same for a later empty page, right up to the cap.
+        XCTAssertTrue(MessagingStore.historySearchShouldFetchNextPage(
+            newAllowedHitCount: 0, pagesFetched: MessagingStore.historySearchPagesPerBatch - 1,
+            hasMore: true, nextCursor: "c9", previousCursor: "c8"))
+        // At the cap the batch stops — never an unbounded loop — but the
+        // continuation is real, so the older-messages control remains.
+        XCTAssertFalse(MessagingStore.historySearchShouldFetchNextPage(
+            newAllowedHitCount: 0, pagesFetched: MessagingStore.historySearchPagesPerBatch,
+            hasMore: true, nextCursor: "c10", previousCursor: "c9"))
+        XCTAssertTrue(MessagingStore.historySearchHasContinuation(
+            hasMore: true, nextCursor: "c10", previousCursor: "c9"))
+        XCTAssertEqual(MessagingStore.historySearchPagesPerBatch, 10)
+        // A page that contributed allowed hits ends the batch as before;
+        // normal last-hit paging takes it from there.
+        XCTAssertFalse(MessagingStore.historySearchShouldFetchNextPage(
+            newAllowedHitCount: 1, pagesFetched: 1,
+            hasMore: true, nextCursor: "c2", previousCursor: nil))
+        // Nothing older, or a cursor that cannot advance, never pages.
+        let deadEnds: [(Bool, String?, String?)] = [(false, "c2", nil), (true, nil, "c1"), (true, "c1", "c1")]
+        for (hasMore, next, previous) in deadEnds {
+            XCTAssertFalse(MessagingStore.historySearchHasContinuation(
+                hasMore: hasMore, nextCursor: next, previousCursor: previous))
+            XCTAssertFalse(MessagingStore.historySearchShouldFetchNextPage(
+                newAllowedHitCount: 0, pagesFetched: 1,
+                hasMore: hasMore, nextCursor: next, previousCursor: previous))
+        }
+    }
+
+    /// Either signal alone refuses: the local enablement record, and
+    /// the persisted server state. The query is not even retained.
+    func testSearchThreadRefusesEncryptedChatOnEitherSignal() async {
+        let store = storeWithHistorySearch()
+        let local = "c-181-local-" + UUID().uuidString
+        let server = "c-181-server-" + UUID().uuidString
+        E2EEEnabledStore.setEnabled(true, conversationID: local)
+        E2EEServerEncryptionStore.record(conversationID: server, encryption: "e2ee")
+        defer {
+            E2EEEnabledStore.setEnabled(false, conversationID: local)
+            E2EEServerEncryptionStore.record(conversationID: server, encryption: nil)
+        }
+        for chat in [local, server] {
+            XCTAssertTrue(store.isTreatedAsEncrypted(chat))
+            await store.searchThread("the words themselves", conversationID: chat)
+            XCTAssertEqual(store.threadSearchState, .idle, "a request would have failed, not idled")
+            XCTAssertTrue(store.threadSearchHits.isEmpty)
+            XCTAssertFalse(store.threadSearchHasMore)
+            XCTAssertNil(store.threadSearchCursor)
+            XCTAssertEqual(store.threadSearchQuery, "", "the query is not retained")
+            // Paging cannot reopen it either.
+            await store.loadMoreThreadSearch()
+            XCTAssertEqual(store.threadSearchState, .idle)
+            XCTAssertTrue(store.threadSearchHits.isEmpty)
+        }
+    }
+
+    /// Plaintext is unchanged in kind: the guard passes it through to
+    /// the existing request path, which with no server fails honestly
+    /// instead of idling as if refused.
+    func testSearchThreadStillAttemptsPlaintextChat() async {
+        let store = storeWithHistorySearch()
+        let plain = "c-181-plain-" + UUID().uuidString
+        XCTAssertFalse(store.isTreatedAsEncrypted(plain))
+        await store.searchThread("zebra", conversationID: plain)
+        XCTAssertEqual(store.threadSearchQuery, "zebra")
+        if case .failed = store.threadSearchState {} else {
+            XCTFail("plaintext search should have attempted the request, got \(store.threadSearchState)")
+        }
+    }
 }
