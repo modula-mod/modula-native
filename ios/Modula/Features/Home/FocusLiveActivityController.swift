@@ -59,7 +59,7 @@ enum FocusLiveActivityController {
             end(existing)
         case .running(let endsAt, let total):
             let content = ActivityContent(
-                state: .init(totalSeconds: total, endsAt: endsAt, pausedRemaining: nil),
+                state: FocusLiveActivityAttributes.ContentState(totalSeconds: total, endsAt: endsAt, pausedRemaining: nil),
                 staleDate: endsAt)
             if let activity = existing.first {
                 end(Array(existing.dropFirst()))
@@ -79,7 +79,7 @@ enum FocusLiveActivityController {
             guard let activity = existing.first else { return }
             end(Array(existing.dropFirst()))
             let content = ActivityContent(
-                state: .init(totalSeconds: total, endsAt: nil, pausedRemaining: remaining),
+                state: FocusLiveActivityAttributes.ContentState(totalSeconds: total, endsAt: nil, pausedRemaining: remaining),
                 staleDate: nil)
             Task { await activity.update(content) }
         }
