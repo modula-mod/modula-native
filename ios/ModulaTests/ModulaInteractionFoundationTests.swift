@@ -221,4 +221,60 @@ final class ModulaInteractionFoundationTests: XCTestCase {
         XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: false, accessibilitySize: true), 44)
         XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: true), 44)
     }
+
+    // MARK: - Find 81: composed haptic textures
+
+    func testEveryTextureIsShortBoundedAndOrdered() {
+        for texture in ModulaHapticTexture.allCases {
+            XCTAssertFalse(texture.spec.isEmpty, "\(texture)")
+            XCTAssertLessThanOrEqual(texture.totalDuration, 0.4, "\(texture) is punctuation, not vibration")
+            XCTAssertEqual(texture.spec.map(\.time), texture.spec.map(\.time).sorted(), "\(texture)")
+            for event in texture.spec {
+                XCTAssertTrue((0...1).contains(event.intensity), "\(texture)")
+                XCTAssertTrue((0...1).contains(event.sharpness), "\(texture)")
+                XCTAssertGreaterThanOrEqual(event.duration, 0, "\(texture)")
+            }
+        }
+    }
+
+    func testInstallAndPackTexturesComposeTransientAndContinuous() {
+        for texture in [ModulaHapticTexture.installComplete, .packTear] {
+            XCTAssertTrue(texture.spec.contains { $0.duration > 0 }, "\(texture) has a continuous event")
+            XCTAssertTrue(texture.spec.contains { $0.duration == 0 }, "\(texture) has a transient")
+        }
+    }
+
+    // MARK: - Find 76: voice transcript cache naming and account reset
+
+    func testTranscriptCacheNameNeverCarriesTheAttachmentID() {
+        let name = MessageVoiceTranscripts.cacheFileName("att/../private-123")
+        XCTAssertFalse(name.contains("private"))
+        XCTAssertFalse(name.contains("/"))
+        XCTAssertEqual(name, MessageVoiceTranscripts.cacheFileName("att/../private-123"))
+        XCTAssertNotEqual(name, MessageVoiceTranscripts.cacheFileName("att/other"))
+    }
+
+    @MainActor
+    func testTranscriptResetDropsMemoryOnAccountChange() {
+        let transcripts = MessageVoiceTranscripts()
+        transcripts.expanded.insert("a")
+        transcripts.resetForAccountChange()
+        XCTAssertTrue(transcripts.expanded.isEmpty)
+        XCTAssertTrue(transcripts.phases.isEmpty)
+    }
+
+    // MARK: - Find 82: list copy is not authority
+
+    func testStaleDetailWaitsExceptLocallyRunnablePlay() {
+        XCTAssertEqual(GubicDetailActionGate.primary(authoritative: false, isRunnable: false, availability: "available"), .waiting)
+        XCTAssertEqual(GubicDetailActionGate.primary(authoritative: false, isRunnable: false, availability: "unavailable"), .waiting,
+                       "a stale copy does not even declare unavailability")
+        XCTAssertEqual(GubicDetailActionGate.primary(authoritative: false, isRunnable: true, availability: "available"), .play)
+    }
+
+    func testAuthoritativeDetailDecides() {
+        XCTAssertEqual(GubicDetailActionGate.primary(authoritative: true, isRunnable: false, availability: "available"), .installOrManage)
+        XCTAssertEqual(GubicDetailActionGate.primary(authoritative: true, isRunnable: true, availability: "available"), .play)
+        XCTAssertEqual(GubicDetailActionGate.primary(authoritative: true, isRunnable: true, availability: "unavailable"), .unavailable)
+    }
 }

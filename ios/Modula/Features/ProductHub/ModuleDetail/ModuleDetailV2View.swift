@@ -1281,7 +1281,8 @@ struct ModuleDetailV2View: View {
         let updating = isInstalled
         let name = product?.name ?? "Module"
         if await app.catalogue.install(moduleID, permissions: granted, approvedPlan: approvedPlan) {
-            HapticEngine.shared.play(.success)
+            // Find 81: only here, after the catalogue confirmed the install.
+            ModulaHapticTexture.play(.installComplete)
             installFeedback = updating ? "\(name) updated" : "\(name) installed"
         } else {
             HapticEngine.shared.play(.failure)

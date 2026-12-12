@@ -606,7 +606,7 @@ struct MolibooPackOpeningView: View {
             VStack {
                 HStack {
                     Spacer()
-                    ModulaCloseButton(identifier: "pack.close") { onDone() }
+                    ModulaCloseButton(identifier: "pack.close") { ModulaHapticTexture.stop(); onDone() }
                 }
                 Spacer()
                 if phase == .done {
@@ -693,7 +693,7 @@ struct MolibooPackOpeningView: View {
 
     private func tear() {
         guard phase == .sealed else { return }
-        HapticEngine.shared.play(.selection)
+        ModulaHapticTexture.play(.packTear)
         Task { @MainActor in
             if motionOn {
                 withAnimation(.easeOut(duration: 0.55)) { phase = .tearing }
