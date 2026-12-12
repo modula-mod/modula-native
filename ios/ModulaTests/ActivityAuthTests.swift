@@ -365,6 +365,17 @@ final class NotificationPriorityTests: XCTestCase {
         XCTAssertEqual(NotificationPriorityTier.digest.label, "Digest")
     }
 
+    func testStackShowsAndSpeaksLeadPriority() {
+        let stack = ActivityCluster(events: [event("lead", tier: .digest), event("other", tier: .standard)])
+        XCTAssertTrue(stack.isStack)
+        XCTAssertEqual(stack.displayedPriority?.tier, .digest)
+        XCTAssertEqual(stack.displayedPriority?.reason, "because")
+        XCTAssertTrue(stack.voiceOver.contains("Digest. because"))
+        let unlabelled = ActivityCluster(events: [event("a", tier: nil), event("b", tier: nil)])
+        XCTAssertNil(unlabelled.displayedPriority)
+        XCTAssertFalse(unlabelled.voiceOver.contains("because"))
+    }
+
     func testRulesDecodeAndLabels() {
         let rules = NotificationPriorityRulesSection.Rule.decode(.object([
             "rules": .array([

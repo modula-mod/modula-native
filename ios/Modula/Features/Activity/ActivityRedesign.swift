@@ -94,9 +94,14 @@ struct ActivityCluster: Identifiable, Hashable {
         }
         return lead.descriptionText
     }
+    /// The lead priority that positioned this row, stacks included: a
+    /// stacked row moves by its lead tier, so it must show and speak the
+    /// same tier and recorded reason as a single row.
+    var displayedPriority: ActivityPriority? { lead.priority }
     var voiceOver: String {
         let extra = actors.count <= 1 && events.count > 1 ? ", \(events.count) updates" : ""
-        return "\(who) \(descriptionText)\(extra). \(ActivityRelativeTime.string(from: lead.createdAt)). \(isRead ? "Read" : "Unread")."
+        let why = displayedPriority.map { " \($0.tier.label). \($0.reason)" } ?? ""
+        return "\(who) \(descriptionText)\(extra). \(ActivityRelativeTime.string(from: lead.createdAt)). \(isRead ? "Read" : "Unread").\(why)"
     }
     /// "and 1 other" / "and 4 others".
     static func others(_ count: Int) -> String {
@@ -396,7 +401,7 @@ struct ActivityClusterCard: View {
                             Text(t).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                         }
                     }
-                    if let priority = lead.priority, !cluster.isStack {
+                    if let priority = cluster.displayedPriority {
                         Label {
                             Text("\(priority.tier.label) — \(priority.reason)")
                         } icon: {
@@ -1015,6 +1020,8 @@ struct ActivityClusterFeed: View {
             Button("View \(a.displayName)", systemImage: "person.crop.circle") { app.navigation.push(.profile(a.id, .overview)) }
             Button("Mute \(a.displayName)", systemImage: "speaker.slash") { onMute(cluster) }
         }
+        // Corrections stay single-row: a stack shows its lead explanation
+        // above, but one rule should not be derived from a grouped row.
         if cluster.lead.priority != nil, !cluster.isStack {
             Divider()
             Button("Snooze Like This for a Day", systemImage: "moon.zzz") { correct(cluster.lead, action: "snooze") }

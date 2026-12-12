@@ -572,6 +572,12 @@ struct NotificationPriorityRulesSection: View {
                     Text("Notification rules are not on this server yet.")
                         .foregroundStyle(.secondary)
                 } else if let rules {
+                    // A failed delete must be visible alongside the list it
+                    // failed to change, not only when there is no list.
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                            .accessibilityIdentifier("settings.notificationRules.error")
+                    }
                     if rules.isEmpty {
                         Text("No rules yet. Long-press a notification in Activity to snooze it, ask for fewer like it, or always be interrupted.")
                             .foregroundStyle(.secondary)
@@ -618,6 +624,7 @@ struct NotificationPriorityRulesSection: View {
                 "DELETE",
                 path: "/v1/notifications/priority-rules/\(rule.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rule.id)")
             rules?.removeAll { $0.id == rule.id }
+            error = nil
         } catch {
             self.error = "Couldn’t delete that rule."
         }
