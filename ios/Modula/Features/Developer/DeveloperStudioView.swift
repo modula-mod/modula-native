@@ -181,7 +181,7 @@ struct DeveloperStudioView: View {
                     }
                     Text(draft.moduleId).font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
-                Text("Installing here asks you to confirm these. A draft grants itself nothing.")
+                Text("Installing here allows exactly this list — there is no separate confirmation step, so read it first. A draft on its own grants itself nothing.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Check and install here") {

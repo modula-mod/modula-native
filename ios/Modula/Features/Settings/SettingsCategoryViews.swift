@@ -803,6 +803,14 @@ private struct ModulePermissionsOverview: View {
         SettingsScrollCanvas {
             if !app.catalogue.loaded && app.catalogue.error == nil {
                 ModulaLoadingState(title: "Loading…")
+            } else if !app.catalogue.loaded {
+                // Fail-closed (review #613.1): a failed load is never a
+                // permissions all-clear.
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    Text("Couldn’t load what they can access. Nothing here is guessed.")
+                        .foregroundStyle(.secondary)
+                    Button("Try again") { Task { await app.catalogue.load() } }
+                }
             } else {
                 SettingsGroup(title: "Yours") {
                     if yours.isEmpty {
@@ -844,6 +852,9 @@ private struct ModulePermissionsDetail: View {
     @State private var checking = true
 
     private var installed: Bool { app.catalogue.installedIDs.contains(moduleID) }
+    /// The published listing fetch failed, so any declarations below are
+    /// only the local or bundled-manifest fallback (review #613.2).
+    private var listingFailed: Bool { app.catalogue.listingFailed.contains(moduleID) }
     private var declared: [ModuleListing.Permission] {
         let server = app.catalogue.listings[moduleID]?.permissions ?? []
         if !server.isEmpty { return server }
@@ -855,13 +866,29 @@ private struct ModulePermissionsDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-            if checking && declared.isEmpty {
+            if checking {
+                // Nothing is asserted until the catalogue, the listing and
+                // (for an installation) the grants have all been asked.
                 ModulaLoadingState(title: "Checking what this can access…")
+            } else if !app.catalogue.loaded {
+                Text("Couldn’t load what this can access. Nothing here is guessed.")
+                    .foregroundStyle(.secondary)
+                Button("Try again") { Task { await load() } }
             } else if declared.isEmpty {
-                Text("This product declares no permissions.").foregroundStyle(.secondary)
+                if listingFailed {
+                    Text("Couldn’t verify what this product declares — the published listing could not be loaded, so this is not an all-clear.")
+                        .foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                } else {
+                    Text("This product declares no permissions.").foregroundStyle(.secondary)
+                }
             } else {
+                if listingFailed {
+                    Text("Couldn’t load the published listing, so this shows the declarations already on this iPhone. They may not be the whole list.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
                 Text(summaryLine).font(.subheadline).foregroundStyle(.secondary)
-                if grantsFailed && installed {
+                if listingFailed || (installed && (grantsFailed || grants == nil)) {
                     Button("Try verifying again") { Task { await load() } }
                 }
                 ForEach(ProductHubPermissionLanguage.groups(declared)) { group in
@@ -873,6 +900,11 @@ private struct ModulePermissionsDetail: View {
                             Text(group.title).font(.subheadline.weight(.semibold))
                             Text(group.line).font(.subheadline).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
+                            if group.hasHighRisk {
+                                // Words, not red alone (VoiceOver, colour vision).
+                                Text("Includes high-risk access.")
+                                    .font(.caption.weight(.semibold)).foregroundStyle(.red)
+                            }
                             if let line = groupLine(group) {
                                 Text(line).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             }
@@ -903,28 +935,48 @@ private struct ModulePermissionsDetail: View {
     }
 
     private var summaryLine: String {
-        guard installed else {
+        // The detail page's fail-closed summary, reused: a failed retry
+        // over verified grants is labelled last verified, never plain
+        // current truth (review #613.3).
+        switch ProductHubPermissionLanguage.grantSummary(
+            installed: installed, declared: declared.map(\.permission),
+            verifiedGrants: grants, failed: grantsFailed) {
+        case .notInstalled:
             return "Included with Modula, or not installed for this identity. This is what it declares — a declaration grants nothing."
+        case .checking:
+            return "Checking which permissions are granted…"
+        case .unverified:
+            return "Couldn’t verify which permissions are granted for this installation."
+        case .allGranted(let lastVerifiedOnly):
+            return lastVerifiedOnly
+                ? "Couldn’t verify just now. Last verified: every declared permission was granted."
+                : "Every declared permission is currently granted."
+        case .partial(let missing, let total, let lastVerifiedOnly):
+            return lastVerifiedOnly
+                ? "Couldn’t verify just now. Last verified: \(missing) of \(total) declared permissions were not granted."
+                : "\(missing) of \(total) declared permissions are not granted."
         }
-        if grantsFailed { return "Couldn’t verify which permissions are granted for this installation." }
-        guard let grants else { return "Checking which permissions are granted…" }
-        let missing = declared.filter { !grants.contains($0.permission) }.count
-        return missing == 0
-            ? "Every declared permission is currently granted."
-            : "\(missing) of \(declared.count) declared permissions are not granted."
     }
 
     private func groupLine(_ group: ProductHubPermissionLanguage.Group) -> String? {
         guard installed, let grants else { return nil }
         let granted = group.permissions.filter { grants.contains($0.permission) }.count
-        if granted == group.permissions.count { return "Granted" }
-        if granted == 0 { return "Not granted" }
-        return "\(granted) of \(group.permissions.count) granted"
+        let state: String
+        if granted == group.permissions.count { state = "Granted" }
+        else if granted == 0 { state = "Not granted" }
+        else { state = "\(granted) of \(group.permissions.count) granted" }
+        return grantsFailed ? "Last verified: \(state)" : state
     }
 
     private func load() async {
         checking = true
         grantsFailed = false
+        // Catalogue first (review #613.3): on a cold deep link the parent
+        // loads it concurrently, and deciding installed before it lands
+        // skipped the grant fetch for good. load() dedupes in flight, so
+        // this awaits that same load rather than starting another.
+        if !app.catalogue.loaded { await app.catalogue.load() }
+        guard app.catalogue.loaded else { checking = false; return }
         await app.catalogue.loadListing(moduleID)
         if installed {
             do { grants = try await app.client.grantedModulePermissions(moduleID) }
