@@ -116,7 +116,6 @@ final class NodusChatViewModel {
     private(set) var attachmentImages: [UUID: UIImage] = [:]
     private(set) var reactions: [UUID: [String]] = [:]
     private(set) var library = NodusLibrarySnapshot()
-    private(set) var molibooIdentity: NodusMolibooIdentity?
     /// Genesis persona for this session, set by the owning view once
     /// the resident loads; every later conversation reuses it.
     private(set) var genesisPersonaText: String?
@@ -162,7 +161,6 @@ final class NodusChatViewModel {
         await reloadLibrary()
         missionClient = NodusMissionClient(client: app.client)
         await refresh(using: app.intelligence)
-        await applyEquippedMolibooIdentity()
     }
 
     func refresh(using intelligence: ModulaIntelligence) async {
@@ -281,23 +279,12 @@ final class NodusChatViewModel {
         library = (try? await conversationStore.setChatFlags(id: id, persona: text)) ?? library
     }
 
-    /// Applies the equipped Moliboo's identity to the active conversation,
-    /// but only when it has no persona yet — never overwriting one the user
-    /// set. Also refreshes `molibooIdentity` for the chat header.
-    func applyEquippedMolibooIdentity() async {
-        let identity = NodusMolibooIdentity.equipped()
-        molibooIdentity = identity
-        guard let identity, activePersona.isEmpty else { return }
-        await setPersona(identity.personaText)
-    }
-
     /// A0: the only Moliboo persona a Personal chat may carry.
     /// Remembers the text for conversations created later, fills an
     /// empty persona, and REPLACES an automatic one — the old kind/Pip
     /// persona or a stale Genesis persona (rename). A persona the user
     /// wrote themselves is never overwritten.
     func applyGenesisPersona(_ text: String?) async {
-        molibooIdentity = nil
         if let text, !text.isEmpty { genesisPersonaText = text }
         guard let text = genesisPersonaText,
               Self.personaNeedsGenesis(activePersona) else { return }

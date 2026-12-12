@@ -405,6 +405,7 @@ final class MolibooPresenceS6Tests: XCTestCase {
             var appliedMode: MolibooMode?
             var greetingSuppressed: Bool?
             await MolibooWorldArrival.run(
+                isResident: true,
                 modeStore: modeStore,
                 conversationID: conversationID,
                 doNotDisturbOrQuiet: { doNotDisturbOrQuiet },
@@ -458,5 +459,30 @@ final class MolibooPresenceS6Tests: XCTestCase {
         XCTAssertNil(repeatVisit.presented, "Once only: a recorded celebration never repeats.")
         keys = await ledger.recordedKeys()
         XCTAssertEqual(keys, ["celebration:goal-completed:goal_focus"])
+    }
+
+    @MainActor
+    func testWorldArrivalWithoutResidentConsumesNoPreSelection() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MolibooPresenceS6Tests.unresolved.\(UUID().uuidString)"))
+        let modeStore = MolibooModeStore(defaults: defaults)
+        modeStore.requestStagePreSelection(MolibooStagePreSelection(mode: .planner, referringSourceDescription: "your Lisbon goal"))
+        var applied = false, checked = false
+        await MolibooWorldArrival.run(
+            isResident: false, modeStore: modeStore, conversationID: "world",
+            doNotDisturbOrQuiet: { false },
+            applyVisit: { _ in applied = true },
+            evaluateCelebration: { _ in checked = true },
+            evaluateGreeting: { _ in checked = true })
+        XCTAssertFalse(applied); XCTAssertFalse(checked)
+        XCTAssertEqual(modeStore.pendingStagePreSelection()?.mode, .planner,
+                       "failed/not-born arrival consumes nothing; the pre-selection waits")
+        var visit: MolibooWorldArrival.Visit?
+        await MolibooWorldArrival.run(
+            isResident: true, modeStore: modeStore, conversationID: "world",
+            doNotDisturbOrQuiet: { false },
+            applyVisit: { visit = $0 },
+            evaluateCelebration: { _ in }, evaluateGreeting: { _ in })
+        XCTAssertEqual(visit?.mode, .planner)
+        XCTAssertNil(modeStore.pendingStagePreSelection(), "a real visit consumes it once")
     }
 }

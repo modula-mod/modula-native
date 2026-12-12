@@ -275,8 +275,14 @@ final class AppEnvironment {
             // with no client of their own (empty art, composer host) read
             // a real state instead of waiting for Home to appear.
             if let self, let accountID = account?.accountId {
+                // Synchronous bind first: every Genesis store result is
+                // checked against this account and generation, so a
+                // departed identity's late load/rename/reveal never lands.
+                MolibooResidentCenter.shared.activate(accountID: accountID)
                 let client = self.client
                 Task { await MolibooResidentCenter.shared.load(client: client, accountID: accountID) }
+            } else if account == nil {
+                MolibooResidentCenter.shared.resetForAccountChange()
             }
         }
         ModulaBridge.shared.client = client

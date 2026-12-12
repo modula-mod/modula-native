@@ -416,16 +416,47 @@ final class AliveMolibooA0Tests: XCTestCase {
     @MainActor func testCentreAdoptsRenameAndReloadsWhenStale() {
         let c = MolibooResidentCenter.shared; c.resetForAccountChange()
         defer { c.resetForAccountChange() }
-        c.adoptFromStore(.resident(companion(name: "Old")), accountID: "a")
-        c.adoptFromStore(.resident(companion(name: "Luna")), accountID: "a")
+        c.activate(accountID: "a")
+        let token = c.adoptionToken(accountID: "a")
+        c.adoptFromStore(.resident(companion(name: "Old")), accountID: "a", token: token)
+        c.adoptFromStore(.resident(companion(name: "Luna")), accountID: "a", token: token)
         XCTAssertEqual(c.state.companion?.displayName, "Luna")
-        c.adoptFromStore(.resident(companion(name: "Other")), accountID: "b")
+        c.adoptFromStore(.resident(companion(name: "Other")), accountID: "b", token: token)
         XCTAssertEqual(c.state.companion?.displayName, "Luna", "departed account never lands")
         let now = Date()
         XCTAssertFalse(MolibooResidentCenter.shouldReload(state: c.state, lastLoadedAt: now, now: now))
         XCTAssertTrue(MolibooResidentCenter.shouldReload(state: c.state, lastLoadedAt: now.addingTimeInterval(-61), now: now))
         XCTAssertTrue(MolibooResidentCenter.shouldReload(state: .failed, lastLoadedAt: now, now: now))
         XCTAssertTrue(MolibooResidentCenter.shouldReload(state: c.state, lastLoadedAt: now, now: now, force: true))
+    }
+    @MainActor func testSignOutDuringLoadNeverReAdoptsAndNewAccountLoads() {
+        let c = MolibooResidentCenter.shared; c.resetForAccountChange()
+        defer { c.resetForAccountChange() }
+        // No nil acceptance: signed out, nothing lands.
+        XCTAssertNil(c.adoptionToken(accountID: "a"))
+        c.adoptFromStore(.resident(companion(name: "Ghost")), accountID: "a", token: nil)
+        XCTAssertEqual(c.state, .signedOut)
+        // A load starts for a, the user signs out, the late result arrives.
+        let old = c.beginLoad(accountID: "a"); XCTAssertNotNil(old)
+        XCTAssertNil(c.beginLoad(accountID: "a", force: true), "one load per generation")
+        c.resetForAccountChange()
+        c.adoptFromStore(.resident(companion(name: "Departed")), accountID: "a", token: old)
+        XCTAssertEqual(c.state, .signedOut, "departed load never re-adopts after sign-out")
+        XCTAssertNil(c.accountID)
+        // A new account loads at once even though the old load never ended,
+        // and the old load ending does not free the new account's slot.
+        let fresh = c.beginLoad(accountID: "b"); XCTAssertNotNil(fresh)
+        XCTAssertNotEqual(fresh, old)
+        if let old { c.endLoad(token: old) }
+        XCTAssertNil(c.beginLoad(accountID: "b", force: true))
+        c.adoptFromStore(.resident(companion(name: "Departed")), accountID: "a", token: old)
+        XCTAssertNil(c.state.companion, "departed result never lands in the new account")
+        c.adoptFromStore(.resident(companion(name: "Miso")), accountID: "b", token: fresh)
+        XCTAssertEqual(c.state.companion?.displayName, "Miso")
+        // Even signing back into the same account is a new generation.
+        c.resetForAccountChange(); c.activate(accountID: "b")
+        c.adoptFromStore(.resident(companion(name: "Stale")), accountID: "b", token: fresh)
+        XCTAssertNil(c.state.companion, "a pre-sign-out result is stale for its own account too")
     }
 }
 

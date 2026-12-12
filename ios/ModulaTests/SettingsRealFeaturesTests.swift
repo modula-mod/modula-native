@@ -1062,13 +1062,13 @@ final class SettingsS12RootSummaryTests: XCTestCase {
         let shown = card(companion: try companion())
         XCTAssertEqual(shown.eyebrow, "MOLIBOO · YOUR COMPANION")
         XCTAssertEqual(shown.title, "Miso")
-        XCTAssertEqual(shown.subtitle, "Unique lineage · Studio, wardrobe and sounds")
+        XCTAssertEqual(shown.subtitle, "Unique lineage · Studio and sounds", "no wardrobe promise: DNA dressing is not ready")
         XCTAssertEqual(shown.dnaPalette,
                        ["#FFD45C", "#FF9E7A", "#7A5CFF"].compactMap { MolibooRGB(hex: $0) })
         XCTAssertEqual(shown.action, .openMoliboo)
-        // The DNA body word is a form, not the canon Puff, and there is no
-        // default face to fall back to.
-        XCTAssertNil(shown.kind)
+        // The DNA itself is the face; the body word is a form, not the
+        // canon Puff, and there is no default face to fall back to.
+        XCTAssertEqual(shown.dna?.body, "puff")
     }
 
     func testUnnamedCompanionIsNotGivenAnInventedName() throws {
@@ -1078,18 +1078,14 @@ final class SettingsS12RootSummaryTests: XCTestCase {
         XCTAssertFalse(shown.dnaPalette.isEmpty)
     }
 
-    func testServerCharacterIsTheFaceEvenWhenPremium() throws {
-        // Ember is a premium composer mascot. A bonded record naming it
-        // must still draw Ember, never the entitlement fallback Pip, and
-        // the chosen name still wins over the character name.
+    func testCharacterKeyNeverBecomesTheFace() throws {
+        // A0: even a record carrying a canon key draws its own DNA,
+        // never that character, and the chosen name wins.
         let shown = card(companion: try companion(
             characterKey: .string("ember"), characterName: .string("Ember")))
-        XCTAssertEqual(shown.kind, .ember)
+        XCTAssertEqual(shown.dna?.body, "puff")
         XCTAssertEqual(shown.title, "Miso")
-        // A key this build cannot draw is no face, not a guessed one.
-        let unknown = card(companion: try companion(characterKey: .string("not-a-kind")))
-        XCTAssertNil(unknown.kind)
-        XCTAssertEqual(unknown.title, "Miso")
+        XCTAssertFalse(shown.subtitle.contains("wardrobe"))
     }
 
     func testMalformedDNAColoursAreDroppedNotGuessed() throws {
@@ -1102,7 +1098,7 @@ final class SettingsS12RootSummaryTests: XCTestCase {
                          companion: try companion())
         XCTAssertEqual(shown.title, "Your Moliboo")
         XCTAssertEqual(shown.subtitle, "Loading your companion…")
-        XCTAssertNil(shown.kind)
+        XCTAssertNil(shown.dna)
         XCTAssertTrue(shown.dnaPalette.isEmpty)
     }
 
@@ -1131,7 +1127,7 @@ final class SettingsS12RootSummaryTests: XCTestCase {
         XCTAssertEqual(card(phase: .notBorn).subtitle, "Not born yet")
         XCTAssertEqual(card(phase: .loaded).subtitle, "Not born yet")
         for shown in [signedOut, failed, card(phase: .notBorn)] {
-            XCTAssertNil(shown.kind)
+            XCTAssertNil(shown.dna)
             XCTAssertTrue(shown.dnaPalette.isEmpty)
         }
     }

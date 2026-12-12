@@ -395,8 +395,7 @@ struct MolibooWorldView: View {
             if genesisStore == nil, let accountID = app.auth.account?.accountId {
                 let created = MolibooGenesisStore(client: app.client, accountID: accountID)
                 genesisStore = created
-                await created.load()
-                MolibooResidentCenter.shared.adopt(created.residentState, accountID: accountID)
+                await created.load()   // adopts into the centre through the guarded store path
             }
             // Presence S2: the bonding read-back for the revealed
             // companion (keyed by the Genesis instance id the server
@@ -435,6 +434,7 @@ struct MolibooWorldView: View {
             }
             if greetingStore == nil { greetingStore = MolibooGreetingStore() }
             await MolibooWorldArrival.run(
+                isResident: residentState.isResident,
                 modeStore: modeStore,
                 conversationID: worldConversationID,
                 doNotDisturbOrQuiet: { focusKind == .doNotDisturb || focusSession.quietActive(now: Date()) },
@@ -766,10 +766,8 @@ struct MolibooWorldView: View {
                         : AnyLayout(HStackLayout(spacing: ModulaSpacing.xs))
                     if residentState == .failed {
                         Button("Try again") {
-                            Task {
-                                await genesisStore?.load()
-                                if let genesisStore { MolibooResidentCenter.shared.adopt(genesisStore.residentState, accountID: genesisStore.accountID) }
-                            }
+                            Task { await genesisStore?.load() }   // guarded store adoption
+
                         }
                         .buttonStyle(.modulaSecondary)
                         .accessibilityIdentifier("world.resident.retry")
