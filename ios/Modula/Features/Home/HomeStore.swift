@@ -92,7 +92,18 @@ final class HomeStore {
     /// words — the same filter the social timelines use, applied to post
     /// items of a server feed in Home's slot.
     func showsPost(_ post: SocialPost, for feedID: String) -> Bool {
-        applyDisplay([post], options: displayOptions(for: feedID)).count == 1
+        postVisibility(for: feedID)(post)
+    }
+
+    /// The same check with the feed's options and the folded muted words
+    /// resolved once, for filtering a whole server timeline. `showsPost`
+    /// per row re-read the per-feed options (and, with no per-feed choice,
+    /// two UserDefaults preferences) and re-folded every muted word for
+    /// every post, on every Home body pass.
+    func postVisibility(for feedID: String) -> (SocialPost) -> Bool {
+        let options = displayOptions(for: feedID)
+        let muted = ModulaMutedWords.Matcher(words: mutedWords)
+        return { Self.shows($0, options: options, muted: muted) }
     }
 
     @ObservationIgnored private var followingIDsMemo: (revision: UInt64, value: Set<String>)?
@@ -137,7 +148,7 @@ final class HomeStore {
             return
         }
         let current = state(for: mode)
-        guard current.loadState == .idle || current.items.isEmpty else { return }
+        guard current.loadState.needsInitialLoad else { return }
         await refresh(mode, signedIn: signedIn)
     }
 
@@ -154,10 +165,17 @@ final class HomeStore {
             feedPaintSignposted = true
             ModulaSignpost.begin("FeedFirstPaint")
         }
+        // Publish the in-flight state before the first await: a second
+        // caller used to find the feed still idle while the warm page was
+        // being read, and start a duplicate refresh.
+        let isInitialLoad = state.loadState.needsInitialLoad
+        if state.items.isEmpty { state.loadState = .loading; modes[mode] = state }
         // Stale-while-revalidate: paint last launch's first page now, replace it when
-        // the network answers (no "New posts" pill for that swap).
+        // the network answers (no "New posts" pill for that swap). Initial
+        // load only — pulling to refresh a feed the server has since emptied
+        // must not flash last launch's posts back on screen.
         var seededFromWarm = false
-        if state.items.isEmpty, let warm = await repository.warmPage(mode: mode),
+        if isInitialLoad, state.items.isEmpty, let warm = await repository.warmPage(mode: mode),
            generation == generations[mode, default: 0], self.state(for: mode).items.isEmpty {
             postActions.ingest(warm.items)
             state.items = warm.items.map(posts.resolved)
@@ -296,8 +314,12 @@ final class HomeStore {
     }
 
     func acknowledgeNewer(_ mode: HomeMode) {
-        modes[mode]?.newerAvailable = false
-        modes[mode]?.newer = nil
+        // One assignment, so the feed revision (and every memo keyed on
+        // it) is invalidated once, not twice.
+        guard var state = modes[mode], state.newerAvailable || state.newer != nil else { return }
+        state.newerAvailable = false
+        state.newer = nil
+        modes[mode] = state
     }
 
     func toggleLike(_ post: SocialPost, mode: HomeMode) async {
@@ -326,6 +348,11 @@ final class HomeStore {
     func resetForAccountChange() {
         for mode in Array(modes.keys) { generations[mode, default: 0] += 1 }
         modes = modes.mapValues { _ in HomeModeState() }
+        // Nothing derived from the previous account survives either: not
+        // the memoised timelines, and not where they had scrolled to.
+        visibleMemo.removeAll()
+        followingIDsMemo = nil
+        scrollOffsets.removeAll()
         actionError = nil
         isOfflineHint = false
     }
@@ -339,7 +366,12 @@ final class HomeStore {
     func syncVisibleEngagement() {
         for mode in HomeMode.allCases {
             guard var state = modes[mode] else { continue }
-            state.items = visibleItems(state.items.map(posts.resolved))
+            let items = visibleItems(state.items.map(posts.resolved))
+            // Unchanged modes keep their identity: reassigning all three
+            // bumped the shared revision three times and threw away every
+            // memoised timeline for one like elsewhere in the app.
+            guard items != state.items else { continue }
+            state.items = items
             modes[mode] = state
         }
     }
@@ -369,15 +401,17 @@ final class HomeStore {
     }
 
     private func applyDisplay(_ items: [SocialPost], options: HomeFeedDisplayOptions) -> [SocialPost] {
-        let muted = mutedWords
-        return items.filter { post in
-            if !muted.isEmpty, ModulaMutedWords.matches(post.text, words: muted) { return false }
-            if options.hideModules, post.kind == .module { return false }
-            if options.mediaOnly, !post.hasMedia, post.kind != .media, post.kind != .carousel, post.kind != .video {
-                return false
-            }
-            return true
+        let muted = ModulaMutedWords.Matcher(words: mutedWords)
+        return items.filter { Self.shows($0, options: options, muted: muted) }
+    }
+
+    private static func shows(_ post: SocialPost, options: HomeFeedDisplayOptions, muted: ModulaMutedWords.Matcher) -> Bool {
+        if muted.matches(post.text) { return false }
+        if options.hideModules, post.kind == .module { return false }
+        if options.mediaOnly, !post.hasMedia, post.kind != .media, post.kind != .carousel, post.kind != .video {
+            return false
         }
+        return true
     }
 }
 
@@ -402,19 +436,35 @@ enum ModulaMutedWords {
     }
 
     static func matches(_ text: String?, words: [String]) -> Bool {
-        guard let text, !text.isEmpty else { return false }
-        let haystack = " " + text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) + " "
-        for word in words {
-            let needle = word.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            var searchRange = haystack.startIndex..<haystack.endIndex
-            while let range = haystack.range(of: needle, range: searchRange) {
-                let before = haystack[haystack.index(before: range.lowerBound)]
-                let after = range.upperBound < haystack.endIndex ? haystack[range.upperBound] : " "
-                let boundary: (Character) -> Bool = { !($0.isLetter || $0.isNumber) }
-                if (boundary(before) || needle.hasPrefix("#")) && boundary(after) { return true }
-                searchRange = range.upperBound..<haystack.endIndex
-            }
+        Matcher(words: words).matches(text)
+    }
+
+    /// Muted words folded once. Filtering a timeline used to case- and
+    /// diacritic-fold every word again for every post (200 words x 150
+    /// retained posts, on the main actor, whenever the memo missed).
+    struct Matcher: Sendable {
+        private let needles: [String]
+
+        init(words: [String]) {
+            needles = words
+                .map { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+                .filter { !$0.isEmpty }
         }
-        return false
+
+        func matches(_ text: String?) -> Bool {
+            guard !needles.isEmpty, let text, !text.isEmpty else { return false }
+            let haystack = " " + text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) + " "
+            for needle in needles {
+                var searchRange = haystack.startIndex..<haystack.endIndex
+                while let range = haystack.range(of: needle, range: searchRange) {
+                    let before = haystack[haystack.index(before: range.lowerBound)]
+                    let after = range.upperBound < haystack.endIndex ? haystack[range.upperBound] : " "
+                    let boundary: (Character) -> Bool = { !($0.isLetter || $0.isNumber) }
+                    if (boundary(before) || needle.hasPrefix("#")) && boundary(after) { return true }
+                    searchRange = range.upperBound..<haystack.endIndex
+                }
+            }
+            return false
+        }
     }
 }

@@ -362,4 +362,94 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertEqual(summary.rankingVersion, "ranking-v1")
         XCTAssertFalse(summary.highlights.isEmpty)
     }
+
+    /// A loaded feed may honestly be empty. Entry must not refetch it —
+    /// or flash a skeleton over the empty state — and a failed feed keeps
+    /// its Try Again instead of retrying itself on every switch back.
+    func testOnlyAnIdleFeedLoadsItselfOnEntry() {
+        XCTAssertTrue(HomeLoadState.idle.needsInitialLoad)
+        for state in [HomeLoadState.loading, .loaded, .refreshing, .loadingMore, .failed("offline")] {
+            XCTAssertFalse(state.needsInitialLoad, "\(state)")
+        }
+        XCTAssertTrue(FeedsLoadState.idle.needsInitialLoad)
+        for state in [FeedsLoadState.loading, .loaded, .refreshing, .loadingMore, .failed("offline")] {
+            XCTAssertFalse(state.needsInitialLoad, "\(state)")
+        }
+    }
+
+    /// The briefing keeps the greeting's clock: at 03:11 the hero said
+    /// "Good night" over a "Morning briefing".
+    func testBriefingTitleFollowsTheGreetingClock() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        func title(_ hour: Int) -> String {
+            HomeBriefingCard.title(for: calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: hour))!,
+                                   calendar: calendar)
+        }
+        XCTAssertEqual(title(3), "Night briefing")
+        XCTAssertEqual(title(4), "Night briefing")
+        XCTAssertEqual(title(5), "Morning briefing")
+        XCTAssertEqual(title(11), "Morning briefing")
+        XCTAssertEqual(title(12), "Afternoon briefing")
+        XCTAssertEqual(title(16), "Afternoon briefing")
+        XCTAssertEqual(title(17), "Evening briefing")
+        XCTAssertEqual(title(21), "Evening briefing")
+        XCTAssertEqual(title(22), "Night briefing")
+    }
+
+    /// The pre-folded matcher is the same match the per-post folding was:
+    /// whole words and tags, case- and diacritic-insensitive, never a
+    /// substring of a longer word.
+    func testMutedWordMatcherKeepsWholeWordSemantics() {
+        let matcher = ModulaMutedWords.Matcher(words: ["Café", "#Modula"])
+        XCTAssertTrue(matcher.matches("a cafe, please"))
+        XCTAssertTrue(matcher.matches("CAFÉ"))
+        XCTAssertTrue(matcher.matches("shipping #modula today"))
+        XCTAssertFalse(matcher.matches("cafeteria"))
+        XCTAssertFalse(matcher.matches("modular"))
+        XCTAssertFalse(matcher.matches(nil))
+        XCTAssertFalse(matcher.matches(""))
+        XCTAssertFalse(ModulaMutedWords.Matcher(words: []).matches("cafe"))
+        XCTAssertEqual(ModulaMutedWords.matches("a cafe", words: ["Café"]), matcher.matches("a cafe"))
+    }
+
+    /// Find 32 pills: a real first name, never an empty pill.
+    func testStoryPillNameIsTheFirstName() {
+        XCTAssertEqual(HomeView.storyFirstName("Nicola Milea"), "Nicola")
+        XCTAssertEqual(HomeView.storyFirstName("  Pip  "), "Pip")
+        XCTAssertEqual(HomeView.storyFirstName(""), "Story")
+        XCTAssertEqual(HomeView.storyFirstName("   "), "Story")
+    }
+
+    /// The folded tray's "+n" counts the real tray, not the three-avatar
+    /// stack: many unseen people are not "+1", and one unseen person
+    /// among many seen still leaves a route to the rest.
+    func testFoldedStoryRemainderCountsTheWholeTray() {
+        func group(_ id: String, _ ring: StoryRingState) -> StoryGroup {
+            StoryGroup(id: id,
+                       author: ConversationParticipant(id: id, handle: id, displayName: id, avatarURL: nil),
+                       items: [], isOwn: false, reportedRing: ring, itemCount: 1)
+        }
+        let placeholder = group("add:me", .own)
+
+        let many = HomeView.foldedStorySelection(
+            from: [placeholder] + (1...10).map { group("u\($0)", .unseen) })
+        XCTAssertEqual(many.stack.count, 3)
+        XCTAssertEqual(many.pills.map(\.id), ["u1", "u2"])
+        XCTAssertEqual(many.remainder, 8)
+
+        let oneUnseen = HomeView.foldedStorySelection(
+            from: [placeholder, group("u1", .unseen)] + (1...5).map { group("s\($0)", .seen) })
+        XCTAssertEqual(oneUnseen.pills.map(\.id), ["u1"])
+        XCTAssertEqual(oneUnseen.remainder, 5)
+
+        let allSeen = HomeView.foldedStorySelection(from: (1...4).map { group("s\($0)", .seen) })
+        XCTAssertEqual(allSeen.pills.count, 2)
+        XCTAssertEqual(allSeen.remainder, 2)
+
+        let everyoneFits = HomeView.foldedStorySelection(
+            from: [placeholder, group("u1", .unseen), group("u2", .unseen)])
+        XCTAssertEqual(everyoneFits.remainder, 0)
+        XCTAssertEqual(HomeView.foldedStorySelection(from: [placeholder]).remainder, 0)
+    }
 }
