@@ -847,6 +847,153 @@
           }
         }
       }
+    },
+    "groundedSlotStrongestWins": {
+      "rig": "grounded",
+      "input": {
+        "playing": [
+          {
+            "clip": "tease",
+            "time": 0.3,
+            "weight": 0.9
+          },
+          {
+            "clip": "sleepy",
+            "time": 0.3,
+            "weight": 0.5
+          }
+        ]
+      },
+      "frame": {
+        "rig": "grounded-blob",
+        "rigVersion": "1.0.0",
+        "slots": {
+          "body": "bodyMain",
+          "eyeL": "eyeNarrow",
+          "eyeR": "eyeBead",
+          "browL": "brow",
+          "browR": "brow",
+          "mouth": "mouthGrin",
+          "armL": "armNub",
+          "armR": "armNub",
+          "footL": "foot",
+          "footR": "foot"
+        },
+        "world": {
+          "armL": {
+            "x": -0.46,
+            "y": 0.179775,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "armR": {
+            "x": 0.46,
+            "y": 0.179775,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "body": {
+            "x": 0,
+            "y": 0.06,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "browL": {
+            "x": -0.128793,
+            "y": -0.187049,
+            "rotationDeg": 6.3,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "browR": {
+            "x": 0.231468,
+            "y": -0.169602,
+            "rotationDeg": 6.3,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "eyeL": {
+            "x": -0.141937,
+            "y": -0.067997,
+            "rotationDeg": 6.3,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "eyeR": {
+            "x": 0.215889,
+            "y": -0.028493,
+            "rotationDeg": 6.3,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "face": {
+            "x": 0.0315,
+            "y": 0.00136,
+            "rotationDeg": 6.3,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "footL": {
+            "x": -0.2,
+            "y": 0.5,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "footR": {
+            "x": 0.2,
+            "y": 0.5,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          },
+          "handL": {
+            "x": -0.54,
+            "y": 0.29955,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "handR": {
+            "x": 0.54,
+            "y": 0.29955,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "mouth": {
+            "x": 0.020547,
+            "y": 0.10057,
+            "rotationDeg": 6.3,
+            "scaleX": 1,
+            "scaleY": 0.998125,
+            "opacity": 1
+          },
+          "root": {
+            "x": 0,
+            "y": 0,
+            "rotationDeg": 0,
+            "scaleX": 1,
+            "scaleY": 1,
+            "opacity": 1
+          }
+        }
+      }
     }
   }
 }

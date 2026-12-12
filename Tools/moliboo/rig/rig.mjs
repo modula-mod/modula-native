@@ -91,7 +91,29 @@ export const FAMILIES = {
 export const APPENDAGE_MODULES = ['ears', 'wings', 'tail', 'antennae', 'crest', 'fins', 'tentacles', 'wheels']
 
 // Size budgets from ALIVE_MOLIBOO §3 (estimates to validate on the A2 hero).
-export const BUDGETS = {familyJsonBytes: 200_000, skinBytes: 600_000, maxBones: 64, maxClips: 96, maxParts: 128}
+export const BUDGETS = {familyJsonBytes: 200_000, skinBytes: 600_000, maxBones: 64, maxClips: 96,
+  maxParts: 128, maxSlots: 128, maxAnchors: 64, maxHitRegions: 64, maxSprings: 64,
+  maxStates: 96, maxTransitions: 384, maxTracksPerClip: 256, maxKeysPerTrack: 256}
+export const PALETTE_ROLES = ['light', 'mid', 'dark', 'accent', 'iris', 'outline']
+
+// Finite ranges for every numeric field a package can carry. Coordinates are
+// figure-size fractions on a 2.0 x 1.9 canvas, so +-2 already leaves generous
+// room for a tail or aura; nothing in a rig needs 999. The JSON Schema carries
+// the same numbers where a static schema can express them; this validator is
+// normative for the channel-dependent ones (clip keys, spring travel).
+export const RIG_BOUNDS = {
+  coordinate: [-2, 2], rotationDeg: [-360, 360], scale: [0.1, 3], opacity: [0, 1],
+  drawOrder: [-1000, 1000], priority: [-1000, 1000], partSize: [0, 4], // size low end exclusive
+  springStiffness: [0, 1000], springDamping: [0, 100], // both low ends exclusive
+  gazeTravel: [0, 0.2], gazeFaceDeg: [0, 45], proportions: [0.5, 1.5],
+}
+const CHANNEL_BOUNDS = {x: RIG_BOUNDS.coordinate, y: RIG_BOUNDS.coordinate,
+  rotationDeg: RIG_BOUNDS.rotationDeg, scaleX: RIG_BOUNDS.scale, scaleY: RIG_BOUNDS.scale,
+  opacity: RIG_BOUNDS.opacity}
+// Additive clip values and spring travel are deltas, not absolute local values.
+const DELTA_BOUNDS = {x: [-2, 2], y: [-2, 2], rotationDeg: [-360, 360],
+  scaleX: [-2, 2], scaleY: [-2, 2], opacity: [-1, 1]}
+const SPRING_MAX = {x: 1, y: 1, rotationDeg: 180, scaleX: 1, scaleY: 1, opacity: 1}
 
 // Personality parameters: bounded, because extreme values break joints.
 // Same clip, different creature — this is where DNA becomes motion.
@@ -107,10 +129,19 @@ export const NEUTRAL_PERSONALITY = Object.freeze({
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
 const isNum = v => typeof v === 'number' && Number.isFinite(v)
+// Own keys only for any lookup keyed by untrusted data: a plain table[key]
+// finds inherited Object.prototype members, so family "constructor" or a
+// personality "__proto__" key (both ordinary parsed JSON) used to come back
+// truthy and crash the validator instead of being refused with a path.
+const own = (table, key) =>
+  typeof key === 'string' && Object.hasOwn(table, key) ? table[key] : undefined
 const ID = /^[a-z][a-zA-Z0-9_-]{0,63}$/
 // A part ref is a package-relative name or a native: shape id. Never a URL,
 // never data:, never a path that leaves the package.
-const SAFE_REF = /^(native:[a-z][a-zA-Z0-9/_-]*|[a-z0-9][a-z0-9/_.-]*)$/
+// Segment-wise, so no empty, dot or dot-dot segment can hide in it: a URL,
+// an absolute path, a backslash, a percent-escape and ../ all fail outright.
+const SAFE_REF = /^(native:[a-z][a-zA-Z0-9_-]*(\/[a-z][a-zA-Z0-9_-]*)*|[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*(\/[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*)*)$/
+const isSafeRef = v => typeof v === 'string' && v.length <= 256 && SAFE_REF.test(v)
 
 export function clampPersonality(p = {}) {
   const out = {}
@@ -128,8 +159,8 @@ export function clampPersonality(p = {}) {
 export function personalityFromDNA(dna = {}) {
   const score = v => (isNum(v) ? clamp(v, 0, 100) / 100 : 0.5)
   const energy = score(dna.energy), curiosity = score(dna.curiosity), sociability = score(dna.sociability)
-  const humour = {playful: 0.85, witty: 0.65, dry: 0.35, gentle: 0.2}[dna.humour] ?? 0.4
-  const patience = {low: 0.2, medium: 0.5, high: 0.85}[dna.patience] ?? 0.5
+  const humour = own({playful: 0.85, witty: 0.65, dry: 0.35, gentle: 0.2}, dna.humour) ?? 0.4
+  const patience = own({low: 0.2, medium: 0.5, high: 0.85}, dna.patience) ?? 0.5
   return clampPersonality({
     tempo: 0.82 + energy * 0.42,
     amplitude: 0.72 + energy * 0.38 + sociability * 0.12,
@@ -150,10 +181,10 @@ export function personalityFromDNA(dna = {}) {
 export function familyForDNA(dna = {}) {
   const family = Object.keys(FAMILIES).find(f => FAMILIES[f].dnaBodies.includes(dna.body))
   if (!family) return null
-  const proportions = {
+  const proportions = own({
     round: {scaleX: 1, scaleY: 1}, tall: {scaleX: 0.88, scaleY: 1.12},
     wide: {scaleX: 1.14, scaleY: 0.9}, small: {scaleX: 0.86, scaleY: 0.86},
-  }[dna.silhouette] ?? {scaleX: 1, scaleY: 1}
+  }, dna.silhouette) ?? {scaleX: 1, scaleY: 1}
   // puff and orb share a skeleton; the skin (cloud vs orb shape, palette,
   // springs) is what makes them different beings, said plainly in the audit.
   return {family, proportions, eyeSet: ['round', 'sparkle', 'sleepy', 'bright'].includes(dna.eyes) ? dna.eyes : 'round'}
@@ -165,141 +196,356 @@ const TOP_KEYS = new Set(['schemaVersion', 'rigVersion', 'id', 'family', 'module
   'slots', 'parts', 'anchors', 'hitRegions', 'springs', 'clips', 'stateGraph', 'gaze', 'blink',
   'expressions', 'personality', 'skin', 'provenance'])
 
+// Allowed keys at every level, not just the top: bones[0].mesh, clips[0].code
+// and provenance.price/certificate are the same creep one level down, and a
+// validator that only guards the top door guards nothing.
+const KEYS = {
+  bone: ['id', 'parent', 'rest', 'limits'],
+  part: ['id', 'kind', 'ref', 'size', 'pivot', 'paletteRole'],
+  slot: ['id', 'bone', 'drawOrder', 'defaultPart'],
+  anchor: ['id', 'bone', 'x', 'y', 'rotationDeg', 'drawOrder', 'inheritSpring'],
+  hitRegion: ['id', 'bone', 'priority', 'shape'],
+  shape: ['type', 'x', 'y', 'w', 'h'],
+  spring: ['id', 'bone', 'channel', 'stiffness', 'damping', 'max'],
+  clip: ['id', 'layer', 'blend', 'duration', 'loop', 'tempoScaled', 'personalityScaled', 'tracks', 'slotTracks'],
+  track: ['bone', 'channel', 'keys'],
+  key: ['t', 'v', 'ease'],
+  slotTrack: ['slot', 'keys'],
+  slotKey: ['t', 'part'],
+  stateGraph: ['states', 'transitions'],
+  state: ['id', 'clip'],
+  transition: ['from', 'to', 'crossFade', 'condition'],
+  gaze: ['pupilBones', 'faceBone', 'maxPupil', 'maxFace', 'maxFaceDeg'],
+  blink: ['bones', 'closedScaleY'],
+  skin: ['id', 'palette', 'proportions', 'partRefs', 'expressions'],
+  proportions: ['scaleX', 'scaleY'],
+  provenance: ['source', 'artStatus'],
+}
+
+/// Total over JSON values: rig data comes from a package, so a null bone,
+/// modules=5 or clips[0].tracks=5 must come back as {ok: false, errors} with
+/// paths, never as a TypeError out of the validator.
 export function validateRig(rig, {bytes} = {}) {
   const errors = [], warnings = []
   const err = (path, message) => errors.push({path, message})
-  if (!rig || typeof rig !== 'object' || Array.isArray(rig)) {
+  const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+  if (!isObj(rig)) {
     return {ok: false, errors: [{path: '$', message: 'rig must be a JSON object'}], warnings}
   }
-  for (const k of Object.keys(rig)) {
-    // Unknown top-level keys are how mesh/editor/code creep in. Refuse.
-    if (!TOP_KEYS.has(k)) err(`$.${k}`, `unknown field (Rig v1 has no mesh, editor or code fields)`)
+  const unknownKeys = (obj, allowed, path) => {
+    for (const k of Object.keys(obj)) {
+      if (!allowed.includes(k)) err(`${path}.${k}`, 'unknown field (Rig v1 has no mesh, editor, code, price or certificate fields)')
+    }
   }
-  if (rig.schemaVersion !== SCHEMA_VERSION) err('$.schemaVersion', `must be ${SCHEMA_VERSION}`)
-  if (!/^\d+\.\d+\.\d+$/.test(rig.rigVersion ?? '')) err('$.rigVersion', 'must be SemVer (motion versions like features)')
-  if (!ID.test(rig.id ?? '')) err('$.id', 'must be a plain id')
-  const family = FAMILIES[rig.family]
-  if (!family) err('$.family', `must be one of ${Object.keys(FAMILIES).join(', ')}`)
-  for (const m of rig.modules ?? []) if (!APPENDAGE_MODULES.includes(m)) err('$.modules', `unknown appendage module ${m}`)
-  if (isNum(bytes) && bytes > BUDGETS.familyJsonBytes) err('$', `family JSON ${bytes} bytes exceeds ${BUDGETS.familyJsonBytes}`)
-
-  const list = (name, max) => {
-    const v = rig[name] ?? []
-    if (!Array.isArray(v)) { err(`$.${name}`, 'must be an array'); return [] }
-    if (max && v.length > max) err(`$.${name}`, `${v.length} exceeds budget ${max}`)
-    const seen = new Set()
-    v.forEach((item, i) => {
-      if (!ID.test(item?.id ?? '')) err(`$.${name}[${i}].id`, 'must be a plain id')
-      else if (seen.has(item.id)) err(`$.${name}[${i}].id`, `duplicate id ${item.id}`)
-      seen.add(item?.id)
-    })
+  // Bounded number; returns the value when usable, undefined otherwise.
+  const num = (v, path, [lo, hi], {required = false, exclusiveLo = false} = {}) => {
+    if (v === undefined) { if (required) err(path, 'is required'); return undefined }
+    if (!isNum(v) || (exclusiveLo ? v <= lo : v < lo) || v > hi) {
+      err(path, `must be a finite number in ${exclusiveLo ? '(' : '['}${lo}, ${hi}]`); return undefined
+    }
     return v
   }
-  const bones = list('bones', BUDGETS.maxBones), parts = list('parts', BUDGETS.maxParts)
-  const slots = list('slots'), anchors = list('anchors'), clips = list('clips', BUDGETS.maxClips)
-  const hitRegions = list('hitRegions'), springs = list('springs')
-  const boneIds = new Set(bones.map(b => b.id)), partIds = new Set(parts.map(p => p.id))
-  const slotIds = new Set(slots.map(s => s.id)), clipIds = new Set(clips.map(c => c.id))
+  const bool = (v, path) => { if (v !== undefined && typeof v !== 'boolean') err(path, 'must be a boolean') }
+  const idRef = (v, path, known, what, {required = true} = {}) => {
+    if (v === undefined) { if (required) err(path, 'is required'); return undefined }
+    if (typeof v !== 'string' || !ID.test(v)) { err(path, 'must be a plain id'); return undefined }
+    if (known && !known.has(v)) { err(path, `unknown ${what} ${v}`); return undefined }
+    return v
+  }
+  const array = (v, path, {required = false, nonEmpty = false, max} = {}) => {
+    if (v === undefined) { if (required) err(path, 'is required'); return [] }
+    if (!Array.isArray(v)) { err(path, 'must be an array'); return [] }
+    if (nonEmpty && !v.length) err(path, 'must not be empty')
+    if (max && v.length > max) err(path, `${v.length} exceeds budget ${max}`)
+    return v
+  }
+  const object = (v, path, {required = false} = {}) => {
+    if (v === undefined) { if (required) err(path, 'is required'); return undefined }
+    if (!isObj(v)) { err(path, 'must be a JSON object'); return undefined }
+    return v
+  }
+  // Unique enum/id list (modules, expressions, gaze/blink bones).
+  const stringList = (v, path, allowed, what) => {
+    const out = [], seen = new Set()
+    array(v, path).forEach((item, i) => {
+      if (typeof item !== 'string' || !allowed.includes(item)) err(`${path}[${i}]`, `unknown ${what} ${JSON.stringify(item)}`)
+      else if (seen.has(item)) err(`${path}[${i}]`, `duplicate ${what} ${item}`)
+      else { seen.add(item); out.push(item) }
+    })
+    return out
+  }
 
-  if (!bones.some(b => b.id === 'root' && !b.parent)) err('$.bones', 'needs a parentless root bone')
-  for (const b of bones) {
-    if (b.parent && !boneIds.has(b.parent)) err(`$.bones.${b.id}.parent`, `unknown bone ${b.parent}`)
-    for (const c of CHANNELS) if (b.rest?.[c] !== undefined && !isNum(b.rest[c])) err(`$.bones.${b.id}.rest.${c}`, 'must be a finite number')
-    for (const [c, range] of Object.entries(b.limits ?? {})) {
-      if (!CHANNELS.includes(c) || !Array.isArray(range) || range.length !== 2 || !range.every(isNum) || range[0] > range[1]) {
-        err(`$.bones.${b.id}.limits.${c}`, 'must be [min, max] on a known channel')
+  for (const k of Object.keys(rig)) if (!TOP_KEYS.has(k)) {
+    err(`$.${k}`, 'unknown field (Rig v1 has no mesh, editor or code fields)')
+  }
+  if (rig.schemaVersion !== SCHEMA_VERSION) err('$.schemaVersion', `must be ${SCHEMA_VERSION}`)
+  if (typeof rig.rigVersion !== 'string' || !/^\d+\.\d+\.\d+$/.test(rig.rigVersion)) err('$.rigVersion', 'must be SemVer (motion versions like features)')
+  idRef(rig.id, '$.id')
+  const family = own(FAMILIES, rig.family)
+  if (!family) err('$.family', `must be one of ${Object.keys(FAMILIES).join(', ')}`)
+  stringList(rig.modules, '$.modules', APPENDAGE_MODULES, 'appendage module')
+  if (isNum(bytes) && bytes > BUDGETS.familyJsonBytes) err('$', `family JSON ${bytes} bytes exceeds ${BUDGETS.familyJsonBytes}`)
+
+  // Id-bearing lists. Returns [item, path] for the entries that are objects;
+  // a null or numeric entry is an error at its own path, not a crash.
+  const list = (name, max, {required = false} = {}) => {
+    const seen = new Set(), out = []
+    array(rig[name], `$.${name}`, {required, nonEmpty: required, max}).forEach((item, i) => {
+      const path = `$.${name}[${i}]`
+      if (!isObj(item)) { err(path, 'must be a JSON object'); return }
+      if (typeof item.id !== 'string' || !ID.test(item.id)) err(`${path}.id`, 'must be a plain id')
+      else if (seen.has(item.id)) err(`${path}.id`, `duplicate id ${item.id}`)
+      else seen.add(item.id)
+      out.push([item, path])
+    })
+    return out
+  }
+  const bones = list('bones', BUDGETS.maxBones, {required: true})
+  const parts = list('parts', BUDGETS.maxParts, {required: true})
+  const slots = list('slots', BUDGETS.maxSlots, {required: true})
+  const anchors = list('anchors', BUDGETS.maxAnchors, {required: true})
+  const clips = list('clips', BUDGETS.maxClips, {required: true})
+  const hitRegions = list('hitRegions', BUDGETS.maxHitRegions)
+  const springs = list('springs', BUDGETS.maxSprings)
+  const idsOf = entries => new Set(entries.map(([x]) => x.id).filter(x => typeof x === 'string' && ID.test(x)))
+  const boneIds = idsOf(bones), partIds = idsOf(parts), slotIds = idsOf(slots), clipIds = idsOf(clips)
+
+  // Bones: exactly one parentless bone and it is root — an extra parentless
+  // bone is a second skeleton floating in the same rig.
+  const boneById = new Map()
+  for (const [b] of bones) if (boneIds.has(b.id) && !boneById.has(b.id)) boneById.set(b.id, b)
+  if (!boneById.has('root')) err('$.bones', 'needs a root bone')
+  for (const [b, path] of bones) {
+    unknownKeys(b, KEYS.bone, path)
+    if (b.id === 'root') { if (b.parent !== undefined) err(`${path}.parent`, 'root is parentless') }
+    else idRef(b.parent, `${path}.parent`, boneIds, 'bone')
+    const rest = object(b.rest, `${path}.rest`) ?? {}
+    if (b.rest !== undefined && isObj(b.rest)) unknownKeys(rest, CHANNELS, `${path}.rest`)
+    for (const c of CHANNELS) num(rest[c], `${path}.rest.${c}`, CHANNEL_BOUNDS[c])
+    const limits = object(b.limits, `${path}.limits`) ?? {}
+    if (b.limits !== undefined && isObj(b.limits)) unknownKeys(limits, CHANNELS, `${path}.limits`)
+    for (const c of CHANNELS) {
+      if (limits[c] === undefined) continue
+      const range = limits[c], [lo, hi] = CHANNEL_BOUNDS[c]
+      if (!Array.isArray(range) || range.length !== 2 || !range.every(isNum) ||
+          range[0] > range[1] || range[0] < lo || range[1] > hi) {
+        err(`${path}.limits.${c}`, `must be [min, max] inside [${lo}, ${hi}]`); continue
       }
+      const restValue = isNum(rest[c]) ? rest[c] : (c.startsWith('scale') || c === 'opacity' ? 1 : 0)
+      if (restValue < range[0] || restValue > range[1]) err(`${path}.limits.${c}`, 'the rest pose must satisfy its own joint limits')
     }
-    // Cycle check by walking parents.
     const seen = new Set([b.id]); let cur = b
-    while (cur?.parent) {
-      if (seen.has(cur.parent)) { err(`$.bones.${b.id}`, 'bone parent cycle'); break }
-      seen.add(cur.parent); cur = bones.find(x => x.id === cur.parent)
+    while (typeof cur?.parent === 'string') {
+      if (seen.has(cur.parent)) { err(path, 'bone parent cycle'); break }
+      seen.add(cur.parent); cur = boneById.get(cur.parent)
     }
   }
   if (family) {
     for (const b of family.requiredBones) if (!boneIds.has(b)) err('$.bones', `${rig.family} requires bone ${b}`)
-    const have = new Set(anchors.map(a => a.id))
+    const have = idsOf(anchors)
     for (const a of family.requiredAnchors) if (!have.has(a)) err('$.anchors', `${rig.family} requires anchor ${a}`)
   }
-  for (const p of parts) {
-    if (!PART_KINDS.includes(p.kind)) err(`$.parts.${p.id}.kind`, `must be ${PART_KINDS.join('|')}`)
-    if (!SAFE_REF.test(p.ref ?? '') || (p.ref ?? '').includes('..')) err(`$.parts.${p.id}.ref`, 'must be native: or a package-relative path, never a URL or escape')
-    if (!Array.isArray(p.size) || p.size.length !== 2 || !p.size.every(v => isNum(v) && v > 0)) err(`$.parts.${p.id}.size`, 'must be [width, height] in figure-size fractions')
-  }
-  for (const s of slots) {
-    if (!boneIds.has(s.bone)) err(`$.slots.${s.id}.bone`, `unknown bone ${s.bone}`)
-    if (s.defaultPart && !partIds.has(s.defaultPart)) err(`$.slots.${s.id}.defaultPart`, `unknown part ${s.defaultPart}`)
-    if (!isNum(s.drawOrder)) err(`$.slots.${s.id}.drawOrder`, 'must be a number (back < body < face < front)')
-  }
-  for (const a of anchors) if (!boneIds.has(a.bone)) err(`$.anchors.${a.id}.bone`, `unknown bone ${a.bone}`)
-  for (const h of hitRegions) {
-    if (!boneIds.has(h.bone)) err(`$.hitRegions.${h.id}.bone`, `unknown bone ${h.bone}`)
-    if (!['ellipse', 'rect'].includes(h.shape?.type)) err(`$.hitRegions.${h.id}.shape`, 'ellipse or rect only')
-    if (![h.shape?.w, h.shape?.h].every(v => isNum(v) && v > 0)) err(`$.hitRegions.${h.id}.shape`, 'needs positive w/h')
-  }
-  for (const s of springs) {
-    if (!boneIds.has(s.bone)) err(`$.springs.${s.id}.bone`, `unknown bone ${s.bone}`)
-    if (!CHANNELS.includes(s.channel)) err(`$.springs.${s.id}.channel`, 'unknown channel')
-    if (![s.stiffness, s.damping].every(v => isNum(v) && v > 0) || !isNum(s.max) || s.max <= 0) {
-      err(`$.springs.${s.id}`, 'needs positive stiffness/damping/max (an unbounded spring breaks joints)')
+  for (const [p, path] of parts) {
+    unknownKeys(p, KEYS.part, path)
+    if (!PART_KINDS.includes(p.kind)) err(`${path}.kind`, `must be ${PART_KINDS.join('|')}`)
+    if (!isSafeRef(p.ref)) err(`${path}.ref`, 'must be native: or a package-relative path, never a URL or escape')
+    if (!Array.isArray(p.size) || p.size.length !== 2) err(`${path}.size`, 'must be [width, height] in figure-size fractions')
+    else p.size.forEach((v, i) => num(v, `${path}.size[${i}]`, RIG_BOUNDS.partSize, {required: true, exclusiveLo: true}))
+    if (p.pivot !== undefined) {
+      if (!Array.isArray(p.pivot) || p.pivot.length !== 2) err(`${path}.pivot`, 'must be [x, y]')
+      else p.pivot.forEach((v, i) => num(v, `${path}.pivot[${i}]`, RIG_BOUNDS.coordinate, {required: true}))
     }
+    if (p.paletteRole !== undefined && !PALETTE_ROLES.includes(p.paletteRole)) err(`${path}.paletteRole`, `must be ${PALETTE_ROLES.join('|')}`)
   }
-  for (const c of clips) {
-    if (!LAYERS.includes(c.layer)) err(`$.clips.${c.id}.layer`, `must be one of ${LAYERS.join(', ')}`)
-    if (!['additive', 'override'].includes(c.blend)) err(`$.clips.${c.id}.blend`, 'additive or override')
-    if (!isNum(c.duration) || c.duration <= 0 || c.duration > 30) err(`$.clips.${c.id}.duration`, 'seconds, 0-30')
-    for (const t of c.tracks ?? []) {
-      if (!boneIds.has(t.bone)) err(`$.clips.${c.id}.tracks`, `unknown bone ${t.bone}`)
-      if (!CHANNELS.includes(t.channel)) err(`$.clips.${c.id}.tracks`, `unknown channel ${t.channel}`)
-      let last = -Infinity
-      for (const k of t.keys ?? []) {
-        if (!isNum(k.t) || k.t < 0 || k.t > c.duration || k.t < last) err(`$.clips.${c.id}.tracks.${t.bone}.${t.channel}`, 'key times must ascend inside the clip')
-        if (!isNum(k.v)) err(`$.clips.${c.id}.tracks.${t.bone}.${t.channel}`, 'key value must be finite')
-        if (k.ease && !EASES.includes(k.ease)) err(`$.clips.${c.id}.tracks`, `unknown ease ${k.ease}`)
-        last = k.t
+  for (const [s, path] of slots) {
+    unknownKeys(s, KEYS.slot, path)
+    idRef(s.bone, `${path}.bone`, boneIds, 'bone')
+    idRef(s.defaultPart, `${path}.defaultPart`, partIds, 'part', {required: false})
+    num(s.drawOrder, `${path}.drawOrder`, RIG_BOUNDS.drawOrder, {required: true})
+  }
+  for (const [a, path] of anchors) {
+    unknownKeys(a, KEYS.anchor, path)
+    idRef(a.bone, `${path}.bone`, boneIds, 'bone')
+    num(a.x, `${path}.x`, RIG_BOUNDS.coordinate); num(a.y, `${path}.y`, RIG_BOUNDS.coordinate)
+    num(a.rotationDeg, `${path}.rotationDeg`, RIG_BOUNDS.rotationDeg)
+    num(a.drawOrder, `${path}.drawOrder`, RIG_BOUNDS.drawOrder)
+    bool(a.inheritSpring, `${path}.inheritSpring`)
+  }
+  for (const [h, path] of hitRegions) {
+    unknownKeys(h, KEYS.hitRegion, path)
+    idRef(h.bone, `${path}.bone`, boneIds, 'bone')
+    num(h.priority, `${path}.priority`, RIG_BOUNDS.priority)
+    const shape = object(h.shape, `${path}.shape`, {required: true})
+    if (!shape) continue
+    unknownKeys(shape, KEYS.shape, `${path}.shape`)
+    if (!['ellipse', 'rect'].includes(shape.type)) err(`${path}.shape.type`, 'ellipse or rect only')
+    num(shape.x, `${path}.shape.x`, RIG_BOUNDS.coordinate); num(shape.y, `${path}.shape.y`, RIG_BOUNDS.coordinate)
+    num(shape.w, `${path}.shape.w`, RIG_BOUNDS.partSize, {required: true, exclusiveLo: true})
+    num(shape.h, `${path}.shape.h`, RIG_BOUNDS.partSize, {required: true, exclusiveLo: true})
+  }
+  for (const [s, path] of springs) {
+    unknownKeys(s, KEYS.spring, path)
+    idRef(s.bone, `${path}.bone`, boneIds, 'bone')
+    const channel = CHANNELS.includes(s.channel) ? s.channel : undefined
+    if (!channel) err(`${path}.channel`, 'unknown channel')
+    num(s.stiffness, `${path}.stiffness`, RIG_BOUNDS.springStiffness, {required: true, exclusiveLo: true})
+    num(s.damping, `${path}.damping`, RIG_BOUNDS.springDamping, {required: true, exclusiveLo: true})
+    // Travel is channel-shaped: 180 degrees of rotation is a lot, 180
+    // figure-sizes of squash is nonsense. An unbounded spring breaks joints.
+    num(s.max, `${path}.max`, [0, channel ? SPRING_MAX[channel] : 180], {required: true, exclusiveLo: true})
+  }
+
+  const keysOf = (v, path, duration, check) => {
+    let last = -Infinity
+    array(v, path, {required: true, nonEmpty: true, max: BUDGETS.maxKeysPerTrack}).forEach((k, i) => {
+      const kp = `${path}[${i}]`
+      if (!isObj(k)) { err(kp, 'must be a JSON object'); return }
+      const t = num(k.t, `${kp}.t`, [0, duration ?? 30], {required: true})
+      if (t !== undefined) {
+        // Strictly ascending for slot keys too: two keys at one instant, or
+        // keys out of order, make the winner an accident of array order.
+        if (t <= last) err(kp, 'key times must strictly ascend inside the clip')
+        last = Math.max(last, t)
       }
-      if (!(t.keys ?? []).length) err(`$.clips.${c.id}.tracks`, 'a track needs keys')
-    }
-    for (const t of c.slotTracks ?? []) {
-      if (!slotIds.has(t.slot)) err(`$.clips.${c.id}.slotTracks`, `unknown slot ${t.slot}`)
-      for (const k of t.keys ?? []) {
-        if (k.part && !partIds.has(k.part)) err(`$.clips.${c.id}.slotTracks.${t.slot}`, `unknown part ${k.part}`)
-        if (!isNum(k.t) || k.t < 0 || k.t > c.duration) err(`$.clips.${c.id}.slotTracks.${t.slot}`, 'key time outside the clip')
+      check(k, kp)
+    })
+  }
+  for (const [c, path] of clips) {
+    unknownKeys(c, KEYS.clip, path)
+    if (!LAYERS.includes(c.layer)) err(`${path}.layer`, `must be one of ${LAYERS.join(', ')}`)
+    if (!['additive', 'override'].includes(c.blend)) err(`${path}.blend`, 'additive or override')
+    const duration = num(c.duration, `${path}.duration`, [0, 30], {required: true, exclusiveLo: true})
+    for (const f of ['loop', 'tempoScaled', 'personalityScaled']) bool(c[f], `${path}.${f}`)
+    const tracks = array(c.tracks, `${path}.tracks`, {max: BUDGETS.maxTracksPerClip})
+    const slotTracks = array(c.slotTracks, `${path}.slotTracks`, {max: BUDGETS.maxTracksPerClip})
+    if (!tracks.length && !slotTracks.length) err(path, 'a clip needs at least one track or slot track')
+    const seenTracks = new Set()
+    tracks.forEach((t, i) => {
+      const tp = `${path}.tracks[${i}]`
+      if (!isObj(t)) { err(tp, 'must be a JSON object'); return }
+      unknownKeys(t, KEYS.track, tp)
+      const bone = idRef(t.bone, `${tp}.bone`, boneIds, 'bone')
+      const channel = CHANNELS.includes(t.channel) ? t.channel : undefined
+      if (!channel) err(`${tp}.channel`, 'unknown channel')
+      if (bone && channel) {
+        if (seenTracks.has(`${bone}.${channel}`)) err(tp, `duplicate track for ${bone}.${channel}`)
+        seenTracks.add(`${bone}.${channel}`)
       }
-    }
+      const bounds = channel ? (c.blend === 'override' ? CHANNEL_BOUNDS[channel] : DELTA_BOUNDS[channel]) : [-360, 360]
+      keysOf(t.keys, `${tp}.keys`, duration, (k, kp) => {
+        unknownKeys(k, KEYS.key, kp)
+        num(k.v, `${kp}.v`, bounds, {required: true})
+        if (k.ease !== undefined && !EASES.includes(k.ease)) err(`${kp}.ease`, 'unknown ease')
+      })
+    })
+    const seenSlots = new Set()
+    slotTracks.forEach((t, i) => {
+      const tp = `${path}.slotTracks[${i}]`
+      if (!isObj(t)) { err(tp, 'must be a JSON object'); return }
+      unknownKeys(t, KEYS.slotTrack, tp)
+      const slot = idRef(t.slot, `${tp}.slot`, slotIds, 'slot')
+      if (slot) { if (seenSlots.has(slot)) err(tp, `duplicate slot track for ${slot}`); seenSlots.add(slot) }
+      keysOf(t.keys, `${tp}.keys`, duration, (k, kp) => {
+        unknownKeys(k, KEYS.slotKey, kp)
+        if (k.part !== undefined && k.part !== null) idRef(k.part, `${kp}.part`, partIds, 'part')
+      })
+    })
   }
-  const states = rig.stateGraph?.states ?? []
-  const stateIds = new Set(states.map(s => s.id))
-  for (const s of states) if (!clipIds.has(s.clip)) err(`$.stateGraph.${s.id}.clip`, `unknown clip ${s.clip}`)
-  for (const t of rig.stateGraph?.transitions ?? []) {
-    if (!stateIds.has(t.from) || !stateIds.has(t.to)) err('$.stateGraph.transitions', `unknown state in ${t.from} -> ${t.to}`)
-    if (!isNum(t.crossFade) || t.crossFade < 0 || t.crossFade > 2) err('$.stateGraph.transitions', 'crossFade seconds, 0-2')
-    if (t.condition !== undefined && !ID.test(t.condition)) err('$.stateGraph.transitions', 'condition is a named signal, never code')
+
+  const graph = object(rig.stateGraph, '$.stateGraph')
+  if (graph) {
+    unknownKeys(graph, KEYS.stateGraph, '$.stateGraph')
+    const stateIds = new Set()
+    array(graph.states, '$.stateGraph.states', {nonEmpty: true, max: BUDGETS.maxStates}).forEach((s, i) => {
+      const path = `$.stateGraph.states[${i}]`
+      if (!isObj(s)) { err(path, 'must be a JSON object'); return }
+      unknownKeys(s, KEYS.state, path)
+      if (typeof s.id !== 'string' || !ID.test(s.id)) err(`${path}.id`, 'must be a plain id')
+      else if (stateIds.has(s.id)) err(`${path}.id`, `duplicate state id ${s.id}`)
+      else stateIds.add(s.id)
+      idRef(s.clip, `${path}.clip`, clipIds, 'clip')
+    })
+    array(graph.transitions, '$.stateGraph.transitions', {max: BUDGETS.maxTransitions}).forEach((t, i) => {
+      const path = `$.stateGraph.transitions[${i}]`
+      if (!isObj(t)) { err(path, 'must be a JSON object'); return }
+      unknownKeys(t, KEYS.transition, path)
+      idRef(t.from, `${path}.from`, stateIds, 'state'); idRef(t.to, `${path}.to`, stateIds, 'state')
+      num(t.crossFade, `${path}.crossFade`, [0, 2], {required: true})
+      if (t.condition !== undefined && (typeof t.condition !== 'string' || !ID.test(t.condition))) {
+        err(`${path}.condition`, 'condition is a named signal, never code')
+      }
+    })
   }
-  for (const id of [...(rig.gaze?.pupilBones ?? []), rig.gaze?.faceBone, ...(rig.blink?.bones ?? [])].filter(Boolean)) {
-    if (!boneIds.has(id)) err('$.gaze/$.blink', `unknown bone ${id}`)
+  const gaze = object(rig.gaze, '$.gaze')
+  if (gaze) {
+    unknownKeys(gaze, KEYS.gaze, '$.gaze')
+    stringList(gaze.pupilBones, '$.gaze.pupilBones', [...boneIds], 'bone')
+    idRef(gaze.faceBone, '$.gaze.faceBone', boneIds, 'bone', {required: false})
+    num(gaze.maxPupil, '$.gaze.maxPupil', RIG_BOUNDS.gazeTravel)
+    num(gaze.maxFace, '$.gaze.maxFace', RIG_BOUNDS.gazeTravel)
+    num(gaze.maxFaceDeg, '$.gaze.maxFaceDeg', RIG_BOUNDS.gazeFaceDeg)
   }
-  if (rig.skin) {
+  const blink = object(rig.blink, '$.blink')
+  if (blink) {
+    unknownKeys(blink, KEYS.blink, '$.blink')
+    stringList(blink.bones, '$.blink.bones', [...boneIds], 'bone')
+    num(blink.closedScaleY, '$.blink.closedScaleY', [0, 1])
+  }
+
+  // A declared expression must be playable: in Rig v1 that means a clip with
+  // the expression's own id on the expression layer (neutral is the rest
+  // pose and default parts, so it needs none). A grin mouth inside tease is
+  // not a grin expression, and 13 declarations with no clips is a fake face.
+  const expressionClips = new Set(clips.filter(([c]) => c.layer === 'expression').map(([c]) => c.id))
+  const declared = stringList(rig.expressions, '$.expressions', EXPRESSIONS, 'expression (no sad-face punishment)')
+  for (const e of declared) {
+    if (e !== 'neutral' && !expressionClips.has(e)) err('$.expressions', `declared expression ${e} has no expression-layer clip with that id`)
+  }
+  const missing = EXPRESSIONS.filter(e => !declared.includes(e))
+  if (missing.length) warnings.push({path: '$.expressions', message: `face set incomplete: ${missing.join(', ')}`})
+
+  const skin = object(rig.skin, '$.skin')
+  if (skin) {
     // A skin recolours and re-proportions a family; it cannot smuggle in a
     // skeleton, a price, an owner or a certificate. Identity is Genesis.
-    for (const k of Object.keys(rig.skin)) {
-      if (!['id', 'palette', 'proportions', 'partRefs', 'expressions'].includes(k)) err(`$.skin.${k}`, 'skin field not allowed in Rig v1')
+    unknownKeys(skin, KEYS.skin, '$.skin')
+    idRef(skin.id, '$.skin.id', null, 'id', {required: false})
+    const palette = object(skin.palette, '$.skin.palette')
+    if (palette) for (const [role, hex] of Object.entries(palette)) {
+      if (!PALETTE_ROLES.includes(role)) err(`$.skin.palette.${role}`, `unknown palette role (must be ${PALETTE_ROLES.join('|')})`)
+      else if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) err(`$.skin.palette.${role}`, 'must be #RRGGBB')
     }
-    for (const [role, hex] of Object.entries(rig.skin.palette ?? {})) {
-      if (!/^#[0-9a-fA-F]{6}$/.test(hex)) err(`$.skin.palette.${role}`, 'must be #RRGGBB')
+    const proportions = object(skin.proportions, '$.skin.proportions')
+    if (proportions) {
+      unknownKeys(proportions, KEYS.proportions, '$.skin.proportions')
+      num(proportions.scaleX, '$.skin.proportions.scaleX', RIG_BOUNDS.proportions)
+      num(proportions.scaleY, '$.skin.proportions.scaleY', RIG_BOUNDS.proportions)
+    }
+    const partRefs = object(skin.partRefs, '$.skin.partRefs')
+    if (partRefs) for (const [part, ref] of Object.entries(partRefs)) {
+      if (!partIds.has(part)) err(`$.skin.partRefs.${part}`, 'unknown part')
+      else if (!isSafeRef(ref)) err(`$.skin.partRefs.${part}`, 'must be native: or a package-relative path, never a URL or escape')
+    }
+    for (const e of stringList(skin.expressions, '$.skin.expressions', EXPRESSIONS, 'expression (no sad-face punishment)')) {
+      if (!declared.includes(e)) err('$.skin.expressions', `skin expression ${e} is not declared by the rig`)
     }
   }
-  for (const e of rig.expressions ?? []) if (!EXPRESSIONS.includes(e)) err('$.expressions', `unknown expression ${e} (no sad-face punishment)`)
-  const missing = EXPRESSIONS.filter(e => !(rig.expressions ?? []).includes(e))
-  if (missing.length) warnings.push({path: '$.expressions', message: `face set incomplete: ${missing.join(', ')}`})
-  if (rig.personality) {
-    for (const [k, v] of Object.entries(rig.personality)) {
-      const b = PERSONALITY_BOUNDS[k]
-      if (!b || !isNum(v) || v < b[0] || v > b[1]) err(`$.personality.${k}`, b ? `must be ${b[0]}-${b[1]}` : 'unknown parameter')
+  const personality = object(rig.personality, '$.personality')
+  if (personality) for (const [k, v] of Object.entries(personality)) {
+    const b = own(PERSONALITY_BOUNDS, k)
+    if (!b) err(`$.personality.${k}`, 'unknown parameter')
+    else num(v, `$.personality.${k}`, b, {required: true})
+  }
+  const provenance = object(rig.provenance, '$.provenance')
+  if (provenance) {
+    unknownKeys(provenance, KEYS.provenance, '$.provenance')
+    for (const f of KEYS.provenance) {
+      if (provenance[f] !== undefined && (typeof provenance[f] !== 'string' || provenance[f].length > 500)) {
+        err(`$.provenance.${f}`, 'must be a string of at most 500 characters')
+      }
     }
   }
-  if (!clips.some(c => c.layer === 'locomotion')) warnings.push({path: '$.clips', message: 'no locomotion clip yet'})
+  if (!clips.some(([c]) => c.layer === 'locomotion')) warnings.push({path: '$.clips', message: 'no locomotion clip yet'})
   if (!hitRegions.length) warnings.push({path: '$.hitRegions', message: 'no hit regions: poke/tickle cannot be honest'})
   return {ok: errors.length === 0, errors, warnings}
 }
@@ -320,7 +566,7 @@ function sampleTrack(keys, t) {
     if (t <= keys[i].t) {
       const a = keys[i - 1], b = keys[i], span = b.t - a.t
       // Ease belongs to the key being left, as in every timeline an animator knows.
-      return span === 0 ? b.v : a.v + (b.v - a.v) * EASE_FN[a.ease ?? 'easeInOut']((t - a.t) / span)
+      return span === 0 ? b.v : a.v + (b.v - a.v) * (own(EASE_FN, a.ease) ?? EASE_FN.easeInOut)((t - a.t) / span)
     }
   }
   return keys[keys.length - 1].v
@@ -339,8 +585,9 @@ export function evaluateRig(rig, {playing = [], personality, gaze, blink = 0, sp
   const byId = Object.fromEntries((rig.clips ?? []).map(c => [c.id, c]))
 
   for (const layer of LAYERS) {
+    const slotCandidates = new Map() // slot -> {weight, clip, part}
     for (const item of playing) {
-      const clip = byId[item.clip]
+      const clip = own(byId, item.clip)
       if (!clip || clip.layer !== layer) continue
       const weight = clamp(item.weight ?? 1, 0, 1)
       if (weight === 0) continue
@@ -357,13 +604,23 @@ export function evaluateRig(rig, {playing = [], personality, gaze, blink = 0, sp
           bone[track.channel] += (target - bone[track.channel]) * weight
         }
       }
-      // Slot swaps are discrete: the strongest clip in the layer that has
-      // reached a key wins; a half-faded wink is a wink, not a blur.
+      // Slot swaps are discrete, so they are not blended and not decided by
+      // caller order: collect every clip in this layer at weight >= 0.5 that
+      // has reached a key for the slot, then the strongest weight wins below.
+      // A half-faded wink is a wink, not a blur.
       if (weight >= 0.5) for (const track of clip.slotTracks ?? []) {
         const key = [...(track.keys ?? [])].filter(k => k.t <= t).pop()
-        if (key) slots[track.slot] = key.part ?? null
+        if (!key) continue
+        const held = slotCandidates.get(track.slot)
+        // Tie break, pinned for Swift/Kotlin/TypeScript: at equal weight the
+        // lexicographically smallest clip id wins, in either playing order.
+        if (!held || weight > held.weight || (weight === held.weight && clip.id < held.clip)) {
+          slotCandidates.set(track.slot, {weight, clip: clip.id, part: key.part ?? null})
+        }
       }
     }
+    // Later layers still override earlier ones: the contest is inside a layer.
+    for (const [slot, winner] of slotCandidates) slots[slot] = winner.part
     if (layer === 'gaze' && gaze && rig.gaze) {
       const gx = clamp(gaze.x ?? 0, -1, 1), gy = clamp(gaze.y ?? 0, -1, 1)
       // A shy being looks less directly; pupils travel further than the face.
@@ -401,8 +658,10 @@ export function evaluateRig(rig, {playing = [], personality, gaze, blink = 0, sp
 export function worldTransforms(rig, pose) {
   const out = {}, byId = Object.fromEntries(rig.bones.map(b => [b.id, b]))
   const resolve = id => {
-    if (out[id]) return out[id]
-    const b = byId[id], l = pose[id]
+    // Bone ids are plain ids, so "constructor" is a legal one; only an own
+    // key means this bone was already resolved.
+    if (Object.hasOwn(out, id)) return out[id]
+    const b = own(byId, id), l = own(pose, id)
     if (!b.parent) return (out[id] = {...l})
     const par = resolve(b.parent), rad = par.rotationDeg * Math.PI / 180
     const x = l.x * par.scaleX, y = l.y * par.scaleY
@@ -427,8 +686,9 @@ export function stepSprings(rig, state = {}, dt, impulses = {}, personality) {
   const steps = Math.max(1, Math.ceil(clamp(dt, 0, 0.25) / (1 / 240)))
   const h = clamp(dt, 0, 0.25) / steps
   for (const s of rig.springs ?? []) {
-    const cur = next[s.id] ?? {value: 0, velocity: 0}
-    if (isNum(impulses[s.id])) cur.velocity += impulses[s.id]
+    const cur = own(next, s.id) ?? {value: 0, velocity: 0}
+    const impulse = own(impulses, s.id)
+    if (isNum(impulse)) cur.velocity += impulse
     for (let i = 0; i < steps; i++) {
       cur.velocity += (-s.stiffness * p.recovery * cur.value - s.damping * cur.velocity) * h
       cur.value = clamp(cur.value + cur.velocity * h, -s.max, s.max)

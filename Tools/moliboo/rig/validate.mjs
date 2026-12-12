@@ -10,7 +10,7 @@ for (const file of process.argv.slice(2)) {
   const {ok, errors, warnings} = validateRig(rig, {bytes: bytes.length})
   for (const w of warnings) console.log(`${file} warning ${w.path}: ${w.message}`)
   for (const e of errors) console.error(`${file} error ${e.path}: ${e.message}`)
-  console.log(`${file}: ${ok ? 'valid' : 'INVALID'} (${bytes.length} bytes, ${rig.bones?.length ?? 0} bones, ${rig.clips?.length ?? 0} clips)`)
+  console.log(`${file}: ${ok ? 'valid' : 'INVALID'} (${bytes.length} bytes, ${Array.isArray(rig?.bones) ? rig.bones.length : 0} bones, ${Array.isArray(rig?.clips) ? rig.clips.length : 0} clips)`)
   if (!ok) failed = true
 }
 if (process.argv.length < 3) { console.error('give at least one rig file'); process.exit(2) }

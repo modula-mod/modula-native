@@ -1265,6 +1265,62 @@
       ]
     },
     {
+      "id": "grin",
+      "layer": "expression",
+      "blend": "additive",
+      "duration": 0.4,
+      "loop": false,
+      "tempoScaled": false,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "face",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.4,
+              "v": -0.025,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ],
+      "slotTracks": [
+        {
+          "slot": "eyeL",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeHappy"
+            }
+          ]
+        },
+        {
+          "slot": "eyeR",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeHappy"
+            }
+          ]
+        },
+        {
+          "slot": "mouth",
+          "keys": [
+            {
+              "t": 0,
+              "part": "mouthGrin"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "laugh",
       "layer": "expression",
       "blend": "additive",
