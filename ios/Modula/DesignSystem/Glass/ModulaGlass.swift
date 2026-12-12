@@ -111,6 +111,20 @@ extension View {
         modifier(ModulaGlassModifier(shape: shape, interactive: interactive, tint: tint, prominent: prominent, specular: specular))
     }
 
+    /// A temporary chrome panel carrying real text over live content
+    /// (identity, Spaces, the accessory panel): frosted material under
+    /// the shared glass, never clear glass alone. Clear Liquid Glass is
+    /// for controls; over a hero card it left panel rows fighting the
+    /// sharp colours and words behind them (2026-12-12 video, 0:16 and
+    /// 0:24). One system material layer, no per-row blur; Reduce
+    /// Transparency and pre-26 keep the shared kit's opaque/material
+    /// answer at identical geometry. No decorative gradient, no generic
+    /// AI skin (find 37): Modula's own canvas, frosted.
+    func modulaChromePanel<S: Shape>(in shape: S) -> some View {
+        background(.regularMaterial, in: shape)
+            .modulaGlass(in: shape, interactive: false)
+    }
+
     /// Identity for glass morphing between states inside a `ModulaGlassGroup`.
     func modulaGlassID(_ id: String, in namespace: Namespace.ID) -> some View {
         modifier(ModulaGlassIDModifier(id: id, namespace: namespace))

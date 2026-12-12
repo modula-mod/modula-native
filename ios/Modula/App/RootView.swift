@@ -200,19 +200,34 @@ struct RootView: View {
         // ModulaBottomChrome are retired as bar renderers, so bar behaviour
         // exists exactly once and cannot drift between paths (the F2 lesson).
         let chromeVisible = policy.bottomBarVisible && !(keyboardVisible && policy.hidesForKeyboard)
-        // The safeAreaInset below is outside the TabView, whose tabs ignore it,
-        // so the chrome's height is reserved again inside each stack as scroll
-        // content margins (see ShellChromeMetrics). Zero while the chrome is
-        // hidden, so focused screens and the keyboard get the full height.
+        // The resting chrome's height, reserved as real layout below.
+        // Zero while the chrome is hidden, so focused screens and the
+        // keyboard get the full height.
         let chromeClearance = chromeVisible
             ? ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: dynamicTypeSize, accessoryVisible: accessoryVisible(policy: policy)).occupiedBottomHeight
                 + (app.actingActor.actingIdentityName == nil ? 0 : ShellChromeMetrics.actingPillHeight)
             : 0
-        ZStack {
-            tabs(navigation: navigation, hidesSystemTabBar: true, accessoryClearance: chromeClearance)
+        ZStack(alignment: .bottom) {
+            // The tabs END above the resting bar (2026-12-12 phone video).
+            // A `safeAreaInset` outside the TabView plus bottom scroll
+            // content margins only padded the end of each scroll: every
+            // scroll view still ran full-bleed underneath the accessory
+            // bar and tab capsule and out below them into the home-
+            // indicator area ("Board / Open" readable under the bar, hero
+            // and cards ghosting through both capsules, labels fighting
+            // live content). Padding the TabView itself is the one
+            // reservation no scroll view can ignore -- content is clipped
+            // where the chrome begins, the glass sits on the canvas with
+            // no blur band and nothing behind it to read through, and
+            // screens keep only their own optical clearance. Temporary
+            // expansions are not in this number: the chrome below is
+            // bottom-anchored in the same stack, so a panel grows UP over
+            // the content instead of shrinking it.
+            tabs(navigation: navigation, hidesSystemTabBar: true)
+                .padding(.bottom, chromeClearance)
             if expandableBar.state == .panel || expandableBar.state == .menu || expandableBar.state == .accessories || expandableBar.state == .spaces {
-                // Scrim over the content only — the bar lives in the inset
-                // below and stays interactive. An outside tap dismisses one
+                // Scrim over the content only — the bar is drawn after it
+                // in this stack and stays interactive. An outside tap dismisses one
                 // step: menu to panel, panel to resting (DESIGN §2.3).
                 Color.clear
                     .contentShape(Rectangle())
@@ -223,8 +238,6 @@ struct RootView: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { expandableBar.dismiss() }
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
             if chromeVisible {
                 ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: accessoryVisible(policy: policy), store: expandableBar)
             }
@@ -234,7 +247,7 @@ struct RootView: View {
     /// `.toolbar(.hidden, for: .tabBar)` only hides the system bar when applied inside a
     /// tab's content; on the `TabView` itself iOS 26+ ignores it, which drew the system
     /// bar underneath Modula's own floating chrome (duplicate tab bar).
-    private func tabs(navigation: NavigationCoordinator, hidesSystemTabBar: Bool = false, accessoryClearance: CGFloat = 0) -> some View {
+    private func tabs(navigation: NavigationCoordinator, hidesSystemTabBar: Bool = false) -> some View {
         @Bindable var navigation = navigation
         // Enhancements-50: re-tapping the selected tab pops to its root, then scrolls to top.
         let reselectable = Binding<AppTab>(
@@ -296,7 +309,6 @@ struct RootView: View {
                         .background(EdgeSwipeBackConfigurator().frame(width: 0, height: 0).accessibilityHidden(true))
                         .modifier(SystemTabBarHidden(hidden: hidesSystemTabBar))
                 }
-                .contentMargins(.bottom, accessoryClearance, for: .scrollContent)
                 .environment(\.routeTransitionNamespace, routeTransitions)
                 // Top only in the shell: no system soft bottom under the
                 // floating bar, including where a screen re-applies the

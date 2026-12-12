@@ -762,12 +762,12 @@ enum ShellTabBarMetrics {
 }
 
 /// One source of truth for content clearance around persistent shell chrome.
-/// The custom chrome sits in a `safeAreaInset` OUTSIDE the system TabView, and
-/// the TabView does not propagate that inset into its tabs' scroll views
-/// (2026-12-11 phone video: Home and Product Hub content rendered underneath
-/// the Tools row and the tab bar). RootView therefore reserves
-/// `occupiedBottomHeight` itself, as bottom scroll content margins inside
-/// each tab's stack; screens add only the optical clearance.
+/// RootView reserves `occupiedBottomHeight` as real layout -- bottom
+/// padding on the TabView itself, so the tabs end where the resting bar
+/// begins. A `safeAreaInset` outside the TabView and scroll content
+/// margins were both tried and both left scroll views running full-bleed
+/// underneath the capsules (2026-12-11 and 2026-12-12 phone videos);
+/// screens add only the optical clearance, never the bar again.
 struct ShellChromeMetrics: Equatable, Sendable {
     let bottomBarHeight: CGFloat
     let accessoryHeight: CGFloat

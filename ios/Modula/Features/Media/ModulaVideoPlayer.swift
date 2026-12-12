@@ -839,6 +839,7 @@ final class ModulaVideoDock {
 struct ModulaVideoDockHost: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.shellChromeMetrics) private var chromeMetrics
     @State private var drag: CGSize = .zero
     @State private var dismissing = false
     /// Dock → expanded: the cover zooms out of the tile (kept mounted, invisible, while expanded).
@@ -884,8 +885,12 @@ struct ModulaVideoDockHost: View {
         let left = inset.leading + margin + size.width / 2
         let right = geometry.size.width - inset.trailing - margin - size.width / 2
         let top = inset.top + 56 + size.height / 2
-        // Clear the floating tab bar.
-        let bottom = geometry.size.height - inset.bottom - 76 - size.height / 2
+        // Clear whatever chrome the shell actually drew (find 40: the
+        // media tile exists only for real playback, and it floats above
+        // the bar, never on it). The old magic 76 predated the accessory
+        // bar and subtracted a bottom inset this geometry already
+        // excludes, so the tile could land on the capsules.
+        let bottom = geometry.size.height - chromeMetrics.occupiedBottomHeight - margin - size.height / 2
         switch corner {
         case .topLeading: return CGPoint(x: left, y: top)
         case .topTrailing: return CGPoint(x: right, y: top)

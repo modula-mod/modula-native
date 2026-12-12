@@ -756,9 +756,8 @@ struct ExpandableTabBar: View {
                     // the 12 pt margins) and 440 pt (416 pt inside).
                     panelContent
                         .frame(maxWidth: ShellTabBarMetrics.panelMaximumWidth)
-                        .modulaGlass(
-                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
-                            interactive: false
+                        .modulaChromePanel(
+                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)
                         )
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.bottom, ShellTabBarMetrics.expansionGap)
@@ -773,9 +772,8 @@ struct ExpandableTabBar: View {
                     // splitting the row (the #594 width lesson).
                     spacesPanel
                         .frame(maxWidth: ShellTabBarMetrics.spacesPanelMaximumWidth)
-                        .modulaGlass(
-                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
-                            interactive: false
+                        .modulaChromePanel(
+                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, ShellTabBarMetrics.expansionGap)
