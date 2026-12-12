@@ -34,7 +34,9 @@ final class Round13Tests: XCTestCase {
     private func recentsDefaults() throws -> (UserDefaults, String) {
         let suite = "find262b.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        // Capture only the suite name: sending the defaults instance into
+        // the teardown closure risks a data race under strict concurrency.
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         return (defaults, suite)
     }
 
