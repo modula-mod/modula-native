@@ -427,43 +427,24 @@ struct MolibooCareSheet: View {
     }
 }
 
-/// Stickers: the companion's live figure in every expression (MolibooStickers.swift). Tapping copies a PNG sticker.
+/// Stickers of the RESIDENT, drawn from their server DNA — never
+/// catalogue art under the resident's name (A0 fix). Tap copies a PNG.
 struct MolibooStickerSheet: View {
-    let characterID: String
-    let name: String
+    let resident: MolibooGenesisCompanion
     let notify: (String) -> Void
     private let moods: [MolibooEmotion] = [.happy, .excited, .curious, .calm, .sleepy, .sad]
-    private var kind: ModulaMascotKind? { ModulaMascotKind(rawValue: characterID) }
-
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    if let kind {
-                        Text("\(MolibooStickerExpression.all.count) stickers · tap to copy, then paste in any chat.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
-                            ForEach(MolibooStickerExpression.all) { e in
-                                Button {
-                                    let ok = MolibooStickerExpression.copy(kind: kind, e)
-                                    HapticEngine.shared.play(ok ? .success : .failure)
-                                    notify(ok ? "\(e.label) sticker copied" : "Couldn't make that sticker")
-                                } label: {
-                                    MolibooStickerArt(kind: kind, expression: e, size: 100)
-                                        .padding(ModulaSpacing.xxs)
-                                        .background(kind.palette.mid.opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
-                                }
-                                .buttonStyle(MolibooSpringPressStyle())
-                                .accessibilityLabel("\(name) \(e.label) sticker")
-                                .accessibilityIdentifier("stickers.\(e.id)")
-                            }
-                        }
+                    if resident.dna == nil {
+                        Text("Your Moliboo's DNA has not loaded, so no sticker is invented.").foregroundStyle(.secondary)
                     } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                             ForEach(moods, id: \.self) { m in
                                 Button { copy(m) } label: { sticker(m).frame(width: 96, height: 96) }
                                     .buttonStyle(MolibooSpringPressStyle())
-                                    .accessibilityLabel("\(name) \(m.label) sticker")
+                                    .accessibilityLabel("\(resident.displayName) \(m.label) sticker")
                                     .accessibilityIdentifier("stickers.\(m.rawValue)")
                             }
                         }
@@ -472,28 +453,69 @@ struct MolibooStickerSheet: View {
                 }
                 .padding()
             }
-            .navigationTitle("\(name) stickers").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("\(resident.displayName) stickers").navigationBarTitleDisplayMode(.inline)
         }
     }
-
     @ViewBuilder private func sticker(_ m: MolibooEmotion) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            if let img = MolibooPortrait.image(for: characterID) { Image(uiImage: img).resizable().scaledToFit() }
-            else { Image(systemName: "pawprint.fill").resizable().scaledToFit().padding(20) }
+            if let dna = resident.dna { MolibooGenesisDNAFigure(dna: dna, size: 84, smiling: m != .sleepy && m != .sad) }
             Image(systemName: m.symbol).font(.headline).foregroundStyle(Color(uiColor: .systemBackground))
                 .padding(6).background(Color.primary, in: Circle())
         }
     }
-
     @MainActor private func copy(_ m: MolibooEmotion) {
         let r = ImageRenderer(content: sticker(m).frame(width: 256, height: 256))
         r.scale = 2
-        if let img = r.uiImage {
-            UIPasteboard.general.image = img
-            notify("\(m.label) sticker copied")
-        } else {
-            notify("Couldn't make that sticker")
+        if let img = r.uiImage { UIPasteboard.general.image = img; notify("\(m.label) sticker copied") }
+        else { notify("Couldn't make that sticker") }
+    }
+}
+
+/// The resident's Studio door (A0): their DNA figure, identity and
+/// certificate. Dressing a DNA resident does not exist yet and is said
+/// plainly — the old kind wardrobe is Andrei's legacy decision, never
+/// silently applied to this being, and a preview cannot be dressed here.
+struct MolibooResidentStudioView: View {
+    let resident: MolibooGenesisCompanion
+    var body: some View {
+        ScrollView {
+            VStack(spacing: ModulaSpacing.md) {
+                if let dna = resident.dna { MolibooGenesisDNAFigure(dna: dna, size: 180).frame(height: 220) }
+                Text(resident.displayName).font(.title2.weight(.bold))
+                Text(resident.isNamed ? "Yours · bonded" : "Not named yet · yours · bonded").foregroundStyle(.secondary)
+                Text("Wardrobe dressing for your DNA Moliboo is not ready yet. Nothing from the catalogue is put on them, and the figure above is still for now.")
+                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                MolibooGenesisCertificateEntry(characterID: resident.registryID)
+            }
+            .padding(ModulaSpacing.lg)
         }
+        .navigationTitle("Studio").navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("world.resident.studio")
+    }
+}
+
+/// A real resident picture: the DNA figure, copied as an image.
+struct MolibooResidentPhotoView: View {
+    let resident: MolibooGenesisCompanion
+    @State private var copied = false
+    private var picture: some View {
+        ZStack {
+            Color(uiColor: .secondarySystemBackground)
+            if let dna = resident.dna { MolibooGenesisDNAFigure(dna: dna, size: 220) }
+        }
+    }
+    var body: some View {
+        VStack(spacing: ModulaSpacing.md) {
+            picture.frame(height: 320).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            Text(resident.displayName).font(.headline)
+            Button(copied ? "Copied" : "Copy picture") {
+                let r = ImageRenderer(content: picture.frame(width: 512, height: 512)); r.scale = 2
+                if let img = r.uiImage { UIPasteboard.general.image = img; copied = true }
+            }
+            .buttonStyle(.modulaPrimary).disabled(resident.dna == nil)
+        }
+        .padding(ModulaSpacing.lg)
+        .navigationTitle("Photo").navigationBarTitleDisplayMode(.inline)
     }
 }
 

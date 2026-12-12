@@ -227,18 +227,25 @@ struct MolibooHeroNumberView: View {
 
 // MARK: - The header presence (§4.1)
 
-/// The companion at header scale: the same `ModulaMascotFigure` the
-/// stage draws, small, over a strip of its own DNA stage sky when the
-/// server has returned DNA (S1 derivation; nil sky → a plain strip, no
-/// invented gradient). The figure is a still pose — expressions change
-/// when the working state changes, and nothing here runs an animation
-/// loop (free at rest, §1.4). The mode accent tints only the strip's
-/// edge; the figure's own colours are never touched (§2.2).
+/// The companion at header scale: A0, the Genesis resident's own DNA
+/// figure, small, over a strip of its DNA stage sky (S1 derivation;
+/// nil sky → a plain strip, no invented gradient). Still until the A2
+/// rig — the working state leans only the smile, nothing here runs an
+/// animation loop (free at rest, §1.4), and no catalogue kind or
+/// outfit can stand in. The mode accent tints only the strip's edge;
+/// the figure's own colours are never touched (§2.2).
 struct MolibooChatHeaderPresence: View {
-    let kind: ModulaMascotKind
+    let dna: MolibooGenesisDNA
     let sky: MolibooStageSky?
     let mood: MascotMood
     let accent: Color
+
+    private var smiling: Bool {
+        switch mood {
+        case .happy, .pleased, .excited, .curious, .typing: true
+        default: false
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -247,8 +254,7 @@ struct MolibooChatHeaderPresence: View {
             } else {
                 Color.secondary.opacity(0.12)
             }
-            ModulaMascotFigure(kind: kind, pose: .still(mood), size: 20,
-                               outfit: MolibooOutfit.equipped(for: kind))
+            MolibooGenesisDNAFigure(dna: dna, size: 34, smiling: smiling)
         }
         .frame(width: 46, height: 40)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

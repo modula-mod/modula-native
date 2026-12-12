@@ -249,26 +249,21 @@ struct Lab30MascotRefreshTrick: ViewModifier {
     @State private var trick: MascotMood = .idle
     @State private var spin = 0.0
     @State private var showing = false
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let tricks: [MascotMood] = [.excited, .celebrate, .dance, .laughing, .wave, .surprised]
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .top) {
-                if showing, let kind = ModulaMascotKind(rawValue: kindRaw) {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
-                        ModulaMascotFigure(kind: kind, pose: MascotPose(t: ctx.date.timeIntervalSinceReferenceDate, mood: trick, amp: reduceMotion ? 0 : 1), size: 34)
-                    }
-                    .rotationEffect(.degrees(spin))
-                    .transition(.scale.combined(with: .opacity))
-                    .allowsHitTesting(false)
+                if showing, let dna = MolibooResidentCenter.shared.state.companion?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 56)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
                 }
             }
             .refreshable {
                 trick = Self.tricks.randomElement() ?? .excited
                 withAnimation(.spring) { showing = true }
-                if !reduceMotion { withAnimation(.easeInOut(duration: 0.8)) { spin += 360 } }
                 await MainActor.run { Lab30Sound.play(.pop) }
                 await action()
                 try? await Task.sleep(for: .milliseconds(450))

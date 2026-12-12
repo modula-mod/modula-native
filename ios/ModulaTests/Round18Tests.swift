@@ -36,8 +36,7 @@ final class Round18Tests: XCTestCase {
         XCTAssertEqual(OnboardingFinaleCopy.greeting(name: nil), "Welcome to Modula!")
         XCTAssertEqual(OnboardingFinaleCopy.greeting(name: " "), "Welcome to Modula!")
         let answers = OnboardingAnswers()
-        XCTAssertEqual(OnboardingFinaleCopy.recap(answers: answers, molibooName: nil).count, 0)
         let rows = OnboardingFinaleCopy.recap(answers: answers, molibooName: "Pip")
-        XCTAssertEqual(rows.map(\.text), ["Pip is your Moliboo"])
+        XCTAssertEqual(rows.map(\.text), ["Your Moliboo will be born with your account"], "A0: a catalogue name is never your Moliboo")
     }
 }

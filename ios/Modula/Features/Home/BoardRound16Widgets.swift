@@ -93,7 +93,6 @@ enum BoardMoodLog {
 struct BoardMoodFace: View {
     let size: BoardWidgetSize
     @AppStorage(BoardMoodLog.storageKey) private var raw = ""
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotRaw = ModulaMascotKind.pip.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var popped: BoardMood?
 
@@ -174,7 +173,7 @@ struct BoardMoodFace: View {
 
     /// Your Moliboo (2D only) reacts to today's mood with a matching face and a short line.
     @ViewBuilder private func companion(_ today: BoardMood?) -> some View {
-        if mascotRaw != ModulaMascotSettings.off, let kind = ModulaMascotKind(rawValue: mascotRaw) ?? ModulaMascotKind(rawValue: ModulaMascotKind.pip.rawValue) {
+        if let dna = MolibooResidentCenter.shared.state.companion?.dna {
             VStack(spacing: 2) {
                 if let today {
                     Text(today.companionLine)
@@ -186,8 +185,7 @@ struct BoardMoodFace: View {
                         .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
                         .id(today)
                 }
-                ModulaMascotFigure(kind: kind, pose: .still(today?.mascotMood ?? .idle), size: 18)
-                    .frame(width: ModulaMascotFigure.canvas(18).width, height: ModulaMascotFigure.canvas(18).height)
+                MolibooGenesisDNAFigure(dna: dna, size: 36).frame(width: 40, height: 40)
                     .scaleEffect(popped != nil && !reduceMotion ? 1.12 : 1, anchor: .bottom)
             }
             .accessibilityHidden(true)

@@ -39,7 +39,7 @@ struct MolibooGenesisBanner: View {
                                 .font(.headline)
                             Text(genesis.isNamed
                                 ? "\(genesis.displayName) is waiting — see your birth certificate."
-                                : "Your companion \(genesis.displayCharacterName ?? "is born") — give them a name.")
+                                : "Your Moliboo is born — not named yet. Give them a name.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }

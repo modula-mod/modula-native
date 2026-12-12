@@ -464,12 +464,17 @@ enum MolibooWorldArrival {
         var preSelection: MolibooStagePreSelection?
     }
 
-    static func run(modeStore: MolibooModeStore,
+    static func run(isResident: Bool,
+                    modeStore: MolibooModeStore,
                     conversationID: String,
                     doNotDisturbOrQuiet: @MainActor () -> Bool,
                     applyVisit: @MainActor (Visit) -> Void,
                     evaluateCelebration: @MainActor (_ suppressed: Bool) async -> Void,
                     evaluateGreeting: @MainActor (_ suppressed: Bool) async -> Void) async {
+        // A0: no resident, no arrival. A pending stage pre-selection
+        // is not consumed (and neither check runs) while the record is
+        // failed / not-born / still loading; it waits for a real visit.
+        guard isResident else { return }
         let preSelection = modeStore.pendingStagePreSelection()
         if preSelection != nil {
             modeStore.consumeStagePreSelection()

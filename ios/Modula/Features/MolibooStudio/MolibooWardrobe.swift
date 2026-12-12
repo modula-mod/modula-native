@@ -104,7 +104,7 @@ enum MolibooWardrobeThumbs {
 struct MolibooWardrobeSheet: View {
     let controller: MolibooSceneController
     @Bindable var session: MolibooWardrobeSession
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotSettings.off
     @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = MolibooWardrobeQuery()
@@ -379,7 +379,7 @@ struct MolibooPhotoPreview: View {
 /// 2D-only wardrobe sheet: same catalog try-on via `MolibooWardrobeSession`, no RealityKit controller.
 struct MolibooWardrobeSheet2D: View {
     @Bindable var session: MolibooWardrobeSession
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotSettings.off
     @AppStorage(MolibooSettings.animationsKey) private var playful = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = MolibooWardrobeQuery()

@@ -919,7 +919,6 @@ final class MolibooOwnershipStore {
               let cache = try? JSONDecoder().decode(Cache.self, from: data) else { return }
         ownership = cache.ownership
         outfit = cache.outfit
-        applyServerCharacter()
     }
 
     func clear() { setAccountID(nil) }
@@ -973,8 +972,7 @@ final class MolibooOwnershipStore {
             ownership = all
             outfit = Self.outfit(value)
             ownershipConfirmedOnline = true
-            applyServerCharacter()
-            persist()
+                persist()
             error = nil
         } catch {
             self.error = (error as? APIError)?.userFacingMessage ?? "Couldn’t refresh Moliboo ownership. Saved ownership remains available offline."
@@ -995,8 +993,7 @@ final class MolibooOwnershipStore {
         do {
             let value = try await client.authenticatedJSON("PUT", path: "/v1/me/moliboos/outfit", body: body)
             outfit = Self.outfit(value)
-            applyServerCharacter()
-            persist()
+                persist()
             error = nil
             return true
         } catch let api as APIError where api.code == "REVISION_CONFLICT" {
@@ -1025,11 +1022,10 @@ final class MolibooOwnershipStore {
         .init(revision: Int(value["revision"]?.number ?? 0), items: (value["items"]?.array ?? []).compactMap(item))
     }
 
-    private func applyServerCharacter() {
-        guard let key = outfit.items.first(where: { $0.slot == "character" && !$0.revoked })?.character?.key,
-              ModulaMascotKind(rawValue: key) != nil else { return }
-        UserDefaults.standard.set(key, forKey: ModulaMascotSettings.kindKey)
-    }
+    // A0 fix 2: a server outfit/collectible character is never written
+    // into composer.mascot.kind and never becomes the resident. What a
+    // server character equip means beside the Genesis Personal is
+    // Andrei's flagged legacy decision.
 
     private func filename(_ accountID: String) -> String {
         let safe = accountID.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }

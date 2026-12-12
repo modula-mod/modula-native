@@ -508,6 +508,10 @@ final class MolibooCelebrationStore {
                                 hasOriginCertificate: Bool,
                                 suppressed: Bool,
                                 now: Date = Date()) async {
+        // A0 fix 2: no resident, no celebration — and nothing consumed.
+        // Goal/first-task candidates must never present a pawprint
+        // "Your Moliboo" or record on show while failed/not-born.
+        guard let companion else { return }
         guard presented == nil else { return }
         let recorded: Set<String>?
         do {
@@ -517,7 +521,7 @@ final class MolibooCelebrationStore {
         }
         var candidates: [MolibooMilestone] = []
         if let recorded {
-            if let companion, hasOriginCertificate, let bornAt = companion.bornAt,
+            if hasOriginCertificate, let bornAt = companion.bornAt,
                let anniversary = MolibooAnniversaryDetector.candidate(bornAt: bornAt, now: now) {
                 candidates.append(.genesisAnniversary(years: anniversary.years,
                                                       anniversaryYear: anniversary.anniversaryYear,
@@ -525,7 +529,7 @@ final class MolibooCelebrationStore {
                                                       registryID: companion.registryID,
                                                       companionName: companion.displayName))
             }
-            if let bonding, let bond = MolibooBondDetector.candidate(bonding: bonding, companionName: companion?.displayName ?? "Your Moliboo") {
+            if let bonding, let bond = MolibooBondDetector.candidate(bonding: bonding, companionName: companion.displayName) {
                 candidates.append(bond)
             }
             // Goal completions (DESIGN §6.2): the fact read is the
@@ -536,12 +540,12 @@ final class MolibooCelebrationStore {
             if let goals = try? await fetchCompletedGoals() {
                 candidates.append(contentsOf: MolibooGoalCompletionDetector.candidates(
                     completed: goals, recordedKeys: recorded,
-                    companionName: companion?.displayName ?? "Your Moliboo"))
+                    companionName: companion.displayName))
             }
             // The mission read is the expensive detector: run it only
             // when its record is not already on the ledger.
             if !recorded.contains(MolibooMilestone.firstDelegatedTask(objective: "", companionName: "").idempotencyKey),
-               let task = try? await fetchFirstCompletedTask(companion?.displayName ?? "Your Moliboo") {
+               let task = try? await fetchFirstCompletedTask(companion.displayName) {
                 candidates.append(task)
             }
         }
