@@ -142,6 +142,15 @@ struct GubicHubView: View {
 
     private var resultsSort: GubicResultsSort { GubicResultsSort.stored(resultsSortRaw) }
 
+    /// The Picker is driven by the resolved sort, not the raw stored
+    /// string, so an unknown stored value visibly selects Catalogue
+    /// order instead of matching no tag. Picking an order stores only
+    /// that known raw value.
+    private var resultsSortSelection: Binding<String> {
+        Binding(get: { resultsSort.rawValue },
+                set: { resultsSortRaw = GubicResultsSort.stored($0).rawValue })
+    }
+
     init(client: GreenfieldClient) { _store = State(initialValue: GubicStore(client: client)) }
 
     var body: some View {
@@ -260,7 +269,7 @@ struct GubicHubView: View {
                     GubicShelf(title: category.map { $0.capitalized } ?? "Results",
                                games: resultsSort.apply(filtered), store: store, vertical: true)
                 }
-                .animation(reduceMotion ? nil : .snappy, value: resultsSortRaw)
+                .animation(reduceMotion ? nil : .snappy, value: resultsSort.rawValue)
             }
         }
     }
@@ -268,7 +277,7 @@ struct GubicHubView: View {
     private var resultsSortRow: some View {
         HStack(spacing: ModulaSpacing.sm) {
             Menu {
-                Picker("Sort results", selection: $resultsSortRaw) {
+                Picker("Sort results", selection: resultsSortSelection) {
                     ForEach(GubicResultsSort.allCases) { sort in
                         Text(sort.label).tag(sort.rawValue)
                     }
@@ -285,12 +294,19 @@ struct GubicHubView: View {
             .accessibilityLabel("Sort results, \(resultsSort.label)")
             .accessibilityIdentifier("gubic.results.sort")
             if resultsSort != .catalogue {
-                Button("Reset") {
+                Button {
                     HapticEngine.shared.play(.selection)
                     resultsSortRaw = GubicResultsSort.catalogue.rawValue
+                } label: {
+                    // Minimums, not fixed sizes: the target is at
+                    // least minimumTouch in both dimensions and the
+                    // text still grows with Dynamic Type.
+                    Text("Reset")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: ModulaLayout.minimumTouch,
+                               minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
                 }
-                .font(.subheadline.weight(.semibold))
-                .frame(minHeight: ModulaLayout.minimumTouch)
                 .accessibilityLabel("Reset sort to catalogue order")
                 .accessibilityIdentifier("gubic.results.sort.reset")
             }

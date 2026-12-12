@@ -173,8 +173,8 @@ enum GubicResultsSort: String, CaseIterable, Identifiable, Sendable {
             return games.enumerated().sorted { a, b in
                 // A game the server sent no genre for goes last, not
                 // first under a blank heading nobody chose.
-                let aGenre = a.element.genre.trimmingCharacters(in: .whitespaces)
-                let bGenre = b.element.genre.trimmingCharacters(in: .whitespaces)
+                let aGenre = a.element.genre.trimmingCharacters(in: .whitespacesAndNewlines)
+                let bGenre = b.element.genre.trimmingCharacters(in: .whitespacesAndNewlines)
                 if aGenre.isEmpty != bGenre.isEmpty { return bGenre.isEmpty }
                 let genre = aGenre.localizedStandardCompare(bGenre)
                 if genre != .orderedSame { return genre == .orderedAscending }

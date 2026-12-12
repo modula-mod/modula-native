@@ -517,6 +517,14 @@ final class ProductHubOverhaulBTests: XCTestCase {
         // no genre last rather than first under a blank.
         XCTAssertEqual(GubicResultsSort.genre.apply(games).map(\.id),
                        ["e", "c", "b", "a", "d"])
+        // Whitespace and newlines are trimmed the same way: a padded
+        // genre sorts as that genre, and a newline-only genre is no
+        // genre at all, so it goes last.
+        let padded = [game("n", "Alpine", "\n \t"),
+                      game("p", "Beacon", " \nPuzzle\n "),
+                      game("r", "Arena", "Racing")]
+        XCTAssertEqual(GubicResultsSort.genre.apply(padded).map(\.id),
+                       ["p", "r", "n"])
         // No games in, none invented; one game is itself in every order.
         for sort in GubicResultsSort.allCases {
             XCTAssertTrue(sort.apply([]).isEmpty)
@@ -529,6 +537,15 @@ final class ProductHubOverhaulBTests: XCTestCase {
         XCTAssertEqual(GubicResultsSort.stored("popularity"), .catalogue)
         XCTAssertEqual(GubicResultsSort.stored(""), .catalogue)
         XCTAssertEqual(GubicResultsSort.stored("genre"), .genre)
+        // The Picker selection is the resolved sort's raw value, so an
+        // unknown or empty stored value selects the Catalogue order
+        // tag that exists, never no tag at all.
+        for raw in ["popularity", ""] {
+            XCTAssertEqual(GubicResultsSort.stored(raw).rawValue,
+                           GubicResultsSort.catalogue.rawValue)
+            XCTAssertTrue(GubicResultsSort.allCases.map(\.rawValue)
+                .contains(GubicResultsSort.stored(raw).rawValue))
+        }
     }
 
     func testStudioLanguageNeverClaimsPublishing() {
