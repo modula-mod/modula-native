@@ -62,8 +62,6 @@ struct MessagesRootView: View {
         .modulaCanvas()
         .navigationBarBackButtonHidden(hidesSystemBackButton)
         .toolbar(isTabRoot ? .automatic : .hidden, for: .tabBar)
-        // Messaging batch 1: scheduled messages go out while any messaging screen is open.
-        .messagingScheduleDispatcher()
     }
 
     /// Inbox and an open thread share a sidebar on iPad; requests, In-Mail and new-chat stay full screen.

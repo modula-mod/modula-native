@@ -87,6 +87,12 @@ struct RootView: View {
         #if DEBUG
         .modifier(DebugCommentsSheetPresenter())
         #endif
+        // Scheduled messages go out wherever the person is in Modula,
+        // not only in Chats (find 57 residual). The dispatcher itself
+        // refuses while locked, signed out or inactive; its toast is
+        // hosted here so a send elsewhere is still confirmed.
+        .messagingScheduleDispatcher()
+        .messagingExtrasToast()
         .modulaConsumesIntentRoutes()
         .background(palette.canvas.ignoresSafeArea())
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
@@ -297,7 +303,9 @@ struct RootView: View {
             // tab (× 4–5 per body pass). Compute them once, pass them down.
             let activityCount = activityBadge
             let draftsCount = draftsBadge
-            let chatsCount = app.messaging.accountUnreadCount ?? 0
+            // Same Focus rule as Modula's own bar (find 49 residual): the
+            // system badge must not keep interrupting through a Focus.
+            let chatsCount = ModulaFocusState.chatsBadge(unread: app.messaging.accountUnreadCount ?? 0)
             // Accessories is a pseudo-tab with no root of its own: the
             // expandable bar renders it, the TabView never builds it.
             ForEach(navigation.visibleTabs.filter { $0 != .accessories }) { tab in

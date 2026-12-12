@@ -566,11 +566,15 @@ struct ActingAsPill: View {
     var body: some View {
         Label("Acting as \(name)", systemImage: "person.crop.circle.badge.checkmark")
             .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .truncationMode(.tail)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(app.appearance.liveAccent.opacity(0.16), in: Capsule())
             .foregroundStyle(app.appearance.liveAccent)
             .accessibilityElement(children: .combine)
+            // Truncation is visual only: VoiceOver always hears the whole identity.
+            .accessibilityLabel("Acting as \(name)")
     }
 }
 
@@ -628,6 +632,8 @@ struct ExpandableBottomChrome: View {
                         Image(systemName: "xmark")
                             .font(.caption.weight(.bold))
                     }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                     .accessibilityLabel("Dismiss")
                 }
                 .foregroundStyle(.primary)

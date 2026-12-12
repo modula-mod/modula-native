@@ -189,7 +189,7 @@ struct ChatScheduleSheet: View {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
                 } footer: {
-                    Text("Scheduled messages are kept on this iPhone and sent when the time comes while you are in Chats. If Modula is closed, or you are elsewhere in it, they go out the next time you open Chats — iOS does not let Modula promise an exact time in the background.")
+                    Text("Scheduled messages are kept on this iPhone and sent when the time comes while Modula is open and unlocked, wherever you are in it. If Modula is closed, they go out the next time you open it — iOS does not let Modula promise an exact time in the background.")
                 }
                 let items = extras.scheduled(for: conversationID)
                 if !items.isEmpty {
@@ -309,17 +309,28 @@ struct ChatScheduleSheet: View {
     }
 }
 
-/// Sends due scheduled messages while a messaging screen is on screen and the app is active.
+/// Sends due scheduled messages app-wide (find 57 residual), hosted once
+/// by RootView instead of once per messaging screen. RootView is built
+/// under the lock screen, so ready-and-signed-in is part of the task
+/// identity: nothing sends while locked, signed out or inactive, and
+/// unlocking starts a fresh pass at once. Between passes it sleeps
+/// until the queue could actually be due (see nextDispatchDelay).
 struct MessagingScheduleDispatcher: ViewModifier {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
 
+    private var running: Bool {
+        scenePhase == .active && app.auth.isSignedIn && app.gate.state == .ready
+    }
+
     func body(content: Content) -> some View {
-        content.task(id: scenePhase) {
-            guard scenePhase == .active else { return }
+        content.task(id: running) {
+            guard running else { return }
             while !Task.isCancelled {
                 await MessagingExtras.shared.dispatchDue(using: app.messaging)
-                try? await Task.sleep(for: .seconds(15))
+                let delay = MessageScheduleStore.nextDispatchDelay(
+                    MessagingExtras.shared.scheduled, now: Date())
+                try? await Task.sleep(for: .seconds(delay))
             }
         }
     }
@@ -523,8 +534,6 @@ struct ConversationExtrasPresenter: ViewModifier {
             }
             .sheet(isPresented: $showSchedule) { ChatScheduleSheet(conversationID: conversationID) }
             .translationPresentation(isPresented: $showTranslate, text: translateText)
-            .messagingScheduleDispatcher()
-            .messagingExtrasToast()
             .onAppear { MessagingExtras.shared.clearUnreadMark(conversationID) }
             .onChange(of: conversationID) { _, id in MessagingExtras.shared.clearUnreadMark(id) }
     }

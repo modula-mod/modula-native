@@ -244,7 +244,7 @@ struct ModulaPullActionsModifier: ViewModifier {
             // nothing. Search stays one visible tap away on every screen.
             .accessibilityActions {
                 Button("Refresh") { Task { await runRefresh() } }
-                Button("Command Center") { onCommand() }
+                Button("Command Centre") { onCommand() }
                 if pullToSearch {
                     Button("Search") { onSearch() }
                 }

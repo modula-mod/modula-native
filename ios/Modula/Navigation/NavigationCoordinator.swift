@@ -793,6 +793,26 @@ struct ShellChromeMetrics: Equatable, Sendable {
     /// In the metrics only while it is shown -- see `actingAsPillVisible`.
     static let actingPillHeight: CGFloat = 28
 
+    /// The pill's caption text scales with Dynamic Type, so its
+    /// reservation must too: a fixed 28 pt left the pill drawing over
+    /// the content RootView thought it had cleared at large sizes.
+    /// One truncated line (the full name stays in the accessibility
+    /// label), so these are line-plus-padding heights, not guesses
+    /// about how a long name wraps.
+    static func actingPillHeight(for size: DynamicTypeSize) -> CGFloat {
+        switch size {
+        case .xLarge: return 30
+        case .xxLarge: return 32
+        case .xxxLarge: return 34
+        case .accessibility1: return 38
+        case .accessibility2: return 42
+        case .accessibility3: return 46
+        case .accessibility4: return 50
+        case .accessibility5: return 56
+        default: return actingPillHeight
+        }
+    }
+
     /// `accessoryVisible` is the effective truth the shell drew with —
     /// policy first, then the user's accessory-bar choice inside it
     /// (`AccessoryBarCustomization.showsBar`). It defaults to false so a
@@ -820,7 +840,7 @@ struct ShellChromeMetrics: Equatable, Sendable {
                     + ShellTabBarMetrics.accessoryGap
                 : 0,
             actingAsPillHeight: policy.bottomBarVisible && actingAsPillVisible
-                ? Self.actingPillHeight
+                ? Self.actingPillHeight(for: dynamicTypeSize)
                 : 0,
             containerReservesOccupiedRegion: containerReservesOccupiedRegion,
             opticalClearance: policy.bottomBarVisible ? 16 : 8

@@ -529,7 +529,7 @@ enum FeatureFlagRegistry {
         .init(id: "post.like", title: "Post likes", detail: "Like toggle against Greenfield.", exposedToProduction: true, enabled: true),
         .init(id: "reactions.v2", title: "Multi-reactions", detail: "On in Release. Greenfield reaction types verified against the client vocabulary and PUT /v1/posts/:id/reaction is live in production (flaw-hunt H9, enabled 2026-12-08).", exposedToProduction: true, enabled: true),
         .init(id: "app.lock", title: "App Lock", detail: "Local passcode and biometrics.", exposedToProduction: true, enabled: true),
-        .init(id: "command.center", title: "Command Center", detail: "Native command palette.", exposedToProduction: true, enabled: true),
+        .init(id: "command.center", title: "Command Centre", detail: "Native command palette.", exposedToProduction: true, enabled: true),
         .init(id: "community.shell", title: "Community shell", detail: "On in Release (flaw-hunt H11, enabled 2026-12-08). Greenfield serves /v1/communities routes in production.", exposedToProduction: true, enabled: true),
         .init(id: "community.api", title: "GreenField community APIs", detail: "Live /v1/communities client. On in Release (flaw-hunt H11, enabled 2026-12-08). Off by default in Debug.", exposedToProduction: true, enabled: true),
         .init(id: "channels.shell", title: "Channels shell", detail: "On in Release (flaw-hunt H11, enabled 2026-12-08). Greenfield serves /v1/channels routes in production.", exposedToProduction: true, enabled: true),

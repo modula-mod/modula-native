@@ -687,6 +687,16 @@ final class CommandPageTests: XCTestCase {
         XCTAssertNil(CommandRegistry.rechecked(post, capabilities: signedOut))
     }
 
+    func testEmptyQuerySectionsShowEachCommandOnce() {
+        let sections = CommandRegistry.emptyQuerySections(
+            context: .home, capabilities: full, recentIDs: ["create.post"])
+        let ids = sections.flatMap(\.commands).map(\.id)
+        XCTAssertEqual(ids.count, Set(ids).count, "no command in two sections")
+        XCTAssertEqual(sections.first?.id, "recent")
+        XCTAssertTrue(sections.contains { $0.id == "create" },
+                      "Create still fills with commands not yet shown")
+    }
+
     func testSubActionsStillSurfaceFromRootSearch() {
         // Typing at the root searches every visible command, not pages.
         let matches = CommandMatcher.match(

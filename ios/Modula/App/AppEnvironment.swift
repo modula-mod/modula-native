@@ -658,6 +658,9 @@ final class AppEnvironment {
         // shared singleton kept the words in memory (and an in-flight
         // recognition could re-cache them after the purge).
         MessageVoiceTranscripts.shared.resetForAccountChange()
+        // Same singleton lesson: pins, scheduled text and quick replies
+        // lived on in memory after their keys were purged.
+        MessagingExtras.shared.resetForAccountChange()
         SpatialRecents.clear()
         commandRecents.clear()
         AccountScopedDefaultsPurge.purge()

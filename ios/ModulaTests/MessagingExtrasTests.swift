@@ -171,6 +171,33 @@ final class MessagingExtrasTests: XCTestCase {
         XCTAssertTrue(MessagingExtras(defaults: defaults).scheduled.isEmpty)
     }
 
+    func testDispatcherSleepsUntilTheQueueCouldBeDue() {
+        XCTAssertEqual(MessageScheduleStore.nextDispatchDelay([], now: now), 60)
+        let extras = MessagingExtras(defaults: defaults)
+        extras.schedule(text: "soon", at: now.addingTimeInterval(90), in: "c1", now: now)
+        XCTAssertEqual(MessageScheduleStore.nextDispatchDelay(extras.scheduled, now: now), 60,
+                       "far off: a minute at most, so new items are noticed")
+        XCTAssertEqual(MessageScheduleStore.nextDispatchDelay(
+            extras.scheduled, now: now.addingTimeInterval(60)), 30)
+        XCTAssertEqual(MessageScheduleStore.nextDispatchDelay(
+            extras.scheduled, now: now.addingTimeInterval(120)), 15,
+                       "still due after a pass: old cadence, never a spin")
+    }
+
+    func testAccountChangeDropsInMemoryExtras() async {
+        let extras = MessagingExtras(defaults: defaults)
+        extras.schedule(text: "private", at: now.addingTimeInterval(3600), in: "c1", now: now)
+        extras.addQuickReply("my own reply")
+        extras.markUnread("c1")
+        extras.resetForAccountChange()
+        XCTAssertTrue(extras.scheduled.isEmpty)
+        XCTAssertFalse(extras.isMarkedUnread("c1"))
+        XCTAssertEqual(extras.quickReplies, MessageQuickReplyStore.defaults)
+        var calls = 0
+        _ = await extras.dispatchDue(now: now.addingTimeInterval(7200)) { _, _ in calls += 1; return true }
+        XCTAssertEqual(calls, 0, "nothing of the departed account can send")
+    }
+
     // MARK: Quick replies
 
     func testQuickRepliesDefaultsAddDedupeAndPersist() {

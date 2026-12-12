@@ -107,6 +107,18 @@ final class PostSystemTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testActingAsPillReservationGrowsWithDynamicType() {
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        for (size, pill) in [(DynamicTypeSize.large, 28.0), (.xxxLarge, 34.0),
+                             (.accessibility1, 38.0), (.accessibility5, 56.0)] {
+            let metrics = ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: size,
+                                                     accessoryVisible: true, actingAsPillVisible: true)
+            XCTAssertEqual(metrics.actingAsPillHeight, pill, "pill at \(size)")
+            XCTAssertEqual(metrics.reservedBottomHeight, metrics.occupiedBottomHeight + pill)
+        }
+    }
+
     func testTabBarLayoutEqualCellsAtRealWidths() {
         // Available width is inside the 12 pt side margins. Five labelled
         // cells plus the identity circle, measured, not waved at.

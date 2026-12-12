@@ -383,7 +383,7 @@ enum AccessoryBarContext: String, CaseIterable, Codable, Identifiable, Sendable 
         switch self {
         case .tools: "Feeds, Summary and Refresh, on Home"
         case .modules: "Product Hub, Modules Dock and Updates"
-        case .quick: "Search, Command Center, Saved and Drafts"
+        case .quick: "Search, Command Centre, Saved and Drafts"
         }
     }
 }

@@ -41,7 +41,7 @@ enum QuickActionMapper {
             ),
             UIApplicationShortcutItem(
                 type: QuickActionID.command.rawValue,
-                localizedTitle: "Command Center",
+                localizedTitle: "Command Centre",
                 localizedSubtitle: nil,
                 icon: UIApplicationShortcutIcon(systemImageName: "command"),
                 userInfo: nil

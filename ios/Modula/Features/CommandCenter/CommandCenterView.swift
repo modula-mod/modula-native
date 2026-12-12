@@ -211,7 +211,7 @@ struct CommandCenterView: View {
                 }
             }
             .modulaSoftScrollEdge()
-            .navigationTitle(currentPage?.title ?? "Command Center")
+            .navigationTitle(currentPage?.title ?? "Command Centre")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -222,7 +222,7 @@ struct CommandCenterView: View {
             .modulaCanvas()
             .tint(.primary)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Command Center")
+            .accessibilityLabel("Command Centre")
             .accessibilityIdentifier("command.center")
             .onAppear {
                 queryFocused = true
@@ -304,7 +304,7 @@ struct CommandCenterView: View {
         }
         .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
         .accessibilityLabel("\(page.title), \(page.commands.count) commands")
-        .accessibilityHint("Opens the \(page.title) page in the Command Center")
+        .accessibilityHint("Opens the \(page.title) page in the Command Centre")
         .accessibilityIdentifier("command.page.\(page.id)")
     }
 
