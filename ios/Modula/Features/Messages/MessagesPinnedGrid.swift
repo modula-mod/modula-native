@@ -8,8 +8,13 @@ enum MessagesPinnedGridPreference {
     /// Short preview for the bubble: one line of text, never empty.
     static func bubbleText(_ preview: MessagePreview?) -> String? {
         guard let body = preview?.body.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty else { return nil }
-        let firstLine = body.split(whereSeparator: \.isNewline).first.map(String.init) ?? body
-        return firstLine.count > 40 ? String(firstLine.prefix(39)) + "…" : firstLine
+        // Find 253a B1: redact before taking the first line, so cutting
+        // the raw text cannot drop a closing marker and expose a spoiler.
+        let safe = ModulaRichText.redactingHiddenContent(in: body)
+        let firstLine = safe.split(whereSeparator: \.isNewline).first.map(String.init) ?? safe
+        let visible = ModulaRichText.plainText(firstLine).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !visible.isEmpty else { return nil }
+        return visible.count > 40 ? String(visible.prefix(39)) + "…" : visible
     }
 }
 

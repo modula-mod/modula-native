@@ -44,6 +44,27 @@ final class Round10Tests: XCTestCase {
         XCTAssertEqual(ModulaSkeletonKit.gridCellCount(columns: -1, rows: 2), 0)
     }
 
+    // Find 202: the shared skeleton only appears once a load has run past the
+    // threshold, so a fast or cached load never flashes placeholder rows.
+    func testSkeletonDelayThresholdBoundary() {
+        XCTAssertEqual(ModulaSkeletonDelay.threshold, .milliseconds(300))
+        XCTAssertFalse(ModulaSkeletonDelay.isVisible(after: .zero))
+        XCTAssertFalse(ModulaSkeletonDelay.isVisible(after: .milliseconds(299)))
+        XCTAssertTrue(ModulaSkeletonDelay.isVisible(after: .milliseconds(300)))
+        XCTAssertTrue(ModulaSkeletonDelay.isVisible(after: .milliseconds(301)))
+        XCTAssertTrue(ModulaSkeletonDelay.isVisible(after: .seconds(5)))
+    }
+
+    func testSkeletonDelayRemainingClamps() {
+        XCTAssertEqual(ModulaSkeletonDelay.remaining(after: .zero), .milliseconds(300))
+        XCTAssertEqual(ModulaSkeletonDelay.remaining(after: .milliseconds(299)), .milliseconds(1))
+        XCTAssertEqual(ModulaSkeletonDelay.remaining(after: .milliseconds(300)), .zero)
+        XCTAssertEqual(ModulaSkeletonDelay.remaining(after: .seconds(5)), .zero)
+        // A clock read before the start mark is no time passed, not extra delay.
+        XCTAssertEqual(ModulaSkeletonDelay.remaining(after: .milliseconds(-50)), .milliseconds(300))
+        XCTAssertFalse(ModulaSkeletonDelay.isVisible(after: .milliseconds(-50)))
+    }
+
     // MARK: Context menus
 
     func testContextMenuDedupesAndOrdersDestructivesLast() {
