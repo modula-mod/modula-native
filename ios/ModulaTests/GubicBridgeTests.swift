@@ -432,9 +432,9 @@ final class ProductHubOverhaulBTests: XCTestCase {
         XCTAssertEqual(GubicPresentation.homeSections(continueCount: 1, activityCount: 3),
                        ["Continue playing", "Friends"])
         XCTAssertEqual(GubicPresentation.continueLine(sessionActive: true, lastPlayed: "yesterday", playCount: 3),
-                       "Session in progress \u00b7 3 plays")
+                       "Session in progress · 3 plays")
         XCTAssertEqual(GubicPresentation.continueLine(sessionActive: false, lastPlayed: "yesterday", playCount: 1),
-                       "Last played yesterday \u00b7 1 play")
+                       "Last played yesterday · 1 play")
         XCTAssertEqual(GubicPresentation.activityLine(kind: "recentlyPlayed", displayName: "Ana",
                                                       gameTitle: "Orbit Tap", achievementTitle: nil),
                        "Ana played Orbit Tap")

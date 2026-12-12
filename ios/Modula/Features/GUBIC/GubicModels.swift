@@ -99,7 +99,7 @@ enum GubicPresentation {
         if sessionActive { parts.append("Session in progress") }
         else if let lastPlayed { parts.append("Last played \(lastPlayed)") }
         if playCount > 0 { parts.append(playCount == 1 ? "1 play" : "\(playCount) plays") }
-        return parts.isEmpty ? "In your library" : parts.joined(separator: " \u00b7 ")
+        return parts.isEmpty ? "In your library" : parts.joined(separator: " · ")
     }
 
     static func activityLine(kind: String, displayName: String, gameTitle: String,
