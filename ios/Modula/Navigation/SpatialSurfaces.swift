@@ -99,18 +99,20 @@ struct SpatialSurfaceContainer<Content: View>: View {
                     // Right-edge strip below the top bar and above the bottom bar / accessory, so
                     // toolbar buttons and tabs keep their taps. The left edge stays the sidebar's
                     // (and the system Back gesture's).
-                    Color.clear
-                        .frame(width: SpatialSheetMetrics.edgeActivationWidth)
-                        .frame(maxHeight: .infinity)
-                        .contentShape(Rectangle())
+                    // Minus any notch window cut into this edge (the
+                    // Product Hub's district reel): inside that one
+                    // bounded window the reel is the only claimant,
+                    // above and below it this swipe is untouched.
+                    SpatialEdgeActivationStrip(
+                        width: SpatialSheetMetrics.edgeActivationWidth,
+                        side: .right, window: spatial.edgeNotchWindow,
+                        gesture: { edgeOpenGesture(width: width) })
                         .padding(.top, insets.top + 52)
                         // Derived, not the old magic 120: the accessory
                         // bar made the chrome taller, and the strip must
                         // end above whatever the shell actually drew.
                         .padding(.bottom, insets.bottom + chromeMetrics.occupiedBottomHeight + ModulaSpacing.xs)
                         .ignoresSafeArea()
-                        .highPriorityGesture(edgeOpenGesture(width: width))
-                        .accessibilityHidden(true)
                 }
 
                 // Modules Dock is rendered exactly once, below, by SpatialDockLayer.

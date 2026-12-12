@@ -556,33 +556,94 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         XCTAssertNil(ProductHubDistricts.index(of: districts, place: .yours, kind: "module"))
     }
 
-    /// A fixed scrubber: the selection follows the finger, the same
-    /// direction a tap on the node it moves towards would go.
-    func testDetentsFollowTheFingerClampAndNeverWrap() {
-        XCTAssertEqual(ProductHubDistricts.detent(start: 0, translationY: 44, count: 5), 1)
-        XCTAssertEqual(ProductHubDistricts.detent(start: 2, translationY: -44, count: 5), 1)
-        XCTAssertEqual(ProductHubDistricts.detent(start: 0, translationY: -400, count: 5), 0)
-        XCTAssertEqual(ProductHubDistricts.detent(start: 4, translationY: 400, count: 5), 4)
-        XCTAssertEqual(ProductHubDistricts.detent(start: 2, translationY: 20, count: 5), 2)
+    /// A looping reel through a fixed notch: content follows the
+    /// finger, the position is continuous and unwrapped, and either
+    /// end comes round again with no seam.
+    func testReelLoopsAndFollowsTheFinger() {
+        let pitch = ProductHubDistricts.pitch
+        // Drag up one pitch: the next district. Down: the one above.
+        XCTAssertEqual(ProductHubDistricts.reelPosition(start: 0, translationY: -pitch), 1)
+        XCTAssertEqual(ProductHubDistricts.reelPosition(start: 2, translationY: pitch), 1)
+        // Continuous between detents, not stepped.
+        XCTAssertEqual(ProductHubDistricts.reelPosition(start: 2, translationY: -pitch / 2), 2.5)
+        // The loop: past Updates is Discover, before Discover is Updates.
+        XCTAssertEqual(ProductHubDistricts.wrapped(5, count: 5), 0)
+        XCTAssertEqual(ProductHubDistricts.wrapped(-1, count: 5), 4)
+        XCTAssertEqual(ProductHubDistricts.wrapped(12, count: 5), 2)
+        XCTAssertEqual(ProductHubDistricts.wrapped(-7, count: 5), 3)
+        XCTAssertEqual(ProductHubDistricts.wrapped(3, count: 0), 0)
+        XCTAssertEqual(ProductHubDistricts.detent(position: 4.6), 5)
+        XCTAssertEqual(
+            ProductHubDistricts.wrapped(ProductHubDistricts.detent(position: 4.6), count: 5), 0)
     }
 
-    /// Only the ring moves, and its absolute position is the finger's:
-    /// no snap when the detent flips, resistance only past an end.
-    func testRingOffsetIsContinuousAcrossADetent() {
-        func ringPosition(_ translationY: CGFloat) -> CGFloat {
-            let index = ProductHubDistricts.detent(start: 2, translationY: translationY, count: 5)
-            return CGFloat(index - 2) * ProductHubDistricts.pitch
-                + ProductHubDistricts.ringOffset(start: 2, translationY: translationY, count: 5)
-        }
-        for translationY in stride(from: CGFloat(-88), through: 88, by: 4) {
-            XCTAssertEqual(ringPosition(translationY), translationY, accuracy: 0.001)
-            XCTAssertEqual(ringPosition(translationY + 2) - ringPosition(translationY), 2, accuracy: 0.001)
-        }
-        // Past the last node the ring resists instead of travelling on.
-        XCTAssertLessThanOrEqual(
-            ProductHubDistricts.ringOffset(start: 4, translationY: 400, count: 5), 28)
+    /// A flick carries the reel a little past the finger, never
+    /// spins it round the Hub; a gentle release stays where it was.
+    func testSettleBelievesTheFlickOnlySoFar() {
+        let pitch = ProductHubDistricts.pitch
+        // No velocity: nearest detent to the finger.
+        XCTAssertEqual(ProductHubDistricts.settleTarget(
+            start: 2, translationY: -pitch * 0.4, predictedY: -pitch * 0.4), 2)
+        // A real flick up carries one district further.
+        XCTAssertEqual(ProductHubDistricts.settleTarget(
+            start: 2, translationY: -pitch * 0.6, predictedY: -pitch * 1.6), 4)
+        // An absurd prediction is believed for a district and a half.
+        XCTAssertEqual(ProductHubDistricts.settleTarget(
+            start: 2, translationY: 0, predictedY: -4000), 4)
+        XCTAssertEqual(ProductHubDistricts.settleTarget(
+            start: 2, translationY: 0, predictedY: 4000), 1)
+    }
+
+    /// The notch's geometry: the named pill gets room, neighbours
+    /// peek inside the cut, longer names get longer pills, and the
+    /// whole window can never reach the tab capsule.
+    func testNotchGeometryAndPlacement() {
+        XCTAssertEqual(ProductHubDistricts.slotOffset(distance: 0), 0)
+        XCTAssertEqual(ProductHubDistricts.slotOffset(distance: 1), 76)
+        XCTAssertEqual(ProductHubDistricts.slotOffset(distance: -1), -76)
+        // Second neighbour compresses towards the end, still inside
+        // the 220pt notch's half by the time it has faded.
+        XCTAssertEqual(ProductHubDistricts.slotOffset(distance: 2), 118)
+        XCTAssertGreaterThan(ProductHubDistricts.pillHeight(title: "Integrations"),
+                             ProductHubDistricts.pillHeight(title: "Gubic"))
+        XCTAssertLessThanOrEqual(ProductHubDistricts.pillHeight(title: "A very long district"), 112)
+        // A tall phone: a little above the middle.
+        let tall = ProductHubDistricts.notchTop(containerHeight: 800, bottomClearance: 84)
+        XCTAssertEqual(tall, 800 * 0.46 - 110)
+        // A short container: chrome clearance wins over the wanted spot.
+        let short = ProductHubDistricts.notchTop(containerHeight: 420, bottomClearance: 84)
+        XCTAssertLessThanOrEqual(short + ProductHubDistricts.notchHeight, 420 - 84)
+        // Shorter still: never negative, never under the capsule by choice.
         XCTAssertGreaterThanOrEqual(
-            ProductHubDistricts.ringOffset(start: 0, translationY: -400, count: 5), -28)
+            ProductHubDistricts.notchTop(containerHeight: 260, bottomClearance: 84), 0)
+        // Taps: middle is the named list, neighbours are a step.
+        XCTAssertNil(ProductHubDistricts.tapStep(locationY: 110))
+        XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 20), -1)
+        XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 200), 1)
+    }
+
+    /// The shell strip yields exactly the notch window, on that side
+    /// only, measured -- the rest of the edge stays the shell's.
+    func testEdgeStripYieldsOnlyTheNotchWindow() {
+        let strip = CGRect(x: 365, y: 100, width: 28, height: 600)
+        let window = SpatialEdgeNotchWindow(owner: "hub", side: .right, minY: 300, maxY: 520)
+        XCTAssertEqual(
+            SpatialEdgeNotchWindow.segments(stripFrame: strip, side: .right, window: window),
+            [.init(top: 0, height: 200), .init(top: 420, height: 180)])
+        // Other side, no window, unmeasured: whole, whole, nothing.
+        XCTAssertEqual(
+            SpatialEdgeNotchWindow.segments(stripFrame: strip, side: .left, window: window),
+            [.init(top: 0, height: 600)])
+        XCTAssertEqual(
+            SpatialEdgeNotchWindow.segments(stripFrame: strip, side: .right, window: nil),
+            [.init(top: 0, height: 600)])
+        XCTAssertTrue(SpatialEdgeNotchWindow.segments(
+            stripFrame: .zero, side: .right, window: window).isEmpty)
+        // A window hanging off either end clamps, with no empty segment.
+        let high = SpatialEdgeNotchWindow(owner: "hub", side: .right, minY: 0, maxY: 250)
+        XCTAssertEqual(
+            SpatialEdgeNotchWindow.segments(stripFrame: strip, side: .right, window: high),
+            [.init(top: 150, height: 450)])
     }
 
     /// The place swipe and Browse cannot make the spine vanish: with
@@ -623,24 +684,22 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         XCTAssertFalse(ProductHubDistricts.meetsMinimum(districts: districts, items: waiting))
     }
 
-    func testPanelIsCappedAtTheNodeWindow() {
-        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 5), 5 * ProductHubDistricts.pitch)
-        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 14),
-                       CGFloat(ProductHubDistricts.maximumVisible) * ProductHubDistricts.pitch)
+    func testPanelIsCappedAtTheNotch() {
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 4), 4 * ProductHubDistricts.rowHeight)
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 14), ProductHubDistricts.notchHeight)
     }
 
-    func testWindowAndArbitration() {
-        XCTAssertEqual(ProductHubDistricts.window(count: 5, current: 4), 0..<5)
-        XCTAssertEqual(ProductHubDistricts.window(count: 12, current: 11), 5..<12)
+    func testArbitration() {
         XCTAssertNil(ProductHubDistricts.isVertical(translation: CGSize(width: 4, height: 4)))
         XCTAssertEqual(ProductHubDistricts.isVertical(translation: CGSize(width: 30, height: 4)), false)
         XCTAssertEqual(ProductHubDistricts.isVertical(translation: CGSize(width: 4, height: 30)), true)
         XCTAssertTrue(ProductHubDistricts.isCancel(translationX: -80, side: .right))
         XCTAssertFalse(ProductHubDistricts.isCancel(translationX: 80, side: .right))
         XCTAssertTrue(ProductHubDistricts.isCancel(translationX: 80, side: .left))
-        // The spine never sits under the shell's 28pt / 22pt edge strips.
-        XCTAssertGreaterThan(ProductHubSpineSide.right.edgeClearance, 28)
-        XCTAssertGreaterThan(ProductHubSpineSide.left.edgeClearance, 22)
+        // Flush, not floating: the cut is shallower than its target,
+        // and the target is a full one.
+        XCTAssertLessThan(ProductHubDistricts.notchDepth, ProductHubDistricts.hitWidth)
+        XCTAssertEqual(ProductHubDistricts.hitWidth, 44)
     }
 
     // MARK: Polish P1-P3 (POLISH-SELECTION)
@@ -751,46 +810,16 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         XCTAssertTrue(store.isSeen(accountID: ""))
     }
 
-    /// The flag sits on its node, clamped inside the window at the ends
-    /// and at larger type, including in a scrolled seven-node window.
-    func testFlagAnchoredToNodeAndClamped() {
-        let pitch = ProductHubDistricts.pitch
-        // Five districts, 220pt window: centres at 22...198.
-        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 2, count: 5), 0)
-        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 0, count: 5), -2 * pitch)
-        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 4, count: 5), 2 * pitch)
-        // A tall flag at an end is held inside, not clipped.
-        XCTAssertEqual(
-            ProductHubDistricts.flagOffset(current: 0, count: 5, flagHeight: 80),
-            40 - 110)
-        XCTAssertEqual(
-            ProductHubDistricts.flagOffset(current: 4, count: 5, flagHeight: 80),
-            110 - 40)
-        // Mid-scrub it follows the ring; past an end the clamp wins.
-        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 2, count: 5, ringOffset: 12), 12)
-        XCTAssertEqual(
-            ProductHubDistricts.flagOffset(current: 4, count: 5, ringOffset: 28, flagHeight: 80),
-            110 - 40)
-        // Twelve districts: the last window is 5..<12, so 11 is its end.
-        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 11, count: 12), 3 * pitch)
-        XCTAssertEqual(ProductHubDistricts.flagOffset(current: 0, count: 0), 0)
-    }
-
-    /// The panel grows from the current node on the spine's edge;
+    /// The panel grows from the notch's centre on the spine's edge;
     /// Reduce Motion is the fade alone.
     func testPanelEntranceBySideAndReduceMotion() {
         XCTAssertEqual(
-            ProductHubDistricts.panelEntrance(reduceMotion: true, side: .right, current: 2, count: 5),
-            .fade)
+            ProductHubDistricts.panelEntrance(reduceMotion: true, side: .right), .fade)
         XCTAssertEqual(
-            ProductHubDistricts.panelEntrance(reduceMotion: false, side: .right, current: 0, count: 5),
-            .grow(UnitPoint(x: 1, y: 0.5 / 5)))
+            ProductHubDistricts.panelEntrance(reduceMotion: false, side: .right),
+            .grow(UnitPoint(x: 1, y: 0.5)))
         XCTAssertEqual(
-            ProductHubDistricts.panelEntrance(reduceMotion: false, side: .left, current: 4, count: 5),
-            .grow(UnitPoint(x: 0, y: 4.5 / 5)))
-        // Scrolled window: 11 of 12 is the last visible node.
-        XCTAssertEqual(
-            ProductHubDistricts.panelEntrance(reduceMotion: false, side: .right, current: 11, count: 12),
-            .grow(UnitPoint(x: 1, y: 6.5 / 7)))
+            ProductHubDistricts.panelEntrance(reduceMotion: false, side: .left),
+            .grow(UnitPoint(x: 0, y: 0.5)))
     }
 }

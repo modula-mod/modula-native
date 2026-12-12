@@ -173,12 +173,15 @@ struct ShellSidebarContainer<Content: View>: View {
                         // must not disable the left-edge open (it disabled the Profile swipe on the right).
                         if !presented,
                            !app.navigation.selectedStackHasPushedViews, app.navigation.presented == nil {
-                            Color.clear
-                                .frame(width: 22)
-                                .contentShape(Rectangle())
+                            // Minus any notch window cut into this
+                            // edge (a left-handed Product Hub reel):
+                            // that one bounded window is the reel's,
+                            // the rest of the edge stays the sidebar's.
+                            SpatialEdgeActivationStrip(
+                                width: 22, side: .left,
+                                window: app.navigation.spatial.edgeNotchWindow,
+                                gesture: { openDrag(width: fullWidth) })
                                 .ignoresSafeArea(edges: .leading)
-                                .highPriorityGesture(openDrag(width: fullWidth))
-                                .accessibilityHidden(true)
                         }
                     }
 
