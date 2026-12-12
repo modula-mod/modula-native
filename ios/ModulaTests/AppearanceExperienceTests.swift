@@ -206,3 +206,61 @@ final class HapticGateTests: XCTestCase {
         XCTAssertEqual(Set(AppearanceStore.HapticIntensity.allCases), [.off, .light, .standard, .strong])
     }
 }
+
+/// Find 218: the shared glass kit's accessibility resolver. The drawing
+/// itself (opaque fill, regular-not-clear glass, border strength) is a
+/// phone check; what is pinned here is that no combination of the system
+/// settings and Modula's own choice is dropped or switched off.
+@MainActor
+final class ModulaGlassAccessibilityTests: XCTestCase {
+    func testTruthTableHonoursBothSources() {
+        // Every combination, spelled out rather than recomputed: system
+        // Reduce Transparency x system contrast x the in-app choice.
+        let table: [(systemReduceTransparency: Bool, systemContrast: ColorSchemeContrast,
+                     inApp: AppearanceStore.ContrastTransparency,
+                     opaque: Bool, increasedContrast: Bool)] = [
+            (false, .standard, .standard, false, false),
+            (false, .standard, .higherContrast, false, true),
+            (false, .standard, .reduceTransparency, true, false),
+            (false, .increased, .standard, false, true),
+            (false, .increased, .higherContrast, false, true),
+            // Conflicting: system increased contrast, in-app Reduce
+            // Transparency. Both are honoured, neither wins outright.
+            (false, .increased, .reduceTransparency, true, true),
+            (true, .standard, .standard, true, false),
+            // Conflicting the other way: system Reduce Transparency,
+            // in-app Higher Contrast — opaque, and still bordered.
+            (true, .standard, .higherContrast, true, true),
+            (true, .standard, .reduceTransparency, true, false),
+            (true, .increased, .standard, true, true),
+            (true, .increased, .higherContrast, true, true),
+            (true, .increased, .reduceTransparency, true, true),
+        ]
+        XCTAssertEqual(table.count, 2 * 2 * AppearanceStore.ContrastTransparency.allCases.count)
+        for row in table {
+            let resolved = ModulaGlassAccessibility.resolve(
+                systemReduceTransparency: row.systemReduceTransparency,
+                systemContrast: row.systemContrast,
+                inApp: row.inApp)
+            XCTAssertEqual(resolved,
+                           ModulaGlassAccessibility(opaque: row.opaque, increasedContrast: row.increasedContrast),
+                           "systemRT=\(row.systemReduceTransparency) systemContrast=\(row.systemContrast) inApp=\(row.inApp)")
+        }
+    }
+
+    func testInAppStandardNeverSwitchesASystemSettingOff() {
+        XCTAssertTrue(ModulaGlassAccessibility.resolve(systemReduceTransparency: true, systemContrast: .standard, inApp: .standard).opaque)
+        XCTAssertTrue(ModulaGlassAccessibility.resolve(systemReduceTransparency: false, systemContrast: .increased, inApp: .standard).increasedContrast)
+    }
+
+    func testUninjectedEnvironmentIsStandard() {
+        // Previews and tests that never go through AppGateHost keep the
+        // system-only answer instead of inheriting a stray choice.
+        XCTAssertEqual(EnvironmentValues().modulaContrastTransparency, .standard)
+    }
+
+    func testIncreasedContrastBorderIsOneTunableConstant() {
+        XCTAssertEqual(ModulaGlassAccessibility.increasedContrastBorderOpacity, 0.4)
+        XCTAssertEqual(ModulaGlassAccessibility.increasedContrastBorderWidth, 1)
+    }
+}

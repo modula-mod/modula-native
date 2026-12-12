@@ -119,26 +119,35 @@ struct ModulaPolishKeyboardCommands: Commands {
     var environment: AppEnvironment
 
     var body: some Commands {
+        // Find 247: every chord and title comes from the one registry,
+        // and a chord under a registered context claim is not attached here.
+        let active = ModulaKeyboardContextStore.shared.activeScopes
         CommandMenu("Go") {
             ForEach(Array(environment.navigation.visibleTabs.enumerated()), id: \.element) { index, tab in
-                Button(tab.title) { go { environment.navigation.select(tab) } }
-                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                if let entry = ModulaShortcutRegistry.tab(index: index, title: tab.title) {
+                    Button(entry.title) { go { environment.navigation.select(tab) } }
+                        .modulaShortcut(entry, activeScopes: active)
+                } else {
+                    // Past the ninth tab there is no single-digit chord;
+                    // the menu item stays, without one.
+                    Button(tab.title) { go { environment.navigation.select(tab) } }
+                }
             }
-            Button("Profile") { go { environment.navigation.select(.profile) } }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button(ModulaShortcutRegistry.profile.title) { go { environment.navigation.select(.profile) } }
+                .modulaShortcut(ModulaShortcutRegistry.profile, activeScopes: active)
             Divider()
-            Button("Scroll to Top") { go { ModulaTabReselect.post(environment.navigation.selectedTab) } }
-                .keyboardShortcut(.upArrow, modifiers: .command)
-            Button("Saved") { go { environment.openRouted(.saved(.root)) } }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-            Button("Drafts") { go { environment.openRouted(.drafts(.root)) } }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-            Button("Messages") { go { environment.openRouted(.messages(.inbox)) } }
-                .keyboardShortcut("m", modifiers: [.command, .shift])
-            Button("Settings") { go { environment.openRouted(.settings(.root)) } }
-                .keyboardShortcut(",", modifiers: .command)
-            Button("Toggle Sidebar") { go { environment.navigation.sidebarPresented.toggle() } }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
+            Button(ModulaShortcutRegistry.scrollToTop.title) { go { ModulaTabReselect.post(environment.navigation.selectedTab) } }
+                .modulaShortcut(ModulaShortcutRegistry.scrollToTop, activeScopes: active)
+            Button(ModulaShortcutRegistry.saved.title) { go { environment.openRouted(.saved(.root)) } }
+                .modulaShortcut(ModulaShortcutRegistry.saved, activeScopes: active)
+            Button(ModulaShortcutRegistry.drafts.title) { go { environment.openRouted(.drafts(.root)) } }
+                .modulaShortcut(ModulaShortcutRegistry.drafts, activeScopes: active)
+            Button(ModulaShortcutRegistry.messages.title) { go { environment.openRouted(.messages(.inbox)) } }
+                .modulaShortcut(ModulaShortcutRegistry.messages, activeScopes: active)
+            Button(ModulaShortcutRegistry.settings.title) { go { environment.openRouted(.settings(.root)) } }
+                .modulaShortcut(ModulaShortcutRegistry.settings, activeScopes: active)
+            Button(ModulaShortcutRegistry.toggleSidebar.title) { go { environment.navigation.sidebarPresented.toggle() } }
+                .modulaShortcut(ModulaShortcutRegistry.toggleSidebar, activeScopes: active)
         }
     }
 

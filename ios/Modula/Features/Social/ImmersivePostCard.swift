@@ -342,7 +342,7 @@ struct ImmersivePostCard: View {
     @ViewBuilder
     private var translationBlock: some View {
         if showsTranslation, let text = post.text, !text.isEmpty {
-            PostTranslationControl(text: text, autoStart: true, explicitRequest: true)
+            PostTranslationControl(text: ModulaRichText.plainText(text), autoStart: true, explicitRequest: true)
                 .padding(.horizontal, 10)
                 .transition(.opacity.combined(with: .move(edge: .top)))
         }
