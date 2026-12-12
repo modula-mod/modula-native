@@ -40,6 +40,12 @@ enum ModulaMarkup {
         "blue": .systemBlue, "indigo": .systemIndigo, "purple": .systemPurple, "pink": .systemPink, "gray": .systemGray,
     ]
 
+    /// Find 253a: the only text an unrevealed run contributes to a rendered
+    /// string. One fixed wording per kind, never length-proportional and
+    /// never a word or character count, so it cannot leak what it hides.
+    static let hiddenSpoilerPlaceholder = "Spoiler hidden"
+    static let hiddenDetailsPlaceholder = "Details hidden"
+
     private static func rx(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p, options: []) }
 
     private static let inline: [(MarkupStyle, NSRegularExpression, Int, Int)] = [
@@ -124,6 +130,17 @@ enum ModulaMarkup {
         }
 
         func free(_ r: NSRange) -> Bool { !protected.contains { NSIntersectionRange($0, r).length > 0 } }
+        // Find 253a: a spoiler or details body may contain a whole code span
+        // or block. Rejecting the hidden run for that (the old `free` test)
+        // left the entire spoiler as literal, readable text. Code that
+        // crosses the hidden boundary, or contains the markers, still wins,
+        // so a spoiler written inside code stays code.
+        func freeExceptContained(_ r: NSRange, in containers: [NSRange]) -> Bool {
+            !protected.contains { p in
+                NSIntersectionRange(p, r).length > 0
+                    && !containers.contains { $0.location <= p.location && NSMaxRange(p) <= NSMaxRange($0) }
+            }
+        }
 
         // Inline code first (protects its content).
         for m in codeRx.matches(in: text, range: full) where free(m.range) {
@@ -136,7 +153,7 @@ enum ModulaMarkup {
             runs.append(MarkupRun(style: .link, content: textRange, markers: [MarkupMarker(range: NSRange(location: m.range.location, length: 1)), MarkupMarker(range: NSRange(location: NSMaxRange(textRange), length: NSMaxRange(m.range) - NSMaxRange(textRange)))], value: ns.substring(with: m.range(at: 2))))
         }
         // HTML whitelist.
-        for m in detailsRx.matches(in: text, range: full) where free(m.range) {
+        for m in detailsRx.matches(in: text, range: full) where freeExceptContained(m.range, in: [m.range(at: 1), m.range(at: 2)]) {
             let summary = m.range(at: 1), bodyR = m.range(at: 2)
             runs.append(MarkupRun(style: .summary, content: summary, markers: [MarkupMarker(range: NSRange(location: m.range.location, length: summary.location - m.range.location), replacement: "▸ ")]))
             runs.append(MarkupRun(style: .details, content: bodyR, markers: [MarkupMarker(range: NSRange(location: NSMaxRange(summary), length: bodyR.location - NSMaxRange(summary)), replacement: "\n"), MarkupMarker(range: NSRange(location: NSMaxRange(bodyR), length: NSMaxRange(m.range) - NSMaxRange(bodyR)))]))
@@ -157,9 +174,12 @@ enum ModulaMarkup {
         }
         // Inline delimiters.
         for (style, regex, open, close) in inline {
-            for m in regex.matches(in: text, range: full) where free(m.range) {
+            for m in regex.matches(in: text, range: full) where style == .spoiler ? freeExceptContained(m.range, in: [m.range(at: 1)]) : free(m.range) {
                 let overlapsMarker = runs.contains { run in run.markers.contains { NSIntersectionRange($0.range, m.range).length > 0 && !(NSLocationInRange($0.range.location, m.range(at: 1)) ) && $0.range.length > 0 && NSIntersectionRange($0.range, NSRange(location: m.range.location, length: open)).length > 0 } }
-                if overlapsMarker { continue }
+                // Find 253a: a spoiler is never dropped for starting inside
+                // another run's marker (a link address, an abbreviation
+                // title). Dropping it left the hidden text in a live link.
+                if overlapsMarker && style != .spoiler { continue }
                 runs.append(MarkupRun(style: style, content: m.range(at: 1), markers: [MarkupMarker(range: NSRange(location: m.range.location, length: open)), MarkupMarker(range: NSRange(location: NSMaxRange(m.range) - close, length: close))]))
             }
         }
@@ -183,15 +203,75 @@ enum ModulaMarkup {
         return value
     }
 
+    private struct HiddenRun {
+        var range: NSRange
+        var placeholder: String
+    }
+
+    /// Unrevealed spoiler/details content, with overlapping or nested runs
+    /// merged into one range each, in source order. Adjacent but separate
+    /// runs stay separate; empty details bodies hide nothing.
+    private static func hiddenRuns(in runs: [MarkupRun]) -> [HiddenRun] {
+        let found = runs.compactMap { run -> HiddenRun? in
+            guard run.content.length > 0 else { return nil }
+            switch run.style {
+            case .spoiler: return HiddenRun(range: run.content, placeholder: hiddenSpoilerPlaceholder)
+            case .details: return HiddenRun(range: run.content, placeholder: hiddenDetailsPlaceholder)
+            default: return nil
+            }
+        }.sorted {
+            $0.range.location < $1.range.location
+                || ($0.range.location == $1.range.location && $0.range.length > $1.range.length)
+        }
+        var merged: [HiddenRun] = []
+        for run in found {
+            if var last = merged.last, run.range.location < NSMaxRange(last.range) {
+                let end = max(NSMaxRange(last.range), NSMaxRange(run.range))
+                last.range = NSRange(location: last.range.location, length: end - last.range.location)
+                merged[merged.count - 1] = last
+            } else {
+                merged.append(run)
+            }
+        }
+        return merged
+    }
+
+    /// The source with every hidden run's content replaced by its fixed
+    /// placeholder, markers and visible markup kept. For the callers that
+    /// must work on source text: truncating a collapsed post (cutting the
+    /// raw text could remove a closing marker and expose the spoiler) and
+    /// detecting links (a link inside a spoiler must not become a card or a
+    /// preconnect). Unclosed markers are not a recognised spoiler and stay
+    /// literal, exactly as the parser has always treated them.
+    static func redactingHiddenContent(in text: String) -> String {
+        let hidden = hiddenRuns(in: parse(text))
+        guard !hidden.isEmpty else { return text }
+        let result = NSMutableString(string: text)
+        for run in hidden.reversed() {
+            result.replaceCharacters(in: run.range, with: run.placeholder)
+        }
+        return result as String
+    }
+
     private static func renderUncached(_ text: String, revealSpoilers: Bool) -> AttributedString {
         let runs = parse(text)
         var result = PostTextLinks.attributed(text)
         guard !runs.isEmpty else { return result }
+        // Find 253a: unrevealed content is removed below, not recoloured.
+        // Clear-coloured characters were still the string VoiceOver read,
+        // the share excerpt and the caption.
+        let hidden = revealSpoilers ? [] : hiddenRuns(in: runs)
         func range(_ r: NSRange) -> Range<AttributedString.Index>? {
             guard r.length > 0, let sr = Range(r, in: text) else { return nil }
             return Range(sr, in: result)
         }
         for run in runs {
+            // A link whose label or address touches hidden content is not
+            // applied at all: its address must not survive on visible text.
+            if run.style == .link, hidden.contains(where: { h in
+                NSIntersectionRange(h.range, run.content).length > 0
+                    || run.markers.contains { NSIntersectionRange(h.range, $0.range).length > 0 }
+            }) { continue }
             guard let r = range(run.content) else { continue }
             switch run.style {
             case .bold: result[r].inlinePresentationIntent = (result[r].inlinePresentationIntent ?? []).union(.stronglyEmphasized)
@@ -208,12 +288,11 @@ enum ModulaMarkup {
             case .color: if let c = colors[run.value ?? ""] { result[r].foregroundColor = c }
             case .link: if let url = URL(string: run.value ?? "") { result[r].link = url; result[r].foregroundColor = .accentColor; result[r].underlineStyle = .single }
             case .spoiler:
+                // Unrevealed: replaced by the fixed placeholder below.
                 if revealSpoilers { result[r].backgroundColor = Color.secondary.opacity(0.12) }
-                else { result[r].foregroundColor = .clear; result[r].backgroundColor = Color.secondary.opacity(0.45); result[r].link = nil }
             case .summary: result[r].inlinePresentationIntent = .stronglyEmphasized
             case .details:
-                if !revealSpoilers { result[r].foregroundColor = .clear; result[r].font = .system(size: 1) }
-                else { result[r].foregroundColor = .secondary }
+                if revealSpoilers { result[r].foregroundColor = .secondary }
             case .heading(let level): result[r].font = level == 1 ? .title3.bold() : (level == 2 ? .headline : .subheadline.bold())
             case .quote: result[r].foregroundColor = .secondary; result[r].inlinePresentationIntent = .emphasized
             case .codeBlock: result[r].inlinePresentationIntent = .code; result[r].backgroundColor = Color.secondary.opacity(0.12)
@@ -221,20 +300,39 @@ enum ModulaMarkup {
             case .bullet, .numbered, .divider: break
             }
         }
-        // Markers: remove or replace, back to front.
-        var markers = runs.flatMap(\.markers).filter { $0.range.length > 0 }
-        markers.sort { $0.range.location > $1.range.location }
+        // Hidden runs and markers together, back to front over the original
+        // UTF-16 ranges. A marker inside or crossing hidden content is
+        // dropped with it, so formatting, links, mentions or code inside a
+        // spoiler can neither leak a fragment nor leave a live link; the
+        // placeholder is a fresh, unstyled piece.
+        struct Edit {
+            var range: NSRange
+            var replacement: String?
+            var hidden: Bool
+        }
+        var edits = hidden.map { Edit(range: $0.range, replacement: $0.placeholder, hidden: true) }
+        edits += runs.flatMap(\.markers)
+            .filter { marker in
+                marker.range.length > 0
+                    && !hidden.contains { NSIntersectionRange($0.range, marker.range).length > 0 }
+            }
+            .map { Edit(range: $0.range, replacement: $0.replacement, hidden: false) }
+        edits.sort {
+            $0.range.location > $1.range.location
+                || ($0.range.location == $1.range.location && $0.hidden && !$1.hidden)
+        }
         var lastStart = Int.max
-        for marker in markers where NSMaxRange(marker.range) <= lastStart {
-            guard let sr = Range(marker.range, in: text), let ar = Range(sr, in: result) else { continue }
-            if let rep = marker.replacement {
+        for edit in edits where NSMaxRange(edit.range) <= lastStart {
+            guard let sr = Range(edit.range, in: text), let ar = Range(sr, in: result) else { continue }
+            if let rep = edit.replacement {
                 var piece = AttributedString(rep)
                 piece.foregroundColor = .secondary
+                if edit.hidden { piece.backgroundColor = Color.secondary.opacity(0.18) }
                 result.replaceSubrange(ar, with: piece)
             } else {
                 result.removeSubrange(ar)
             }
-            lastStart = marker.range.location
+            lastStart = edit.range.location
         }
         return result
     }
