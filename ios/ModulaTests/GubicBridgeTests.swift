@@ -556,4 +556,26 @@ final class ProductHubOverhaulBTests: XCTestCase {
                                                             installedHere: true)
             .contains("installed on this iPhone"))
     }
+
+    func testReferenceDrawerShowsOnlyRealSuppliedFields() {
+        // Find 384: absent and blank fields stay absent; no placeholder,
+        // hint or answer-key slot exists in the content at all.
+        XCTAssertNil(GubicReferenceContent.summary(bundled: nil, server: nil))
+        XCTAssertNil(GubicReferenceContent.summary(bundled: "  \n ", server: nil))
+        XCTAssertEqual(GubicReferenceContent.summary(bundled: " Bundled. ", server: nil), "Bundled.")
+        XCTAssertTrue(GubicReferenceContent.facts(server: nil).isEmpty)
+        let sparse = GubicGame(json: .object(["gameId": .string("g"), "title": .string("Game"),
+                                              "genre": .string(" Puzzle ")]))!
+        XCTAssertEqual(GubicReferenceContent.facts(server: sparse),
+                       [GubicReferenceFact(label: "Genre", value: "Puzzle")])
+        // The bundled sample carries its own real summary and achievements.
+        XCTAssertEqual(GubicGameSource.sample.bundledSummary, GubicSampleGame.summary)
+        XCTAssertFalse(GubicGameSource.sample.localAchievements.isEmpty)
+    }
+
+    func testReferenceDrawerResumesOnlyWhatItPaused() {
+        XCTAssertTrue(GubicReferenceContent.resumesOnClose(wasPausedBeforeDrawer: false, processFailed: false))
+        XCTAssertFalse(GubicReferenceContent.resumesOnClose(wasPausedBeforeDrawer: true, processFailed: false))
+        XCTAssertFalse(GubicReferenceContent.resumesOnClose(wasPausedBeforeDrawer: false, processFailed: true))
+    }
 }
