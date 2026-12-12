@@ -80,8 +80,10 @@ struct ReelBackendCapabilities: Sendable, Equatable {
         static let templates = "/v1/reels/templates"
         static let series = "/v1/reels/series"
         static func remix(_ id: String) -> String { "/v1/reels/\(escape(id))/remixes" }
+        static func remixSettings(_ id: String) -> String { "/v1/reels/\(escape(id))/remix-settings" }
         static func trial(_ id: String) -> String { "/v1/reels/\(escape(id))/trial" }
         static func seriesItems(_ id: String) -> String { "/v1/reels/series/\(escape(id))/items" }
+        static func seriesItem(_ id: String, reelID: String) -> String { "/v1/reels/series/\(escape(id))/items/\(escape(reelID))" }
         static func views(_ id: String) -> String { "/v1/reels/\(escape(id))/views" }
         private static func escape(_ value: String) -> String {
             value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
@@ -204,78 +206,100 @@ actor GreenfieldReelRepository {
         }
     }
 
-    /// P7: server-published templates, when the sibling server PR lands.
-    /// Nil means "not live yet" — the caller uses the built-in catalogue.
-    func templates() async -> [ReelTemplate]? {
+    /// CM2: every remix / trial / series call returns a typed outcome.
+    /// Flattening to false/nil hid the difference between a creator's "no",
+    /// a conflict, rejected details, a missing route and being offline.
+
+    /// The source creator's per-kind permission, checked before editing.
+    /// A response without all three flags is not permission.
+    func remixSettings(reelID: String) async -> ReelValueOutcome<ReelRemixSettings> {
+        do {
+            let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.remixSettings(reelID))
+            guard let settings = ReelRemixSettings.decode(from: value, expectedReelID: reelID) else {
+                return .failed(.invalidResponse)
+            }
+            return .success(settings)
+        } catch {
+            return .failed(ReelServerFailure.from(error))
+        }
+    }
+
+    /// Server-published templates. An empty success is a real empty
+    /// catalogue; a failure is reported, not masked as built-ins.
+    func templates() async -> ReelValueOutcome<[ReelTemplate]> {
         do {
             let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.templates)
             let items = value["items"]?.array ?? value["templates"]?.array ?? value.array ?? []
-            let decoded = items.compactMap(ReelTemplate.decode(from:))
-            return decoded.isEmpty ? nil : decoded
-        } catch APIError.rejected(let status, _) where status == 404 {
-            return nil
+            return .success(items.compactMap(ReelTemplate.decode(from:)))
         } catch {
-            return nil
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    /// P7: link a published video post back to the reel it derives from.
-    /// False means the server does not have the route yet — the draft stays
-    /// local with `serverLinked == false`.
-    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> Bool {
+    /// Link a published standalone video back to the reel it derives from.
+    /// This is a metadata link only: no original media is composed into the
+    /// published video, and no clip window is invented for a stitch (the
+    /// editor blocks that handoff until real composition exists).
+    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> ReelActionOutcome {
         do {
-            // Canonical sibling route: POST /v1/reels/:id/remixes with reelId.
             let body: JSONValue = .object(["reelId": .string(remixReelID), "kind": .string(kind.rawValue)])
             _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.remix(sourceID), body: body)
-            return true
+            return .success
         } catch {
-            return false
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    /// P7: ask the server to treat a reel as a Trial Reel (non-followers first).
-    func requestTrial(reelID: String, durationHours: Int = 24) async -> Bool {
+    /// Ask the server to treat a reel as a Trial Reel (non-followers first).
+    func requestTrial(reelID: String, durationHours: Int = 24) async -> ReelActionOutcome {
         do {
-            // Sibling route: POST /v1/reels/:id/trial with durationHours
-            // (the server defaults to 24 when omitted).
             let body: JSONValue = .object(["durationHours": .number(Double(durationHours))])
             _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.trial(reelID), body: body)
-            return true
+            return .success
         } catch {
-            return false
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    /// P7: server-side series, when the sibling server PR lands.
-    func series() async -> [ReelSeries]? {
+    func series() async -> ReelValueOutcome<[ReelSeries]> {
         do {
             let value: JSONValue = try await client.authenticatedJSON("GET", path: ReelBackendCapabilities.Paths.series)
             let items = value["items"]?.array ?? value["series"]?.array ?? value.array ?? []
-            return items.compactMap(ReelSeries.decode(from:))
-        } catch APIError.rejected(let status, _) where status == 404 {
-            return nil
+            return .success(items.compactMap(ReelSeries.decode(from:)))
         } catch {
-            return nil
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    func createSeries(title: String, detail: String) async -> ReelSeries? {
+    func createSeries(title: String, detail: String) async -> ReelValueOutcome<ReelSeries> {
         do {
             let body: JSONValue = .object(["title": .string(title), "description": .string(detail)])
             let value: JSONValue = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.series, body: body)
-            return ReelSeries.decode(from: value["series"] ?? value)
+            guard let series = ReelSeries.decode(from: value["series"] ?? value) else {
+                return .failed(.invalidResponse)
+            }
+            return .success(series)
         } catch {
-            return nil
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    func addToSeries(seriesID: String, reelID: String) async -> Bool {
+    func addToSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
         do {
             let body: JSONValue = .object(["reelId": .string(reelID)])
             _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.seriesItems(seriesID), body: body)
-            return true
+            return .success
         } catch {
-            return false
+            return .failed(ReelServerFailure.from(error))
+        }
+    }
+
+    func removeFromSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
+        do {
+            _ = try await client.authenticatedJSON("DELETE", path: ReelBackendCapabilities.Paths.seriesItem(seriesID, reelID: reelID))
+            return .success
+        } catch {
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
@@ -431,17 +455,21 @@ final class ReelStore {
         return false
     }
 
-    // MARK: - P7 server sync (best-effort; nil/false = not live yet)
+    // MARK: - Remix / trial / series (typed outcomes, CM2)
 
-    func fetchServerTemplates() async -> [ReelTemplate]? {
+    func fetchRemixSettings(reelID: String) async -> ReelValueOutcome<ReelRemixSettings> {
+        await repository.remixSettings(reelID: reelID)
+    }
+
+    func fetchServerTemplates() async -> ReelValueOutcome<[ReelTemplate]> {
         await repository.templates()
     }
 
-    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> Bool {
+    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> ReelActionOutcome {
         await repository.linkRemix(sourceID: sourceID, remixReelID: remixReelID, kind: kind)
     }
 
-    func requestTrial(reelID: String, durationHours: Int = 24) async -> Bool {
+    func requestTrial(reelID: String, durationHours: Int = 24) async -> ReelActionOutcome {
         await repository.requestTrial(reelID: reelID, durationHours: durationHours)
     }
 
@@ -449,16 +477,20 @@ final class ReelStore {
         await repository.recordView(reelID: reelID, watchMs: watchMs, durationMs: durationMs)
     }
 
-    func fetchServerSeries() async -> [ReelSeries]? {
+    func fetchServerSeries() async -> ReelValueOutcome<[ReelSeries]> {
         await repository.series()
     }
 
-    func createServerSeries(title: String, detail: String) async -> ReelSeries? {
+    func createServerSeries(title: String, detail: String) async -> ReelValueOutcome<ReelSeries> {
         await repository.createSeries(title: title, detail: detail)
     }
 
-    func addToServerSeries(seriesID: String, reelID: String) async -> Bool {
+    func addToServerSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
         await repository.addToSeries(seriesID: seriesID, reelID: reelID)
+    }
+
+    func removeFromServerSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
+        await repository.removeFromSeries(seriesID: seriesID, reelID: reelID)
     }
 
     /// The remix draft waiting to be linked once its published reel lands.
@@ -487,23 +519,43 @@ final class ReelStore {
         guard let handoffAt, Date().timeIntervalSince(handoffAt) < 4 * 60 * 60,
               var draft = ReelRemixDraftStore.shared.draft(id: draftID),
               !draft.serverLinked else { return false }
-        let linked = await linkRemix(sourceID: draft.sourceReelID, remixReelID: postID, kind: draft.kind)
+        let outcome = await linkRemix(sourceID: draft.sourceReelID, remixReelID: postID, kind: draft.kind)
         draft.publishedPostID = postID
-        draft.serverLinked = linked
-        draft.status = linked ? .published : .serverPending
-        ReelRemixDraftStore.shared.upsert(draft)
-        if linked, draft.trial {
-            _ = await requestTrial(reelID: postID)
+        draft.serverLinked = outcome.succeeded
+        draft.linkFailure = outcome.failure
+        draft.status = outcome.succeeded ? .published : .serverPending
+        if draft.trial {
+            if outcome.succeeded {
+                // The result used to be discarded, so a trial that never
+                // started looked exactly like one that did. Record it on
+                // the draft, where Remix drafts shows it.
+                let trial = await requestTrial(reelID: postID)
+                draft.trialState = trial.succeeded ? .started : .notStarted
+                draft.trialFailure = trial.failure
+            } else {
+                draft.trialState = .notAttempted
+                draft.trialFailure = nil
+            }
         }
-        return linked
+        ReelRemixDraftStore.shared.upsert(draft)
+        return outcome.succeeded
     }
 
     /// Pull the server's series into the local store so the Series hub and
     /// the add-to-series sheet show server series, not just local ones.
-    /// Nil (route not live yet) leaves the local list untouched.
-    func syncServerSeries() async {
-        guard let server = await fetchServerSeries() else { return }
-        for item in server { ReelSeriesStore.shared.upsert(item) }
+    /// Pull only — there is no outbox, so a device-only series is never
+    /// uploaded, and the server copy wins for a series it returns.
+    /// Returns the failure, if any, so the screen can say the list may be
+    /// missing server series instead of presenting it as complete.
+    @discardableResult
+    func syncServerSeries() async -> ReelServerFailure? {
+        switch await fetchServerSeries() {
+        case .success(let server):
+            for item in server { ReelSeriesStore.shared.upsert(item) }
+            return nil
+        case .failed(let failure):
+            return failure
+        }
     }
 
     func index(of id: ReelID) -> Int? { items.firstIndex { $0.id == id } }

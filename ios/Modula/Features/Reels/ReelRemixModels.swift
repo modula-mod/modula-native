@@ -4,10 +4,13 @@ import Observation
 // MARK: - P7 Reels completion: Duet / Stitch / Remix / Series / Templates / Trial / retention
 //
 // The viewer, editor and templates in this file work against the FEATURES.md §12
-// P7 contract. Where the server side is still landing (sibling P7 server PR,
-// migration 141 — by-id ungate, remix/series/template routes), every server call
-// degrades to on-device storage: drafts, series and retention are kept locally
-// and the UI says so, instead of failing or inventing data.
+// P7 contract. CM2 truth slice: the composer does NOT compose a duet, stitch or
+// remix — it publishes the person's own standalone video, and the server can
+// only link that video back to the original. No layout, template timing, clip
+// slot, caption or attribution is applied by the composer, so nothing here may
+// promise otherwise. Server outcomes are typed (never flattened to Bool), a
+// local series is labelled device-only (there is no outbox, so it will not
+// sync), and retention stays on this device.
 
 // MARK: - Remix kinds
 
@@ -32,17 +35,20 @@ enum ReelRemixKind: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// What the viewer sees, in the TikTok / Instagram sense.
+    /// What actually happens today, not the TikTok / Instagram sense. The
+    /// composer publishes a standalone video; only the server link carries
+    /// the kind. Stitch cannot even link yet: the server requires a clip
+    /// window from the original, and no clip is taken.
     var explainer: String {
         switch self {
-        case .duet: "Your clip plays side by side with the original."
-        case .stitch: "Up to 5 seconds of the original plays first, then your clip."
-        case .remix: "Reuse this reel as the starting point for your own version."
+        case .duet: "Link your own standalone video to this reel as a duet. The original is not added to your video, and nothing plays side by side."
+        case .stitch: "A stitch needs a clip from the original. The composer cannot take that clip yet, so a stitch cannot be published today."
+        case .remix: "Link your own standalone video to this reel as a remix. The original is not added to your video."
         }
     }
 
-    /// Attribution line prepended to the published caption, so the original
-    /// creator is always credited.
+    /// Suggested attribution text for the draft note only. It is NOT
+    /// prepended to anything the composer publishes.
     func attributionLine(creatorHandle: String) -> String {
         let handle = creatorHandle.isEmpty ? "the creator" : "@\(creatorHandle)"
         return switch self {
@@ -51,6 +57,165 @@ enum ReelRemixKind: String, Codable, CaseIterable, Sendable {
         case .remix: "Remix of \(handle)’s reel"
         }
     }
+}
+
+// MARK: - Typed server outcomes (CM2)
+
+/// Why a remix / trial / series call did not land. These used to flatten to
+/// `false` / `nil`, so "the creator said no", "already a remix", "the details
+/// were rejected" and "you are offline" all read as "it will sync later".
+enum ReelServerFailure: String, Codable, Hashable, Sendable {
+    case forbidden
+    case conflict
+    case validation
+    case notFound
+    /// The route is not on this server build at all.
+    case unavailable
+    case offline
+    case unauthenticated
+    case server
+    case invalidResponse
+    case unknown
+
+    /// Plain reason, to follow "… because ".
+    var reason: String {
+        switch self {
+        case .forbidden: "the server did not allow it"
+        case .conflict: "it conflicts with what is already on the server"
+        case .validation: "the server rejected the details"
+        case .notFound: "it was not found on the server"
+        case .unavailable: "this is not available on the server yet"
+        case .offline: "you appear to be offline"
+        case .unauthenticated: "you need to sign in again"
+        case .server: "the server had a problem"
+        case .invalidResponse: "the server returned something the app could not read"
+        case .unknown: "something went wrong"
+        }
+    }
+
+    /// Only a call that plainly never reached a live route may fall back to
+    /// device-only storage. A refusal, a conflict or a 5xx (which may still
+    /// have been applied) must not quietly become a local copy.
+    var allowsDeviceOnlyFallback: Bool {
+        self == .offline || self == .unavailable
+    }
+
+    static func from(_ error: Error) -> ReelServerFailure {
+        if GreenfieldClient.isConnectivityFailure(error) { return .offline }
+        guard let api = error as? APIError else { return .unknown }
+        switch api {
+        case .routeNotFound:
+            return .unavailable
+        case .unauthenticated:
+            return .unauthenticated
+        case .invalidResponse:
+            return .invalidResponse
+        case .rejected(let status, let code), .dependencyRejected(let status, let code, _):
+            switch code {
+            case "FORBIDDEN", "PERMISSION_DENIED": return .forbidden
+            case "CONFLICT": return .conflict
+            case "VALIDATION_FAILED": return .validation
+            case "NOT_FOUND": return .notFound
+            case "UNAUTHENTICATED": return .unauthenticated
+            case "UNAVAILABLE": return .unavailable
+            default: break
+            }
+            switch status {
+            case 401: return .unauthenticated
+            case 403: return .forbidden
+            case 404: return .notFound
+            case 409: return .conflict
+            case 400, 422: return .validation
+            case 429, 500...599: return .server
+            default: return .unknown
+            }
+        case .unconfigured, .secureStorage, .accountChanged, .stepUpRequired:
+            return .unknown
+        }
+    }
+}
+
+enum ReelActionOutcome: Equatable, Sendable {
+    case success
+    case failed(ReelServerFailure)
+
+    var succeeded: Bool { self == .success }
+    var failure: ReelServerFailure? {
+        if case .failed(let failure) = self { return failure }
+        return nil
+    }
+}
+
+enum ReelValueOutcome<Value: Sendable>: Sendable {
+    case success(Value)
+    case failed(ReelServerFailure)
+}
+
+/// The source creator's per-kind permission, from
+/// GET /v1/reels/:id/remix-settings (server main: allowDuet / allowStitch /
+/// allowRemix, default allowed only when the server says so). Decoded
+/// strictly: a missing flag is not permission.
+struct ReelRemixSettings: Equatable, Sendable {
+    let allowDuet: Bool
+    let allowStitch: Bool
+    let allowRemix: Bool
+
+    func allows(_ kind: ReelRemixKind) -> Bool {
+        switch kind {
+        case .duet: allowDuet
+        case .stitch: allowStitch
+        case .remix: allowRemix
+        }
+    }
+
+    static func decode(from value: JSONValue, expectedReelID: String) -> ReelRemixSettings? {
+        if let reelID = value["reelId"]?.string, reelID != expectedReelID { return nil }
+        guard let allowDuet = value["allowDuet"]?.bool,
+              let allowStitch = value["allowStitch"]?.bool,
+              let allowRemix = value["allowRemix"]?.bool else { return nil }
+        return ReelRemixSettings(allowDuet: allowDuet, allowStitch: allowStitch, allowRemix: allowRemix)
+    }
+}
+
+/// Whether the editor may hand off to the composer at all. Fail closed:
+/// permission not checked, or not checkable, is not permission. Saving a
+/// draft note on this device stays allowed in every state.
+enum ReelRemixSettingsState: Equatable, Sendable {
+    case checking
+    case loaded(ReelRemixSettings)
+    case failed(ReelServerFailure)
+
+    func continueBlockReason(kind: ReelRemixKind) -> String? {
+        // The server requires clipStartMs/clipEndMs for a stitch and the
+        // composer takes no clip from the original, so this link could only
+        // ever fail validation — or worse, claim a clip that is not there.
+        if kind == .stitch {
+            return "Stitch is not available yet: the composer cannot take a clip from the original. You can save this as a draft note."
+        }
+        switch self {
+        case .checking:
+            return "Checking whether the creator allows this…"
+        case .failed(let failure):
+            return "Could not check whether the creator allows this, because \(failure.reason). You can save a draft note, but not continue until the check succeeds."
+        case .loaded(let settings):
+            return settings.allows(kind)
+                ? nil
+                : "The creator does not allow a \(kind.title.lowercased()) of this reel."
+        }
+    }
+
+    func canContinue(kind: ReelRemixKind) -> Bool {
+        continueBlockReason(kind: kind) == nil
+    }
+}
+
+/// What became of a draft's Trial request, recorded on the draft itself so
+/// the outcome is visible in Remix drafts instead of silently dropped.
+enum ReelTrialState: String, Codable, Hashable, Sendable {
+    case started
+    case notStarted
+    /// The remix link did not land, so no trial was ever requested.
+    case notAttempted
 }
 
 // MARK: - Templates
@@ -155,7 +320,8 @@ enum ReelRemixDraftStatus: String, Codable, Sendable {
         switch self {
         case .draft: "Draft"
         case .published: "Published"
-        case .serverPending: "Published — link pending"
+        // No retry queue exists, so "pending" would be a promise.
+        case .serverPending: "Published — not linked"
         }
     }
 }
@@ -173,15 +339,47 @@ struct ReelRemixDraft: Identifiable, Codable, Hashable, Sendable {
     /// resolve server ids).
     var templateSnapshot: ReelTemplate?
     var caption: String
-    /// Trial Reels (Instagram model): show to non-followers first and report
-    /// back before sharing widely. Stored on the draft; the server applies it
-    /// once the P7 server routes land.
+    /// Trial asked for on this draft. Requested only after a successful
+    /// server link; `trialState` records what actually became of it.
     var trial: Bool
     let createdAt: Date
     var status: ReelRemixDraftStatus
     var publishedPostID: String?
     /// True once POST /v1/reels/:id/remixes has linked this draft to its source.
     var serverLinked: Bool
+    /// Why the link did not land, when it was attempted and failed.
+    /// Optional so drafts saved before CM2 still decode.
+    var linkFailure: ReelServerFailure? = nil
+    var trialState: ReelTrialState? = nil
+    var trialFailure: ReelServerFailure? = nil
+
+    /// The published outcome, in words, for the drafts hub and the editor.
+    /// Empty while this is still an unpublished draft note.
+    var outcomeNotes: [String] {
+        guard status != .draft else { return [] }
+        var notes: [String] = []
+        if serverLinked {
+            notes.append("Linked to the original reel on the server. Your video itself is standalone — the original is not in it.")
+        } else if let linkFailure {
+            notes.append("Published as a standalone video — not linked to the original, because \(linkFailure.reason). Nothing will retry this link.")
+        } else {
+            notes.append("Published — whether it linked to the original was not recorded.")
+        }
+        if trial {
+            switch trialState {
+            case .started:
+                notes.append("Trial started: the server is showing it to non-followers first.")
+            case .notStarted:
+                let because = trialFailure.map { ", because \($0.reason)" } ?? ""
+                notes.append("Trial did not start\(because). The reel published normally.")
+            case .notAttempted:
+                notes.append("Trial was not requested, because the remix link did not land. The reel published normally.")
+            case nil:
+                notes.append("Whether the trial started was not recorded.")
+            }
+        }
+        return notes
+    }
 
     var template: ReelTemplate? {
         if let templateSnapshot { return templateSnapshot }
@@ -189,7 +387,9 @@ struct ReelRemixDraft: Identifiable, Codable, Hashable, Sendable {
         return ReelTemplate.builtIn.first { $0.id == templateID }
     }
 
-    /// Caption as published: attribution first, then the creator's own words.
+    /// Suggested caption text kept with the draft note: attribution first,
+    /// then the creator's own words. The composer never receives it, so it
+    /// is not the published caption unless the person types it there.
     var attributionCaption: String {
         let line = kind.attributionLine(creatorHandle: sourceCreatorHandle)
         let trimmed = caption.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -274,6 +474,18 @@ struct ReelSeries: Identifiable, Codable, Hashable, Sendable {
     var reelIDs: [String]
     let createdAt: Date
     var updatedAt: Date
+    /// True only for a series the server returned; false for one created on
+    /// this device. Nil for series stored before CM2, whose origin was not
+    /// recorded. There is no outbox: a device-only series will not sync.
+    var serverConfirmed: Bool? = nil
+
+    var storageLabel: String {
+        switch serverConfirmed {
+        case true: "On the server"
+        case false: "On this device only — it will not sync"
+        case nil: "Sync status unknown — treat it as on this device only"
+        }
+    }
 
     var episodeCount: Int { reelIDs.count }
 
@@ -296,7 +508,8 @@ struct ReelSeries: Identifiable, Codable, Hashable, Sendable {
                 ?? value["items"]?.array?.compactMap { $0["id"]?.string }
                 ?? value["reels"]?.array?.compactMap { $0["id"]?.string } ?? [],
             createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date(),
-            updatedAt: MessagingPayloadDecoder.decodeDate(value["updatedAt"]?.string) ?? Date()
+            updatedAt: MessagingPayloadDecoder.decodeDate(value["updatedAt"]?.string) ?? Date(),
+            serverConfirmed: true
         )
     }
 }
@@ -334,7 +547,8 @@ final class ReelSeriesStore {
             creatorID: creatorID,
             reelIDs: firstReelID.map { [$0] } ?? [],
             createdAt: Date(),
-            updatedAt: Date()
+            updatedAt: Date(),
+            serverConfirmed: false
         )
         series.insert(item, at: 0)
         save()

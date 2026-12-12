@@ -2,13 +2,15 @@ import SwiftUI
 
 // MARK: - P7 Reels completion UI: editor + templates + series + insights
 //
-// Duet / Stitch / Remix editing, reel templates, Series hubs, Trial Reels and
-// retention insights. Publishing a derived reel reuses the existing video
-// composer (the upload + POST /v1/posts pipeline): the editor saves a draft
-// with attribution and hands off to the composer, so no upload path is
-// duplicated and no unpublished server key is guessed. Server linking
-// (POST /v1/reels/:id/remixes, series routes, trial) is attempted best-effort
-// and the draft records whether it landed.
+// Duet / Stitch / Remix notes, template ideas, Series hubs, Trial Reels and
+// retention insights. CM2 truth: the video composer composes nothing — it
+// publishes the person's own standalone video and receives only a draft id,
+// so no layout, template timing or slots, caption or attribution is applied.
+// This screen says exactly that, checks the creator's remix settings before
+// any handoff, blocks stitch (no clip from the original can be taken), and
+// shows typed link / trial / series outcomes. A local series is device-only:
+// there is no outbox and it will not sync. Real composition is CM9, after the
+// owned composer files free up.
 
 // MARK: - Remix editor
 
@@ -20,6 +22,7 @@ struct ReelRemixEditorView: View {
     @State private var trial: Bool
     @State private var savedDraft: ReelRemixDraft?
     @State private var showTemplates = false
+    @State private var settingsState: ReelRemixSettingsState = .checking
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -48,8 +51,9 @@ struct ReelRemixEditorView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     sourceCard
                     kindPicker
+                    permissionNotice
+                    truthNotice
                     templateRow
-                    layoutPreview
                     captionField
                     trialRow
                     if let savedDraft {
@@ -76,7 +80,7 @@ struct ReelRemixEditorView: View {
                     app.reels.noteRemixHandoff(draftID: draft.id)
                     app.navigation.composeOrigin = .reels
                     app.navigation.open(.compose(.video))
-                    app.navigation.flash("Draft saved — record your side in the composer", symbol: "video.badge.plus")
+                    app.navigation.flash("Draft note saved — the composer publishes your own standalone video", symbol: "video.badge.plus")
                     dismiss()
                 } label: {
                     Label("Continue in composer", systemImage: "video.badge.plus")
@@ -85,11 +89,13 @@ struct ReelRemixEditorView: View {
                         .frame(height: 50)
                 }
                 .buttonStyle(.modulaPrimary)
+                .disabled(!settingsState.canContinue(kind: kind) || savedDraft?.serverLinked == true)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
                 .background(Color(.systemGroupedBackground))
                 .accessibilityIdentifier("reels.remix.publish")
             }
+            .task { await loadSettings() }
             .sheet(isPresented: $showTemplates) {
                 ReelTemplatePickerView(selected: template, kind: kind) { picked in
                     template = picked
@@ -157,7 +163,7 @@ struct ReelRemixEditorView: View {
                     Image(systemName: template.kind.symbol).font(.title3)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(template.title).font(.subheadline.weight(.semibold))
-                        Text("\(template.detail) · \(template.durationLabel) · \(template.slotCount) clips")
+                        Text("\(template.detail) · suggested \(template.durationLabel) · \(template.slotCount) clips (not applied)")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -165,63 +171,71 @@ struct ReelRemixEditorView: View {
                 .padding(12)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             } else {
-                Text("No template — freeform \(kind.title.lowercased()). Templates set the timing, slots and caption prompt.")
+                Text("No template idea. A template is only a note here — its timing and clip slots are not applied in the composer.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
         }
     }
 
-    /// Side-by-side (Duet) or stacked (Stitch / Remix) preview of the layout
-    /// the template produces. The original side shows the reel poster; the
-    /// creator side is a placeholder until the clip is recorded in the composer.
-    private var layoutPreview: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Layout").font(.headline)
-            Group {
-                if kind == .duet {
-                    HStack(spacing: 4) {
-                        previewPane(title: "Original", filled: true)
-                        previewPane(title: "Your clip", filled: false)
+    /// The creator's permission, checked before any handoff. Not checked,
+    /// or not checkable, blocks Continue — it never reads as allowed.
+    @ViewBuilder
+    private var permissionNotice: some View {
+        if savedDraft?.serverLinked == true {
+            // linkPublishedRemix is a no-op for a linked draft, so a second
+            // handoff would publish standalone and link nothing.
+            Label("This draft is already linked to the original. Start a new draft to publish another video.", systemImage: "link")
+                .font(.subheadline)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else if let reason = settingsState.continueBlockReason(kind: kind) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(reason, systemImage: "hand.raised")
+                    .font(.subheadline)
+                if case .failed = settingsState, kind != .stitch {
+                    Button("Check again") {
+                        Task { await loadSettings() }
                     }
-                } else {
-                    VStack(spacing: 4) {
-                        previewPane(title: kind == .stitch ? "Original first (up to 5 sec)" : "Original", filled: true)
-                        previewPane(title: "Your clip", filled: false)
-                    }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("reels.remix.settings.retry")
                 }
             }
-            .frame(height: kind == .duet ? 180 : 220)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text("Your clip is recorded or picked in the composer — this preview shows the layout only.")
-                .font(.caption).foregroundStyle(.secondary)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .accessibilityIdentifier("reels.remix.permission")
         }
     }
 
-    private func previewPane(title: String, filled: Bool) -> some View {
-        ZStack {
-            if filled {
-                Color(hex: source.posterColor ?? "#111111")
-            } else {
-                Color(.tertiarySystemFill)
-            }
-            VStack(spacing: 4) {
-                Image(systemName: filled ? "play.fill" : "video.badge.plus")
-                Text(title).font(.caption.weight(.semibold))
-            }
-            .foregroundStyle(.white)
+    private func loadSettings() async {
+        settingsState = .checking
+        switch await app.reels.fetchRemixSettings(reelID: source.id) {
+        case .success(let settings): settingsState = .loaded(settings)
+        case .failed(let failure): settingsState = .failed(failure)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// What the handoff really does today. There was a side-by-side /
+    /// stacked layout preview here; no code ever produced that layout.
+    private var truthNotice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("What happens today").font(.headline)
+            Text("The composer publishes your own standalone video. The original reel is not added to it — there is no side-by-side or clip-first layout yet — and the template idea, caption note and attribution below are not carried into the composer. After you publish, the app asks the server to link your video to the original, and Remix drafts shows whether that link and any trial actually landed.")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier("reels.remix.truth")
     }
 
     private var captionField: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Caption").font(.headline)
+            Text("Caption note").font(.headline)
             TextField("Add a caption", text: $caption, axis: .vertical)
                 .lineLimit(3...6)
                 .padding(12)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accessibilityIdentifier("reels.remix.caption")
-            Text("Published as “\(kind.attributionLine(creatorHandle: source.creator.handle))” followed by your caption, so the original creator is credited.")
+            Text("Kept with this draft only — it is not sent to the composer and nothing is credited automatically. To credit the creator, type “\(kind.attributionLine(creatorHandle: source.creator.handle))” and your caption in the composer itself.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -237,19 +251,27 @@ struct ReelRemixEditorView: View {
             }
             .accessibilityIdentifier("reels.remix.trial")
             if trial {
-                Text("When you publish, the app asks the server to start a 24-hour trial for this reel.")
+                Text("If the remix link lands after you publish, the app asks the server to start a 24-hour trial. It is not guaranteed — Remix drafts shows whether it started.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     private func savedNote(draft: ReelRemixDraft) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            Text(draft.serverLinked ? "Draft saved and linked to the original reel." : "Draft saved on this device. It links to the original reel when you publish it from the composer.")
-                .font(.subheadline)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Text(draft.status == .draft
+                    ? "Draft note saved on this device. Nothing has been published or linked."
+                    : draft.status.label)
+                    .font(.subheadline)
+            }
+            ForEach(draft.outcomeNotes, id: \.self) { note in
+                Text(note).font(.subheadline).foregroundStyle(.secondary)
+            }
         }
         .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
@@ -276,6 +298,7 @@ struct ReelTemplatePickerView: View {
     var onPick: (ReelTemplate?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var serverTemplates: [ReelTemplate] = []
+    @State private var loadFailure: ReelServerFailure?
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
@@ -313,9 +336,10 @@ struct ReelTemplatePickerView: View {
                             .accessibilityIdentifier("reels.template.none")
                     }
                 } header: {
-                    Text(serverTemplates.isEmpty ? "Built-in templates" : "Templates")
+                    Text(serverTemplates.isEmpty ? "Built-in template ideas" : "Template ideas")
                 } footer: {
-                    Text("Templates set the timing, clip slots and caption prompt for a Duet, Stitch or Remix.")
+                    Text(loadFailure.map { "Server templates could not be loaded, because \($0.reason). The built-in ideas below are notes only — timing and clip slots are not applied in the composer." }
+                        ?? "Ideas only — timing and clip slots are not applied in the composer. A caption prompt can fill your draft note.")
                 }
             }
             .navigationTitle("Reel templates")
@@ -326,8 +350,13 @@ struct ReelTemplatePickerView: View {
                 }
             }
             .task {
-                if let fetched = await app.reels.fetchServerTemplates(), !fetched.isEmpty {
+                switch await app.reels.fetchServerTemplates() {
+                case .success(let fetched):
                     serverTemplates = fetched
+                    loadFailure = nil
+                case .failed(let failure):
+                    // Said out loud in the footer, not masked as a catalogue.
+                    loadFailure = failure
                 }
             }
         }
@@ -350,6 +379,7 @@ struct ReelAddToSeriesSheet: View {
     @State private var newTitle = ""
     @State private var newDetail = ""
     @State private var notice: String?
+    @State private var isWorking = false
 
     var body: some View {
         NavigationStack {
@@ -362,7 +392,7 @@ struct ReelAddToSeriesSheet: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title).font(.headline)
-                                    Text(item.label).font(.caption).foregroundStyle(.secondary)
+                                    Text("\(item.label) · \(item.storageLabel)").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 8)
                                 if item.reelIDs.contains(reel.id) {
@@ -372,7 +402,7 @@ struct ReelAddToSeriesSheet: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(item.reelIDs.contains(reel.id))
+                        .disabled(item.reelIDs.contains(reel.id) || isWorking)
                         .accessibilityIdentifier("reels.series.add.\(item.id)")
                     }
                 } header: {
@@ -386,11 +416,11 @@ struct ReelAddToSeriesSheet: View {
                     Button("Create series with this reel") {
                         create()
                     }
-                    .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
                 } header: {
                     Text("New series")
                 } footer: {
-                    Text("A Series groups reels around one topic or story into episodes, in order.")
+                    Text("A Series groups reels around one topic or story into episodes, in order. A series created on this device only will not sync — there is no upload queue.")
                 }
                 if let notice {
                     Section { Text(notice).font(.subheadline).foregroundStyle(.secondary) }
@@ -403,46 +433,74 @@ struct ReelAddToSeriesSheet: View {
                     Button("Close") { dismiss() }
                 }
             }
-            .task { await app.reels.syncServerSeries() }
+            .task {
+                if let failure = await app.reels.syncServerSeries() {
+                    notice = "Server series could not be refreshed, because \(failure.reason). This list may be missing series that are on the server."
+                }
+            }
         }
     }
 
     private func add(reel: Reel, to item: ReelSeries) {
-        ReelSeriesStore.shared.add(reelID: reel.id, to: item)
-        Task {
-            let linked = await app.reels.addToServerSeries(seriesID: item.id, reelID: reel.id)
-            notice = linked
-                ? "Added to “\(item.title)”."
-                : "Added to “\(item.title)” on this device. It will sync once the Reels server update lands."
+        guard !isWorking else { return }
+        guard item.serverConfirmed == true else {
+            // No outbox exists, so do not call the server with a local id
+            // and do not promise a later sync.
+            ReelSeriesStore.shared.add(reelID: reel.id, to: item)
+            notice = "Added to “\(item.title)” on this device only. It will not sync."
+            HapticEngine.shared.play(.success)
+            return
         }
-        HapticEngine.shared.play(.success)
+        isWorking = true
+        Task {
+            let outcome = await app.reels.addToServerSeries(seriesID: item.id, reelID: reel.id)
+            isWorking = false
+            switch outcome {
+            case .success:
+                ReelSeriesStore.shared.add(reelID: reel.id, to: item)
+                notice = "Added to “\(item.title)” on the server."
+                HapticEngine.shared.play(.success)
+            case .failed(let failure):
+                // Not added anywhere: a local episode the server refused
+                // would diverge silently and vanish on the next pull.
+                notice = "Not added to “\(item.title)”, because \(failure.reason)."
+            }
+        }
     }
 
     private func create() {
         let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        let creatorID = app.profile.ownProfile?.id ?? ""
-        let item = ReelSeriesStore.shared.create(title: title, detail: newDetail, creatorID: creatorID, firstReelID: reel.id)
+        let detail = newDetail
+        guard !title.isEmpty, !isWorking else { return }
+        isWorking = true
         Task {
-            if let server = await app.reels.createServerSeries(title: title, detail: newDetail) {
-                // The server series starts empty, so add the reel to it first
-                // and then show only the server item — keeping the local one
-                // as well would list the same-titled series twice.
+            switch await app.reels.createServerSeries(title: title, detail: detail) {
+            case .success(let server):
+                ReelSeriesStore.shared.upsert(server)
                 let added = await app.reels.addToServerSeries(seriesID: server.id, reelID: reel.id)
-                ReelSeriesStore.shared.remove(item)
-                var merged = server
-                if added, !merged.reelIDs.contains(reel.id) { merged.reelIDs.append(reel.id) }
-                ReelSeriesStore.shared.upsert(merged)
-                notice = added
-                    ? "Series “\(title)” created."
-                    : "Series “\(title)” created on the server. The episode will sync once the Reels server update lands."
-            } else {
-                notice = "Series “\(title)” created on this device. It will sync once the Reels server update lands."
+                isWorking = false
+                switch added {
+                case .success:
+                    ReelSeriesStore.shared.add(reelID: reel.id, to: server)
+                    notice = "Series “\(title)” created on the server with this reel."
+                    HapticEngine.shared.play(.success)
+                case .failed(let failure):
+                    notice = "Series “\(title)” was created on the server, but this reel was not added, because \(failure.reason)."
+                }
+                newTitle = ""
+                newDetail = ""
+            case .failed(let failure) where failure.allowsDeviceOnlyFallback:
+                isWorking = false
+                let creatorID = app.profile.ownProfile?.id ?? ""
+                ReelSeriesStore.shared.create(title: title, detail: detail, creatorID: creatorID, firstReelID: reel.id)
+                notice = "Series “\(title)” created on this device only, because \(failure.reason). It will not sync."
+                newTitle = ""
+                newDetail = ""
+            case .failed(let failure):
+                isWorking = false
+                notice = "Series not created, because \(failure.reason)."
             }
         }
-        HapticEngine.shared.play(.success)
-        newTitle = ""
-        newDetail = ""
     }
 }
 
@@ -452,6 +510,7 @@ struct ReelSeriesDetailView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var confirmRemove: String?
+    @State private var notice: String?
 
     private var current: ReelSeries {
         ReelSeriesStore.shared.series(id: series.id) ?? series
@@ -463,7 +522,10 @@ struct ReelSeriesDetailView: View {
                 Section {
                     Text(current.detail.isEmpty ? "Episodic reels, in order." : current.detail)
                         .font(.subheadline).foregroundStyle(.secondary)
-                    Text(current.label).font(.caption).foregroundStyle(.secondary)
+                    Text("\(current.label) · \(current.storageLabel)").font(.caption).foregroundStyle(.secondary)
+                }
+                if let notice {
+                    Section { Text(notice).font(.subheadline).foregroundStyle(.secondary) }
                 }
                 Section("Episodes") {
                     if current.reelIDs.isEmpty {
@@ -488,11 +550,31 @@ struct ReelSeriesDetailView: View {
             )) {
                 Button("Remove", role: .destructive) {
                     if let id = confirmRemove {
-                        ReelSeriesStore.shared.remove(reelID: id, from: current)
+                        removeEpisode(id)
                     }
                     confirmRemove = nil
                 }
                 Button("Keep it", role: .cancel) { confirmRemove = nil }
+            }
+        }
+    }
+
+    private func removeEpisode(_ reelID: String) {
+        let item = current
+        guard item.serverConfirmed == true else {
+            ReelSeriesStore.shared.remove(reelID: reelID, from: item)
+            notice = "Episode removed on this device only."
+            return
+        }
+        Task {
+            switch await app.reels.removeFromServerSeries(seriesID: item.id, reelID: reelID) {
+            case .success:
+                ReelSeriesStore.shared.remove(reelID: reelID, from: item)
+                notice = "Episode removed on the server."
+            case .failed(let failure):
+                // Kept on screen: a local-only removal would reappear on
+                // the next server pull.
+                notice = "Episode not removed, because \(failure.reason)."
             }
         }
     }
@@ -559,7 +641,7 @@ struct ReelInsightsView: View {
                     Text("Likes \(ModulaCountFormat.compact(reel.engagement.likeCount) ?? "\(reel.engagement.likeCount)") · Comments \(ModulaCountFormat.compact(reel.engagement.replyCount) ?? "\(reel.engagement.replyCount)")")
                         .font(.subheadline).foregroundStyle(.secondary)
                 } footer: {
-                    Text("Retention is recorded on this device for now. Server-wide retention arrives with the Reels server update.")
+                    Text("These numbers are the watch data recorded on this device only. They are not server-wide retention.")
                 }
             }
             .navigationTitle("Reel insights")
@@ -606,6 +688,7 @@ struct ReelRemixDraftsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var editingDraft: ReelRemixDraft?
+    @State private var syncFailure: ReelServerFailure?
 
     var body: some View {
         NavigationStack {
@@ -630,10 +713,13 @@ struct ReelRemixDraftsView: View {
                                 if let template = draft.template {
                                     Text("Template: \(template.title)").font(.caption).foregroundStyle(.secondary)
                                 }
-                                if draft.trial {
-                                    Text("Trial reel").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                if draft.trial, draft.status == .draft {
+                                    Text("Trial asked for — requested only if the remix link lands").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                 }
-                                Text(draft.attributionCaption).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                ForEach(draft.outcomeNotes, id: \.self) { note in
+                                    Text(note).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Text("Draft note (not sent to the composer): \(draft.attributionCaption)").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                             }
                             .contentShape(Rectangle())
                         }
@@ -646,16 +732,21 @@ struct ReelRemixDraftsView: View {
                         }
                     }
                 }
+                if let syncFailure {
+                    Section {
+                        Text("Server series could not be refreshed, because \(syncFailure.reason). This list may be missing series that are on the server.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
                 Section("Series") {
                     if ReelSeriesStore.shared.series.isEmpty {
                         Text("No series yet. Add a reel to a series from the quick menu.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     ForEach(ReelSeriesStore.shared.series) { item in
-                        HStack {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(item.title).font(.headline)
-                            Spacer(minLength: 8)
-                            Text(item.label).font(.caption).foregroundStyle(.secondary)
+                            Text("\(item.label) · \(item.storageLabel)").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -667,7 +758,7 @@ struct ReelRemixDraftsView: View {
                     Button("Close") { dismiss() }
                 }
             }
-            .task { await app.reels.syncServerSeries() }
+            .task { syncFailure = await app.reels.syncServerSeries() }
             .sheet(item: $editingDraft) { draft in
                 if let reel = app.reels.reel(id: draft.sourceReelID) {
                     ReelRemixEditorView(source: reel, draft: draft)
