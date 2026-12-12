@@ -162,6 +162,7 @@ struct CollectionDetailView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var posts: [SocialPostID: SocialPost] = [:]
     @State private var unavailable: Set<SocialPostID> = []
+    @State private var failedToLoad: Set<SocialPostID> = []
     @State private var showRename = false
     @State private var renameName = ""
 
@@ -233,6 +234,7 @@ struct CollectionDetailView: View {
                     }
                     await MainActor.run {
                         unavailable.removeAll()
+                        failedToLoad.removeAll()
                         posts.removeAll()
                     }
                     await loadPosts(collection.itemIDs)
@@ -303,7 +305,14 @@ struct CollectionDetailView: View {
                 }
             }
         } else if unavailable.contains(id) {
+            // No retained text or author: access was revoked or the post
+            // is gone, so the tombstone carries nothing of it.
             Label("This post is no longer available", systemImage: "exclamationmark.bubble")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(minHeight: ModulaLayout.minimumTouch)
+        } else if failedToLoad.contains(id) {
+            Label("Couldn't load this post. Pull to try again.", systemImage: "wifi.exclamationmark")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(minHeight: ModulaLayout.minimumTouch)
@@ -317,18 +326,25 @@ struct CollectionDetailView: View {
 
     /// Enhancements-50: fetch in parallel batches of 4 instead of one-by-one.
     private func loadPosts(_ ids: [SocialPostID]) async {
-        let pending = ids.filter { posts[$0] == nil && !unavailable.contains($0) }
+        let pending = ids.filter { posts[$0] == nil && !unavailable.contains($0) && !failedToLoad.contains($0) }
         var index = 0
         while index < pending.count {
             guard !Task.isCancelled else { return }
             let batch = Array(pending[index..<min(index + 4, pending.count)])
             index += batch.count
             let fetches = batch.map { id in
-                Task { @MainActor in (id, try? await app.postActions.loadPost(id: id)) }
+                Task { @MainActor () -> (SocialPostID, SocialPost?, Bool) in
+                    do { return (id, try await app.postActions.loadPost(id: id), false) }
+                    catch { return (id, nil, SavedPostLoadFailure.isUnavailable(error)) }
+                }
             }
             for fetch in fetches {
-                let (id, post) = await fetch.value
-                if let post { posts[id] = post } else if !Task.isCancelled { unavailable.insert(id) }
+                let (id, post, gone) = await fetch.value
+                if let post {
+                    posts[id] = post
+                } else if !Task.isCancelled {
+                    if gone { unavailable.insert(id) } else { failedToLoad.insert(id) }
+                }
             }
         }
     }

@@ -1480,6 +1480,7 @@ struct AccessibilitySettingsHost: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.openURL) private var openURL
+    @AppStorage(MediaDescriptionReminder.offStorageKey) private var mediaDescriptionReminderOff = false
 
     // Psychology: "status, then explanation, then the one place to change it" lowers decision cost; every row
     // shows the live system value (visibility of system status) and nothing here overrides an iOS setting.
@@ -1521,6 +1522,14 @@ struct AccessibilitySettingsHost: View {
                     SettingsGroup(title: "Screen reader", subtitle: "Buttons, Moliboos and list rows have spoken labels, and long-press actions are also offered in the VoiceOver rotor.") {
     SettingsToggleCard {
         LabeledContent { Text(voiceOver ? "Running" : "Off") } label: { Label("VoiceOver", systemImage: "speaker.wave.2") }
+        // Find 91: the way back from the composer's "Don't Ask Again".
+        // Device preference, on this iPhone; it does not sync.
+        Toggle(isOn: Binding(get: { !mediaDescriptionReminderOff }, set: { mediaDescriptionReminderOff = !$0 })) {
+            Label("Remind me about media descriptions", systemImage: "text.below.photo")
+        }
+        .accessibilityIdentifier("settings.accessibility.mediaDescriptionReminder")
+        Text("Before posting a photo or video with no description, Modula asks once. This choice stays on this iPhone.")
+            .font(.footnote).foregroundStyle(.secondary)
                     
     }
 }

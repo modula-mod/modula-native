@@ -1062,6 +1062,19 @@ struct ModuleDetailV2View: View {
                     if let latest = product.latestVersion { info("Newest version", latest) }
                     if let installed = state.installation?.version, state.installed { info("Your version", installed) }
                     if let trust = listing?.trust ?? product.trustLevel { info("Publisher trust", ProductHubHonesty.trustTitle(trust)) }
+                    // Find 95: honest absence, only once the listing has
+                    // really loaded. No accessibility declaration is
+                    // published in the listing contract yet (manifest
+                    // accessibility is metadata the listing does not
+                    // expose), so Modula claims no VoiceOver, larger-text
+                    // or reduced-motion support for the product — and
+                    // never calls anything certified.
+                    if listing != nil {
+                        info("Accessibility", "Not declared yet")
+                        Text("No accessibility declaration is published in this listing yet, so Modula can't say how well it works with VoiceOver, larger text or reduced motion.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     info("Identifier", product.moduleId)
                     if let website = listing?.publisherWebsite {
                         Link(destination: website) { Label("Publisher website", systemImage: "safari") }

@@ -553,13 +553,28 @@ struct AltTextEditor: View {
     var onSave: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
+    private var trimmedCount: Int {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).count
+    }
+
     var body: some View {
         Form {
-            TextField("Describe this photo", text: $text, axis: .vertical)
+            TextField("Describe this media", text: $text, axis: .vertical)
                 .lineLimit(3...8)
                 .accessibilityIdentifier("compose.altText")
-            Text("Optional. Used by VoiceOver and server accessibility metadata when supported.")
+            // Find 91: say what really happens and where the limit is.
+            // The wire caps the description, so over the limit Save waits
+            // for a shorter text instead of the post truncating it.
+            Text("Optional. Sent with the post and read by VoiceOver. Up to \(CreationMedia.descriptionLimit) characters.")
                 .foregroundStyle(.secondary)
+            Text("\(trimmedCount) of \(CreationMedia.descriptionLimit)")
+                .font(.caption)
+                .foregroundStyle(CreationMedia.descriptionWithinLimit(text) ? Color.secondary : Color.red)
+                .accessibilityLabel("\(trimmedCount) of \(CreationMedia.descriptionLimit) characters")
+            if !CreationMedia.descriptionWithinLimit(text) {
+                Text("Too long to send in full — shorten it so nothing is cut off.")
+                    .foregroundStyle(.red)
+            }
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Alt Text")
@@ -570,6 +585,7 @@ struct AltTextEditor: View {
                     onSave(text)
                     dismiss()
                 }
+                .disabled(!CreationMedia.descriptionWithinLimit(text))
             }
         }
     }

@@ -159,6 +159,31 @@ struct CreationMedia: Identifiable, Codable, Equatable, Hashable, Sendable {
     var hasAltText: Bool {
         !altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    /// Find 91: the description rides the post body as the attachment's
+    /// `caption`, capped at this many characters on the wire. One constant
+    /// for the editor and the wire, so the editor can say so instead of the
+    /// post silently truncating what someone wrote.
+    static let descriptionLimit = 500
+
+    static func descriptionWithinLimit(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).count <= descriptionLimit
+    }
+
+    /// Visual media with no description. Video counts: its description is
+    /// sent the same way and spoken by the player, so an images-only
+    /// reminder quietly skipped it. Audio and documents are not nagged
+    /// about — their description stays available in the attachment menu.
+    var needsDescriptionReminder: Bool {
+        (kind == .image || kind == .video) && !hasAltText
+    }
+}
+
+/// Find 91: one key for the composer reminder and its Settings switch, so
+/// "Don't Ask Again" is reversible. A device preference (like dock sort
+/// and playback rate), not account content, so it is not account-purged.
+enum MediaDescriptionReminder {
+    static let offStorageKey = "compose.altTextPrompt.off"
 }
 
 enum DraftAttachmentState: String, Codable, Sendable, Hashable {
@@ -589,7 +614,7 @@ enum CreationPayloadEncoder {
                 // Greenfield rejects `caption: null` with 400 VALIDATION_FAILED
                 // ("Invalid attachment caption"): the key must be a string or absent.
                 let caption = item.altText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !caption.isEmpty { entry["caption"] = .string(String(caption.prefix(500))) }
+                if !caption.isEmpty { entry["caption"] = .string(String(caption.prefix(CreationMedia.descriptionLimit))) }
                 return .object(entry)
             })
         }

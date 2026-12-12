@@ -33,6 +33,16 @@ struct ModuleVersionsSection: View {
             Text("Your version stays yours. Update if you want, stay if you don't — and you can always go back to a version you liked.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            // Find 96: what changed since yours, counted from the
+            // registry's own direction, with no upgrade pressure.
+            if installedVersion != nil, let newer = list?.newerThanInstalled, !newer.isEmpty {
+                Text(newer.count == 1
+                     ? "1 newer version since yours. Its notes are below — staying on yours is fine."
+                     : "\(newer.count) newer versions since yours. Their notes are below — staying on yours is fine.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("module.versions.sinceYours")
+            }
             content
         }
         .accessibilityElement(children: .contain)
@@ -44,7 +54,7 @@ struct ModuleVersionsSection: View {
         if let list, !list.versions.isEmpty {
             ModulaCard {
                 VStack(alignment: .leading, spacing: 0) {
-                    let rows = showAll ? list.versions : Array(list.versions.prefix(collapsedCount))
+                    let rows = list.visible(collapsedCount: collapsedCount, showAll: showAll)
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, option in
                         if index > 0 { Divider().padding(.vertical, 12) }
                         ModuleVersionRow(
@@ -99,7 +109,7 @@ private struct ModuleVersionRow: View {
                     HStack(spacing: 6) {
                         Text("Version \(option.version)").font(.headline)
                         if option.isLatest { tag("Latest", tint: app.appearance.liveAccent) }
-                        if option.isCurrent { tag("Installed", tint: .green) }
+                        if option.isCurrent { tag("Your version", tint: .green) }
                         if option.releaseState == "superseded" { tag("Superseded", tint: .secondary) }
                     }
                     HStack(spacing: 6) {

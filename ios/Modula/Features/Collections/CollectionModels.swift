@@ -97,6 +97,18 @@ struct ModulaCollection: Identifiable, Hashable, Sendable, Codable {
     var itemCount: Int { itemIDs.count }
 }
 
+/// Find 92: only the server saying the post itself is gone (an envelope
+/// 404 for the resource) earns the "no longer available" tombstone.
+/// Offline, a 5xx, a missing route or an expired session are "couldn't
+/// load" — calling those deleted told people their saved post was gone
+/// whenever the network blinked.
+enum SavedPostLoadFailure {
+    static func isUnavailable(_ error: Error) -> Bool {
+        guard let api = error as? APIError, case .rejected(404, _) = api else { return false }
+        return true
+    }
+}
+
 struct CollectionItemRef: Hashable, Sendable, Codable {
     enum Kind: String, Codable, Sendable { case post, link }
     var kind: Kind
