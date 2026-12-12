@@ -1,6 +1,8 @@
 import Photos
+import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: - In-app photo library grid (PhotoKit) — Instagram / X style
 
@@ -11,12 +13,50 @@ struct ModulaPhotoAlbum: Identifiable, Hashable {
     let collection: PHAssetCollection?
 }
 
+/// Find 305A: which library surface an authorisation status earns. Pure, so
+/// the privacy contract is tested without PhotoKit: never a prompt on
+/// appear, never a dead end after a no, never a fake empty grid.
+enum ModulaPhotoLibrarySurface: Equatable, Sendable {
+    /// Not asked yet: the permission-free system picker and the in-app
+    /// library, side by side. Only the library door may prompt.
+    case choice
+    /// Limited or full access: the in-app grid, exactly as granted.
+    case grid
+    /// Denied or restricted: the system picker first, Settings second.
+    case pickerAndSettings
+
+    static func resolve(_ status: PHAuthorizationStatus) -> Self {
+        switch status {
+        case .notDetermined: .choice
+        case .authorized, .limited: .grid
+        case .denied, .restricted: .pickerAndSettings
+        @unknown default: .pickerAndSettings
+        }
+    }
+}
+
+/// Find 305A: the system-picker door follows the grid's own video rules,
+/// and a Live Photo (image and movie types together) stays a photo.
+enum ModulaPhotoPickerRules {
+    static func includesVideos(modelIncludesVideos: Bool, allowsVideo: Bool, hasVideoHandler: Bool) -> Bool {
+        modelIncludesVideos && allowsVideo && hasVideoHandler
+    }
+
+    static func isVideo(_ types: [UTType]) -> Bool {
+        types.contains { $0.conforms(to: .movie) } && !types.contains { $0.conforms(to: .image) }
+    }
+}
+
 @MainActor
 final class ModulaPhotoLibraryModel: ObservableObject {
     @Published private(set) var status: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @Published private(set) var assets: PHFetchResult<PHAsset> = PHFetchResult()
     @Published private(set) var albums: [ModulaPhotoAlbum] = []
     @Published var album: ModulaPhotoAlbum?
+    /// False until the first real fetch, so an unloaded grid can never be
+    /// presented as an empty library.
+    @Published private(set) var hasLoaded = false
+    @Published private(set) var isRequestingAccess = false
     let imageManager = PHCachingImageManager()
     var includeVideos: Bool
     private var registered = false
@@ -24,7 +64,7 @@ final class ModulaPhotoLibraryModel: ObservableObject {
         Task { @MainActor in
             guard let self else { return }
             self.status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            self.reload()
+            if self.hasAccess { self.reload() }
         }
     }
 
@@ -34,12 +74,27 @@ final class ModulaPhotoLibraryModel: ObservableObject {
 
     var hasAccess: Bool { status == .authorized || status == .limited }
 
+    /// Find 305A: appearing never prompts. This only re-reads the status
+    /// iOS already holds (so a grant made in Settings is picked up) and
+    /// loads when access exists.
     func prepare() async {
-        if status == .notDetermined {
-            status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        } else {
-            status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        }
+        status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        activateIfAuthorised()
+    }
+
+    /// The one place the full-library prompt may fire: the person's own tap
+    /// on "Show my library in Modula", never on appear.
+    func requestAccess() async {
+        guard !isRequestingAccess else { return }
+        status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .notDetermined else { activateIfAuthorised(); return }
+        isRequestingAccess = true
+        status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        isRequestingAccess = false
+        activateIfAuthorised()
+    }
+
+    private func activateIfAuthorised() {
         guard hasAccess else { return }
         if !registered {
             PHPhotoLibrary.shared().register(observer)
@@ -76,6 +131,7 @@ final class ModulaPhotoLibraryModel: ObservableObject {
         if album == nil {
             album = ModulaPhotoAlbum(id: "recents", title: "Recents", count: assets.count, collection: nil)
         }
+        hasLoaded = true
         // Speed: counting every smart album and user album (one fetch each) used to run on the main thread on
         // open and on every library change, stalling the attachment tray. It now runs in the background.
         guard refreshAlbums || albums.isEmpty else { return }
@@ -174,23 +230,150 @@ struct ModulaPhotoGrid: View {
     /// Videos are listed (with durations) but only selectable when the destination supports them.
     var allowsVideo = true
     var onVideoBlocked: (() -> Void)? = nil
+    /// Find 305A: when set, the permission-free system picker is offered
+    /// beside the grid. The picker is presented with no photo library, so
+    /// it yields item data only, never asset identifiers. A caller that
+    /// cannot consume picked items (Stories today) leaves this nil and is
+    /// shown no picker door it could not honour.
+    var onSystemPickerItems: (([PhotosPickerItem]) -> Void)? = nil
+    /// True only when the caller can really attach a picked video file.
+    var systemPickerCanHandleVideos = false
     var onAdd: () -> Void
 
+    @State private var showsSystemPicker = false
+    @State private var systemPickerItems: [PhotosPickerItem] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var systemPickerIncludesVideos: Bool {
+        ModulaPhotoPickerRules.includesVideos(
+            modelIncludesVideos: model.includeVideos,
+            allowsVideo: allowsVideo,
+            hasVideoHandler: systemPickerCanHandleVideos
+        )
+    }
+
+    private var chooseTitle: String {
+        systemPickerIncludesVideos ? "Choose photos or videos" : "Choose photos"
+    }
 
     var body: some View {
         VStack(spacing: 8) {
-            if model.hasAccess {
+            switch ModulaPhotoLibrarySurface.resolve(model.status) {
+            case .grid:
                 toolbar
                 if model.status == .limited { limitedBanner }
-                grid
-            } else if model.status == .notDetermined {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 160)
-            } else {
+                if !model.hasLoaded {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.assets.count == 0 {
+                    emptyCard
+                } else {
+                    grid
+                }
+            case .choice:
+                choiceCard
+            case .pickerAndSettings:
                 deniedCard
             }
         }
         .task { await model.prepare() }
+        .onChange(of: scenePhase) { _, phase in
+            // A grant or revocation made in Settings is real when the
+            // person comes back; re-reading the status never prompts.
+            if phase == .active { Task { await model.prepare() } }
+        }
+        // No photo library is configured, so this needs no authorisation
+        // and hands back data, not identifiers. Same limit as the grid.
+        .photosPicker(
+            isPresented: $showsSystemPicker,
+            selection: $systemPickerItems,
+            maxSelectionCount: maxSelection,
+            matching: systemPickerIncludesVideos ? .any(of: [.images, .videos]) : .images
+        )
+        .onChange(of: systemPickerItems) { _, items in
+            guard !items.isEmpty else { return }
+            systemPickerItems = []
+            onSystemPickerItems?(items)
+        }
+    }
+
+    /// Not asked yet: two real doors, picker first. Nothing has prompted.
+    private var choiceCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundStyle(accent)
+            if onSystemPickerItems != nil {
+                pickerButton
+                Text("Modula only sees what you choose. No library access needed.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Button {
+                Task { await model.requestAccess() }
+            } label: {
+                Text("Show my library in Modula")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .modulaGlass(in: Capsule(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isRequestingAccess)
+            .accessibilityIdentifier("photogrid.show-library")
+            Text("Browse albums and pick without leaving Modula. iOS will ask first.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
+    }
+
+    private var pickerButton: some View {
+        Button {
+            showsSystemPicker = true
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Text(chooseTitle)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16).frame(minHeight: 44)
+                .modulaGlass(in: Capsule(), interactive: true, tint: accent)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("photogrid.system-picker")
+    }
+
+    /// A real fetch came back with nothing in it, said as what it is:
+    /// a limited subset with nothing shared is not an empty library.
+    private var emptyCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundStyle(accent)
+            Text(emptyMessage)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            if onSystemPickerItems != nil { pickerButton }
+            if showsCameraTile, let onCamera {
+                Button("Take photo", action: onCamera)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .modulaGlass(in: Capsule(), interactive: true)
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+    }
+
+    private var emptyMessage: String {
+        if let album = model.album, album.collection != nil {
+            return "Nothing in \(album.title) right now."
+        }
+        if model.status == .limited {
+            return "None of the photos shared with Modula are here right now."
+        }
+        return model.includeVideos
+            ? "No photos or videos in your library yet."
+            : "No photos in your library yet."
     }
 
     private var toolbar: some View {
@@ -216,6 +399,22 @@ struct ModulaPhotoGrid: View {
             }
             .accessibilityLabel("Album")
             Spacer(minLength: 0)
+            if onSystemPickerItems != nil {
+                Button {
+                    showsSystemPicker = true
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Image(systemName: "photo.stack")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 34, height: 34)
+                        .modulaGlass(in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(chooseTitle)
+                .accessibilityHint("Opens the system picker. Modula only sees what you choose")
+                .accessibilityIdentifier("photogrid.system-picker.toolbar")
+            }
             if let onExpand {
                 Button { onExpand() } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -283,20 +482,34 @@ struct ModulaPhotoGrid: View {
         .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
+    /// A no is not a dead end: the system picker needs no access, so it
+    /// comes first and Settings second. Restricted is named as restricted,
+    /// not dressed up as a choice the person made.
     private var deniedCard: some View {
         VStack(spacing: 10) {
             Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundStyle(accent)
-            Text("Allow photo access to pick from your library.")
+            Text(model.status == .restricted
+                ? "Showing your library in Modula is restricted on this device."
+                : "Library access is off, so Modula cannot show your library here.")
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
+            if onSystemPickerItems != nil {
+                pickerButton
+                Text("Modula only sees what you choose. No library access needed.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
             Button("Open Settings") { Self.openSettings() }
                 .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 16).frame(height: 38)
-                .modulaGlass(in: Capsule(), interactive: true, tint: accent)
+                .padding(.horizontal, 16).frame(minHeight: 44)
+                .modulaGlass(in: Capsule(), interactive: true)
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("photogrid.open-settings")
         }
-        .frame(maxWidth: .infinity, minHeight: 160)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
     }
 
     private var grid: some View {
