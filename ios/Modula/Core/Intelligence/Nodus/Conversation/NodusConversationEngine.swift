@@ -136,6 +136,10 @@ actor NodusConversationEngine {
             knowledge: knowledgeMatches, search: web, budget: budget,
             projectBrief: projectBrief
         )
+        // What the prompt includes after the memory budget, not what was
+        // retrieved. The echo-guard retry below rebuilds with the same
+        // memories and budget, so this set covers both dispatches.
+        let includedMemoryIDs = NodusContextBuilder.includedMemoryItemIDs(memory: memories, budget: budget)
         let generationStart = ContinuousClock.now
         // Hoisted so the echo guard below can retry with the same call.
         let generateAnswer: @Sendable (String, Int) async throws -> (NodusAnswer, UUID) = { [intelligence] generationPrompt, maxTokens in
@@ -214,7 +218,7 @@ actor NodusConversationEngine {
             searchEnabled: conversation.searchEnabled,
             searchedWeb: web != nil,
             knowledgeChunkCount: knowledgeMatches.count,
-            memoryItemIDs: memories.map(\.item.id),
+            memoryItemIDs: includedMemoryIDs,
             searchResultCount: web?.results.count ?? 0,
             generationDuration: generationDuration,
             retrievalDuration: retrievalDuration,
@@ -229,6 +233,11 @@ actor NodusConversationEngine {
             throw IntelligenceError.providerFailure(providerID: NodusIntelligenceProvider.providerID, detail: "CONVERSATION_PERSIST_FAILED")
         }
         conversation = updated
+        // Only now — a reply was generated and stored — is the recall
+        // real. Cancelled, failed and no-model turns log nothing.
+        await memory.recordRecall(
+            itemIDs: includedMemoryIDs, conversationID: conversationID,
+            partition: .personal, surface: .nodusChat)
         return NodusConversationEngineResult(conversation: conversation, message: message)
     }
 

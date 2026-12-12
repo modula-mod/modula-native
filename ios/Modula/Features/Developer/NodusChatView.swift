@@ -267,7 +267,7 @@ struct NodusChatView: View {
             Group {
                 // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
                 ModulaSheet(sizing: .form, contentScrolls: true) {
-                NavigationStack { NodusMemoryView() }
+                NavigationStack { NodusMemoryView(conversationID: model.activeConversation?.id) }
                 }
             }
             .modulaSheetStyle()

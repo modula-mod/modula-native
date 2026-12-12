@@ -124,9 +124,7 @@ enum NodusContextBuilder {
         let history = conversation.messages.suffix(30).map {
             "\($0.role == .user ? "User" : "Nodus"): \($0.text)"
         }.joined(separator: "\n")
-        let memoryText = memory.enumerated().map { index, match in
-            "[MEMORY \(index + 1)] \(match.item.kind.rawValue): \(match.item.text)"
-        }.joined(separator: "\n")
+        let memoryText = memoryLines(memory).joined(separator: "\n")
         let knowledgeText = knowledge.enumerated().map { index, match in
             """
             [KNOWLEDGE \(index + 1)]
@@ -164,6 +162,26 @@ enum NodusContextBuilder {
 
         Answer the current request directly. Ground claims in supplied evidence when relevant. Do not claim a search occurred unless web evidence is present. Do not reveal private reasoning. When citing supplied evidence, use compact source numbers.
         """
+    }
+
+    private static func memoryLines(_ memory: [NodusMemoryMatch]) -> [String] {
+        memory.enumerated().map { index, match in
+            "[MEMORY \(index + 1)] \(match.item.kind.rawValue): \(match.item.text)"
+        }
+    }
+
+    /// The memories the built prompt actually includes: build() truncates
+    /// the joined memory block to budget.memoryCharacters, so an item whose
+    /// line starts at or beyond that budget never reaches the model and
+    /// must not appear in the recall log or the reply's memory ids.
+    static func includedMemoryItemIDs(memory: [NodusMemoryMatch], budget: NodusContextBudget) -> [UUID] {
+        var offset = 0
+        var included: [UUID] = []
+        for (match, line) in zip(memory, memoryLines(memory)) {
+            if offset < budget.memoryCharacters { included.append(match.item.id) }
+            offset += line.count + 1 // the joining newline
+        }
+        return included
     }
 
     private static func prefix(_ value: String, limit: Int) -> String {

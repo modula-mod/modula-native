@@ -1,9 +1,15 @@
+import CoreTransferable
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // Ships in Release behind NodusChatFeature; developer-only affordances stay behind
 // NodusChatPresentation.developerWorkspace and the DEBUG-only Developer settings routes.
+/// The Moliboo memory centre (find 23) over the one canonical on-device
+/// store. With a conversation it also shows what that chat learned and
+/// what was recalled for its replies.
 struct NodusMemoryView: View {
+    var conversationID: UUID? = nil
     @Environment(AppEnvironment.self) private var app
     @State private var snapshot = NodusMemorySnapshot()
     @State private var query = ""
@@ -11,10 +17,26 @@ struct NodusMemoryView: View {
     @State private var editing: NodusMemoryItem?
     @State private var confirmingClear = false
     @State private var status: String?
+    @State private var exportText = ""
+    @State private var duplicates = 0
+    @State private var confirmingDelete: NodusMemoryItem?
 
     var body: some View {
         List {
             if let status { Section { Text(status).font(.footnote).foregroundStyle(.secondary) } }
+            Section {
+                Picker("Learning", selection: Binding(
+                    get: { snapshot.mode },
+                    set: { mode in Task { try? await app.nodusMemoryStore.setLearningMode(mode); await refresh() } }
+                )) {
+                    ForEach(NodusMemoryLearningMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+            } header: {
+                Text("How memory is learned")
+            } footer: {
+                Text(snapshot.mode.explanation)
+            }
+            if conversationID != nil { thisChatSection }
             if !snapshot.suggestions.isEmpty {
                 Section {
                     NodusSuggestionCardStack(
@@ -43,25 +65,46 @@ struct NodusMemoryView: View {
                     Text("Swipe right to add, left to reject. Nothing is saved until you confirm.")
                 }
             }
-            Section("Memory") {
+            Section {
                 if activeItems.isEmpty {
                     Text("No stored Memory").foregroundStyle(.secondary)
                 }
                 ForEach(activeItems) { item in
                     memoryRow(item)
                 }
+            } header: {
+                Text("Memory")
+            } footer: {
+                Text("Pinned memories go first, within a bound: up to five memories are handed to the model for a chat reply and up to three in Moliboo chat, so with more pins than that the most recently updated pins go first and the rest stay saved here.")
             }
             if !archivedItems.isEmpty {
-                Section("Archived") {
+                Section("Disabled") {
                     ForEach(archivedItems) { item in
                         memoryRow(item)
                     }
                 }
             }
+            if conversationID == nil, !snapshot.recalls.isEmpty {
+                Section("Recently recalled") {
+                    ForEach(snapshot.recalls.suffix(10).reversed()) { event in recallRow(event) }
+                }
+            }
             Section {
-                Text("Memory is local contextual information. It is not model training data and is retrieved in bounded relevant sets.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                if duplicates > 0 {
+                    Button("Remove \(duplicates) duplicate\(duplicates == 1 ? "" : "s")") {
+                        Task {
+                            let removed = (try? await app.nodusMemoryStore.deduplicate()) ?? 0
+                            status = "Removed \(removed) duplicate\(removed == 1 ? "" : "s"). One copy of each memory was kept."
+                            await refresh()
+                        }
+                    }
+                }
+                if !exportText.isEmpty {
+                    ShareLink(item: NodusMemoryExportFile(json: exportText), preview: SwiftUI.SharePreview("modula-memory.json")) { Label("Export memory", systemImage: "square.and.arrow.up") }
+                }
                 Button("Clear All Memory", role: .destructive) { confirmingClear = true }
+            } footer: {
+                Text("Memory is stored on this device and is never sent to Modula servers\(NodusBackupPreference.isIncluded() ? "; it may be included in your own device backup" : ""). It is not model training data. Disabled memories are kept but never recalled; deleted memories are gone, including their recall-log entries. The export includes the recall log, so treat it as private.")
             }
         }
         .searchable(text: $query, prompt: "Search Memory")
@@ -108,6 +151,17 @@ struct NodusMemoryView: View {
         } message: {
             Text("This permanently removes confirmed Memory and pending suggestions. Chats and Knowledge are unaffected.")
         }
+        .alert("Delete this memory?", isPresented: Binding(
+            get: { confirmingDelete != nil },
+            set: { if !$0 { confirmingDelete = nil } }
+        ), presenting: confirmingDelete) { item in
+            Button("Delete", role: .destructive) {
+                Task { try? await app.nodusMemoryStore.delete(id: item.id); await refresh() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Deletion is permanent and also removes it from the recall log. Disable it instead if you may want it back.")
+        }
         .accessibilityIdentifier("nodus.memory")
     }
 
@@ -123,16 +177,15 @@ struct NodusMemoryView: View {
     private func memoryRow(_ item: NodusMemoryItem) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(item.text).foregroundStyle(item.active ? .primary : .secondary)
-            Text("\(item.kind.displayName) · \(item.scope.rawValue.capitalized) · \(item.active ? "Active" : "Archived")")
+            Text("\(item.kind.displayName) · \(item.scope.rawValue.capitalized) · \(item.active ? "Active" : "Disabled")\(item.isPinned ? " · Pinned" : "")")
                 .font(.caption).foregroundStyle(.secondary)
+            Text(provenance(item)).font(.caption2).foregroundStyle(.tertiary)
         }
         .padding(.vertical, ModulaSpacing.hairline)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                Task { try? await app.nodusMemoryStore.delete(id: item.id); await refresh() }
-            }
+            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = item }
             if item.active {
-                Button("Archive", systemImage: "archivebox") {
+                Button("Disable", systemImage: "pause.circle") {
                     Task { try? await app.nodusMemoryStore.setActive(id: item.id, active: false); await refresh() }
                 }
                 .tint(.indigo)
@@ -140,7 +193,7 @@ struct NodusMemoryView: View {
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !item.active {
-                Button("Restore", systemImage: "arrow.uturn.backward") {
+                Button("Enable", systemImage: "play.circle") {
                     Task { try? await app.nodusMemoryStore.setActive(id: item.id, active: true); await refresh() }
                 }
                 .tint(.green)
@@ -149,17 +202,76 @@ struct NodusMemoryView: View {
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
             Button("Edit", systemImage: "pencil") { editing = item }
-            Button(item.active ? "Archive" : "Restore", systemImage: item.active ? "archivebox" : "arrow.uturn.backward") {
+            Button(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin") {
+                Task { try? await app.nodusMemoryStore.setPinned(id: item.id, pinned: !item.isPinned); await refresh() }
+            }
+            Button(item.active ? "Disable" : "Enable", systemImage: item.active ? "pause.circle" : "play.circle") {
                 Task { try? await app.nodusMemoryStore.setActive(id: item.id, active: !item.active); await refresh() }
             }
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                Task { try? await app.nodusMemoryStore.delete(id: item.id); await refresh() }
-            }
+            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = item }
         }
         .accessibilityIdentifier("nodus.memory.item")
     }
 
-    private func refresh() async { snapshot = await app.nodusMemoryStore.snapshot() }
+    private func provenance(_ item: NodusMemoryItem) -> String {
+        let via = item.learnedViaLabel
+        let date = item.createdAt.formatted(date: .abbreviated, time: .omitted)
+        let inChat = item.originConversationID != nil || item.conversationID != nil
+        return inChat ? "\(via) in a chat · \(date)" : "\(via) · \(date)"
+    }
+
+    private func recallRow(_ event: NodusMemoryRecallEvent) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("\(event.surface.displayName) · \(event.at.formatted(date: .abbreviated, time: .shortened))")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(event.itemIDs, id: \.self) { id in
+                if let item = snapshot.items.first(where: { $0.id == id }) {
+                    Text(item.text).font(.footnote)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var thisChatSection: some View {
+        let chatID = conversationID ?? UUID()
+        let learned = snapshot.items(inChat: chatID)
+        let pending = snapshot.pendingSuggestions(inChat: chatID)
+        let recalled = snapshot.recalls(inChat: chatID)
+        Section {
+            if learned.isEmpty, pending.isEmpty, recalled.isEmpty {
+                Text("Nothing has been learned or recalled in this chat yet.").foregroundStyle(.secondary)
+            }
+            ForEach(learned) { item in
+                Label(item.text, systemImage: item.active ? "brain" : "pause.circle").font(.footnote)
+            }
+            ForEach(pending) { suggestion in
+                Label("Waiting for your approval: \(suggestion.text)", systemImage: "clock").font(.footnote)
+            }
+            ForEach(recalled.suffix(10).reversed()) { event in recallRow(event) }
+        } header: {
+            Text("This chat")
+        } footer: {
+            Text("What this chat learned, what is waiting for approval, and the memories actually included in the prompt for each reply that was generated.")
+        }
+    }
+
+    private func refresh() async {
+        snapshot = await app.nodusMemoryStore.snapshot()
+        duplicates = await app.nodusMemoryStore.duplicateCount()
+        exportText = (try? await app.nodusMemoryStore.exportJSON()) ?? ""
+    }
+}
+
+/// The export as a named .json file rather than a shared text string.
+private struct NodusMemoryExportFile: Transferable {
+    let json: String
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .json) { file in
+            Data(file.json.utf8)
+        }
+        .suggestedFileName("modula-memory.json")
+    }
 }
 
 private struct NodusMemoryEditor: View {
@@ -181,7 +293,7 @@ private struct NodusMemoryEditor: View {
                     Text("Global").tag(NodusMemoryScope.global)
                     if item?.conversationID != nil { Text("Conversation").tag(NodusMemoryScope.conversation) }
                 }
-                Text("Credentials, tokens, precise location, financial secrets, and highly sensitive personal data are never suggested automatically.")
+                Text("Recognised credentials, financial, health, address, identifier and date-of-birth details are not learned from chats; the on-device check is pattern-based. What you type here yourself is saved as you wrote it.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .navigationTitle(item == nil ? "Add Memory" : "Edit Memory")
