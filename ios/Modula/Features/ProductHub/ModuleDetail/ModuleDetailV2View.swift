@@ -29,6 +29,10 @@ struct ModuleDetailV2View: View {
     @State private var installFeedback: String?
     @State private var dependencyFetch = ModuleDetailFetch<ModuleDependencyResolution>()
     @State private var isSaved = false
+    @State private var reviews: [ProductReview]?
+    @State private var reviewCursor: String?
+    @State private var reviewsFailed = false
+    @State private var reviewsLoading = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var product: CatalogueProduct? { app.catalogue.product(moduleID) }
@@ -70,10 +74,16 @@ struct ModuleDetailV2View: View {
         }
         .task(id: installedVersion) {
             // Versions and permission grants are independent: fetch them together.
-            async let versions: Void = loadVersionsIfInstalled()
+            async let versions: Void = loadVersionsForDetail()
             async let grants: Void = loadPermissionGrants()
             await versions
             await grants
+        }
+        .task(id: moduleID) {
+            reviews = nil
+            reviewCursor = nil
+            reviewsFailed = false
+            await loadReviews()
         }
         .modulaImmersiveSystemNavigation()
         .toolbar {
@@ -257,17 +267,19 @@ struct ModuleDetailV2View: View {
                     if product.latestVersion != nil {
                         whatsNew(product, scroll: proxy).id(ModuleDetailSection.whatsNew)
                     }
-                    if installed {
+                    if app.auth.account != nil {
                         versions(state).id(ModuleDetailSection.versionHistory)
                     }
                     if let listing, ProductHubHonesty.showsRating(count: listing.ratingCount, average: listing.ratingAverage) {
                         ratings.id("module.ratings")
                     }
+                    reviewsSection
                     privacy.id(ModuleDetailSection.privacy)
                     permissions.id(ModuleDetailSection.permissions)
                     if let listing, !listing.dependencies.isEmpty {
                         dependencies(listing).id(ModuleDetailSection.dependencies)
                     }
+                    moreFromPublisher(product)
                     information(product, state: state).id(ModuleDetailSection.information)
                     if state.canUninstall { uninstallButton }
                 }
@@ -283,8 +295,12 @@ struct ModuleDetailV2View: View {
                 // too — it used to leave a failed fetch failed for good.
                 async let dependencyLoad: Void = loadDependencyResolution()
                 async let grantLoad: Void = loadPermissionGrants()
+                async let versionLoad: Void = loadVersionsForDetail()
+                async let reviewLoad: Void = loadReviews()
                 await dependencyLoad
                 await grantLoad
+                await versionLoad
+                await reviewLoad
             }
             .task(id: listing?.dependencies.isEmpty == false) {
                 await loadDependencyResolution()
@@ -317,7 +333,7 @@ struct ModuleDetailV2View: View {
         case .overview: nil
         case .whatsNew: product.latestVersion != nil ? .whatsNew : nil
         case .versionHistory:
-            installed ? .versionHistory : (product.latestVersion != nil ? .whatsNew : nil)
+            app.auth.account != nil ? .versionHistory : (product.latestVersion != nil ? .whatsNew : nil)
         case .screenshots: art.screenshots.isEmpty ? nil : .screenshots
         case .permissions: .permissions
         case .dependencies: (listing?.dependencies.isEmpty == false) ? .dependencies : nil
@@ -433,6 +449,11 @@ struct ModuleDetailV2View: View {
             return installedVersion.map { "Yours · version \($0)" } ?? "Yours"
         }
         if !product.installable { return ProductHubCatalogue.unavailableReason(product) }
+        if state.primaryAction == .unavailable {
+            // A published panel, extension or other kind this app has no
+            // host for yet: listed truthfully, never offered as installable.
+            return "Published, but this version of Modula can’t install it on iPhone yet"
+        }
         if bundled { return "Bundled with Modula — install to add it to your account" }
         return nil
     }
@@ -576,9 +597,9 @@ struct ModuleDetailV2View: View {
             HStack(alignment: .firstTextBaseline) {
                 sectionTitle("What’s New")
                 Spacer()
-                // Installed only: scrolls to the Versions section in place instead of
+                // Scrolls to the Versions section in place instead of
                 // pushing a second copy of this page (open() would stack it).
-                if installed {
+                if app.auth.account != nil {
                     Button("Version History") {
                         // A scroll is not a selection (P3): silent.
                         withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo(ModuleDetailSection.versionHistory, anchor: .top) }
@@ -740,6 +761,139 @@ struct ModuleDetailV2View: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Rated \(String(format: "%.1f", average)) out of 5 from \(listing.ratingCount) \(listing.ratingCount == 1 ? "rating" : "ratings")")
             }
+        }
+    }
+
+    /// People’s own words, read-only. No average of our own (the listing
+    /// aggregate, past its threshold, is the one number), no review
+    /// invented to fill the section, and a failure is said with a retry.
+    @ViewBuilder private var reviewsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Reviews")
+            if app.auth.account == nil {
+                Text("Sign in to read reviews.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button("Sign in") { app.navigation.open(.auth(.login)) }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityIdentifier("module.reviews.sign-in")
+            } else if let reviews {
+                if reviews.isEmpty {
+                    Text("No reviews yet. When someone reviews this product, their words will live here.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ModulaCard {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(reviews.enumerated()), id: \.element.id) { index, review in
+                                if index > 0 { Divider().padding(.vertical, 12) }
+                                reviewRow(review)
+                            }
+                        }
+                    }
+                }
+                if reviewsFailed {
+                    verificationFailure(
+                        "More reviews couldn’t be loaded just now.",
+                        identifier: "module.reviews.couldnt-verify",
+                        isLoading: reviewsLoading
+                    ) { Task { await loadReviews(more: reviewCursor != nil) } }
+                } else if reviewCursor != nil {
+                    Button {
+                        Task { await loadReviews(more: true) }
+                    } label: {
+                        Text(reviewsLoading ? "Loading reviews…" : "More reviews")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(reviewsLoading)
+                    .accessibilityIdentifier("module.reviews.more")
+                }
+            } else if reviewsFailed {
+                verificationFailure(
+                    "Reviews couldn’t be loaded just now.",
+                    identifier: "module.reviews.couldnt-verify",
+                    isLoading: reviewsLoading
+                ) { Task { await loadReviews() } }
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading reviews…").foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("module.reviews")
+    }
+
+    private func reviewRow(_ review: ProductReview) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(review.authorLine).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 8)
+                Text(stars(Double(review.rating))).foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            if let text = review.text {
+                Text(text).font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(reviewDetailLine(review))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(reviewAccessibilityLabel(review))
+        .accessibilityIdentifier("module.review.\(review.id)")
+    }
+
+    private func reviewDetailLine(_ review: ProductReview) -> String {
+        var parts: [String] = []
+        if !review.version.isEmpty { parts.append("Version \(review.version)") }
+        if let date = review.createdAt {
+            parts.append(date.formatted(.dateTime.day().month(.abbreviated).year()))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func reviewAccessibilityLabel(_ review: ProductReview) -> String {
+        var parts = ["\(review.authorLine), \(review.rating) out of 5"]
+        if let text = review.text { parts.append(text) }
+        let detail = reviewDetailLine(review)
+        if !detail.isEmpty { parts.append(detail) }
+        return parts.joined(separator: ". ")
+    }
+
+    /// Provenance, not recommendation: this publisher’s other real
+    /// records from the one loaded catalogue, each with its own state.
+    @ViewBuilder private func moreFromPublisher(_ product: CatalogueProduct) -> some View {
+        let others = ProductHubCatalogue.moreFromPublisher(
+            app.catalogue.products, excluding: product.id, publisherID: product.publisherId)
+        if !others.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                ProductShelf(
+                    title: "More from \(product.publisherName)",
+                    products: Array(others.prefix(6)),
+                    installedIDs: app.catalogue.installedIDs
+                ) { other in
+                    app.navigation.open(.productHub(.module(other.id, .overview)))
+                }
+                if others.count > 6 {
+                    Button {
+                        app.navigation.open(.productHub(.publisher(product.publisherId)))
+                    } label: {
+                        Text("All \(others.count + 1) from \(product.publisherName)")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("module.publisher.all")
+                }
+            }
+            .accessibilityIdentifier("module.more-from-publisher")
         }
     }
 
@@ -1004,40 +1158,65 @@ struct ModuleDetailV2View: View {
         }
     }
 
+    /// A dependency in the loaded catalogue opens its own page in place;
+    /// one the catalogue does not carry stays a plain, honest row.
+    @ViewBuilder
     private func dependencyRow(_ dependency: ModuleListing.Dependency) -> some View {
+        if let target = app.catalogue.product(dependency.moduleId) {
+            Button {
+                app.navigation.open(.productHub(.module(target.id, .overview)))
+            } label: {
+                dependencyRowContent(dependency, name: target.name, tappable: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(target.name), \(dependencyStateText(dependency))")
+            .accessibilityHint("Opens \(target.name) in the Product Hub")
+            .accessibilityIdentifier("module.dependency.\(dependency.moduleId)")
+        } else {
+            dependencyRowContent(dependency, name: dependency.moduleId, tappable: false)
+                .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func dependencyRowContent(_ dependency: ModuleListing.Dependency, name: String, tappable: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(app.catalogue.product(dependency.moduleId)?.name ?? dependency.moduleId)
-                    .font(.subheadline)
-                Text(dependencyDetailLine(dependency))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(name).font(.subheadline)
+                let line = dependencyDetailLine(dependency)
+                if !line.isEmpty {
+                    Text(line).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 12)
             Text(dependencyStateText(dependency))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.trailing)
+            if tappable {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
         }
-        .accessibilityElement(children: .combine)
+        .frame(minHeight: tappable ? ModulaLayout.minimumTouch : nil)
+        .contentShape(Rectangle())
     }
 
+    /// The declared range and what fits it, in words. The raw identifier
+    /// is the row’s name only when the catalogue cannot name it; it is
+    /// never repeated under a real name.
     private func dependencyDetailLine(_ dependency: ModuleListing.Dependency) -> String {
         var parts: [String] = []
-        if dependency.versionRange.isEmpty {
-            parts.append(dependency.moduleId)
-        } else {
-            parts.append("\(dependency.moduleId) · version \(dependency.versionRange)")
+        if !dependency.versionRange.isEmpty {
+            parts.append("Needs version \(dependency.versionRange)")
         }
-        // A verified resolution answers for itself, nil included; the
-        // listing's declared version only stands in before one exists.
         let resolved: String?
         if let dependencyResolution {
             resolved = dependencyResolution.dependencies.first { $0.moduleId == dependency.moduleId }?.resolvedVersion
         } else {
             resolved = dependency.resolvedVersion
         }
-        if let resolved { parts.append("resolves to \(resolved)") }
+        if let resolved { parts.append("newest that fits: \(resolved)") }
         return parts.joined(separator: " · ")
     }
 
@@ -1216,8 +1395,26 @@ struct ModuleDetailV2View: View {
             : "Checking…"
     }
 
-    private func loadVersionsIfInstalled() async {
-        if installedVersion != nil { await app.catalogue.loadVersions(moduleID) }
+    /// Published history before you decide, not only after installing:
+    /// the server lists published/superseded releases relative to an
+    /// installation when there is one, and read-only when there is not.
+    private func loadVersionsForDetail() async {
+        if app.auth.account != nil { await app.catalogue.loadVersions(moduleID) }
+    }
+
+    private func loadReviews(more: Bool = false) async {
+        guard app.auth.account != nil, !reviewsLoading else { return }
+        if more, reviewCursor == nil { return }
+        reviewsLoading = true
+        defer { reviewsLoading = false }
+        do {
+            let page = try await app.client.productReviews(moduleID, cursor: more ? reviewCursor : nil)
+            reviews = more ? ProductReviewPage.merging(reviews ?? [], page.reviews) : page.reviews
+            reviewCursor = page.nextCursor
+            reviewsFailed = false
+        } catch {
+            if !(Task.isCancelled || error is CancellationError) { reviewsFailed = true }
+        }
     }
 
     private func loadPermissionGrants() async {
