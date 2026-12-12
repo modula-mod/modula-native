@@ -71,6 +71,7 @@ struct ReelRemixEditorView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save draft") { saveDraft() }
+                        .disabled(savedDraft?.isImmutable == true)
                         .accessibilityIdentifier("reels.remix.save")
                 }
             }
@@ -86,10 +87,10 @@ struct ReelRemixEditorView: View {
                     Label("Continue in composer", systemImage: "video.badge.plus")
                         .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity)
-                        .frame(height: 50)
+                        .frame(minHeight: 50)
                 }
                 .buttonStyle(.modulaPrimary)
-                .disabled(!settingsState.canContinue(kind: kind) || savedDraft?.serverLinked == true)
+                .disabled(!settingsState.canContinue(kind: kind) || savedDraft?.isImmutable == true)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
                 .background(Color(.systemGroupedBackground))
@@ -100,7 +101,8 @@ struct ReelRemixEditorView: View {
                 ReelTemplatePickerView(selected: template, kind: kind) { picked in
                     template = picked
                     if let picked {
-                        kind = picked.kind
+                        // Server templates declare no kind; never invent one.
+                        if let declared = picked.declaredKind { kind = declared }
                         if caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             caption = picked.captionPrompt
                         }
@@ -144,6 +146,7 @@ struct ReelRemixEditorView: View {
             Text("Kind").font(.headline)
             ModulaSegmentedControl("Kind", selection: $kind, options: ReelRemixKind.allCases,
                                    symbol: { $0.symbol }) { $0.title }
+                .disabled(savedDraft?.isImmutable == true)
                 .accessibilityIdentifier("reels.remix.kind")
             Text(kind.explainer).font(.subheadline).foregroundStyle(.secondary)
         }
@@ -156,11 +159,13 @@ struct ReelRemixEditorView: View {
                 Spacer()
                 Button(template == nil ? "Choose" : "Change") { showTemplates = true }
                     .font(.subheadline.weight(.semibold))
+                    .disabled(savedDraft?.isImmutable == true)
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("reels.remix.template")
             }
             if let template {
                 HStack(spacing: 10) {
-                    Image(systemName: template.kind.symbol).font(.title3)
+                    Image(systemName: template.declaredKind?.symbol ?? "doc.text").font(.title3)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(template.title).font(.subheadline.weight(.semibold))
                         Text("\(template.detail) · suggested \(template.durationLabel) · \(template.slotCount) clips (not applied)")
@@ -181,10 +186,8 @@ struct ReelRemixEditorView: View {
     /// or not checkable, blocks Continue — it never reads as allowed.
     @ViewBuilder
     private var permissionNotice: some View {
-        if savedDraft?.serverLinked == true {
-            // linkPublishedRemix is a no-op for a linked draft, so a second
-            // handoff would publish standalone and link nothing.
-            Label("This draft is already linked to the original. Start a new draft to publish another video.", systemImage: "link")
+        if savedDraft?.isImmutable == true {
+            Label("This is a published record, so its kind, caption note and trial choice cannot be changed. Start a new draft to publish another video.", systemImage: "link")
                 .font(.subheadline)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,6 +201,7 @@ struct ReelRemixEditorView: View {
                         Task { await loadSettings() }
                     }
                     .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("reels.remix.settings.retry")
                 }
             }
@@ -210,7 +214,10 @@ struct ReelRemixEditorView: View {
 
     private func loadSettings() async {
         settingsState = .checking
-        switch await app.reels.fetchRemixSettings(reelID: source.id) {
+        let scope = await app.reels.captureAccountScope()
+        let result = await app.reels.fetchRemixSettings(reelID: source.id)
+        guard await app.reels.isCurrent(scope) else { return }
+        switch result {
         case .success(let settings): settingsState = .loaded(settings)
         case .failed(let failure): settingsState = .failed(failure)
         }
@@ -221,7 +228,7 @@ struct ReelRemixEditorView: View {
     private var truthNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("What happens today").font(.headline)
-            Text("The composer publishes your own standalone video. The original reel is not added to it — there is no side-by-side or clip-first layout yet — and the template idea, caption note and attribution below are not carried into the composer. After you publish, the app asks the server to link your video to the original, and Remix drafts shows whether that link and any trial actually landed.")
+            Text("The composer publishes your own standalone video. The original reel is not added to it — there is no side-by-side or clip-first layout yet — and the template idea, caption note and attribution below are not carried into the composer. Only a public video can be linked: private, followers-only or scheduled videos are never linked. A public publish is recorded as a candidate only, and nothing links until you confirm that exact video in Remix drafts — so a later unrelated public video cannot be linked by mistake.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
         .accessibilityIdentifier("reels.remix.truth")
@@ -234,6 +241,7 @@ struct ReelRemixEditorView: View {
                 .lineLimit(3...6)
                 .padding(12)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .disabled(savedDraft?.isImmutable == true)
                 .accessibilityIdentifier("reels.remix.caption")
             Text("Kept with this draft only — it is not sent to the composer and nothing is credited automatically. To credit the creator, type “\(kind.attributionLine(creatorHandle: source.creator.handle))” and your caption in the composer itself.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -249,9 +257,10 @@ struct ReelRemixEditorView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
+            .disabled(savedDraft?.isImmutable == true)
             .accessibilityIdentifier("reels.remix.trial")
             if trial {
-                Text("If the remix link lands after you publish, the app asks the server to start a 24-hour trial. It is not guaranteed — Remix drafts shows whether it started.")
+                Text("If you confirm the link in Remix drafts and it lands, the app then asks the server to start a 24-hour trial. It is not guaranteed — Remix drafts shows the outcome, including unknown outcomes.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -277,6 +286,7 @@ struct ReelRemixEditorView: View {
 
     @discardableResult
     private func saveDraft() -> ReelRemixDraft {
+        if let savedDraft, savedDraft.isImmutable { return savedDraft }
         var draft = savedDraft ?? ReelRemixDraft.fresh(source: source, kind: kind, template: template)
         draft.kind = kind
         draft.templateID = template?.id
@@ -297,76 +307,113 @@ struct ReelTemplatePickerView: View {
     var kind: ReelRemixKind?
     var onPick: (ReelTemplate?) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var serverTemplates: [ReelTemplate] = []
-    @State private var loadFailure: ReelServerFailure?
+    @State private var serverState: ServerState = .loading
     @Environment(AppEnvironment.self) private var app
+
+    private enum ServerState {
+        case loading
+        case loaded([ReelTemplate])
+        case failed(ReelServerFailure)
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(templates) { template in
-                        Button {
-                            onPick(template)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: template.kind.symbol)
-                                    .font(.title3)
-                                    .frame(width: 36, height: 36)
-                                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(template.title).font(.headline)
-                                    Text(template.detail).font(.subheadline).foregroundStyle(.secondary)
-                                    Text("\(template.kind.title) · \(template.durationLabel) · \(template.slotCount) clips · \(template.musicHint)")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 8)
-                                if selected?.id == template.id {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                }
-                            }
-                            .contentShape(Rectangle())
+                    switch serverState {
+                    case .loading:
+                        HStack { ProgressView(); Text("Loading server templates…") }
+                            .frame(minHeight: 44)
+                    case .loaded(let templates) where templates.isEmpty:
+                        Text("The server has no templates yet.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    case .loaded(let templates):
+                        ForEach(templates) { template in
+                            // Server templates declare no kind. Inside the
+                            // editor they keep its kind; with no editor kind
+                            // they are not selectable rather than inventing one.
+                            row(template, enabled: kind != nil)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("reels.template.\(template.id)")
+                        if kind == nil {
+                            Text("Server templates do not declare a duet, stitch or remix kind, so open Duet or Remix first and choose one there.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    case .failed(let failure):
+                        Text("Server templates could not be loaded, because \(failure.reason).")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button("Try again") { Task { await load() } }
+                            .frame(minHeight: 44)
                     }
+                } header: {
+                    Text("Server template ideas")
+                }
+                Section {
+                    ForEach(builtIns) { template in row(template, enabled: true) }
                     if selected != nil {
                         Button("No template") { onPick(nil); dismiss() }
+                            .frame(minHeight: 44)
                             .accessibilityIdentifier("reels.template.none")
                     }
                 } header: {
-                    Text(serverTemplates.isEmpty ? "Built-in template ideas" : "Template ideas")
+                    Text("Built-in template ideas")
                 } footer: {
-                    Text(loadFailure.map { "Server templates could not be loaded, because \($0.reason). The built-in ideas below are notes only — timing and clip slots are not applied in the composer." }
-                        ?? "Ideas only — timing and clip slots are not applied in the composer. A caption prompt can fill your draft note.")
+                    Text("Ideas only, above and here — timing and clip slots are not applied in the composer, no original media or audio is reused, and a caption prompt can fill your draft note.")
                 }
             }
             .navigationTitle("Reel templates")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
-            .task {
-                switch await app.reels.fetchServerTemplates() {
-                case .success(let fetched):
-                    serverTemplates = fetched
-                    loadFailure = nil
-                case .failed(let failure):
-                    // Said out loud in the footer, not masked as a catalogue.
-                    loadFailure = failure
-                }
-            }
+            .task { await load() }
         }
     }
 
-    private var templates: [ReelTemplate] {
-        let base = serverTemplates.isEmpty ? ReelTemplate.builtIn : serverTemplates
-        guard let kind else { return base }
-        let matching = base.filter { $0.kind == kind }
-        return matching.isEmpty ? base : matching
+    private var builtIns: [ReelTemplate] {
+        guard let kind else { return ReelTemplate.builtIn }
+        return ReelTemplate.builtIn.filter { $0.declaredKind == kind }
+    }
+
+    private func load() async {
+        serverState = .loading
+        let scope = await app.reels.captureAccountScope()
+        let result = await app.reels.fetchServerTemplates()
+        guard await app.reels.isCurrent(scope) else { return }
+        switch result {
+        case .success(let fetched): serverState = .loaded(fetched)
+        case .failed(let failure): serverState = .failed(failure)
+        }
+    }
+
+    private func row(_ template: ReelTemplate, enabled: Bool) -> some View {
+        Button {
+            onPick(template)
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: template.declaredKind?.symbol ?? "doc.text")
+                    .font(.title3)
+                    .frame(width: 36, height: 36)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(template.title).font(.headline)
+                    if !template.detail.isEmpty {
+                        Text(template.detail).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Text("\(template.declaredKind.map { "\($0.title) · " } ?? "No kind declared · ")suggested \(template.durationLabel) · \(template.slotCount) clips (not applied)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if selected?.id == template.id {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityIdentifier("reels.template.\(template.id)")
     }
 }
 
@@ -402,7 +449,7 @@ struct ReelAddToSeriesSheet: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(item.reelIDs.contains(reel.id) || isWorking)
+                        .disabled(item.reelIDs.contains(reel.id) || isWorking || item.serverConfirmed == nil)
                         .accessibilityIdentifier("reels.series.add.\(item.id)")
                     }
                 } header: {
@@ -443,9 +490,11 @@ struct ReelAddToSeriesSheet: View {
 
     private func add(reel: Reel, to item: ReelSeries) {
         guard !isWorking else { return }
+        guard item.serverConfirmed != nil else {
+            notice = "Refresh first: whether “\(item.title)” is on the server is not known yet, so it cannot be changed."
+            return
+        }
         guard item.serverConfirmed == true else {
-            // No outbox exists, so do not call the server with a local id
-            // and do not promise a later sync.
             ReelSeriesStore.shared.add(reelID: reel.id, to: item)
             notice = "Added to “\(item.title)” on this device only. It will not sync."
             HapticEngine.shared.play(.success)
@@ -453,16 +502,18 @@ struct ReelAddToSeriesSheet: View {
         }
         isWorking = true
         Task {
+            let scope = await app.reels.captureAccountScope()
             let outcome = await app.reels.addToServerSeries(seriesID: item.id, reelID: reel.id)
+            guard await app.reels.isCurrent(scope) else { isWorking = false; return }
             isWorking = false
             switch outcome {
             case .success:
                 ReelSeriesStore.shared.add(reelID: reel.id, to: item)
                 notice = "Added to “\(item.title)” on the server."
                 HapticEngine.shared.play(.success)
+            case .failed(let failure) where failure.mayHaveLanded:
+                notice = "Whether this reel was added to “\(item.title)” is unknown, because \(failure.reason). Refresh before trying again."
             case .failed(let failure):
-                // Not added anywhere: a local episode the server refused
-                // would diverge silently and vanish on the next pull.
                 notice = "Not added to “\(item.title)”, because \(failure.reason)."
             }
         }
@@ -474,28 +525,40 @@ struct ReelAddToSeriesSheet: View {
         guard !title.isEmpty, !isWorking else { return }
         isWorking = true
         Task {
-            switch await app.reels.createServerSeries(title: title, detail: detail) {
+            let scope = await app.reels.captureAccountScope()
+            let created = await app.reels.createServerSeries(title: title, detail: detail)
+            guard await app.reels.isCurrent(scope) else { isWorking = false; return }
+            switch created {
             case .success(let server):
                 ReelSeriesStore.shared.upsert(server)
                 let added = await app.reels.addToServerSeries(seriesID: server.id, reelID: reel.id)
+                guard await app.reels.isCurrent(scope) else { isWorking = false; return }
                 isWorking = false
                 switch added {
                 case .success:
                     ReelSeriesStore.shared.add(reelID: reel.id, to: server)
                     notice = "Series “\(title)” created on the server with this reel."
                     HapticEngine.shared.play(.success)
+                case .failed(let failure) where failure.mayHaveLanded:
+                    notice = "Series “\(title)” was created on the server, but whether this reel was added is unknown, because \(failure.reason). Refresh before trying again."
                 case .failed(let failure):
                     notice = "Series “\(title)” was created on the server, but this reel was not added, because \(failure.reason)."
                 }
                 newTitle = ""
                 newDetail = ""
             case .failed(let failure) where failure.allowsDeviceOnlyFallback:
+                // Never-sent only, and scope was re-checked above, so this
+                // cannot duplicate a maybe-created server series or land
+                // under another account.
                 isWorking = false
                 let creatorID = app.profile.ownProfile?.id ?? ""
                 ReelSeriesStore.shared.create(title: title, detail: detail, creatorID: creatorID, firstReelID: reel.id)
                 notice = "Series “\(title)” created on this device only, because \(failure.reason). It will not sync."
                 newTitle = ""
                 newDetail = ""
+            case .failed(let failure) where failure.mayHaveLanded:
+                isWorking = false
+                notice = "Whether the series was created is unknown, because \(failure.reason). No device copy was made; refresh before trying again."
             case .failed(let failure):
                 isWorking = false
                 notice = "Series not created, because \(failure.reason)."
@@ -511,14 +574,20 @@ struct ReelSeriesDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmRemove: String?
     @State private var notice: String?
+    @State private var removingIDs: Set<String> = []
+    @State private var didSync = false
 
     private var current: ReelSeries {
         ReelSeriesStore.shared.series(id: series.id) ?? series
     }
+    private var isGone: Bool { didSync && ReelSeriesStore.shared.series(id: series.id) == nil }
 
     var body: some View {
         NavigationStack {
             List {
+                if isGone {
+                    Section { Text("This series is no longer on the server.") }
+                }
                 Section {
                     Text(current.detail.isEmpty ? "Episodic reels, in order." : current.detail)
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -544,6 +613,7 @@ struct ReelSeriesDetailView: View {
                     Button("Close") { dismiss() }
                 }
             }
+            .task { didSync = await app.reels.syncServerSeries() == nil }
             .alert("Remove this episode?", isPresented: Binding(
                 get: { confirmRemove != nil },
                 set: { if !$0 { confirmRemove = nil } }
@@ -561,19 +631,34 @@ struct ReelSeriesDetailView: View {
 
     private func removeEpisode(_ reelID: String) {
         let item = current
+        guard !removingIDs.contains(reelID) else { return }
+        guard item.serverConfirmed != nil else {
+            notice = "Refresh first: whether this series is on the server is not known yet, so it cannot be changed."
+            return
+        }
         guard item.serverConfirmed == true else {
             ReelSeriesStore.shared.remove(reelID: reelID, from: item)
             notice = "Episode removed on this device only."
             return
         }
+        removingIDs.insert(reelID)
         Task {
-            switch await app.reels.removeFromServerSeries(seriesID: item.id, reelID: reelID) {
+            let scope = await app.reels.captureAccountScope()
+            let outcome = await app.reels.removeFromServerSeries(seriesID: item.id, reelID: reelID)
+            guard await app.reels.isCurrent(scope) else { removingIDs.remove(reelID); return }
+            removingIDs.remove(reelID)
+            switch outcome {
             case .success:
                 ReelSeriesStore.shared.remove(reelID: reelID, from: item)
                 notice = "Episode removed on the server."
+            case .failed(.notFound):
+                // DELETE is not idempotent: already removed elsewhere and
+                // a missing series look the same. Keep the row until a
+                // refresh reconciles it rather than guessing.
+                notice = "The server says this episode or series was not found — it may already have been removed. Refresh to reconcile."
+            case .failed(let failure) where failure.mayHaveLanded:
+                notice = "Whether the episode was removed is unknown, because \(failure.reason). Refresh before trying again."
             case .failed(let failure):
-                // Kept on screen: a local-only removal would reappear on
-                // the next server pull.
                 notice = "Episode not removed, because \(failure.reason)."
             }
         }
@@ -582,24 +667,34 @@ struct ReelSeriesDetailView: View {
     private func episodeRow(index: Int, reelID: String) -> some View {
         let reel = app.reels.reel(id: reelID)
         return HStack(spacing: 12) {
-            Text("Part \(index + 1)")
-                .font(.caption.weight(.bold))
-                .frame(width: 52, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(reel?.creator.displayName ?? "Reel")
-                    .font(.headline).lineLimit(1)
-                if let caption = reel?.caption, !caption.isEmpty {
-                    Text(ModulaRichText.plainText(caption)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                } else {
-                    Text("Episode \(index + 1)").font(.subheadline).foregroundStyle(.secondary)
+            Button {
+                onOpenReel(reelID); dismiss()
+            } label: {
+                HStack(spacing: 12) {
+                    Text("Part \(index + 1)")
+                        .font(.caption.weight(.bold))
+                        .frame(minWidth: 52, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(reel?.creator.displayName ?? "Reel")
+                            .font(.headline)
+                        if let caption = reel?.caption, !caption.isEmpty {
+                            Text(ModulaRichText.plainText(caption)).font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            Text("Episode \(index + 1)").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
                 }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 8)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open part \(index + 1)")
             Button("Remove") { confirmRemove = reelID }
-                .font(.caption.weight(.semibold)).foregroundStyle(.red)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.red)
+                .frame(minWidth: 44, minHeight: 44)
+                .disabled(removingIDs.contains(reelID) || current.serverConfirmed == nil)
+                .accessibilityLabel("Remove part \(index + 1)")
         }
-        .contentShape(Rectangle())
-        .onTapGesture { onOpenReel(reelID); dismiss() }
         .accessibilityIdentifier("reels.series.episode.\(index + 1)")
     }
 }
@@ -689,6 +784,7 @@ struct ReelRemixDraftsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editingDraft: ReelRemixDraft?
     @State private var syncFailure: ReelServerFailure?
+    @State private var linkingIDs: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -728,6 +824,25 @@ struct ReelRemixDraftsView: View {
                         .swipeActions {
                             Button("Delete", role: .destructive) {
                                 ReelRemixDraftStore.shared.remove(draft)
+                            }
+                        }
+                        if draft.linkCandidatePostID != nil {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Button("Link that published video") {
+                                    guard !linkingIDs.contains(draft.id) else { return }
+                                    linkingIDs.insert(draft.id)
+                                    Task {
+                                        _ = await app.reels.confirmRemixLink(draftID: draft.id)
+                                        linkingIDs.remove(draft.id)
+                                    }
+                                }
+                                .frame(minHeight: 44)
+                                .disabled(linkingIDs.contains(draft.id))
+                                Button("Not this video") {
+                                    app.reels.rejectRemixLinkCandidate(draftID: draft.id)
+                                }
+                                .frame(minHeight: 44)
+                                .disabled(linkingIDs.contains(draft.id))
                             }
                         }
                     }

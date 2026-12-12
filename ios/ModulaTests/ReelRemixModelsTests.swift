@@ -28,7 +28,7 @@ final class ReelRemixModelsTests: XCTestCase {
     }
 
     func testBuiltInTemplatesCoverAllThreeKinds() {
-        let kinds = Set(ReelTemplate.builtIn.map { $0.kind })
+        let kinds = Set(ReelTemplate.builtIn.compactMap { $0.declaredKind })
         XCTAssertEqual(kinds, Set(ReelRemixKind.allCases))
         XCTAssertTrue(ReelTemplate.builtIn.allSatisfy { $0.slotCount >= 1 && $0.suggestedDurationSeconds > 0 })
         XCTAssertEqual(ReelTemplate.builtIn.map { $0.id }.count, Set(ReelTemplate.builtIn.map { $0.id }).count)
@@ -80,7 +80,7 @@ final class ReelRemixModelsTests: XCTestCase {
         let value: JSONValue = .object([
             "id": .string("side-by-side"),
             "title": .string("Side by side"),
-            "description": .string("You and the original, on screen together."),
+            "description": .string("A server idea."),
             "clipCount": .number(2),
             "clipDurationsMs": .array([.number(15000), .number(15000)]),
             "slotCount": .number(2),
@@ -88,14 +88,14 @@ final class ReelRemixModelsTests: XCTestCase {
         ])
         let template = ReelTemplate.decode(from: value)
         XCTAssertEqual(template?.id, "side-by-side")
-        XCTAssertEqual(template?.detail, "You and the original, on screen together.")
-        XCTAssertEqual(template?.kind, .remix)
+        XCTAssertEqual(template?.detail, "A server idea.")
+        XCTAssertNil(template?.declaredKind)
         XCTAssertEqual(template?.slotCount, 2)
         XCTAssertEqual(template?.suggestedDurationSeconds, 30)
         XCTAssertNil(ReelTemplate.decode(from: .object(["title": .string("No id")])))
     }
 
-    func testTemplateDerivesSlotsAndDurationFromClips() {
+    func testTemplateUsesDeclaredSlotsAndDuration() {
         // Without the native aliases, slots come from clipCount and the
         // duration from the clip durations (was: hardcoded 2 clips / 30s).
         let value: JSONValue = .object([
@@ -103,6 +103,8 @@ final class ReelRemixModelsTests: XCTestCase {
             "title": .string("Countdown"),
             "clipCount": .number(3),
             "clipDurationsMs": .array([.number(5000), .number(5000), .number(5000)]),
+            "slotCount": .number(3), "suggestedDurationSeconds": .number(15),
+            "description": .null,
         ])
         let template = ReelTemplate.decode(from: value)
         XCTAssertEqual(template?.slotCount, 3)
@@ -113,11 +115,10 @@ final class ReelRemixModelsTests: XCTestCase {
         let value: JSONValue = .object([
             "id": .string("series-1"),
             "title": .string("My series"),
-            "ownerActorId": .string("actor-1"),
-            "items": .array([
-                .object(["id": .string("reel-1")]),
-                .object(["id": .string("reel-2")]),
-            ]),
+            "ownerActorId": .string("actor-1"), "description": .null,
+            "reelIds": .array([.string("reel-1"), .string("reel-2")]),
+            "createdAt": .string("2026-12-12T10:00:00.000Z"),
+            "updatedAt": .string("2026-12-12T10:00:00.000Z"),
         ])
         let series = ReelSeries.decode(from: value)
         XCTAssertEqual(series?.creatorID, "actor-1")
@@ -160,12 +161,15 @@ final class ReelRemixModelsTests: XCTestCase {
         XCTAssertEqual(ReelServerFailure.from(APIError.rejected(404, "NOT_FOUND")), .notFound)
         XCTAssertEqual(ReelServerFailure.from(APIError.routeNotFound), .unavailable)
         XCTAssertEqual(ReelServerFailure.from(APIError.unauthenticated), .unauthenticated)
-        XCTAssertEqual(ReelServerFailure.from(APIError.rejected(500, "SERVER_UNAVAILABLE")), .server)
+        XCTAssertEqual(ReelServerFailure.from(APIError.rejected(500, "SERVER_ERROR")), .server)
         XCTAssertEqual(ReelServerFailure.from(APIError.invalidResponse), .invalidResponse)
         XCTAssertEqual(ReelServerFailure.from(URLError(.notConnectedToInternet)), .offline)
         // Codes win over status, and only a call that never reached a live
         // route may become device-only storage.
-        XCTAssertEqual(ReelServerFailure.from(APIError.rejected(403, "CONFLICT")), .conflict)
+        XCTAssertEqual(ReelServerFailure.from(APIError.rejected(403, "CAPABILITY_DISABLED")), .unavailable)
+        XCTAssertEqual(ReelServerFailure.from(APIError.rejected(429, "RATE_LIMITED")), .rateLimited)
+        XCTAssertEqual(ReelServerFailure.from(APIError.rejected(400, "BAD_REQUEST")), .validation)
+        XCTAssertEqual(ReelServerFailure.from(APIError.accountChanged), .accountChanged)
         XCTAssertTrue(ReelServerFailure.offline.allowsDeviceOnlyFallback)
         XCTAssertTrue(ReelServerFailure.unavailable.allowsDeviceOnlyFallback)
         for failure in [ReelServerFailure.forbidden, .conflict, .validation, .server, .unknown] {
@@ -187,6 +191,12 @@ final class ReelRemixModelsTests: XCTestCase {
             from: .object(["allowDuet": .bool(true), "allowRemix": .bool(true)]),
             expectedReelID: "reel-1"
         ))
+    }
+
+    func testSettingsRequireMatchingReelID() {
+        XCTAssertNil(ReelRemixSettings.decode(from: .object([
+            "allowDuet": .bool(true), "allowStitch": .bool(true), "allowRemix": .bool(true)]),
+            expectedReelID: "reel-1"))
     }
 
     func testContinueFailsClosedAndStitchNeverHandsOff() {
@@ -217,7 +227,7 @@ final class ReelRemixModelsTests: XCTestCase {
         draft.serverLinked = false
         draft.status = .serverPending
         draft.linkFailure = .forbidden
-        XCTAssertEqual(draft.status.label, "Published — not linked")
+        XCTAssertEqual(draft.status.label, "Published — link not confirmed")
         XCTAssertTrue(draft.outcomeNotes.contains { $0.contains("not linked") && $0.contains("did not allow") })
         XCTAssertTrue(draft.outcomeNotes.contains { $0.contains("Trial was not requested") })
         XCTAssertFalse(draft.outcomeNotes.joined().contains("pending"))
@@ -226,6 +236,9 @@ final class ReelRemixModelsTests: XCTestCase {
     func testLocalSeriesIsDeviceOnlyAndServerSeriesIsConfirmed() {
         let decoded = ReelSeries.decode(from: .object([
             "id": .string("series-1"), "title": .string("Mine"),
+            "ownerActorId": .string("a1"), "description": .null, "reelIds": .array([]),
+            "createdAt": .string("2026-12-12T10:00:00.000Z"),
+            "updatedAt": .string("2026-12-12T10:00:00.000Z"),
         ]))
         XCTAssertEqual(decoded?.serverConfirmed, true)
         XCTAssertEqual(decoded?.storageLabel, "On the server")
@@ -257,5 +270,73 @@ final class ReelRemixModelsTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ReelRemixDraft.self, from: legacy)
         XCTAssertNil(decoded.linkFailure)
         XCTAssertTrue(decoded.outcomeNotes.contains { $0.contains("was not recorded") })
+    }
+    func testAccountScopeRejectsSwitchAndNewSession() {
+        let a = GreenfieldClient.AccountBinding(accountID: "a", epoch: 1)
+        let scope = ReelAccountScope(generation: 2, binding: a)
+        XCTAssertTrue(scope.matches(generation: 2, binding: a))
+        XCTAssertFalse(scope.matches(generation: 3, binding: a))
+        XCTAssertFalse(scope.matches(generation: 2, binding: GreenfieldClient.AccountBinding(accountID: "b", epoch: 1)))
+        XCTAssertFalse(scope.matches(generation: 2, binding: GreenfieldClient.AccountBinding(accountID: "a", epoch: 2)))
+        XCTAssertFalse(scope.matches(generation: 2, binding: nil))
+        XCTAssertFalse(ReelServerFailure.accountChanged.allowsDeviceOnlyFallback)
+    }
+
+    func testUnknownOutcomesNeverReadAsDefiniteFailure() {
+        for code in [URLError.Code.timedOut, .networkConnectionLost] {
+            let failure = ReelServerFailure.from(URLError(code))
+            XCTAssertEqual(failure, .outcomeUnknown)
+            XCTAssertTrue(failure.mayHaveLanded)
+            XCTAssertFalse(failure.allowsDeviceOnlyFallback)
+        }
+        XCTAssertTrue(ReelServerFailure.server.mayHaveLanded)
+        var draft = ReelRemixDraft.fresh(source: sampleReel(), kind: .duet, template: nil)
+        draft.trial = true; draft.status = .serverPending
+        draft.linkFailure = .outcomeUnknown; draft.trialState = .notAttempted
+        XCTAssertTrue(draft.outcomeNotes.joined().contains("unknown"))
+        XCTAssertFalse(draft.outcomeNotes.joined().contains("not linked to the original, because"))
+        draft.status = .published; draft.serverLinked = true
+        draft.trialState = .notStarted; draft.trialFailure = .outcomeUnknown
+        XCTAssertTrue(draft.outcomeNotes.joined().contains("Whether the trial started is unknown"))
+    }
+
+    func testMalformedAndEmptyListsAreDistinct() {
+        XCTAssertEqual(ReelTemplate.decodeList(from: .object(["items": .array([])])), [])
+        XCTAssertNil(ReelTemplate.decodeList(from: .object([:])))
+        XCTAssertNil(ReelTemplate.decodeList(from: .object(["items": .array([.object(["id": .string("x")])])])))
+        XCTAssertEqual(ReelSeries.decodeList(from: .object(["items": .array([])])), [])
+        XCTAssertNil(ReelSeries.decodeList(from: .object(["items": .array([.object(["id": .string("x"), "title": .string("X")])])])))
+        // Built-ins promise no layout, clip or audio reuse.
+        let copy = ReelTemplate.builtIn.map { "\($0.title) \($0.detail) \($0.musicHint)" }.joined()
+        XCTAssertFalse(copy.contains("on screen together"))
+        XCTAssertFalse(copy.contains("original audio"))
+        XCTAssertFalse(copy.contains("plays first"))
+    }
+
+    func testSeriesReconciliationDropsDeletedAndResolvesLegacy() {
+        func item(_ id: String, _ confirmed: Bool?) -> ReelSeries {
+            ReelSeries(id: id, title: id, detail: "", creatorID: "a", reelIDs: [],
+                       createdAt: Date(), updatedAt: Date(), serverConfirmed: confirmed)
+        }
+        let result = ReelSeries.reconciled(
+            local: [item("gone", true), item("local", false), item("legacy", nil), item("kept", nil)],
+            server: [item("kept", true)])
+        XCTAssertEqual(Set(result.map(\.id)), ["local", "legacy", "kept"])
+        XCTAssertEqual(result.first { $0.id == "legacy" }?.serverConfirmed, false)
+        XCTAssertEqual(result.first { $0.id == "kept" }?.serverConfirmed, true)
+    }
+
+    func testPublishedAndCandidateDraftsAreImmutableAndTrialTimeIsHonest() {
+        var draft = ReelRemixDraft.fresh(source: sampleReel(), kind: .duet, template: nil)
+        XCTAssertFalse(draft.isImmutable)
+        draft.linkCandidatePostID = "post-9"
+        XCTAssertTrue(draft.isImmutable)
+        XCTAssertTrue(draft.outcomeNotes.joined().contains("Nothing is linked yet"))
+        XCTAssertTrue(draft.outcomeNotes.joined().contains("Private or scheduled"))
+        draft.linkCandidatePostID = nil; draft.status = .published
+        draft.serverLinked = true; draft.trial = true; draft.trialState = .started
+        draft.trialStartedAt = Date(timeIntervalSince1970: 0)
+        XCTAssertTrue(draft.isImmutable)
+        XCTAssertTrue(draft.outcomeNotes(now: Date(timeIntervalSince1970: 90_000)).joined().contains("have passed"))
     }
 }

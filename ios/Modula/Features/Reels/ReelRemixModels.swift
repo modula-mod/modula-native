@@ -75,6 +75,12 @@ enum ReelServerFailure: String, Codable, Hashable, Sendable {
     case unauthenticated
     case server
     case invalidResponse
+    case rateLimited
+    /// The account/session changed mid-call. Never writable: nothing from
+    /// the previous account may be stored under the new one.
+    case accountChanged
+    /// Timeout / connection lost after the request may have been sent.
+    case outcomeUnknown
     case unknown
 
     /// Plain reason, to follow "… because ".
@@ -89,19 +95,42 @@ enum ReelServerFailure: String, Codable, Hashable, Sendable {
         case .unauthenticated: "you need to sign in again"
         case .server: "the server had a problem"
         case .invalidResponse: "the server returned something the app could not read"
+        case .rateLimited: "too many requests were made — wait a moment"
+        case .accountChanged: "the account changed"
+        case .outcomeUnknown: "the connection was lost before the server answered"
         case .unknown: "something went wrong"
         }
     }
 
-    /// Only a call that plainly never reached a live route may fall back to
-    /// device-only storage. A refusal, a conflict or a 5xx (which may still
-    /// have been applied) must not quietly become a local copy.
+    /// Only a request that never reached a live route may fall back to
+    /// device-only storage: not-connected / DNS (`.offline`) or a missing
+    /// route. A timeout, lost connection, 5xx or unreadable answer may
+    /// still have been applied, so a local copy could duplicate it.
     var allowsDeviceOnlyFallback: Bool {
         self == .offline || self == .unavailable
     }
 
+    /// True when a mutation may have landed despite the error. Copy for
+    /// these must say the outcome is unknown, never that it did not happen.
+    var mayHaveLanded: Bool {
+        switch self {
+        case .outcomeUnknown, .server, .invalidResponse, .unknown: true
+        case .forbidden, .conflict, .validation, .notFound, .unavailable,
+             .offline, .unauthenticated, .rateLimited, .accountChanged: false
+        }
+    }
+
     static func from(_ error: Error) -> ReelServerFailure {
-        if GreenfieldClient.isConnectivityFailure(error) { return .offline }
+        if let network = error as? URLError {
+            switch network.code {
+            case .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed:
+                return .offline
+            case .timedOut, .networkConnectionLost, .cannotConnectToHost:
+                return .outcomeUnknown
+            default:
+                return .unknown
+            }
+        }
         guard let api = error as? APIError else { return .unknown }
         switch api {
         case .routeNotFound:
@@ -110,14 +139,19 @@ enum ReelServerFailure: String, Codable, Hashable, Sendable {
             return .unauthenticated
         case .invalidResponse:
             return .invalidResponse
+        case .accountChanged:
+            return .accountChanged
         case .rejected(let status, let code), .dependencyRejected(let status, let code, _):
+            // Only codes the server actually sends (ApiErrorCode).
             switch code {
             case "FORBIDDEN", "PERMISSION_DENIED": return .forbidden
             case "CONFLICT": return .conflict
-            case "VALIDATION_FAILED": return .validation
+            case "VALIDATION_FAILED", "BAD_REQUEST": return .validation
             case "NOT_FOUND": return .notFound
             case "UNAUTHENTICATED": return .unauthenticated
-            case "UNAVAILABLE": return .unavailable
+            case "CAPABILITY_DISABLED", "CAPABILITY_UNAVAILABLE": return .unavailable
+            case "RATE_LIMITED": return .rateLimited
+            case "SERVER_ERROR": return .server
             default: break
             }
             switch status {
@@ -126,10 +160,11 @@ enum ReelServerFailure: String, Codable, Hashable, Sendable {
             case 404: return .notFound
             case 409: return .conflict
             case 400, 422: return .validation
-            case 429, 500...599: return .server
+            case 429: return .rateLimited
+            case 500...599: return .server
             default: return .unknown
             }
-        case .unconfigured, .secureStorage, .accountChanged, .stepUpRequired:
+        case .unconfigured, .secureStorage, .stepUpRequired:
             return .unknown
         }
     }
@@ -169,7 +204,7 @@ struct ReelRemixSettings: Equatable, Sendable {
     }
 
     static func decode(from value: JSONValue, expectedReelID: String) -> ReelRemixSettings? {
-        if let reelID = value["reelId"]?.string, reelID != expectedReelID { return nil }
+        guard value["reelId"]?.string == expectedReelID else { return nil }
         guard let allowDuet = value["allowDuet"]?.bool,
               let allowStitch = value["allowStitch"]?.bool,
               let allowRemix = value["allowRemix"]?.bool else { return nil }
@@ -218,94 +253,111 @@ enum ReelTrialState: String, Codable, Hashable, Sendable {
     case notAttempted
 }
 
+/// Account identity captured before an await: the store generation (moved
+/// on every account reset) plus the client session binding. A completion
+/// may write local state only while both still match, so a switch or purge
+/// during a call can never resurrect the previous account's draft/series.
+struct ReelAccountScope: Equatable, Sendable {
+    let generation: Int
+    let binding: GreenfieldClient.AccountBinding?
+
+    func matches(generation: Int, binding: GreenfieldClient.AccountBinding?) -> Bool {
+        self.generation == generation && self.binding == binding
+    }
+}
+
 // MARK: - Templates
 
 struct ReelTemplate: Identifiable, Codable, Hashable, Sendable {
     let id: String
     let title: String
     let detail: String
+    /// Built-ins declare a kind. The server DTO has no kind at all, so a
+    /// server template stores a placeholder here (an owned caller reads
+    /// this non-optional) with `kindIsDeclared == false`; UI must use
+    /// `declaredKind`, never label it, and picking one never changes the
+    /// editor's kind.
     let kind: ReelRemixKind
+    var kindIsDeclared: Bool? = nil
     let slotCount: Int
     let suggestedDurationSeconds: Int
     let captionPrompt: String
     let musicHint: String
+
+    var declaredKind: ReelRemixKind? { kindIsDeclared == false ? nil : kind }
 
     var durationLabel: String {
         if suggestedDurationSeconds < 60 { return "\(suggestedDurationSeconds) sec" }
         return "\(suggestedDurationSeconds / 60) min"
     }
 
-    /// Built-in catalogue, used until the server publishes templates
-    /// (GET /v1/reels/templates — see GreenfieldReelRepository).
+    /// Built-in note ideas only. Nothing here composes, lays out, reuses
+    /// audio or takes a clip: the composer publishes a standalone video
+    /// and does not receive the template, so no row may promise otherwise.
     static let builtIn: [ReelTemplate] = [
         ReelTemplate(
-            id: "side-by-side",
-            title: "Side by side",
-            detail: "You and the original, on screen together.",
-            kind: .duet, slotCount: 2, suggestedDurationSeconds: 30,
-            captionPrompt: "React to this in real time",
-            musicHint: "Use the original audio"
+            id: "reaction-note", title: "Reaction note",
+            detail: "Plan your own standalone reaction video. The original is not added to it.",
+            kind: .duet, slotCount: 1, suggestedDurationSeconds: 15,
+            captionPrompt: "My honest reaction", musicHint: ""
         ),
         ReelTemplate(
-            id: "reaction",
-            title: "Reaction",
-            detail: "Your face, their reel. Short and immediate.",
-            kind: .duet, slotCount: 2, suggestedDurationSeconds: 15,
-            captionPrompt: "My honest reaction",
-            musicHint: "Use the original audio"
+            id: "response-note", title: "Response note",
+            detail: "Note the point you want to answer in your own standalone video.",
+            kind: .duet, slotCount: 1, suggestedDurationSeconds: 30,
+            captionPrompt: "Here is my take", musicHint: ""
         ),
         ReelTemplate(
-            id: "stitch-opener",
-            title: "Stitch opener",
-            detail: "The original plays first, then your take.",
-            kind: .stitch, slotCount: 2, suggestedDurationSeconds: 30,
-            captionPrompt: "Here is what I think",
-            musicHint: "Your own audio"
+            id: "stitch-plan", title: "Stitch plan (note only)",
+            detail: "Plan a response for later. No clip can be taken from the original today, so this cannot be published as a stitch.",
+            kind: .stitch, slotCount: 1, suggestedDurationSeconds: 30,
+            captionPrompt: "Here is what I think", musicHint: ""
         ),
         ReelTemplate(
-            id: "before-after",
-            title: "Before / After",
-            detail: "Show the change, then the result.",
+            id: "before-after", title: "Before / After",
+            detail: "Plan your own before-and-after video, in your own clips.",
             kind: .remix, slotCount: 2, suggestedDurationSeconds: 20,
-            captionPrompt: "Before and after",
-            musicHint: "Pick a track that fits the reveal"
+            captionPrompt: "Before and after", musicHint: ""
         ),
         ReelTemplate(
-            id: "countdown",
-            title: "Countdown",
-            detail: "Three beats, then the payoff.",
+            id: "countdown", title: "Countdown",
+            detail: "Plan three beats, then the payoff, in your own video.",
             kind: .remix, slotCount: 3, suggestedDurationSeconds: 15,
-            captionPrompt: "Wait for it",
-            musicHint: "A track with a clear drop"
-        ),
-        ReelTemplate(
-            id: "lyric-line",
-            title: "Lyric line",
-            detail: "One line, one moment, your version.",
-            kind: .remix, slotCount: 1, suggestedDurationSeconds: 30,
-            captionPrompt: "This line lives in my head",
-            musicHint: "Use the original audio"
+            captionPrompt: "Wait for it", musicHint: ""
         ),
     ]
 
+    /// Strict server ReelTemplateDto: every core field present and
+    /// consistent, no invented kind/slots/duration. A malformed row fails
+    /// the whole list rather than becoming partial success.
     static func decode(from value: JSONValue) -> ReelTemplate? {
-        guard let id = value["id"]?.string, let title = value["title"]?.string else { return nil }
-        // Server ReelTemplateDto (sibling PR 366, migration 141) carries
-        // clipCount / clipDurationsMs plus the native aliases slotCount and
-        // suggestedDurationSeconds. It has no kind, caption prompt or music
-        // hint — those stay client-side defaults until the server sends them.
-        let clipDurationsMs = value["clipDurationsMs"]?.array?.compactMap { $0.int } ?? []
-        let derivedDurationSeconds = clipDurationsMs.isEmpty ? nil : max(1, clipDurationsMs.reduce(0, +) / 1000)
+        guard let id = value["id"]?.string, !id.isEmpty,
+              let title = value["title"]?.string, !title.isEmpty,
+              let clipCount = value["clipCount"]?.int, clipCount > 0,
+              value["slotCount"]?.int == clipCount,
+              let durations = value["clipDurationsMs"]?.array,
+              durations.count == clipCount,
+              durations.allSatisfy({ ($0.int ?? 0) > 0 }),
+              let seconds = value["suggestedDurationSeconds"]?.int, seconds > 0,
+              value["description"] != nil,
+              value["description"]?.string != nil || value["description"] == .null
+        else { return nil }
         return ReelTemplate(
-            id: id,
-            title: title,
-            detail: value["detail"]?.string ?? value["description"]?.string ?? "",
-            kind: ReelRemixKind(rawValue: value["kind"]?.string ?? "") ?? .remix,
-            slotCount: value["slotCount"]?.int ?? value["clipCount"]?.int ?? 2,
-            suggestedDurationSeconds: value["suggestedDurationSeconds"]?.int ?? derivedDurationSeconds ?? 30,
-            captionPrompt: value["captionPrompt"]?.string ?? "",
-            musicHint: value["musicHint"]?.string ?? ""
+            id: id, title: title,
+            detail: value["description"]?.string ?? "",
+            kind: .remix, kindIsDeclared: false,
+            slotCount: clipCount, suggestedDurationSeconds: seconds,
+            captionPrompt: "", musicHint: ""
         )
+    }
+
+    static func decodeList(from value: JSONValue) -> [ReelTemplate]? {
+        guard let items = value["items"]?.array else { return nil }
+        let decoded = items.map(decode(from:))
+        guard decoded.allSatisfy({ $0 != nil }) else { return nil }
+        let templates = decoded.compactMap { $0 }
+        guard Set(templates.map(\.id)).count == templates.count else { return nil }
+        return templates
     }
 }
 
@@ -321,7 +373,7 @@ enum ReelRemixDraftStatus: String, Codable, Sendable {
         case .draft: "Draft"
         case .published: "Published"
         // No retry queue exists, so "pending" would be a promise.
-        case .serverPending: "Published — not linked"
+        case .serverPending: "Published — link not confirmed"
         }
     }
 }
@@ -352,14 +404,31 @@ struct ReelRemixDraft: Identifiable, Codable, Hashable, Sendable {
     var linkFailure: ReelServerFailure? = nil
     var trialState: ReelTrialState? = nil
     var trialFailure: ReelServerFailure? = nil
+    /// When the server confirmed the trial, so copy never stays
+    /// present-tense after its 24 hours.
+    var trialStartedAt: Date? = nil
+    /// A public video published after handoff, awaiting the person's
+    /// explicit confirmation before any link is attempted. The owned
+    /// composer only reports public publishes, so a private/scheduled
+    /// publish followed by an unrelated public one must never auto-link.
+    var linkCandidatePostID: String? = nil
 
-    /// The published outcome, in words, for the drafts hub and the editor.
-    /// Empty while this is still an unpublished draft note.
-    var outcomeNotes: [String] {
-        guard status != .draft else { return [] }
+    /// Published (or awaiting link confirmation) drafts are records, not
+    /// editable notes: kind/caption/trial must not rewrite the outcome.
+    var isImmutable: Bool { status != .draft || linkCandidatePostID != nil }
+
+    var outcomeNotes: [String] { outcomeNotes(now: Date()) }
+
+    func outcomeNotes(now: Date) -> [String] {
+        if status == .draft {
+            return linkCandidatePostID == nil ? [] :
+                ["A public video was published after this handoff. Nothing is linked yet — confirm in Remix drafts only if it is this video. Private or scheduled videos are never linked."]
+        }
         var notes: [String] = []
         if serverLinked {
             notes.append("Linked to the original reel on the server. Your video itself is standalone — the original is not in it.")
+        } else if let linkFailure, linkFailure.mayHaveLanded {
+            notes.append("Published as a standalone video. Whether the link landed is unknown, because \(linkFailure.reason). Check the reel before assuming either way; nothing will retry automatically.")
         } else if let linkFailure {
             notes.append("Published as a standalone video — not linked to the original, because \(linkFailure.reason). Nothing will retry this link.")
         } else {
@@ -368,12 +437,25 @@ struct ReelRemixDraft: Identifiable, Codable, Hashable, Sendable {
         if trial {
             switch trialState {
             case .started:
-                notes.append("Trial started: the server is showing it to non-followers first.")
+                if let trialStartedAt {
+                    let end = trialStartedAt.addingTimeInterval(24 * 60 * 60)
+                    notes.append(now < end
+                        ? "A 24-hour trial was started; it was due to run until \(end.formatted(date: .abbreviated, time: .shortened)), showing the reel to non-followers first."
+                        : "A 24-hour trial was started and its 24 hours have passed.")
+                } else {
+                    notes.append("A trial was started at publish time; whether it is still running was not recorded.")
+                }
             case .notStarted:
-                let because = trialFailure.map { ", because \($0.reason)" } ?? ""
-                notes.append("Trial did not start\(because). The reel published normally.")
+                if let trialFailure, trialFailure.mayHaveLanded {
+                    notes.append("Whether the trial started is unknown, because \(trialFailure.reason).")
+                } else {
+                    let because = trialFailure.map { ", because \($0.reason)" } ?? ""
+                    notes.append("Trial did not start\(because). The reel published normally.")
+                }
             case .notAttempted:
-                notes.append("Trial was not requested, because the remix link did not land. The reel published normally.")
+                notes.append(linkFailure?.mayHaveLanded == true
+                    ? "Trial was not requested, because the link outcome is unknown."
+                    : "Trial was not requested, because the remix link did not land. The reel published normally.")
             case nil:
                 notes.append("Whether the trial started was not recorded.")
             }
@@ -497,20 +579,52 @@ struct ReelSeries: Identifiable, Codable, Hashable, Sendable {
         episodeCount == 1 ? "Series · 1 episode" : "Series · \(episodeCount) episodes"
     }
 
+    /// Strict ReelSeriesDto; a malformed row fails the whole list.
     static func decode(from value: JSONValue) -> ReelSeries? {
-        guard let id = value["id"]?.string, let title = value["title"]?.string else { return nil }
+        guard let id = value["id"]?.string, !id.isEmpty,
+              let title = value["title"]?.string,
+              let owner = value["ownerActorId"]?.string, !owner.isEmpty,
+              let reelIDs = value["reelIds"]?.array,
+              reelIDs.allSatisfy({ $0.string != nil }),
+              value["description"] != nil,
+              value["description"]?.string != nil || value["description"] == .null,
+              let created = MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string),
+              let updated = MessagingPayloadDecoder.decodeDate(value["updatedAt"]?.string)
+        else { return nil }
+        let ids = reelIDs.compactMap(\.string)
+        guard Set(ids).count == ids.count else { return nil }
         return ReelSeries(
-            id: id,
-            title: title,
-            detail: value["detail"]?.string ?? value["description"]?.string ?? "",
-            creatorID: value["ownerActorId"]?.string ?? value["creatorId"]?.string ?? value["creator"]?.string ?? "",
-            reelIDs: value["reelIds"]?.array?.compactMap { $0.string }
-                ?? value["items"]?.array?.compactMap { $0["id"]?.string }
-                ?? value["reels"]?.array?.compactMap { $0["id"]?.string } ?? [],
-            createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date(),
-            updatedAt: MessagingPayloadDecoder.decodeDate(value["updatedAt"]?.string) ?? Date(),
+            id: id, title: title, detail: value["description"]?.string ?? "",
+            creatorID: owner, reelIDs: ids, createdAt: created, updatedAt: updated,
             serverConfirmed: true
         )
+    }
+
+    static func decodeList(from value: JSONValue) -> [ReelSeries]? {
+        guard let items = value["items"]?.array else { return nil }
+        let decoded = items.map(decode(from:))
+        guard decoded.allSatisfy({ $0 != nil }) else { return nil }
+        let series = decoded.compactMap { $0 }
+        guard Set(series.map(\.id)).count == series.count else { return nil }
+        return series
+    }
+
+    /// Reconcile a successful, complete server list: server copies win,
+    /// server-confirmed series the server no longer returns are dropped
+    /// (deleted elsewhere), device-only stay, and legacy-unknown resolve
+    /// (present = server copy above, absent = device-only).
+    static func reconciled(local: [ReelSeries], server: [ReelSeries]) -> [ReelSeries] {
+        let serverIDs = Set(server.map(\.id))
+        var result = server
+        for item in local where !serverIDs.contains(item.id) {
+            switch item.serverConfirmed {
+            case true: continue
+            case false: result.append(item)
+            case nil:
+                var resolved = item; resolved.serverConfirmed = false; result.append(resolved)
+            }
+        }
+        return result.sorted { $0.updatedAt > $1.updatedAt }
     }
 }
 
@@ -519,6 +633,9 @@ final class ReelSeriesStore {
     static let shared = ReelSeriesStore()
     private let key = "reels.series.v1"
     private(set) var series: [ReelSeries] = []
+    /// Moved on every local mutation, so a sync fetched before a quick
+    /// add/remove can be discarded and refetched instead of erasing it.
+    private(set) var mutationGeneration = 0
 
     init() {
         if let data = UserDefaults.standard.data(forKey: key),
@@ -528,12 +645,14 @@ final class ReelSeriesStore {
     }
 
     private func save() {
+        mutationGeneration += 1
         if let data = try? JSONEncoder().encode(series) {
             UserDefaults.standard.set(data, forKey: key)
         }
     }
 
     func resetForAccountChange() {
+        mutationGeneration += 1
         series = []
         UserDefaults.standard.removeObject(forKey: key)
     }
@@ -583,6 +702,11 @@ final class ReelSeriesStore {
         current.reelIDs.removeAll { $0 == reelID }
         current.updatedAt = Date()
         upsert(current)
+    }
+
+    func replaceAll(_ items: [ReelSeries]) {
+        series = items
+        save()
     }
 
     func series(containing reelID: String) -> ReelSeries? {
