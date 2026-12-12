@@ -28,6 +28,9 @@ struct MessageSmartDetail: Identifiable, Equatable, Sendable {
 
     /// At most one address and one parcel, in that order.
     static func scan(_ text: String) -> [MessageSmartDetail] {
+        // Find 253a B1: the chip hint carries the address or parcel
+        // number, so hidden content must not be scanned for either.
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         guard mightContain(text) else { return [] }
         let range = NSRange(text.startIndex..., in: text)
         var out: [MessageSmartDetail] = []

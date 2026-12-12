@@ -314,14 +314,16 @@ struct CommunityHomeRedesignView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(Color.modulaOnPrimary)
                         .modulaPrimaryCTA()
-                        .disabled(app.communities.actionInProgress || event.status != "scheduled")
+                        .disabled(app.communities.actionInProgress || event.status != "scheduled"
+                            || event.goingBlockedByCapacity)
+                        .accessibilityHint(event.goingBlockedByCapacity ? "This event is full." : "")
                         .accessibilityIdentifier("community.home.event.going.\(event.id)")
                         Button {
                             app.navigation.push(.community(.event))
                             HapticEngine.shared.play(.navigation)
                         } label: {
                             HStack(spacing: 6) {
-                                Text("\(event.goingCount) going")
+                                Text(event.capacitySummary ?? "\(event.goingCount) going")
                                 Image(systemName: "chevron.right")
                             }
                             .font(.subheadline.weight(.semibold))
