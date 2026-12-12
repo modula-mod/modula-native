@@ -163,6 +163,14 @@ struct GubicHubView: View {
         .tint(.primary)
         .animation(reduceMotion ? nil : .snappy, value: tab)
         .task { await reload() }
+        .onChange(of: app.auth.account?.accountId) { _, _ in
+            store.resetForIdentityChange()
+            Task { await reload() }
+        }
+        .onChange(of: app.actingActor.actingActorId) { _, _ in
+            store.resetForIdentityChange()
+            Task { await reload() }
+        }
         .fullScreenCover(item: $playing) { source in
             GubicPlayerView(source: source, store: store) { playing = nil }
         }
@@ -173,7 +181,8 @@ struct GubicHubView: View {
         async let discover: Void = store.loadDiscover()
         async let capabilities: Void = store.loadCapabilities()
         async let library: Void = store.loadLibrary()
-        _ = await (discover, capabilities, library)
+        async let home: Void = store.loadHome()
+        _ = await (discover, capabilities, library, home)
     }
 
     private var header: some View {
@@ -204,6 +213,11 @@ struct GubicHubView: View {
     }
 
     @ViewBuilder private var discover: some View {
+        // Home leads with resuming and friends, but only rows the
+        // server backed with real, opted-in data (find 29).
+        if query.isEmpty && category == nil {
+            GubicHomeSections(store: store)
+        }
         if store.discoverState == .loading && store.allGames.isEmpty {
             ModulaLoadingState(title: "Loading games…")
         } else if store.discoverState != .loaded {
@@ -368,6 +382,13 @@ struct GubicLibrarySection: View {
     let store: GubicStore
 
     var body: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
+            library
+            GubicActivitySharingSection(store: store)
+        }
+    }
+
+    @ViewBuilder private var library: some View {
         if store.libraryState == .loading && store.library.isEmpty {
             ModulaLoadingState(title: "Loading your library…")
         } else if store.libraryState != .loaded {
@@ -402,5 +423,120 @@ struct GubicLibrarySection: View {
     private func stats(_ item: GubicLibraryItem) -> String {
         GubicPresentation.libraryLine(playCount: item.playCount, totalPlaySeconds: item.totalPlaySeconds,
                                       achievements: item.achievementsUnlocked, listed: item.game != nil)
+    }
+}
+
+// MARK: Home (find 29)
+
+/// Continue Playing, then Friends — each present only when the server
+/// returned real rows. No events, challenges, leaderboards or rewards:
+/// no contract backs them yet, so no shelf pretends otherwise.
+struct GubicHomeSections: View {
+    let store: GubicStore
+
+    var body: some View {
+        ForEach(GubicPresentation.homeSections(continueCount: store.continuePlaying.count,
+                                               activityCount: store.friendActivity.count), id: \.self) { title in
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                Text(title).font(.title3.bold())
+                if title == "Continue playing" {
+                    ForEach(store.continuePlaying) { item in
+                        NavigationLink {
+                            GubicGameDetailView(gameId: item.gameId, initial: item.game, store: store)
+                        } label: {
+                            HStack(spacing: ModulaSpacing.md) {
+                                GubicGameArt(url: item.game.iconURL, size: 56)
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                    Text(item.game.title).font(.headline).lineLimit(1)
+                                    Text(GubicPresentation.continueLine(
+                                        sessionActive: item.sessionActive,
+                                        lastPlayed: GubicPresentation.relative(item.lastPlayedAt),
+                                        playCount: item.playCount))
+                                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "play.circle").foregroundStyle(.primary)
+                            }
+                            .padding(.vertical, ModulaSpacing.xs)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("gubic.home.continue.\(item.gameId)")
+                    }
+                } else {
+                    ForEach(store.friendActivity) { item in
+                        NavigationLink {
+                            GubicGameDetailView(gameId: item.game.id, initial: item.game, store: store)
+                        } label: {
+                            HStack(spacing: ModulaSpacing.md) {
+                                GubicGameArt(url: item.game.iconURL, size: 44)
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                    Text(item.line).font(.subheadline).multilineTextAlignment(.leading)
+                                    if let when = GubicPresentation.relative(item.at) {
+                                        Text(when).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, ModulaSpacing.xs)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .accessibilityIdentifier(title == "Continue playing" ? "gubic.home.continue" : "gubic.home.friends")
+        }
+    }
+}
+
+/// Opt-in activity sharing, shown only once the server answered.
+/// Off by default; friends are mutual follows, and an Invisible Focus
+/// suppresses activity on the server whatever these say.
+struct GubicActivitySharingSection: View {
+    let store: GubicStore
+    @State private var message: String?
+
+    var body: some View {
+        // The message lives outside the if-let: a failed PUT whose
+        // reload also fails clears activitySharing, and the person
+        // still gets told why the toggles went away.
+        if let message, store.activitySharing == nil {
+            Text(message).font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("gubic.sharing.error")
+        }
+        if let sharing = store.activitySharing {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                Text("Activity sharing").font(.title3.bold())
+                Text("Friends are people you follow who follow you back. Nothing is shared unless you turn it on, and an Invisible Focus hides your activity either way.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Toggle("Share recently played", isOn: binding(sharing, \.shareRecentlyPlayed))
+                    .accessibilityIdentifier("gubic.sharing.recentlyPlayed")
+                Toggle("Share achievements", isOn: binding(sharing, \.shareAchievements))
+                    .accessibilityIdentifier("gubic.sharing.achievements")
+                if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            }
+            .padding(ModulaSpacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
+        }
+    }
+
+    private func binding(_ sharing: GubicActivitySharing,
+                         _ key: WritableKeyPath<GubicActivitySharing, Bool>) -> Binding<Bool> {
+        Binding(get: { store.activitySharing?[keyPath: key] ?? sharing[keyPath: key] },
+                set: { value in
+                    var next = store.activitySharing ?? sharing
+                    next[keyPath: key] = value
+                    Task {
+                        do {
+                            try await store.updateActivitySharing(next)
+                            message = nil
+                        } catch {
+                            message = (error as? APIError)?.userFacingMessage ?? error.localizedDescription
+                            await store.loadHome()
+                        }
+                    }
+                })
     }
 }

@@ -425,6 +425,77 @@ final class ProductHubOverhaulBTests: XCTestCase {
         XCTAssertEqual(GubicPresentation.runtimeTitle("html5-javascript"), "Web game")
     }
 
+    func testGubicHomeRowsEarnTheirPlace() {
+        XCTAssertEqual(GubicPresentation.homeSections(continueCount: 0, activityCount: 0), [])
+        XCTAssertEqual(GubicPresentation.homeSections(continueCount: 2, activityCount: 0),
+                       ["Continue playing"])
+        XCTAssertEqual(GubicPresentation.homeSections(continueCount: 1, activityCount: 3),
+                       ["Continue playing", "Friends"])
+        XCTAssertEqual(GubicPresentation.continueLine(sessionActive: true, lastPlayed: "yesterday", playCount: 3),
+                       "Session in progress · 3 plays")
+        XCTAssertEqual(GubicPresentation.continueLine(sessionActive: false, lastPlayed: "yesterday", playCount: 1),
+                       "Last played yesterday · 1 play")
+        XCTAssertEqual(GubicPresentation.activityLine(kind: "recentlyPlayed", displayName: "Ana",
+                                                      gameTitle: "Orbit Tap", achievementTitle: nil),
+                       "Ana played Orbit Tap")
+        XCTAssertEqual(GubicPresentation.activityLine(kind: "achievement", displayName: "Ana",
+                                                      gameTitle: "Orbit Tap", achievementTitle: "First star"),
+                       "Ana earned First star in Orbit Tap")
+        // Unknown kinds and title-less achievements are dropped, not rendered.
+        XCTAssertNil(GubicPresentation.activityLine(kind: "challengeWon", displayName: "Ana",
+                                                    gameTitle: "Orbit Tap", achievementTitle: nil))
+        XCTAssertNil(GubicPresentation.activityLine(kind: "achievement", displayName: "Ana",
+                                                    gameTitle: "Orbit Tap", achievementTitle: nil))
+        XCTAssertNil(GubicPresentation.relative("not a date"))
+        XCTAssertNil(GubicActivitySharing(json: nil))
+        XCTAssertEqual(GubicActivitySharing(json: .object(["shareRecentlyPlayed": .bool(true),
+                                                           "shareAchievements": .bool(false)])),
+                       GubicActivitySharing(shareRecentlyPlayed: true, shareAchievements: false))
+    }
+
+    func testGubicHomeModelsDropUnbackedRows() {
+        let game: JSONValue = .object(["gameId": .string("digital.modula.games.orbit"),
+                                       "title": .string("Orbit Tap")])
+        XCTAssertNotNil(GubicContinueItem(json: .object([
+            "gameId": .string("digital.modula.games.orbit"), "game": game,
+            "lastPlayedAt": .string("2026-12-12T00:00:00.000Z"), "playCount": .number(3),
+            "totalPlaySeconds": .number(600), "sessionActive": .bool(false)])))
+        // A row without its published game is not resumable truth.
+        XCTAssertNil(GubicContinueItem(json: .object(["gameId": .string("digital.modula.games.gone")])))
+        XCTAssertNil(GubicFriendActivity(json: .object([
+            "kind": .string("challengeWon"), "at": .string("2026-12-12T00:00:00.000Z"),
+            "identity": .object(["handle": .string("ana"), "displayName": .string("Ana")]),
+            "game": game, "achievement": .null])))
+        let activity = GubicFriendActivity(json: .object([
+            "kind": .string("recentlyPlayed"), "at": .string("2026-12-12T00:00:00.000Z"),
+            "identity": .object(["handle": .string("ana"), "displayName": .string("Ana")]),
+            "game": game, "achievement": .null]))
+        XCTAssertEqual(activity?.line, "Ana played Orbit Tap")
+    }
+
+    @MainActor
+    func testGubicIdentityChangeClearsAccountScopedRows() {
+        let store = GubicStore(client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")))
+        let game: JSONValue = .object(["gameId": .string("digital.modula.games.orbit"),
+                                       "title": .string("Orbit Tap")])
+        store.friendActivity = [GubicFriendActivity(json: .object([
+            "kind": .string("recentlyPlayed"), "at": .string("2026-12-12T00:00:00.000Z"),
+            "identity": .object(["handle": .string("ana"), "displayName": .string("Ana")]),
+            "game": game, "achievement": .null]))!]
+        store.continuePlaying = [GubicContinueItem(json: .object([
+            "gameId": .string("digital.modula.games.orbit"), "game": game,
+            "lastPlayedAt": .string("2026-12-12T00:00:00.000Z"), "playCount": .number(3),
+            "totalPlaySeconds": .number(600), "sessionActive": .bool(false)]))!]
+        store.activitySharing = GubicActivitySharing(shareRecentlyPlayed: true, shareAchievements: true)
+        store.homeState = .loaded
+        store.resetForIdentityChange()
+        XCTAssertTrue(store.friendActivity.isEmpty)
+        XCTAssertTrue(store.continuePlaying.isEmpty)
+        XCTAssertTrue(store.library.isEmpty)
+        XCTAssertNil(store.activitySharing)
+        XCTAssertEqual(store.homeState, .idle)
+    }
+
     func testStudioLanguageNeverClaimsPublishing() {
         XCTAssertEqual(DeveloperStudioLanguage.projectLine(template: "records", version: "0.1.0",
                                                              installedHere: false),

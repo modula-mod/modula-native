@@ -30,6 +30,8 @@ enum GubicAPI {
     static let myGames = "/v1/gubic/my-games"
     static let capabilities = "/v1/gubic/capabilities"
     static let myAchievements = "/v1/gubic/me/achievements"
+    static let home = "/v1/gubic/home"
+    static let activitySharing = "/v1/gubic/me/activity-sharing"
     static let submissions = "/v1/developer/gubic/submissions"
     static let joinLobby = "/v1/gubic/lobbies/join"
     static let developerBoard = "/v1/developer/board"
@@ -78,6 +80,44 @@ enum GubicPresentation {
         if achievements > 0 { parts.append(achievements == 1 ? "1 achievement" : "\(achievements) achievements") }
         if !listed { parts.append("no longer listed") }
         return parts.isEmpty ? "In your library" : parts.joined(separator: " · ")
+    }
+
+    /// Gubic home sections (find 29) earn their place: no real play or
+    /// no opted-in friend activity means no row at all, never an empty
+    /// personalised shelf above an empty catalogue.
+    static func homeSections(continueCount: Int, activityCount: Int) -> [String] {
+        var out: [String] = []
+        if continueCount > 0 { out.append("Continue playing") }
+        if activityCount > 0 { out.append("Friends") }
+        return out
+    }
+
+    /// Resume truth only: when it was last played and how often. There
+    /// is no cloud save contract, so nothing claims a saved position.
+    static func continueLine(sessionActive: Bool, lastPlayed: String?, playCount: Int) -> String {
+        var parts: [String] = []
+        if sessionActive { parts.append("Session in progress") }
+        else if let lastPlayed { parts.append("Last played \(lastPlayed)") }
+        if playCount > 0 { parts.append(playCount == 1 ? "1 play" : "\(playCount) plays") }
+        return parts.isEmpty ? "In your library" : parts.joined(separator: " · ")
+    }
+
+    static func activityLine(kind: String, displayName: String, gameTitle: String,
+                             achievementTitle: String?) -> String? {
+        switch kind {
+        case "recentlyPlayed": return "\(displayName) played \(gameTitle)"
+        case "achievement":
+            guard let achievementTitle, !achievementTitle.isEmpty else { return nil }
+            return "\(displayName) earned \(achievementTitle) in \(gameTitle)"
+        default: return nil
+        }
+    }
+
+    static func relative(_ iso: String?, now: Date = Date()) -> String? {
+        guard let iso, let date = ModulaISODate.parse(iso) else { return nil }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return formatter.localizedString(for: date, relativeTo: now)
     }
 
     static func runtimeTitle(_ raw: String) -> String? {
@@ -169,6 +209,80 @@ struct GubicLibraryItem: Identifiable, Hashable, Sendable {
         totalPlaySeconds = json["totalPlaySeconds"]?.int ?? 0
         achievementsUnlocked = json["achievementsUnlocked"]?.int ?? 0
         game = json["game"].flatMap(GubicGame.init(json:))
+    }
+}
+
+/// One Continue Playing row: real recorded play of a game the server
+/// still publishes. Reopening the game is the resume; no save state
+/// is claimed because no save contract exists yet.
+struct GubicContinueItem: Identifiable, Hashable, Sendable {
+    var id: String { gameId }
+    let gameId: String
+    let lastPlayedAt: String?
+    let playCount: Int
+    let totalPlaySeconds: Int
+    let sessionActive: Bool
+    let game: GubicGame
+
+    init?(json: JSONValue) {
+        guard let gameId = json["gameId"]?.string,
+              let game = json["game"].flatMap(GubicGame.init(json:)) else { return nil }
+        self.gameId = gameId
+        lastPlayedAt = json["lastPlayedAt"]?.string
+        playCount = json["playCount"]?.int ?? 0
+        totalPlaySeconds = json["totalPlaySeconds"]?.int ?? 0
+        sessionActive = json["sessionActive"]?.bool ?? false
+        self.game = game
+    }
+}
+
+/// One friend-activity row. The server only sends mutual follows who
+/// opted in, are not blocked and are not Invisible; unknown kinds are
+/// dropped here rather than rendered as invented news.
+struct GubicFriendActivity: Identifiable, Hashable, Sendable {
+    let kind: String
+    let at: String
+    let handle: String
+    let displayName: String
+    let game: GubicGame
+    let achievementTitle: String?
+    var id: String { "\(kind)-\(handle)-\(game.id)-\(at)-\(achievementTitle ?? "")" }
+
+    init?(json: JSONValue) {
+        guard let kind = json["kind"]?.string, let at = json["at"]?.string,
+              let handle = json["identity"]?["handle"]?.string,
+              let game = json["game"].flatMap(GubicGame.init(json:)) else { return nil }
+        let displayName = json["identity"]?["displayName"]?.string ?? handle
+        let achievementTitle = json["achievement"]?["title"]?.string
+        guard GubicPresentation.activityLine(kind: kind, displayName: displayName,
+                                             gameTitle: game.title,
+                                             achievementTitle: achievementTitle) != nil else { return nil }
+        self.kind = kind; self.at = at; self.handle = handle
+        self.displayName = displayName; self.game = game; self.achievementTitle = achievementTitle
+    }
+
+    var line: String {
+        GubicPresentation.activityLine(kind: kind, displayName: displayName,
+                                       gameTitle: game.title, achievementTitle: achievementTitle) ?? ""
+    }
+}
+
+/// The person's own sharing choice. Nil in the store until the server
+/// answers, so an undeployed route shows no toggles at all.
+struct GubicActivitySharing: Equatable, Sendable {
+    var shareRecentlyPlayed: Bool
+    var shareAchievements: Bool
+
+    init(shareRecentlyPlayed: Bool, shareAchievements: Bool) {
+        self.shareRecentlyPlayed = shareRecentlyPlayed
+        self.shareAchievements = shareAchievements
+    }
+
+    init?(json: JSONValue?) {
+        guard let recent = json?["shareRecentlyPlayed"]?.bool,
+              let achievements = json?["shareAchievements"]?.bool else { return nil }
+        shareRecentlyPlayed = recent
+        shareAchievements = achievements
     }
 }
 
@@ -284,10 +398,35 @@ final class GubicStore {
     var libraryState: GubicLoadState = .idle
     var library: [GubicLibraryItem] = []
 
+    var homeState: GubicLoadState = .idle
+    var continuePlaying: [GubicContinueItem] = []
+    var friendActivity: [GubicFriendActivity] = []
+    var activitySharing: GubicActivitySharing?
+
     var capabilities = GubicCapabilities()
     var capabilitiesState: GubicLoadState = .idle
 
+    /// Bumped on every account/identity switch so a load started for
+    /// the previous identity can never land its rows afterwards.
+    private var accountGeneration = 0
+
     init(client: GreenfieldClient) { self.client = client }
+
+    /// Navigation is reset on an account switch, but this store must not
+    /// rely on being unmounted: friend-activity rows are the previous
+    /// identity's, and an in-flight load would otherwise repopulate
+    /// them. Discover is public catalogue and stays.
+    func resetForIdentityChange() {
+        accountGeneration += 1
+        libraryState = .idle
+        library = []
+        homeState = .idle
+        continuePlaying = []
+        friendActivity = []
+        activitySharing = nil
+        capabilities = GubicCapabilities()
+        capabilitiesState = .idle
+    }
 
     func loadDiscover() async {
         discoverState = .loading
@@ -310,22 +449,62 @@ final class GubicStore {
     }
 
     func loadLibrary() async {
+        let generation = accountGeneration
         libraryState = .loading
         do {
             let value = try await client.authenticatedJSON("GET", path: GubicAPI.library)
+            guard generation == accountGeneration else { return }
             library = value["items"]?.array?.compactMap(GubicLibraryItem.init(json:)) ?? []
             libraryState = .loaded
         } catch {
+            guard generation == accountGeneration else { return }
             libraryState = .from(error)
         }
     }
 
+    /// Continue Playing and Friends. Any failure — including a server
+    /// without the route yet — hides both rows and the sharing toggles:
+    /// Discover and Library carry on exactly as before.
+    func loadHome() async {
+        let generation = accountGeneration
+        homeState = .loading
+        do {
+            let value = try await client.authenticatedJSON("GET", path: GubicAPI.home)
+            guard generation == accountGeneration else { return }
+            continuePlaying = value["continuePlaying"]?.array?.compactMap(GubicContinueItem.init(json:)) ?? []
+            friendActivity = value["friendActivity"]?.array?.compactMap(GubicFriendActivity.init(json:)) ?? []
+            activitySharing = GubicActivitySharing(json: value["activitySharing"])
+            homeState = .loaded
+        } catch {
+            guard generation == accountGeneration else { return }
+            continuePlaying = []
+            friendActivity = []
+            activitySharing = nil
+            homeState = .from(error)
+        }
+    }
+
+    func updateActivitySharing(_ sharing: GubicActivitySharing) async throws {
+        let value = try await client.authenticatedJSON("PUT", path: GubicAPI.activitySharing, body: .object([
+            "shareRecentlyPlayed": .bool(sharing.shareRecentlyPlayed),
+            "shareAchievements": .bool(sharing.shareAchievements),
+        ]))
+        // Fail closed: a 200 whose body does not decode never shows the
+        // requested state as if the server had confirmed it.
+        guard let confirmed = GubicActivitySharing(json: value) else { throw APIError.invalidResponse }
+        activitySharing = confirmed
+    }
+
     func loadCapabilities() async {
+        let generation = accountGeneration
         capabilitiesState = .loading
         do {
-            capabilities = GubicCapabilities(json: try await client.authenticatedJSON("GET", path: GubicAPI.capabilities))
+            let value = try await client.authenticatedJSON("GET", path: GubicAPI.capabilities)
+            guard generation == accountGeneration else { return }
+            capabilities = GubicCapabilities(json: value)
             capabilitiesState = .loaded
         } catch {
+            guard generation == accountGeneration else { return }
             capabilities = GubicCapabilities()
             capabilitiesState = .from(error)
         }
