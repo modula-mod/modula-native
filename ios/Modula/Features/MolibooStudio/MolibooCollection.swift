@@ -158,7 +158,7 @@ struct MolibooCollectionView: View {
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All"
         case threeD = "In Studio"
-        case owned = "Unlocked"
+        case owned = "Meet"
         case comingLater = "Coming Later"
         var id: String { rawValue }
     }
@@ -220,7 +220,7 @@ struct MolibooCollectionView: View {
             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text("The Originals")
                     .font(.system(.title3, design: .rounded).weight(.heavy))
-                Text("\(MolibooRegistry.available3D.count) of \(MolibooCosmetics.originals.count) Originals are ready to play")
+                Text("A catalogue to meet — not your Moliboos. Your one Moliboo was born to you; previews record no care and hold no memory.")
                     .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                     .accessibilityIdentifier("collection.summary")
             }
@@ -250,8 +250,7 @@ struct MolibooCollectionView: View {
         let pal = kind?.palette
 
         Button {
-            if kind != nil && unlocked { kindRaw = id }
-            if has3D { studioFor = id }
+            if kind != nil { kindRaw = id } // A0: preview only; dresses nobody
         } label: {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 ZStack(alignment: .topTrailing) {
@@ -339,24 +338,13 @@ struct MolibooCollectionView: View {
     }
 
     @ViewBuilder private func statusBadge(has3D: Bool, kind: ModulaMascotKind?, unlocked: Bool) -> some View {
-        if has3D {
-            Text("Studio")
-                .font(.caption2.weight(.heavy))
-                .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
-                .background(teal, in: Capsule())
-                .foregroundStyle(.white)
-        } else if let kind, kind.isPremium && !unlocked {
-            Label("Locked", systemImage: "lock.fill")
-                .font(.caption2.weight(.bold))
-                .padding(.horizontal, 7).padding(.vertical, ModulaSpacing.xxs)
-                .background(Color.orange.opacity(0.2), in: Capsule())
-                .foregroundStyle(.orange)
-        } else {
-            Text("Coming later")
-                .font(.caption2.weight(.bold))
-                .padding(.horizontal, 7).padding(.vertical, ModulaSpacing.xxs)
-                .background(Color.secondary.opacity(0.2), in: Capsule())
-                .foregroundStyle(.secondary)
-        }
+        // A0 truthful states: no earn rule, Specialist bench or
+        // collectible ownership record exists for these entries yet.
+        let state = MolibooCatalogueState.resolve(canPreview: kind != nil)
+        Text(state.label)
+            .font(.caption2.weight(.bold))
+            .padding(.horizontal, 7).padding(.vertical, ModulaSpacing.xxs)
+            .background(Color.secondary.opacity(0.2), in: Capsule())
+            .foregroundStyle(.secondary)
     }
 }

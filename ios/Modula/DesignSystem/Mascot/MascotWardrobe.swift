@@ -585,6 +585,8 @@ final class MascotWardrobeStore {
         sanitizeOutfit()
     }
 
+    func resetForAccountChange() { outfit = .empty; presets = []; undoStack = [] }
+
     // Ownership
     func owns(_ item: MascotWardrobeItem) -> Bool {
         switch item.unlock {

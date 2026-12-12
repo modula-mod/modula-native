@@ -287,6 +287,13 @@ final class NodusChatViewModel {
         await setPersona(identity.personaText)
     }
 
+    /// A0: the only Moliboo persona a Personal chat may carry.
+    func applyGenesisPersona(_ text: String?) async {
+        molibooIdentity = nil
+        guard let text, !text.isEmpty, activePersona.isEmpty else { return }
+        await setPersona(text)
+    }
+
     func toggleSkill(_ skill: NodusSkill) async {
         guard let id = activeConversation?.id, let conversationStore else { return }
         var enabled = NodusSkill.enabled(in: library.placement(for: id)?.skillIDs ?? "")
@@ -888,10 +895,11 @@ struct NodusMolibooIdentity: Equatable, Sendable {
     }
 
     static func equipped() -> NodusMolibooIdentity? {
-        let raw = UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey)
-        if raw == "off" { return nil }
-        let kind = raw.flatMap(ModulaMascotKind.init(rawValue:)) ?? .pip
-        return NodusMolibooIdentity(kind: kind)
+        // A0: composer.mascot.kind is a catalogue preview. It must never
+        // become the Personal persona or receive Personal memory, and
+        // an absent kind is never a default Pip. The Genesis persona is
+        // applied explicitly via applyGenesisPersona(_:).
+        nil
     }
 }
 

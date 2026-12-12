@@ -83,6 +83,8 @@ final class MascotProgressStore {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
+    func resetForAccountChange() { state = MascotProgressState(); lastUnlocked = nil }
+
     func isUnlocked(_ a: MascotAchievement) -> Bool { state.achievements.contains(a.id) }
 
     func progress(for a: MascotAchievement) -> (value: Int, goal: Int) {

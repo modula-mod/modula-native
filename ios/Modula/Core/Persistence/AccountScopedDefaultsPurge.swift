@@ -91,6 +91,20 @@ enum AccountScopedDefaultsPurge {
         // ModulaMascotSettings.kindKey — selected-Moliboo mascot kind, written
         // from the previous account's ownership by applyServerCharacter().
         "composer.mascot.kind",
+        // A0: legacy resident-adjacent device state (singletons reset
+        // in memory first in AppEnvironment).
+        "composer.mascot.outfit",
+        "composer.mascot.outfitPresets",
+        "composer.mascot.birthdayOutfitDay",
+        "composer.mascot.progress",
+        "composer.mascot.customs",
+        "composer.mascot.lastCelebration",
+        "composer.mascot.profile.show",
+        "composer.mascot.profile.asAvatar",
+        "moliboo.modes.homeDefault",
+        "moliboo.modes.pendingStagePreSelection",
+        "moliboo.greeting.lastWorldArrival",
+        "moliboo.onboarded.v1",
 
         // Spatial recents + dock pins (SpatialRecents.clear() is also called
         // by the wiring, to drop its in-memory cache)
@@ -204,6 +218,8 @@ enum AccountScopedDefaultsPurge {
         // Moliboo care / life, one slot per character kind ID
         "moliboo.care.v1.",
         "moliboo.life.v1.",
+        "moliboo.greeting.shown.",
+        "moliboo.genesis.completed.v1.",
         // Article reading positions, one slot per article
         "modula.article.reading.",
         // Board streak + per-day activity

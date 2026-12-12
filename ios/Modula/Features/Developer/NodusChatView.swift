@@ -206,6 +206,7 @@ struct NodusChatView: View {
                 genesisStore = created
                 await created.load()
             }
+            await model.applyGenesisPersona(genesisStore?.persona?.personaText)
             resolveChatMode()
             #if DEBUG
             // QA only (stripped from Release): `--uitest-nodus-tool <objective>`

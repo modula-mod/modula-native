@@ -69,7 +69,7 @@ struct MolibooWorldView: View {
     @State private var modeSuggestion = MolibooModeSuggestionState()
     private let modeStore = MolibooModeStore()
     /// The World conversation's stable id for per-conversation mode.
-    private var worldConversationID: String { "world.\(characterID)" }
+    private var worldConversationID: String { "world.\(resident?.registryID ?? "unresolved")" }
     /// What the current mode is allowed to change (§2.2), resolved from
     /// the DNA palette and the wardrobe truth (owned + equipped).
     private var modeEffects: MolibooModeEffects {
@@ -126,10 +126,15 @@ struct MolibooWorldView: View {
     @AppStorage("moliboo.world.debugHour") private var debugHour = -1
     #endif
 
+    /// A0: `kindRaw`/`characterID` are catalogue-PREVIEW only. The
+    /// resident, name and every care record come from Genesis alone;
+    /// unresolved means an honest placeholder and no care writes.
     private var characterID: String { kindRaw }
     private var kind: ModulaMascotKind? { ModulaMascotKind(rawValue: kindRaw) }
-    private var displayName: String { MolibooRegistry.descriptor(for: characterID)?.displayName ?? kind?.name ?? "Moliboo" }
-    private var careState: MolibooCareState { care.state(for: characterID) }
+    private var resident: MolibooGenesisCompanion? { genesisStore?.genesis }
+    private var careID: String { resident?.registryID ?? "" }
+    private var displayName: String { resident?.displayName ?? "Your Moliboo" }
+    private var careState: MolibooCareState { careID.isEmpty ? MolibooCareState() : care.state(for: careID) }
     /// Shelf figurines: other registered characters only.
     private var figurineIDs: [String] { MolibooRegistry.available3D.map(\.id).filter { $0 != characterID } }
     private let teal = Color(red: 0.22, green: 0.80, blue: 0.82)
@@ -151,7 +156,7 @@ struct MolibooWorldView: View {
     /// mascot streak, clock) — the same one Home resolves. Worn lightly by
     /// the figure as its resting expression (§1.3).
     private var dayMood: MolibooDayMood {
-        MolibooDayMood.resolve(now: Date(), kind: kind, streak: MascotProgressStore.shared.streak)
+        MolibooDayMood.resolve(now: Date(), kind: nil, streak: MascotProgressStore.shared.streak)
     }
     /// The Focus kind the companion mirrors: the server-confirmed
     /// read-back when one has loaded, else the local truth — which can
@@ -184,7 +189,7 @@ struct MolibooWorldView: View {
         // the same local care state, plus the streak and the clock — is
         // the figure's resting expression. Characters with no mascot kind
         // keep the plain care emotion, exactly as before.
-        let resting = kind != nil ? dayMood.emotion : careState.emotion
+        let resting = careState.emotion
         // Presence S3 (§2.2): the mode's expression weighting leans the
         // RESTING expression only — every live state above is untouched,
         // and Companion returns the resting emotion exactly as before.
@@ -346,7 +351,7 @@ struct MolibooWorldView: View {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .form) {
-                    MolibooCareSheet(characterID: characterID, name: displayName, care: care) { a in
+                    MolibooCareSheet(characterID: careID, name: displayName, care: care) { a in
                         if a == .photo { showCareSheet = false }
                         performAction(a)
                     }
@@ -447,7 +452,7 @@ struct MolibooWorldView: View {
                         bonding: bondingStore?.state,
                         suppressed: suppressed)
                 })
-            care.refresh(characterID)
+            if !careID.isEmpty { care.refresh(careID) }
             stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds)   // brief hello, then settle
             stage.startAmbient { motionAllowed && route == nil && sheet == nil && stage.mayInitiateAmbient && modeEffects.allowsAmbientInitiation }
             // Prefetch static roster thumbs so family grids never ImageRenderer mid-scroll.
@@ -467,12 +472,12 @@ struct MolibooWorldView: View {
             }
         }
         .onChange(of: scenePhase) { _, p in
-            if p == .active { care.refresh(characterID); stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds) } else { stage.sleepNow() }
+            if p == .active { if !careID.isEmpty { care.refresh(careID) }; stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds) } else { stage.sleepNow() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
-        .onChange(of: kindRaw) { _, _ in care.refresh(characterID); stage.react(.happy, allowed: motionAllowed) }
+        // A0: changing the catalogue preview touches no care and no stage resident.
         .onChange(of: chat?.draft ?? "") { _, _ in stage.poke(allowed: motionAllowed) }
         .onDisappear { stage.sleepNow(); stage.stopAmbient(); chat?.cancel() }
         #if DEBUG
@@ -515,7 +520,7 @@ struct MolibooWorldView: View {
                         if MolibooCardFlags.enabled {
                             Button { route = .cards } label: { Label("Trading Cards", systemImage: "rectangle.portrait.on.rectangle.portrait.angled") }
                         }
-                        Button { showSwitcher = true } label: { Label("Switch Moliboo", systemImage: "arrow.left.arrow.right") }
+                        Button { showSwitcher = true } label: { Label("Preview a Moliboo", systemImage: "arrow.left.arrow.right") }
                     } label: {
                         Image(systemName: "ellipsis").font(.headline).frame(width: 44, height: 44)
                             .modulaGlass(in: Circle(), interactive: true, specular: true)
@@ -533,7 +538,7 @@ struct MolibooWorldView: View {
         joyPulseTick += 1
         HapticEngine.shared.play(.lightImpact)
         stage.bounce(allowed: motionAllowed); stage.react(pick, allowed: motionAllowed)
-        care.interact(characterID, mood: 1, bond: 1)
+        care.interact(careID, mood: 1, bond: 1)
     }
 
     // MARK: Stage
@@ -554,10 +559,17 @@ struct MolibooWorldView: View {
                         .blur(radius: reduceMotion ? 0 : 8)
                         .offset(y: 108)
                         .allowsHitTesting(false)
-                    MolibooStageCharacter(characterID: characterID, emotion: emotion, stage: stage, animating: idleMotionAllowed && scrollY < 90,
-                                          gaze: stageGaze,
-                                          bounceHeight: 30 * careProfile.bounceScale,
-                                          breathPeriodScale: careProfile.breathPeriodScale)
+                    Group {
+                        if let dna = resident?.dna {
+                            MolibooGenesisDNAFigure(dna: dna, size: 190, smiling: emotion != .sleepy)
+                        } else {
+                            VStack(spacing: 8) {
+                                Image(systemName: "pawprint.fill").font(.system(size: 56)).foregroundStyle(.secondary)
+                                Text(genesisStore?.phase == .failed ? "Couldn’t reach your Moliboo" : "Meeting your Moliboo…")
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                         .frame(width: 248, height: 248)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: stageGaze)
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
@@ -572,11 +584,11 @@ struct MolibooWorldView: View {
                         .transition(.opacity)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { composerFocused = true; stage.react(.curious, allowed: motionAllowed) }
-                        .onTapGesture { rippleTick += 1; joyPulseTick += 1; stage.bounce(allowed: motionAllowed); care.interact(characterID, mood: 1, bond: 1); say(emotion.speech) }
+                        .onTapGesture { rippleTick += 1; joyPulseTick += 1; stage.bounce(allowed: motionAllowed); care.interact(careID, mood: 1, bond: 1); say(emotion.speech) }
                         .onLongPressGesture(minimumDuration: 0.5) { showSwitcher = true }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(displayName), \(emotion.label)")
-                        .accessibilityHint("Tap to bounce, double-tap to chat, hold to switch Moliboo")
+                        .accessibilityHint("Tap to bounce, double-tap to chat, hold to preview the catalogue")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("world.stage")
                         .matchedTransitionSource(id: "world.hero", in: zoomNS)
@@ -605,7 +617,7 @@ struct MolibooWorldView: View {
                 // mode centred. Stage only: never the tab bar, never the
                 // Board. Re-ordering animates only when motion is allowed.
                 if !showWelcome {
-                    MolibooModeRail(kind: kind, outfit: kind.map { MolibooOutfit.equipped(for: $0) } ?? .empty,
+                    MolibooModeRail(kind: nil, outfit: .empty,
                                     selected: currentMode, accent: modeAccent,
                                     animates: motionAllowed) { userSelectedMode($0) }
                         .padding(.trailing, 2)
@@ -717,14 +729,11 @@ struct MolibooWorldView: View {
     private var heroDashboardCard: some View {
         // The selected character's own catalogue number. 2D-only characters have no 3D descriptor,
         // and the old fallback (index in the Originals list, else 0 → "#001") pinned them all to #001.
-        let canonNum: Int? = kind?.number
-            ?? MolibooRegistry.descriptor(for: characterID)?.canonicalNumber
-            ?? MolibooCosmetics.originals.firstIndex(of: characterID).map { $0 + 1 }
-        let familyName = (kind?.family.displayTitle ?? "The Originals").uppercased()
+        let familyName = (resident?.displayFamilyLabel ?? "Modula Genesis").uppercased()
         return VStack(alignment: .center, spacing: ModulaSpacing.md) {
             if shows("identity") {
                 VStack(alignment: .center, spacing: 10) {
-                    Text(canonNum.map { String(format: "#%03d  ·  %@", $0, familyName) } ?? familyName)
+                    Text("YOURS · BONDED  ·  \(familyName)")
                         .font(.caption2.weight(.bold))
                         .tracking(0.8)
                         .foregroundStyle(stageAccent)
@@ -735,7 +744,7 @@ struct MolibooWorldView: View {
                     Text(displayName)
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
                         .accessibilityIdentifier("world.identity.name")
-                    Text(kind?.personality ?? "A brand new Moliboo friend.")
+                    Text(resident.map { $0.isNamed ? "Born to you · one bond" : "Not named yet · born to you" } ?? "Born on Modula, never picked from a shelf.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -902,7 +911,7 @@ struct MolibooWorldView: View {
     // MARK: Identity
 
     private var traits: [(String, String, Color)] {
-        let mood = MolibooRegistry.descriptor(for: characterID).map { MolibooIdlePersonality.for($0).mood.capitalized } ?? "Gentle"
+        let mood = resident?.dna?.humour?.capitalized ?? "Gentle"
         return [("leaf.fill", mood, .green), (emotion.symbol, emotion.label, .pink), ("star.fill", "Always with you", .yellow)]
     }
 
@@ -1095,7 +1104,7 @@ struct MolibooWorldView: View {
     // MARK: Care (status · activities · moments)
 
     private var careSections: some View {
-        let life = care.life(for: characterID)
+        let life = care.life(for: careID)
         return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             HStack {
                 Text("How \(displayName) is doing").font(.headline).accessibilityAddTraits(.isHeader)
@@ -1157,7 +1166,7 @@ struct MolibooWorldView: View {
     }
 
     private func finishGame(_ g: MolibooMiniGame, score: Int) {
-        if care.recordGame(characterID, name: displayName, game: g.title, score: score) {
+        if care.recordGame(careID, name: displayName, game: g.title, score: score) {
             joyPulseTick += 1
             stage.bounce(allowed: motionAllowed)
             stage.react(score >= 8 ? .excited : .happy, allowed: motionAllowed)
@@ -1168,14 +1177,14 @@ struct MolibooWorldView: View {
     }
 
     private func shareFeeling(_ f: MolibooFeeling) {
-        care.shareFeeling(f, id: characterID, name: displayName)
+        care.shareFeeling(f, id: careID, name: displayName)
         stage.react(f.reaction, allowed: motionAllowed)
         say(f.line)
     }
 
     /// Runs a care action through the shared store and shows the pet's reaction (pose, pulse, speech, haptic).
     private func performAction(_ a: MolibooCareAction) {
-        switch care.perform(a, for: characterID, name: displayName) {
+        switch care.perform(a, for: careID, name: displayName) {
         case .done(let line):
             // Only a completed local action is recorded server-side, and
             // only where an honest counterpart exists (feed/play/bath).
@@ -1195,11 +1204,11 @@ struct MolibooWorldView: View {
     }
 
     private func checkIn() {
-        if care.checkIn(characterID, name: displayName) {
+        if care.checkIn(careID, name: displayName) {
             HapticEngine.shared.play(.success)
             joyPulseTick += 1
             stage.react(.happy, allowed: motionAllowed)
-            say("You came back! Day \(care.life(for: characterID).streak)")
+            say("You came back! Day \(care.life(for: careID).streak)")
         }
     }
 
@@ -1234,7 +1243,7 @@ struct MolibooWorldView: View {
     private var collection: some View {
         VStack(alignment: .leading, spacing: 14) {
             // "See all" was a duplicate of More → Collection, so the picker title stands alone.
-            Text("Choose your Moliboo").font(.headline)
+            Text("Meet Moliboos").font(.headline)
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, ModulaSpacing.lg)
@@ -1418,7 +1427,7 @@ struct MolibooWorldView: View {
                 if shown.isEmpty { ContentUnavailableView.search(text: q) }
             }
             .searchable(text: $switcherQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Moliboos")
-            .navigationTitle("Switch Moliboo").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Preview — not your Moliboo").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showSwitcher = false } } }
         }
         .tint(.primary)

@@ -233,6 +233,7 @@ final class MolibooCareStore {
     func refresh(_ id: String) { var s = state(for: id); s.advance(to: now()); save(s, for: id) }
 
     private func save(_ s: MolibooCareState, for id: String) {
+        guard !id.isEmpty else { return } // A0: no resident, no care record
         states[id] = s
         if let d = try? JSONEncoder().encode(s) { defaults.set(d, forKey: Self.key(id)) }
     }
@@ -389,6 +390,7 @@ extension MolibooCareStore {
     }
 
     private func saveLife(_ l: MolibooLifeState, for id: String) {
+        guard !id.isEmpty else { return }
         lives[id] = l
         if let d = try? JSONEncoder().encode(l) { defaults.set(d, forKey: Self.lifeKey(id)) }
     }
@@ -635,6 +637,7 @@ extension MolibooCareStore {
     }
 
     func shareFeeling(_ feeling: MolibooFeeling, id: String, name: String, now: Date = Date()) {
+        guard !id.isEmpty else { return }
         _ = adjustState(id) { $0.adjust(mood: 2, energy: 0, bond: 2, at: now) || true }
         var life = life(for: id)
         life.log("face.smiling", "Told \(name) you feel \(feeling.label.lowercased())", at: now)
@@ -667,4 +670,10 @@ extension MolibooFeeling {
         }
         return out
     }
+}
+
+extension MolibooCareStore {
+    /// Account change: in-memory care/life go before the defaults purge,
+    /// so a later save cannot resurrect the departing resident.
+    func resetForAccountChange() { states = [:]; lives = [:] }
 }

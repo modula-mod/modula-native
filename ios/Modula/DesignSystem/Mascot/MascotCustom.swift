@@ -104,6 +104,8 @@ final class CustomMascotStore {
         items = decoded
     }
 
+    func resetForAccountChange() { items = [] }
+
     func mascot(id: String) -> CustomMascot? { items.first { $0.id == id } }
 
     @discardableResult

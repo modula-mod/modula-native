@@ -306,3 +306,61 @@ final class MolibooGenesisTests: XCTestCase {
         XCTAssertTrue(MolibooCertificatePresentation.verificationTitle(.signed).hasPrefix("Signed"))
     }
 }
+
+final class AliveMolibooA0Tests: XCTestCase {
+    private func companion(name: String? = nil, characterName: String? = "Nebbi") -> MolibooGenesisCompanion {
+        MolibooGenesisCompanion(registryID: "MLB-GEN-1", instanceId: "i1", characterID: nil,
+            characterNumber: 72, characterKey: "nebbi", characterName: characterName,
+            familyID: nil, familyLabel: "Unique lineage", name: name, bornAt: nil,
+            origin: "Modula Genesis", bond: "Original", transferable: false, status: "born",
+            dna: nil, embeddedCertificate: nil, revealIsNew: true)
+    }
+    func testBornUnnamedNeverNebbiPipOrForm() {
+        let c = companion()
+        XCTAssertEqual(c.displayName, "Your Moliboo")
+        XCTAssertEqual(c.nameStateLabel, "Not named yet")
+        XCTAssertTrue(c.firstNamingAvailable)
+        let p = MolibooGenesisPersona(genesis: c)!
+        XCTAssertFalse(p.personaText.contains("Nebbi"))
+        XCTAssertTrue(p.personaText.contains("not named yet"))
+        XCTAssertEqual(companion(name: "  Luna ").displayName, "Luna")
+        XCTAssertFalse(companion(name: "Luna").firstNamingAvailable)
+    }
+    func testResidentOnlyGenesisAndPreviewHasNoCareOrMemory() {
+        XCTAssertEqual(MolibooResidentState.resolve(accountID: nil, phase: .loaded, companion: companion()), .signedOut)
+        XCTAssertEqual(MolibooResidentState.resolve(accountID: "a", phase: .notBorn, companion: nil), .notBorn)
+        XCTAssertEqual(MolibooResidentState.resolve(accountID: "a", phase: .failed, companion: nil), .failed)
+        let r = MolibooResidentState.resolve(accountID: "a", phase: .loaded, companion: companion())
+        XCTAssertEqual(r.careID, "MLB-GEN-1"); XCTAssertEqual(r.personalMemoryID, "MLB-GEN-1")
+        let preview = MolibooCataloguePreview(kindRaw: "nebbi")
+        XCTAssertNil(preview.careID); XCTAssertNil(preview.personalMemoryID)
+        XCTAssertFalse(preview.canDressResident)
+        XCTAssertNil(NodusMolibooIdentity.equipped(), "preview/default kind must never be the Personal")
+    }
+    func testTruthfulCatalogueStates() {
+        XCTAssertEqual(MolibooCatalogueState.resolve(isPersonal: true), .yoursBonded)
+        XCTAssertEqual(MolibooCatalogueState.resolve(isDraft: true, hasEarnRule: true), .notYetAvailable)
+        XCTAssertEqual(MolibooCatalogueState.resolve(), .meet)
+        XCTAssertEqual(MolibooCatalogueState.resolve(hasSpecialistEntitlement: true), .meet, "no bench, no Specialist")
+        XCTAssertEqual(MolibooCatalogueState.resolve(specialistBenchReal: true, hasSpecialistEntitlement: true), .unlockableSpecialist)
+        XCTAssertEqual(MolibooCatalogueState.resolve(hasEarnRule: true), .earnable)
+        XCTAssertEqual(MolibooCatalogueState.resolve(ownsCollectible: true), .collectible)
+    }
+    @MainActor func testNoResidentNoCareAndMigrationInventoryReadOnly() {
+        let d = UserDefaults(suiteName: "a0-\(UUID().uuidString)")!
+        let care = MolibooCareStore(defaults: d)
+        care.interact("", mood: 5, bond: 5)
+        XCTAssertNil(d.data(forKey: "moliboo.care.v1."))
+        d.set("nebbi", forKey: "composer.mascot.kind")
+        d.set(Data([1]), forKey: "moliboo.care.v1.nebbi")
+        d.set(Data([1]), forKey: "moliboo.care.v1.MLB-GEN-1")
+        let inv = MolibooLegacyMigrationInventory.read(d)
+        XCTAssertEqual(inv.previewKindRaw, "nebbi")
+        XCTAssertEqual(inv.legacyCareKindIDs, ["nebbi"])
+        XCTAssertTrue(inv.needsDecision)
+        XCTAssertEqual(d.string(forKey: "composer.mascot.kind"), "nebbi", "inventory deletes nothing")
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeys.contains("composer.mascot.outfit"))
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeys.contains("composer.mascot.progress"))
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains("moliboo.greeting.shown."))
+    }
+}
