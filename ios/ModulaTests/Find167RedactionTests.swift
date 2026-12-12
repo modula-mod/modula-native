@@ -42,8 +42,9 @@ final class Find167RedactionTests: XCTestCase {
         for item in [remote, session, pending] {
             XCTAssertEqual(ImageRedaction.refusal(media: item, draftKind: .photo), .alreadyUploaded)
         }
-        // Failed included: the client cannot prove no bytes arrived.
-        for state in [DraftAttachmentState.uploading, .processing, .ready, .failed] {
+        // Failed and cancelled included: both started uploading, and the
+        // client cannot prove no bytes arrived.
+        for state in [DraftAttachmentState.uploading, .processing, .ready, .failed, .cancelled] {
             var item = media(); item.uploadState = state
             XCTAssertEqual(ImageRedaction.refusal(media: item, draftKind: .photo), .alreadyUploaded, "\(state)")
         }

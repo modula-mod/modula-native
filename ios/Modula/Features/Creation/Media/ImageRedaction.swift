@@ -67,12 +67,13 @@ enum ImageRedaction {
             return .alreadyUploaded
         }
         switch media.uploadState {
-        case .uploading, .processing, .ready, .failed:
-            // Failed included on purpose: a failed upload may still have
-            // delivered bytes before it failed, and the client cannot prove
-            // otherwise.
+        case .uploading, .processing, .ready, .failed, .cancelled:
+            // Failed and cancelled included on purpose: both are uploads
+            // that started (cancelled is only ever produced from an
+            // uploading item), so bytes may already have been delivered,
+            // and the client cannot prove otherwise.
             return .alreadyUploaded
-        case .local, .preparing, .readyToUpload, .cancelled, nil:
+        case .local, .preparing, .readyToUpload, nil:
             return nil
         }
     }
