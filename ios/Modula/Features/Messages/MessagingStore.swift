@@ -806,7 +806,23 @@ final class MessagingStore {
             E2EEAppliedControlStore.recordApplied(result.newlyAppliedControlEnvelopeIDs, conversationID: id)
         }
         if result.changed { threads[id] = MessagingOrdering.messagesChronological(result.items) }
-        for envelopeID in result.readableEnvelopeIDs {
+        // Find 168: no read call at all for an ordinary envelope
+        // unless receipts are known to be on (see
+        // MessagingSignalPolicy, including the disappearing
+        // exception). Resolve the settings first when we can, so a
+        // chat opened before the probe finished is not needlessly
+        // receipt-less; still unknown fails closed.
+        if !result.readableEnvelopeIDs.isEmpty { await loadPrivacyIfNeeded() }
+        let disappearingByEnvelope = Dictionary(
+            batch.envelopes.map { ($0.envelopeID, $0.disappearingSeconds) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for envelopeID in result.readableEnvelopeIDs where MessagingSignalPolicy.maySendE2EERead(
+            privacyControls: capabilities.privacyControls,
+            privacyLoaded: privacyState == .loaded,
+            privacy: privacy,
+            disappearingSeconds: disappearingByEnvelope[envelopeID] ?? nil
+        ) {
             await service.markRead(envelopeID: envelopeID)
         }
         return result.added
@@ -1102,7 +1118,13 @@ final class MessagingStore {
     /// Throttled "I'm typing" ping (at most every 3 s while the composer changes).
     func noteTyping(_ id: ConversationID) {
         guard capabilities.typing, !id.hasPrefix("pending-direct:") else { return }
-        if capabilities.privacyControls, !privacy.typingIndicators { return }
+        // Find 168: off — or not yet loaded — means the ping is
+        // never sent, on either transport below.
+        guard MessagingSignalPolicy.maySendTyping(
+            privacyControls: capabilities.privacyControls,
+            privacyLoaded: privacyState == .loaded,
+            privacy: privacy
+        ) else { return }
         let now = Date()
         if let last = lastTypingPing[id], now.timeIntervalSince(last) < 3 { return }
         lastTypingPing[id] = now
@@ -2038,6 +2060,12 @@ final class MessagingStore {
         typingPeople = [:]
         requests = []
         requestState = .idle
+        // Find 168: chat privacy was the previous account's too, and
+        // `loadPrivacyIfNeeded` trusts a loaded state — left alone,
+        // the next account inherited their receipt/typing settings
+        // for the whole session and never loaded its own.
+        privacy = MessagingPrivacy()
+        privacyState = .idle
         accountUnreadCount = nil
         presenceByActor = [:]
         groups = [:]
@@ -2652,10 +2680,16 @@ extension MessagingStore {
         guard capabilities.privacyControls else { return }
         if privacyState == .loaded || privacyState == .loading { return }
         privacyState = .loading
+        let generation = accountGeneration
         do {
-            privacy = try await repository.privacy()
+            let loaded = try await repository.privacy()
+            // A load that started under the previous account must not
+            // land on the next one (find 168).
+            guard generation == accountGeneration else { return }
+            privacy = loaded
             privacyState = .loaded
         } catch {
+            guard generation == accountGeneration else { return }
             privacyState = .failed("Couldn't load chat privacy.")
         }
     }

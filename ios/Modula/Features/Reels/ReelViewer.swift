@@ -595,9 +595,9 @@ struct ReelPageView: View {
                         savedRate = Double(rate)
                         app.navigation.flash(String(format: "Speed %.2g×", rate), symbol: "gauge.with.needle")
                     },
-                    onNotInterested: {
+                    onHide: {
                         app.postActions.hideLocally(resolved)
-                        app.navigation.flash("We'll show fewer like this", symbol: "eye.slash", actionTitle: "Undo") {
+                        app.navigation.flash(PostFeedbackTruth.reelHiddenForNow, symbol: "eye.slash", actionTitle: "Undo") {
                             app.postActions.unhideLocally(resolved)
                         }
                     },
