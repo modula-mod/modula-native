@@ -321,3 +321,39 @@ export function activityDetailRows(item: ActivityItem,
     ...(item.receipt ? [{label: 'Receipt', value: item.receipt.filename}] : []),
   ];
 }
+
+export type CurrencyMonth = Overview['currencies'][number];
+
+/**
+ * Find 36: this month as two bars, from the server totals only. No cash
+ * position is invented (Modula holds no client money and knows no bank
+ * balance), currencies are never combined, and a signed creator month
+ * (refunds or fees above earnings) gets no bar at all rather than a
+ * misleading one — its text rows still tell the truth. Hidden amounts
+ * return nothing: a proportion is still a disclosure.
+ */
+export function monthBars(row: CurrencyMonth, hidden: boolean):
+  {label: 'In' | 'Out'; minor: number; fraction: number}[] {
+  if (hidden || row.moneyInMinor < 0 || row.moneyOutMinor < 0) return [];
+  const max = Math.max(row.moneyInMinor, row.moneyOutMinor);
+  if (max <= 0) return [];
+  return [
+    {label: 'In', minor: row.moneyInMinor, fraction: row.moneyInMinor / max},
+    {label: 'Out', minor: row.moneyOutMinor, fraction: row.moneyOutMinor / max},
+  ];
+}
+
+/** The chart in words: every non-zero part the server sent, source named. */
+export function monthBreakdownRows(row: CurrencyMonth, hidden: boolean):
+  {label: string; value: string}[] {
+  if (hidden) return [];
+  const parts = [
+    {label: 'Income recorded by you', minor: row.inBreakdown.manualIncomeMinor},
+    {label: 'Invoice payments recorded by you', minor: row.inBreakdown.invoicePaymentsMinor},
+    {label: 'Creator earnings, refunds and fees in the Modula ledger',
+      minor: row.inBreakdown.creatorEarningsMinor},
+    {label: 'Expenses recorded by you', minor: row.outBreakdown.expensesMinor},
+  ];
+  return parts.filter(part => part.minor !== 0)
+    .map(part => ({label: part.label, value: formatMoney(part.minor, row.currency)}));
+}
