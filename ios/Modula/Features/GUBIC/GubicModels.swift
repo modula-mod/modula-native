@@ -358,6 +358,16 @@ struct GubicAchievement: Identifiable, Hashable, Sendable {
     init(key: String, title: String, description: String, points: Int, unlockedAt: String?) {
         self.key = key; self.title = title; self.description = description; self.points = points; self.unlockedAt = unlockedAt
     }
+
+    /// A 200 without an items array, or with a row that does not decode,
+    /// is a failed read — never an empty list claiming the game has no
+    /// achievements. Only a real empty items array means none.
+    static func list(from json: JSONValue) throws -> [GubicAchievement] {
+        guard let items = json["items"]?.array else { throw APIError.invalidResponse }
+        let rows = items.compactMap(GubicAchievement.init(json:))
+        guard rows.count == items.count else { throw APIError.invalidResponse }
+        return rows
+    }
 }
 
 struct GubicLobby: Identifiable, Hashable, Sendable {
@@ -568,7 +578,7 @@ final class GubicStore {
 
     func achievements(for id: String) async throws -> [GubicAchievement] {
         let value = try await client.json("GET", path: GubicAPI.achievements(id))
-        return value["items"]?.array?.compactMap(GubicAchievement.init(json:)) ?? []
+        return try GubicAchievement.list(from: value)
     }
 
     func addToLibrary(_ id: String) async throws {

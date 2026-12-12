@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "modula.gubic.gear.1",
+  "gameId": "expeditions-proposed",
+  "mode": "gear",
+  "acceptedSlots": [
+    "mainHand",
+    "offHand",
+    "head",
+    "body",
+    "back",
+    "feet",
+    "amulet",
+    "charm"
+  ],
+  "gear": {
+    "gearSchemaVersion": 1,
+    "stats": [
+      "might",
+      "guard",
+      "agility",
+      "heart",
+      "spark"
+    ],
+    "statCaps": {
+      "might": 12,
+      "guard": 12,
+      "agility": 12,
+      "heart": 12,
+      "spark": 12
+    },
+    "scaling": {
+      "curve": "diminishing",
+      "floor": 0.7
+    },
+    "explicitGearGame": false,
+    "modes": [
+      {
+        "id": "quest",
+        "kind": "casual",
+        "gear": "full"
+      },
+      {
+        "id": "weekly",
+        "kind": "leaderboard",
+        "gear": "normalised"
+      }
+    ]
+  }
+}

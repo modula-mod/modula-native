@@ -13,6 +13,10 @@ struct RegisteredPasskey: Decodable, Sendable, Identifiable, Equatable {
     let backupEligible: Bool?
     let label: String?
     let revokedAt: String?
+
+    /// A revoked passkey cannot sign anyone in, so it is never counted
+    /// as protection and never listed as a current passkey.
+    var isActive: Bool { revokedAt == nil }
 }
 
 enum PasskeySupport {
@@ -25,6 +29,27 @@ enum PasskeySupport {
         guard let bundleID, hasEntitlement else { return false }
         return associatedAppIDs.contains("\(teamID).\(bundleID)")
     }
+
+    /// Whether this build declares the Associated Domains entitlement for
+    /// modula.digital. Modula.entitlements contains only aps-environment
+    /// today, so this is false; change it only in the same change that adds
+    /// webcredentials:modula.digital to that file. iOS offers no public
+    /// runtime entitlement read, so this is a stated build fact, not a guess
+    /// made on the phone.
+    static let declaresModulaWebCredentials = false
+
+    /// The one gate every passkey-creation door must use.
+    static var currentBuildCreationReady: Bool {
+        nativeCreationReady(bundleID: Bundle.main.bundleIdentifier,
+                            hasEntitlement: declaresModulaWebCredentials)
+    }
+
+    nonisolated static func active(_ passkeys: [RegisteredPasskey]) -> [RegisteredPasskey] {
+        passkeys.filter(\.isActive)
+    }
+
+    static let creationUnavailableTitle = "Adding a passkey from this app isn’t set up yet"
+    static let creationUnavailableExplanation = "iOS only lets an app create passkeys for modula.digital once the site lists the app and the app declares the domain. The site currently lists a different app ID, so the button stays hidden rather than failing."
 }
 
 struct PasskeysSettingsView: View {
@@ -37,7 +62,7 @@ struct PasskeysSettingsView: View {
             SettingsGroup(title: "On your account", subtitle: "Passkeys you added on the web sign you in at modula.digital.") {
                 SettingsToggleCard {
                     if let passkeys {
-                        let active = passkeys.filter { $0.revokedAt == nil }
+                        let active = PasskeySupport.active(passkeys)
                         if active.isEmpty {
                             Text("No passkeys on this account.").foregroundStyle(.secondary)
                         }
@@ -61,9 +86,16 @@ struct PasskeysSettingsView: View {
             }
             SettingsGroup(title: "This iPhone") {
                 SettingsToggleCard {
-                    Label("Adding a passkey from this app isn’t set up yet", systemImage: "info.circle")
-                    Text("iOS only lets an app create passkeys for modula.digital once the site lists the app and the app declares the domain. The site currently lists a different app ID, so the button stays hidden rather than failing.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    if PasskeySupport.currentBuildCreationReady {
+                        Button { app.navigation.open(.settings(.privacy(.security))) } label: {
+                            Label("Add a passkey in Security Centre", systemImage: "plus.circle.fill")
+                                .frame(minHeight: 44)
+                        }
+                    } else {
+                        Label(PasskeySupport.creationUnavailableTitle, systemImage: "info.circle")
+                        Text(PasskeySupport.creationUnavailableExplanation)
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
             
                 }
             }

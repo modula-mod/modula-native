@@ -514,6 +514,11 @@ struct GoalFormView: View {
 /// never double-counts. If the response shows the goal completed,
 /// the detail simply reflects the server's fact — the celebration
 /// itself is the S6 seam's moment (tracker step 4), not invented here.
+/// Find 381 adds only the motion language's transfer dust, and only
+/// here: after the server has confirmed completion and the completed
+/// line already stands, the amount that finished the goal dissolves
+/// from its field and reassembles on that line. An ordinary entry
+/// still dismisses at once, with no dust and no delay.
 struct RecordProgressView: View {
     let store: GoalsStore
     let goal: GoalDto
@@ -525,6 +530,9 @@ struct RecordProgressView: View {
     @State private var isSaving = false
     @State private var saveError: String?
     @State private var completedGoal: GoalDto?
+    /// One identity per server-confirmed completion (find 381); nil
+    /// until a completion has actually landed.
+    @State private var completedDustID: String?
 
     private var amount: Double? {
         let value = Double(amountText.replacingOccurrences(of: ",", with: "."))
@@ -546,6 +554,7 @@ struct RecordProgressView: View {
                         Text(goal.unit)
                             .foregroundStyle(.secondary)
                     }
+                    .modulaValueDustAnchor(.source)
                     Toggle("This is a correction", isOn: $isCorrection)
                     TextField("Note (optional)", text: $note)
                         .accessibilityIdentifier("goals.progress.note")
@@ -559,6 +568,7 @@ struct RecordProgressView: View {
                               systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
                             .font(.subheadline.weight(.semibold))
+                            .modulaValueDustAnchor(.destination)
                     }
                 }
                 if let saveError {
@@ -569,6 +579,8 @@ struct RecordProgressView: View {
                     }
                 }
             }
+            .modulaValueDust(trigger: completedDustID,
+                             colours: [.green, Color.green.opacity(0.65), Color.mint.opacity(0.8)])
             .navigationTitle("Record progress")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -602,7 +614,13 @@ struct RecordProgressView: View {
                 amountDelta: isCorrection ? -amount : amount,
                 note: note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : note)
             if outcome.goal.status == .completed {
+                // Real state first: the completed line stands before
+                // any dust moves, and a correction -- which takes
+                // progress away -- never dusts at all.
                 completedGoal = outcome.goal
+                if !isCorrection {
+                    completedDustID = "goal-completed:\(outcome.goal.id):\(outcome.goal.completedAt ?? "")"
+                }
             } else {
                 onDone()
             }

@@ -586,7 +586,7 @@ struct SettingsView: View {
                     SettingsGroup(title: "Privacy & Security") {
                         SettingsTileRow(title: "Privacy and Security", symbol: "lock.fill") { app.navigation.open(.settings(.privacy(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Security Center", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
+                        SettingsTileRow(title: "Security Centre", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
                             .accessibilityIdentifier("settings.security-center.open")
                         if SettingsEligibility.decision(forRoute: .family(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
                             SettingsDivider()

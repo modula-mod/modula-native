@@ -12,11 +12,17 @@ struct GubicGameSource: Identifiable {
     /// True only for catalogue games: then sessions and achievements go to Greenfield.
     let serverBacked: Bool
     let localAchievements: [GubicAchievement]
+    /// Find 384: the bundled game's own summary, carried with the package
+    /// so the in-player reference drawer shows real, licensed content
+    /// without a network round trip. Catalogue games leave this nil and
+    /// the drawer reads the server detail instead; nothing is invented.
+    var bundledSummary: String? = nil
 
     static var sample: GubicGameSource {
         GubicGameSource(id: GubicSampleGame.id, title: GubicSampleGame.title, files: GubicSampleGame.files,
                         capabilities: GubicSampleGame.capabilities, serverBacked: false,
-                        localAchievements: GubicSampleGame.achievements)
+                        localAchievements: GubicSampleGame.achievements,
+                        bundledSummary: GubicSampleGame.summary)
     }
 }
 

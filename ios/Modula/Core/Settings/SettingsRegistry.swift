@@ -355,7 +355,7 @@ enum SettingsRegistry {
         [
             item(.root, "Settings", "Account, appearance, security and more", "gearshape", .implemented, terms: ["settings", "prefs"]),
             item(.account(.root), "Account", "Personal information, sessions and sign out", "person.crop.circle", .implemented, terms: ["account", "login", "profile", "linked accounts", "sign in with apple", "deactivate"]),
-            item(.account(.personalInformation), "Personal Information", "Private account details", "person.text.rectangle", .implemented, terms: ["name", "account id", "profile info", "birthday", "phone"]),
+            item(.account(.personalInformation), "Personal Information", "Private account details", "person.text.rectangle", .implemented, terms: ["name", "account id", "profile info"]),
             item(.account(.username), "Username", "Change your Greenfield handle", "at", .implemented, terms: ["username", "handle", "@", "rename"]),
             item(.account(.email), "Email", "Account email", "envelope", .capabilityUnavailable, terms: ["email", "email address", "change email"], reason: "Changing your email isn’t available in the app yet."),
             item(.account(.password), "Password", "Reset through Greenfield", "key", .implemented, terms: ["password", "change password", "reset password", "forgot password"]),
@@ -473,7 +473,7 @@ enum SettingsRegistry {
             item(.notifications(.quietHours), "Quiet Hours", "One window: hold push, digests and the badge overnight", "moon.zzz", .implemented, terms: ["quiet hours", "dnd"]),
             item(.privacy(.root), "Privacy & Security", "App Lock, biometrics and blocked accounts", "lock.shield", .implemented, terms: ["privacy", "security", "face id", "app lock", "dashboard"]),
             item(.privacy(.privacy), "Privacy", "Profile visibility and data", "hand.raised", .implemented, terms: ["visibility"], anchor: "privacy.privacy"),
-            item(.privacy(.security), "Security Center", "Passkeys, recovery codes, devices and App Lock", "lock.shield.fill", .implemented, terms: ["security", "security center", "2fa", "two-factor", "two factor", "recovery codes", "passkeys", "sign out other devices", "login alerts", "sign in with apple", "authenticator", "totp", "add passkey", "link apple"]),
+            item(.privacy(.security), "Security Centre", "Passkeys, recovery codes, devices and App Lock", "lock.shield.fill", .implemented, terms: ["security", "security centre", "security center", "2fa", "two-factor", "two factor", "recovery codes", "passkeys", "sign out other devices", "login alerts", "sign in with apple", "authenticator", "totp", "add passkey", "link apple"]),
             item(.privacy(.glassPrivacy), "Glass Privacy", "Conversation privacy levels", "bubble.left.and.bubble.right", .capabilityUnavailable, terms: ["protected chat", "vault chat", "glass"], reason: "Protected chats aren’t available yet."),
             item(.privacy(.blocked), "Blocked Accounts", "People you’ve blocked", "nosign", .implemented, terms: ["blocked", "block list"]),
             item(.privacy(.appLock), "App Lock", "Passcode lock for this device", "lock.fill", .implemented, terms: ["app lock", "passcode", "pin", "hide in app switcher", "lock now", "unlock method", "pattern", "lock backdrop"], anchor: "privacy.appLock"),

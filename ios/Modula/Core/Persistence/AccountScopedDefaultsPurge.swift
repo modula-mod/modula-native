@@ -254,8 +254,15 @@ enum AccountScopedDefaultsPurge {
         widgetDefaults: UserDefaults? = UserDefaults(suiteName: widgetSuiteName),
         diskDirectories: [URL] = defaultDiskDirectories(),
         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        spotlightPurge: () -> Void = SpotlightIndexPreparation.purgeAccountModules
     ) {
+        // Find 229: iOS Search holds the departing identity's installed-
+        // module names in the system index, outside every store below.
+        // Purge it first, here in the central purge, so sign-out and switch
+        // alike leave nothing behind; the purge also invalidates any
+        // Spotlight refresh still in flight from before the change.
+        spotlightPurge()
         for key in accountKeys {
             defaults.removeObject(forKey: key)
         }

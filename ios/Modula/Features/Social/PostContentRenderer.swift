@@ -69,6 +69,112 @@ struct PostCarouselState: Equatable, Sendable {
     }
 }
 
+// MARK: - Find 377: one gallery surface, browse / gathered / focused
+//
+// A post gallery used to be a carousel and nothing else: seeing what a
+// set of photos holds meant swiping through every page. The same
+// surface now gathers its real attachments into a bento -- the page
+// the person was on becomes the hero tile, so the item they were
+// looking at keeps its identity -- and a tile focuses in place before
+// any full-screen viewer is involved. No new screen, no invented
+// media: the attachments, their order and their cache keys are the
+// carousel's own.
+
+enum PostGalleryMode: Equatable, Sendable {
+    case browse
+    case gathered
+    case focused(AttachmentID)
+
+    /// The state VoiceOver names, so the mode is never a silent visual.
+    var spokenState: String {
+        switch self {
+        case .browse: "browsing"
+        case .gathered: "gathered"
+        case .focused: "focused"
+        }
+    }
+}
+
+/// The gallery's mode transitions, pure so they are pinned without a
+/// device. Focus is only reachable from the gathered set (a carousel
+/// tap still opens the full-screen viewer, as it always has), and
+/// leaving focus returns to the gathered set, never to a lost place.
+struct PostGallerySurfaceState: Equatable, Sendable {
+    private(set) var mode: PostGalleryMode = .browse
+
+    mutating func gather() { mode = .gathered }
+    mutating func browse() { mode = .browse }
+
+    mutating func focus(_ id: AttachmentID) {
+        guard mode == .gathered else { return }
+        mode = .focused(id)
+    }
+
+    mutating func leaveFocus() {
+        if case .focused = mode { mode = .gathered }
+    }
+}
+
+/// Bento plans in unit space, one per tile count the gallery can hold
+/// (galleries are capped at ten attachments upstream). Slot 0 is the
+/// hero -- the largest tile, given to the page the person was on --
+/// and every plan tiles the unit square exactly: no gaps, no overlap,
+/// and no tile narrower than a fifth of the surface, so a tile stays
+/// a 44-point target on any feed card at least 240 points wide.
+enum PostGalleryBento {
+    static let maximumTiles = 10
+    static let spacing: CGFloat = 4
+
+    static func slots(count: Int) -> [CGRect] {
+        func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: x, y: y, width: w, height: h)
+        }
+        switch min(max(count, 0), maximumTiles) {
+        case 0: return []
+        case 1: return [r(0, 0, 1, 1)]
+        case 2: return [r(0, 0, 0.5, 1), r(0.5, 0, 0.5, 1)]
+        case 3: return [r(0, 0, 0.62, 1), r(0.62, 0, 0.38, 0.5), r(0.62, 0.5, 0.38, 0.5)]
+        case 4: return [r(0, 0, 0.58, 0.66), r(0.58, 0, 0.42, 0.66),
+                        r(0, 0.66, 0.42, 0.34), r(0.42, 0.66, 0.58, 0.34)]
+        case 5: return [r(0, 0, 0.56, 0.68), r(0.56, 0, 0.44, 0.34), r(0.56, 0.34, 0.44, 0.34),
+                        r(0, 0.68, 0.5, 0.32), r(0.5, 0.68, 0.5, 0.32)]
+        case 6: return [r(0, 0, 0.5, 0.66), r(0.5, 0, 0.25, 0.33), r(0.75, 0, 0.25, 0.33),
+                        r(0.5, 0.33, 0.5, 0.33), r(0, 0.66, 0.5, 0.34), r(0.5, 0.66, 0.5, 0.34)]
+        case 7: return [r(0, 0, 0.5, 0.66), r(0.5, 0, 0.25, 0.33), r(0.75, 0, 0.25, 0.33),
+                        r(0.5, 0.33, 0.25, 0.33), r(0.75, 0.33, 0.25, 0.33),
+                        r(0, 0.66, 0.5, 0.34), r(0.5, 0.66, 0.5, 0.34)]
+        case 8: return [r(0, 0, 0.5, 0.66), r(0.5, 0, 0.25, 0.33), r(0.75, 0, 0.25, 0.33),
+                        r(0.5, 0.33, 0.25, 0.33), r(0.75, 0.33, 0.25, 0.33),
+                        r(0, 0.66, 0.34, 0.34), r(0.34, 0.66, 0.33, 0.34), r(0.67, 0.66, 0.33, 0.34)]
+        case 9: return [r(0, 0, 0.44, 0.62), r(0.44, 0, 0.28, 0.31), r(0.72, 0, 0.28, 0.31),
+                        r(0.44, 0.31, 0.28, 0.31), r(0.72, 0.31, 0.28, 0.31),
+                        r(0, 0.62, 0.25, 0.38), r(0.25, 0.62, 0.25, 0.38),
+                        r(0.5, 0.62, 0.25, 0.38), r(0.75, 0.62, 0.25, 0.38)]
+        default: return [r(0, 0, 0.4, 0.6), r(0.4, 0, 0.2, 0.3), r(0.6, 0, 0.2, 0.3),
+                         r(0.8, 0, 0.2, 0.3), r(0.4, 0.3, 0.2, 0.3), r(0.6, 0.3, 0.2, 0.3),
+                         r(0.8, 0.3, 0.2, 0.3), r(0, 0.6, 0.34, 0.4),
+                         r(0.34, 0.6, 0.33, 0.4), r(0.67, 0.6, 0.33, 0.4)]
+        }
+    }
+
+    /// Which attachment index takes each slot: the hero first, then the
+    /// rest in their original order, so gathering never shuffles a set.
+    static func orderedIndices(count: Int, hero: Int) -> [Int] {
+        let count = min(max(count, 0), maximumTiles)
+        guard count > 0 else { return [] }
+        let hero = min(max(hero, 0), count - 1)
+        return [hero] + (0..<count).filter { $0 != hero }
+    }
+
+    /// A slot in points, inset by half the spacing on every side so
+    /// neighbouring tiles sit exactly `spacing` apart.
+    static func frame(slot: CGRect, in size: CGSize) -> CGRect {
+        CGRect(x: slot.minX * size.width, y: slot.minY * size.height,
+               width: slot.width * size.width, height: slot.height * size.height)
+            .insetBy(dx: spacing / 2, dy: spacing / 2)
+    }
+}
+
 struct ModulaPostContentRenderer: View {
     let post: ModulaPost
     var presentation: PostPresentation = .feed
@@ -245,9 +351,17 @@ struct ModulaPostImageGallery: View {
     var onOpen: (ModulaAttachment) -> Void
     @State private var page = 0
     @State private var counterVisible = true
+    @State private var surface = PostGallerySurfaceState()
+    @Namespace private var gallerySpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Instagram-style window: at most 7 dots; dots further from the current page shrink, so long galleries
+    /// The carousel's own set: galleries are capped at ten upstream,
+    /// and every mode shows exactly these attachments.
+    private var visible: [ModulaAttachment] { Array(attachments.prefix(PostGalleryBento.maximumTiles)) }
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
+    private static let surfaceHeight: CGFloat = 330
+
+    /// At most 7 dots; dots further from the current page shrink, so long galleries
     /// show position without a crowded row.
     private func dotScale(_ index: Int, count: Int) -> CGFloat {
         guard count > 5 else { return 1 }
@@ -256,16 +370,56 @@ struct ModulaPostImageGallery: View {
     }
 
     var body: some View {
+        ZStack {
+            switch surface.mode {
+            case .browse:
+                carousel
+            case .gathered:
+                gathered
+            case .focused(let id):
+                if let attachment = visible.first(where: { $0.id == id }) {
+                    focused(attachment)
+                } else {
+                    // The set changed under the surface (a refresh dropped
+                    // the focused attachment): the gathered set is the
+                    // honest place to land, never a blank card.
+                    gathered
+                }
+            }
+        }
+        .frame(height: Self.surfaceHeight)
+        .overlay(alignment: .topLeading) { modeControl }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Image gallery, \(surface.mode.spokenState)")
+        .accessibilityValue(spokenValue)
+    }
+
+    private var spokenValue: String {
+        switch surface.mode {
+        case .browse: "Image \(page + 1) of \(attachments.count)"
+        case .gathered: "\(visible.count) images gathered"
+        case .focused: "Image \(page + 1) of \(attachments.count) focused"
+        }
+    }
+
+    /// Every mode change goes through the one motion policy: reduced
+    /// motion lands the new layout still, with no slide or scale.
+    private func move(_ change: () -> Void) {
+        withAnimation(motionPolicy.animation(.spring(duration: 0.38, bounce: 0.12))) { change() }
+    }
+
+    // MARK: Browse
+
+    private var carousel: some View {
         ZStack(alignment: .topTrailing) {
             TabView(selection: $page) {
-                ForEach(Array(attachments.prefix(10).enumerated()), id: \.element.id) { index, attachment in
+                ForEach(Array(visible.enumerated()), id: \.element.id) { index, attachment in
                     ModulaPostImage(attachment: attachment, immersive: true) { onOpen(attachment) }
                         .tag(index)
                         .accessibilityLabel("\(attachment.accessibilityLabel), image \(index + 1) of \(attachments.count)")
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 330)
             .onChange(of: page) { _, _ in HapticEngine.shared.play(.selection) }
             // Counter shows while you swipe, then fades after a moment so it doesn't sit on the photo.
             Text("\(page + 1) / \(attachments.count)")
@@ -285,8 +439,8 @@ struct ModulaPostImageGallery: View {
                 }
             // Carousel dots (t176u): up to 10 pages, current one wider; edge dots shrink on long galleries.
             HStack(spacing: 5) {
-                ForEach(0..<min(attachments.count, 10), id: \.self) { index in
-                    let scale = dotScale(index, count: min(attachments.count, 10))
+                ForEach(0..<visible.count, id: \.self) { index in
+                    let scale = dotScale(index, count: visible.count)
                     if scale > 0 {
                         Capsule()
                             .fill(.white.opacity(index == page ? 1 : 0.5))
@@ -303,9 +457,138 @@ struct ModulaPostImageGallery: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Image gallery")
-        .accessibilityValue("Image \(page + 1) of \(attachments.count)")
+    }
+
+    // MARK: Gathered
+
+    private var gathered: some View {
+        GeometryReader { proxy in
+            let slots = PostGalleryBento.slots(count: visible.count)
+            let ordered = PostGalleryBento.orderedIndices(count: visible.count, hero: page)
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(ordered.enumerated()), id: \.element) { slotIndex, index in
+                    let frame = PostGalleryBento.frame(slot: slots[slotIndex], in: proxy.size)
+                    tile(visible[index], index: index, size: frame.size)
+                        .offset(x: frame.minX, y: frame.minY)
+                }
+            }
+        }
+        .transition(.opacity)
+    }
+
+    private func tile(_ attachment: ModulaAttachment, index: Int, size: CGSize) -> some View {
+        Button {
+            move {
+                page = index
+                surface.focus(attachment.id)
+            }
+        } label: {
+            // The carousel's cache key at tile size: a page already
+            // decoded full-width is reused as it stands, and a page
+            // never visited decodes small instead of at feed size.
+            ModulaRemoteImage(
+                url: attachment.bestPreviewURL ?? attachment.playableURL,
+                cacheKey: "attachment:\(attachment.id):feed-image",
+                maximumPixelSize: 600
+            ) { phase in
+                switch phase {
+                case .success(let image):
+                    Image(uiImage: image).resizable().scaledToFill()
+                case .failure:
+                    Color.primary.opacity(0.07).overlay {
+                        Image(systemName: "photo.badge.exclamationmark")
+                            .foregroundStyle(.secondary)
+                    }
+                case .loading:
+                    Color.primary.opacity(0.07).overlay { ProgressView().controlSize(.small) }
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.small, style: .continuous))
+            .overlay {
+                if index == page {
+                    // The page the person gathered from, still marked.
+                    RoundedRectangle(cornerRadius: ModulaRadius.small, style: .continuous)
+                        .strokeBorder(.white.opacity(0.9), lineWidth: 2)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .matchedGeometryEffect(id: attachment.id, in: gallerySpace)
+        .accessibilityLabel("\(attachment.accessibilityLabel), image \(index + 1) of \(attachments.count)")
+        .accessibilityValue(index == page ? "Current image" : "")
+        .accessibilityHint("Focuses this image")
+        .accessibilityIdentifier("post.gallery.tile.\(attachment.id)")
+    }
+
+    // MARK: Focused
+
+    private func focused(_ attachment: ModulaAttachment) -> some View {
+        ModulaPostImage(attachment: attachment, immersive: true) { onOpen(attachment) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .matchedGeometryEffect(id: attachment.id, in: gallerySpace)
+            .overlay(alignment: .bottomTrailing) {
+                Text("\(page + 1) / \(attachments.count)")
+                    .font(.caption2.monospacedDigit().weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(.black.opacity(0.56), in: Capsule())
+                    .padding(ModulaSpacing.xs)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityLabel("\(attachment.accessibilityLabel), image \(page + 1) of \(attachments.count), focused")
+            .accessibilityHint("Opens full-screen media viewer")
+    }
+
+    // MARK: The one visible control
+
+    /// Gathering is a button, never a gesture someone has to guess:
+    /// 44 points, named for VoiceOver, and absent when there is
+    /// nothing to gather.
+    @ViewBuilder
+    private var modeControl: some View {
+        if visible.count > 1 {
+            switch surface.mode {
+            case .browse:
+                control("square.grid.2x2.fill", label: "Gather images",
+                        identifier: "post.gallery.gather") { move { surface.gather() } }
+            case .gathered:
+                control("rectangle.stack.fill", label: "Browse images one at a time",
+                        identifier: "post.gallery.browse") { move { surface.browse() } }
+            case .focused:
+                HStack(spacing: ModulaSpacing.xs) {
+                    control("square.grid.2x2.fill", label: "Back to gathered images",
+                            identifier: "post.gallery.unfocus") { move { surface.leaveFocus() } }
+                    if let attachment = visible.first(where: { $0.id == focusedID }) {
+                        control("arrow.up.left.and.arrow.down.right", label: "Open full-screen media viewer",
+                                identifier: "post.gallery.expand") { onOpen(attachment) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var focusedID: AttachmentID? {
+        if case .focused(let id) = surface.mode { return id }
+        return nil
+    }
+
+    private func control(_ symbol: String, label: String, identifier: String,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(.black.opacity(0.56), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(ModulaSpacing.xs)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 }
 
