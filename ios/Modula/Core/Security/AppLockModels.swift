@@ -114,6 +114,15 @@ protocol AppLockCredentialStoring: Sendable {
     func clearSecret(_ kind: AppLockSecretKind) throws
 }
 
+/// Whether a secret is in storage. `unavailable` (a Keychain error, a corrupt
+/// record, a locked device) is NOT `absent`: treating "cannot read" as "no
+/// secret exists" is what let App Lock disable itself, unlock on foreground,
+/// and offer Slide to unlock over a real passcode. Every consumer must fail
+/// closed on `unavailable`.
+enum AppLockSecretPresence: Equatable, Sendable {
+    case present, absent, unavailable
+}
+
 /// Which secret a verifier belongs to. The 6-digit passcode is always the master
 /// fallback; pattern and Orbit are optional faster unlocks layered on top.
 enum AppLockSecretKind: String, CaseIterable, Sendable {

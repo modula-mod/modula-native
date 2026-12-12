@@ -24,7 +24,10 @@ final class AppLockStore {
     /// screen redraws every second (clock) and read `isSlideOnly` / `hasPasscode` / biometrics in
     /// several places per frame: ~18 Keychain queries and ~5 LAContexts a second. Only this store
     /// writes the secrets, so it invalidates on every write; availability refreshes on foreground.
-    @ObservationIgnored private var secretPresence: [AppLockSecretKind: Bool] = [:]
+    @ObservationIgnored private var secretPresenceCache: [AppLockSecretKind: AppLockSecretPresence] = [:]
+    /// Bumped whenever storage is re-read, so the lock screen redraws out of (or
+    /// into) the storage-unavailable state; the cache itself is not observed.
+    private(set) var storageRevision = 0
     @ObservationIgnored private var cachedBiometricAvailability: BiometricAvailability?
 
     init(
@@ -40,15 +43,18 @@ final class AppLockStore {
         var settings = defaults.data(forKey: settingsKey).flatMap {
             try? JSONDecoder().decode(AppLockSettings.self, from: $0)
         } ?? .default
-        let hasPasscode = (try? credentials.hasPasscode()) == true
+        let presences = Dictionary(uniqueKeysWithValues: AppLockSecretKind.allCases.map {
+            ($0, Self.readPresence(of: $0, from: credentials))
+        })
+        self.secretPresenceCache = presences
+        // Only PROVEN absence may turn the lock off. A storage error is not
+        // absence: the lock stays on and the lock screen says storage is
+        // unavailable, with retry and the sign-out-and-reset recovery.
         // No passcode is allowed when the user chose slide-only (privacy screen) App Lock.
-        if !hasPasscode, !settings.slideOnlyAllowed {
+        if presences[.passcode] == .absent, !settings.slideOnlyAllowed {
             settings.enabled = false
         }
-        if settings.method != .passcode,
-           (try? credentials.hasSecret(settings.method.secretKind)) != true {
-            settings.method = .passcode
-        }
+        settings.method = Self.reconciledMethod(settings.method, presences: presences)
         self.settings = settings
         // Restore rate limiting across relaunches so killing the app doesn't reset it.
         let savedFailures = defaults.integer(forKey: "modula.native.applock.failures.v1")
@@ -56,7 +62,9 @@ final class AppLockStore {
         if let until = defaults.object(forKey: "modula.native.applock.cooldown.v1") as? Date, until > Date() {
             self.cooldownUntil = ContinuousClock.now.advanced(by: .seconds(until.timeIntervalSinceNow))
         }
-        self.isLocked = startsLockedIfEnabled && settings.enabled && (hasPasscode || settings.slideOnlyAllowed)
+        // Enabled here already means a passcode is present or unreadable, or the
+        // user chose slide-only. Unreadable locks; it never waves anyone through.
+        self.isLocked = startsLockedIfEnabled && settings.enabled
         self.autoPromptArmed = isLocked
     }
 
@@ -76,28 +84,90 @@ final class AppLockStore {
         return value
     }
 
-    /// Cached Keychain presence; `nil` results (storage errors) are not cached.
-    private func secretExists(_ kind: AppLockSecretKind) -> Bool {
-        if let known = secretPresence[kind] { return known }
-        let value: Bool?
-        switch kind {
-        case .passcode: value = try? credentials.hasPasscode()
-        default: value = try? credentials.hasSecret(kind)
+    private static func readPresence(of kind: AppLockSecretKind,
+                                     from credentials: AppLockCredentialStoring) -> AppLockSecretPresence {
+        do {
+            let exists = kind == .passcode ? try credentials.hasPasscode() : try credentials.hasSecret(kind)
+            return exists ? .present : .absent
+        } catch {
+            return .unavailable
         }
-        if let value { secretPresence[kind] = value }
-        return value == true
     }
 
-    private func invalidateSecretCache() { secretPresence = [:] }
-    var canUseBiometrics: Bool { settings.biometricsEnabled && biometricAvailability.isUsable }
+    /// The chosen method while its secret is proven present; otherwise any secret
+    /// that is proven present (passcode first), so one corrupt pattern record can
+    /// never lock out a working passcode. With nothing proven present the choice
+    /// is kept: the storage-unavailable screen, not a pad, is what shows.
+    private static func reconciledMethod(_ method: AppLockMethod,
+                                         presences: [AppLockSecretKind: AppLockSecretPresence]) -> AppLockMethod {
+        if presences[method.secretKind] == .present { return method }
+        if presences[.passcode] == .present { return .passcode }
+        if presences[.pattern] == .present { return .pattern }
+        if presences[.orbit] == .present { return .orbit }
+        return method
+    }
+
+    /// Cached Keychain presence, tri-state. `unavailable` is cached too (the lock
+    /// screen redraws every second); retry, foreground and cold launch re-read.
+    private func presence(of kind: AppLockSecretKind) -> AppLockSecretPresence {
+        _ = storageRevision
+        if let known = secretPresenceCache[kind] { return known }
+        let value = Self.readPresence(of: kind, from: credentials)
+        secretPresenceCache[kind] = value
+        return value
+    }
+
+    private var allPresences: [AppLockSecretKind: AppLockSecretPresence] {
+        Dictionary(uniqueKeysWithValues: AppLockSecretKind.allCases.map { ($0, presence(of: $0)) })
+    }
+
+    /// The lock is on, no secret is proven present, and at least one read failed:
+    /// Modula cannot tell whether a secret exists, so it stays locked. One proven
+    /// secret is enough to unlock normally, so a single corrupt record does not
+    /// force a sign-out while another method still works.
+    var isStorageUnavailable: Bool {
+        guard settings.enabled else { return false }
+        let values = AppLockSecretKind.allCases.map { presence(of: $0) }
+        return !values.contains(.present) && values.contains(.unavailable)
+    }
+
+    /// Something to lock with: a passcode that is present or unreadable, or the
+    /// user's explicit slide-only choice. Proven absence alone is not a lock.
+    private var hasLockBasis: Bool {
+        presence(of: .passcode) != .absent || settings.slideOnlyAllowed
+    }
+
+    /// "Try Again" on the storage-unavailable lock screen.
+    func retryStorage() {
+        invalidateSecretCache()
+        settings.method = Self.reconciledMethod(settings.method, presences: allPresences)
+        storageRevision += 1
+        if !isStorageUnavailable { lastError = nil }
+    }
+
+    /// A verify that throws may mean storage just became unreadable: drop the
+    /// cached presence so the lock screen shows the unavailable state, not a pad
+    /// that can only fail.
+    private func noteStorageError() {
+        invalidateSecretCache()
+        settings.method = Self.reconciledMethod(settings.method, presences: allPresences)
+        storageRevision += 1
+    }
+
+    private func invalidateSecretCache() { secretPresenceCache = [:] }
+    var canUseBiometrics: Bool {
+        settings.biometricsEnabled && !isStorageUnavailable && biometricAvailability.isUsable
+    }
     var shouldCoverAppSwitcher: Bool { settings.hideInAppSwitcher || requiresUnlock }
 
     func refreshColdLaunchLock() {
         cachedBiometricAvailability = nil
-        guard settings.enabled, hasPasscode || settings.slideOnlyAllowed else {
+        invalidateSecretCache()
+        guard settings.enabled, hasLockBasis else {
             isLocked = false
             return
         }
+        settings.method = Self.reconciledMethod(settings.method, presences: allPresences)
         isLocked = true
         autoPromptArmed = true
     }
@@ -106,7 +176,7 @@ final class AppLockStore {
     /// is something to unlock with (a passcode, or the user's explicit slide-only choice).
     @discardableResult
     func lockNow() -> Bool {
-        guard settings.enabled, !isLocked, hasPasscode || settings.slideOnlyAllowed else { return false }
+        guard settings.enabled, !isLocked, hasLockBasis else { return false }
         isLocked = true
         // Face ID prompts straight away, as after a background relock.
         autoPromptArmed = true
@@ -125,14 +195,18 @@ final class AppLockStore {
     func evaluateForeground() {
         // Face ID may have been turned off / re-enrolled in iOS Settings while we were away.
         cachedBiometricAvailability = nil
+        invalidateSecretCache()
         guard settings.enabled else {
             isLocked = false
             return
         }
-        guard hasPasscode || settings.slideOnlyAllowed else {
+        // Unreadable storage keeps (or makes) the lock; only proven absence
+        // without a slide-only choice may clear it.
+        guard hasLockBasis else {
             isLocked = false
             return
         }
+        settings.method = Self.reconciledMethod(settings.method, presences: allPresences)
         // Only a real trip to the background can relock. An .inactive → .active bounce
         // (Face ID sheet, Control Centre, notification shade) leaves the lock state alone.
         guard !isAuthenticating, let backgroundedAt else { return }
@@ -143,17 +217,20 @@ final class AppLockStore {
         }
     }
 
-    var hasPasscode: Bool { secretExists(.passcode) }
+    var hasPasscode: Bool { presence(of: .passcode) == .present }
 
-    /// No passcode, pattern or Orbit: the lock screen is a Slide to unlock privacy screen.
+    /// Slide to unlock is a privacy screen the user chose, over PROVEN absence of
+    /// every secret. An unreadable Keychain is not absence, and no secret without
+    /// the slide-only choice is not slide-only either.
     var isSlideOnly: Bool {
-        !hasPasscode && !hasSecret(for: .pattern) && !hasSecret(for: .orbit)
+        let allAbsent = AppLockSecretKind.allCases.allSatisfy { presence(of: $0) == .absent }
+        return settings.slideOnlyAllowed && allAbsent
     }
 
-    /// Slide to unlock. Only ever succeeds when no secret exists (it is a privacy screen,
-    /// never a bypass of a real passcode/pattern/Orbit).
+    /// Slide to unlock. Only ever succeeds on the slide-only privacy screen above,
+    /// never as a bypass of a real (or unreadable) passcode/pattern/Orbit.
     func unlockBySlide() -> Bool {
-        guard settings.enabled, isSlideOnly else { return false }
+        guard settings.enabled, isLocked, isSlideOnly else { return false }
         succeed()
         return true
     }
@@ -162,7 +239,16 @@ final class AppLockStore {
     func setEnabled(_ enabled: Bool, allowSlideOnly: Bool = false) throws {
         if enabled {
             if allowSlideOnly {
+                // Never record a slide-only choice over unreadable storage: the
+                // secret that might be there must stay in charge.
+                guard !AppLockSecretKind.allCases.contains(where: { presence(of: $0) == .unavailable }) else {
+                    lastError = "Lock storage is unavailable."
+                    throw APIError.secureStorage
+                }
                 settings.slideOnlyAllowed = true
+            } else if presence(of: .passcode) == .unavailable, !settings.slideOnlyAllowed {
+                lastError = "Lock storage is unavailable."
+                throw APIError.secureStorage
             } else if !hasPasscode, !settings.slideOnlyAllowed {
                 lastError = "Create a 6-digit Modula passcode first."
                 throw APIError.secureStorage
@@ -206,7 +292,7 @@ final class AppLockStore {
     }
 
     func hasSecret(for method: AppLockMethod) -> Bool {
-        secretExists(method.secretKind)
+        presence(of: method.secretKind) == .present
     }
 
     /// Stores a pattern/Orbit verifier (salted PBKDF2, Keychain, this device only) and switches to it.
@@ -254,6 +340,7 @@ final class AppLockStore {
             }
             return false
         } catch {
+            noteStorageError()
             lastError = "Lock storage is unavailable."
             return false
         }
@@ -293,12 +380,21 @@ final class AppLockStore {
             lastError = "Incorrect passcode."
             return false
         } catch {
+            noteStorageError()
             lastError = "Passcode storage is unavailable."
             return false
         }
     }
 
     func unlockWithBiometrics() async -> Bool {
+        // Biometrics unlock a lock whose secret is known to exist (or the chosen
+        // privacy screen). They never unlock over unreadable storage, and never
+        // run at all while already unlocked.
+        guard isLocked else { return false }
+        guard !isStorageUnavailable else {
+            lastError = "Lock storage is unavailable."
+            return false
+        }
         guard canUseBiometrics else {
             lastError = biometricAvailability.explanation
             return false

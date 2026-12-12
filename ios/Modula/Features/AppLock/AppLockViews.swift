@@ -251,6 +251,7 @@ struct AppLockView: View {
     }
 
     private var instruction: String {
+        if lock.isStorageUnavailable { return "App Lock storage is unavailable." }
         if lock.isSlideOnly { return "Slide to open Modula." }
         switch method {
         case .passcode: return "Enter your 6-digit Modula passcode."
@@ -269,7 +270,9 @@ struct AppLockView: View {
             Spacer(minLength: 0)
             header(now: now)
             Group {
-                if lock.isSlideOnly {
+                if lock.isStorageUnavailable {
+                    storageUnavailable
+                } else if lock.isSlideOnly {
                     EmptyView()
                 } else {
                 switch method {
@@ -331,14 +334,48 @@ struct AppLockView: View {
             .id(method)
             .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.14)),
                                     removal: .opacity.animation(.easeIn(duration: 0.12))))
-            statusLine(cooldown: cooldown, coolingDown: coolingDown)
-            if !lock.isSlideOnly {
-                shortcutsRow
+            if !lock.isStorageUnavailable {
+                statusLine(cooldown: cooldown, coolingDown: coolingDown)
+                if !lock.isSlideOnly {
+                    shortcutsRow
+                }
+                underPadActions
             }
-            underPadActions
             Spacer(minLength: 0)
         }
         .animation(effects ? .spring(response: 0.45, dampingFraction: 0.85) : nil, value: method)
+    }
+
+    /// Storage could not be read, so Modula cannot tell whether a secret exists
+    /// and stays locked. No pad, no slide, no Face ID: retry the read, or the
+    /// same sign-out-and-reset recovery as a forgotten passcode. Never an unlock.
+    private var storageUnavailable: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "lock.fill")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("Modula cannot read your App Lock secret on this device, so it stays locked. Try again, and if it keeps happening, sign out and reset App Lock.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Try Again") {
+                lock.haptic(.selection)
+                lock.retryStorage()
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("applock.storage-retry")
+            Button("Sign Out and Reset App Lock", role: .destructive) {
+                lock.haptic(.selection)
+                confirmsForgot = true
+            }
+            .font(.footnote.weight(.semibold))
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("applock.storage-reset")
+        }
+        .frame(maxWidth: 340)
+        .accessibilityIdentifier("applock.storage-unavailable")
     }
 
     @ViewBuilder

@@ -9,6 +9,19 @@ struct AppLockCredentialStore: AppLockCredentialStoring {
     private let derivedLength = 32
     private let saltLength = 16
 
+    /// Stored records are data, not instructions: a corrupt or tampered record
+    /// must be refused, never trusted into a `UInt32` trap or absurd PBKDF2 work.
+    /// The ceiling leaves room to raise the writing count; the floor refuses a
+    /// downgraded verifier. Refusal reads as storage unavailable, so App Lock
+    /// stays locked with retry and sign-out-and-reset, never open.
+    static let acceptableIterations = 10_000...2_000_000
+
+    static func isValidRecord(salt: Data, iterations: Int, verifier: Data) -> Bool {
+        (16...64).contains(salt.count)
+            && acceptableIterations.contains(iterations)
+            && verifier.count == 32
+    }
+
     func hasPasscode() throws -> Bool { try hasSecret(.passcode) }
     func setPasscode(_ passcode: String) throws { try setSecret(passcode, kind: .passcode) }
     func verifyPasscode(_ passcode: String) throws -> Bool { try verifySecret(passcode, kind: .passcode) }
@@ -42,7 +55,7 @@ struct AppLockCredentialStore: AppLockCredentialStoring {
     }
 
     func setSecret(_ passcode: String, kind: AppLockSecretKind) throws {
-        guard isValid(passcode, kind: kind) else { throw APIError.secureStorage }
+        guard Self.isValidSecret(passcode, kind: kind) else { throw APIError.secureStorage }
         var salt = Data(count: saltLength)
         let status = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, saltLength, $0.baseAddress!) }
         guard status == errSecSuccess else { throw APIError.secureStorage }
@@ -52,6 +65,7 @@ struct AppLockCredentialStore: AppLockCredentialStoring {
     }
 
     func verifySecret(_ passcode: String, kind: AppLockSecretKind) throws -> Bool {
+        guard Self.isValidSecret(passcode, kind: kind) else { return false }
         guard let record = try loadRecord(kind) else { return false }
         let candidate = try derive(passcode: passcode, salt: record.salt, iterations: record.iterations)
         return constantTimeEquals(candidate, record.verifier)
@@ -68,16 +82,40 @@ struct AppLockCredentialStore: AppLockCredentialStoring {
         var verifier: Data
     }
 
-    private func isValid(_ value: String, kind: AppLockSecretKind) -> Bool {
+    /// Exact shapes only. Counting split parts accepted repeated pattern dots,
+    /// dots off the 3x3 grid, and Orbit indices no ring has, so a verifier could
+    /// be stored for a secret the lock screen can never enter again.
+    static func isValidSecret(_ value: String, kind: AppLockSecretKind) -> Bool {
         switch kind {
-        case .passcode: value.count == 6 && value.allSatisfy(\.isNumber)
-        case .pattern: value.hasPrefix("pattern.v1:") && value.split(separator: "-").count >= PatternLock.minimumDots
-        case .orbit: value.hasPrefix("orbit.v1:") && value.split(separator: "-").count == OrbitLock.rings.count
+        case .passcode:
+            return value.count == 6 && value.allSatisfy { $0.isASCII && $0.isNumber }
+        case .pattern:
+            guard let nodes = indices(in: value, prefix: "pattern.v1:") else { return false }
+            return nodes.count >= PatternLock.minimumDots && nodes.count <= 9
+                && Set(nodes).count == nodes.count
+                && nodes.allSatisfy { (0..<9).contains($0) }
+        case .orbit:
+            guard let chosen = indices(in: value, prefix: "orbit.v1:"),
+                  chosen.count == OrbitLock.rings.count else { return false }
+            return zip(chosen, OrbitLock.rings).allSatisfy { index, ring in ring.indices.contains(index) }
         }
     }
 
+    /// Canonical dash-separated indices: no empty parts, no signs, no leading zeros.
+    private static func indices(in value: String, prefix: String) -> [Int]? {
+        guard value.hasPrefix(prefix) else { return nil }
+        var result: [Int] = []
+        for part in String(value.dropFirst(prefix.count)).components(separatedBy: "-") {
+            guard let number = Int(part), String(number) == part else { return nil }
+            result.append(number)
+        }
+        return result
+    }
+
     private func derive(passcode: String, salt: Data, iterations: Int? = nil) throws -> Data {
-        let rounds = UInt32(iterations ?? self.iterations)
+        let requested = iterations ?? self.iterations
+        guard Self.acceptableIterations.contains(requested) else { throw APIError.secureStorage }
+        let rounds = UInt32(requested)
         var derived = Data(count: derivedLength)
         let result: Int32 = derived.withUnsafeMutableBytes { derivedBytes in
             salt.withUnsafeBytes { saltBytes in
@@ -126,7 +164,11 @@ struct AppLockCredentialStore: AppLockCredentialStoring {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw APIError.secureStorage }
-        return try JSONDecoder().decode(Record.self, from: data)
+        let record = try JSONDecoder().decode(Record.self, from: data)
+        guard Self.isValidRecord(salt: record.salt, iterations: record.iterations, verifier: record.verifier) else {
+            throw APIError.secureStorage
+        }
+        return record
     }
 
     private func save(_ record: Record, kind: AppLockSecretKind) throws {
@@ -151,11 +193,16 @@ struct InMemoryAppLockCredentialStore: AppLockCredentialStoring {
     private let box = Box()
 
     func hasPasscode() throws -> Bool { box.secrets[.passcode] != nil }
-    func setPasscode(_ passcode: String) throws { box.secrets[.passcode] = passcode }
+    func setPasscode(_ passcode: String) throws { try setSecret(passcode, kind: .passcode) }
     func verifyPasscode(_ passcode: String) throws -> Bool { box.secrets[.passcode] == passcode }
     func clear() throws { box.secrets = [:] }
     func hasSecret(_ kind: AppLockSecretKind) throws -> Bool { box.secrets[kind] != nil }
-    func setSecret(_ value: String, kind: AppLockSecretKind) throws { box.secrets[kind] = value }
+    func setSecret(_ value: String, kind: AppLockSecretKind) throws {
+        // Same shapes as the Keychain store, so tests cannot store a secret
+        // production would refuse.
+        guard AppLockCredentialStore.isValidSecret(value, kind: kind) else { throw APIError.secureStorage }
+        box.secrets[kind] = value
+    }
     func verifySecret(_ value: String, kind: AppLockSecretKind) throws -> Bool { box.secrets[kind] == value }
     func clearSecret(_ kind: AppLockSecretKind) throws { box.secrets[kind] = nil }
 }
