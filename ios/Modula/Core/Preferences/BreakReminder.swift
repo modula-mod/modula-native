@@ -156,9 +156,13 @@ struct BreakReminderHost: View {
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
             .sheet(isPresented: $showing, onDismiss: sheetDismissed) {
-                reminderSheet
-                    .presentationDetents([.medium])
-                    .presentationDragIndicator(.visible)
+                // Shared sheet: short confirmation, but the error line and
+                // accessibility text sizes can outgrow a .card cap, so it
+                // is measured content rather than a fixed detent.
+                ModulaSheet(sizing: .content()) {
+                    reminderSheet
+                }
+                .modulaSheetStyle()
             }
             .task(id: app.auth.account?.accountId) {
                 // Device settings survive an account change; the stretch
@@ -236,13 +240,12 @@ struct BreakReminderHost: View {
                     .foregroundStyle(.red)
                     .accessibilityIdentifier("breakReminder.dndError")
             }
-            Spacer(minLength: 0)
             Button {
                 showing = false
             } label: {
-                Text("Continue").frame(maxWidth: .infinity)
+                Text("Continue")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.modulaPrimaryWide)
             .accessibilityIdentifier("breakReminder.continue")
             Button {
                 focusSession.applyError = nil
