@@ -178,9 +178,11 @@ enum ModulaTips {
     }
 }
 
+// TipKit.Tip is qualified throughout: the app has its own Tip
+// (MonetisationModels), which shadows the protocol unqualified.
 /// Search Settings by the task, not the page name. Eligible only after
 /// three real Settings visits without ever searching; searching retires it.
-struct SettingsSearchTip: Tip {
+struct SettingsSearchTip: TipKit.Tip {
     static let opened = Event(id: "modula.tips.settings-opened")
     @Parameter static var hasSearched: Bool = false
 
@@ -198,7 +200,7 @@ struct SettingsSearchTip: Tip {
 
 /// Saved folders, only once Saved is actually filling up and no folder
 /// exists. Creating one (or already having one) retires it.
-struct SavedFoldersTip: Tip {
+struct SavedFoldersTip: TipKit.Tip {
     @Parameter static var savedPostCount: Int = 0
     @Parameter static var hasFolder: Bool = false
 
@@ -216,7 +218,7 @@ struct SavedFoldersTip: Tip {
 
 /// The one way a tip is shown, so the reset suppression above cannot be
 /// bypassed by a surface reaching for TipView directly.
-struct ModulaTipView<T: Tip>: View {
+struct ModulaTipView<T: TipKit.Tip>: View {
     let tip: T
     var body: some View {
         if !ModulaTips.suppressedThisLaunch {
