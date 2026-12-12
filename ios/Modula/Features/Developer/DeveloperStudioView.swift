@@ -1,10 +1,34 @@
 import SwiftUI
 
-/// In-app module authoring. Files are real Product UI artifacts installed by the same ModuleHost.
+/// Developer Studio, honestly scoped (overhaul B): local declarative module
+/// drafts on this iPhone, previewed by the real renderer and installable
+/// here. There is no publisher, submission, review or publishing route
+/// behind this screen, so nothing here says "publish" — a new local version
+/// is a local build, and games, panels and plugins are not made here yet.
+
+/// Plain words for Studio templates and states, pure and tested.
+enum DeveloperStudioLanguage {
+    static func templateTitle(_ raw: String) -> String {
+        switch raw {
+        case "basic": "Simple pages"
+        case "records": "Records you can add and edit"
+        case "dashboard": "Dashboard"
+        case "document": "Documents"
+        case "intelligence": "On-device intelligence"
+        default: raw.capitalized
+        }
+    }
+
+    static func projectLine(template: String, version: String, installedHere: Bool) -> String {
+        "\(templateTitle(template)) · version \(version) · \(installedHere ? "installed on this iPhone" : "local draft")"
+    }
+}
 struct DeveloperStudioView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var projects: [DeveloperModuleDraft] = []
-    @State private var draft = DeveloperModuleDraft.new(name: "Tasks", template: "records")
+    @State private var draft = DeveloperModuleDraft.new(name: "", template: "records")
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing = false
     @State private var issues: [String] = []
     @State private var status = ""
@@ -12,6 +36,7 @@ struct DeveloperStudioView: View {
     @State private var previewDocument: ProductUIDocument?
     @State private var newParagraph = ""
     @State private var newFieldLabel = ""
+    @State private var projectQuery = ""
 
     var body: some View {
         Form {
@@ -22,12 +47,12 @@ struct DeveloperStudioView: View {
                 creator
             }
         }
-        .navigationTitle(editing ? draft.name : "Developer")
+        .navigationTitle(editing ? (draft.name.isEmpty ? "Draft" : draft.name) : "Developer Studio")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             if editing {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Projects") { editing = false; reload() }
+                    Button("Projects") { leaveEditor() }
                 }
             }
         }
@@ -39,10 +64,16 @@ struct DeveloperStudioView: View {
         Section("Projects") {
             if projects.isEmpty {
                 SproutIllustrationView(illustration: .builder, height: 140)
-                Text("No modules yet. Generate one below. It installs into this app without another Xcode build.")
+                Text("No local drafts yet. Make one below — it lives on this iPhone and can be installed here. Nothing is submitted or published.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(projects) { project in
+            if projects.count > 4 {
+                TextField("Search drafts", text: $projectQuery)
+                    .autocorrectionDisabled()
+            }
+            ForEach(projects.filter {
+                projectQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(projectQuery)
+            }) { project in
                 Button {
                     draft = project
                     editing = true
@@ -50,7 +81,7 @@ struct DeveloperStudioView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(project.name).font(.headline)
-                        Text("\(project.moduleId) · \(project.template) · \(project.version)")
+                        Text(DeveloperStudioLanguage.projectLine(template: project.template, version: project.version, installedHere: app.catalogue.installedIDs.contains(project.moduleId)))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -63,24 +94,35 @@ struct DeveloperStudioView: View {
     private var creator: some View {
         Section("Create module") {
             TextField("Name", text: $draft.name)
-                .onChange(of: draft.name) { _, name in
-                    draft.moduleId = DeveloperModuleDraft.suggestedModuleID(name: name)
-                    draft.homeTitle = name
-                    draft.intro = "Welcome to \(name)"
+                .onChange(of: draft.name) { old, name in
+                    // Suggestions follow the name only while they are still
+                    // suggestions; anything you typed yourself is yours.
+                    if draft.moduleId == DeveloperModuleDraft.suggestedModuleID(name: old) {
+                        draft.moduleId = DeveloperModuleDraft.suggestedModuleID(name: name)
+                    }
+                    if draft.homeTitle == old { draft.homeTitle = name }
+                    if draft.intro == "Welcome to \(old)" { draft.intro = "Welcome to \(name)" }
+                    if draft.summary == "\(old) created in Modula Developer Studio." {
+                        draft.summary = name.isEmpty ? "" : "\(name) created in Modula Developer Studio."
+                    }
                 }
-            TextField("Module ID", text: $draft.moduleId)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Picker("Template", selection: $draft.template) {
+            Picker("Starts as", selection: $draft.template) {
                 ForEach(DeveloperModuleDraft.templates, id: \.self) { template in
-                    Text(template).tag(template)
+                    Text(DeveloperStudioLanguage.templateTitle(template)).tag(template)
                 }
+            }
+            DisclosureGroup("Advanced") {
+                TextField("Module identifier", text: $draft.moduleId)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.caption.monospaced())
             }
             TextField("Description", text: $draft.summary, axis: .vertical)
             TextField("Version", text: $draft.version)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("Generate module") { generate(install: false) }
+            Button("Save local draft") { generate(install: false) }
+                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("developer.studio.generate")
             if !issues.isEmpty { issueList }
         }
@@ -89,8 +131,8 @@ struct DeveloperStudioView: View {
     private var editor: some View {
         Group {
             Section("Module") {
-                LabeledContent("ID", value: draft.moduleId)
-                LabeledContent("Template", value: draft.template)
+                LabeledContent("State", value: app.catalogue.installedIDs.contains(draft.moduleId) ? "Installed on this iPhone" : "Local draft")
+                LabeledContent("Starts as", value: DeveloperStudioLanguage.templateTitle(draft.template))
                 LabeledContent("Version", value: draft.version)
                 TextField("Home title", text: $draft.homeTitle)
                 TextField("Introduction", text: $draft.intro, axis: .vertical)
@@ -120,25 +162,36 @@ struct DeveloperStudioView: View {
                     Button("Add field") { addField() }
                 }
             }
-            Section("Permissions") {
-                ForEach(ModuleProjectGenerator.permissions(draft), id: \.id) { permission in
+            Section("What it will ask to access") {
+                ForEach(ProductHubPermissionLanguage.groups(
+                    ModuleProjectGenerator.permissions(draft).map {
+                        ModuleListing.Permission(permission: $0.id, risk: "unknown", reason: $0.reason)
+                    })) { group in
                     VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                        Text(permission.id).font(.subheadline.weight(.semibold))
-                        Text(permission.reason).font(.caption).foregroundStyle(.secondary)
+                        Label(group.title, systemImage: group.symbol).font(.subheadline.weight(.semibold))
+                        Text(group.line).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Text("settings:register does not grant settings:read or settings:write.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                DisclosureGroup("Technical details") {
+                    ForEach(ModuleProjectGenerator.permissions(draft), id: \.id) { permission in
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                            Text(permission.id).font(.caption.monospaced())
+                            Text(permission.reason).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Text(draft.moduleId).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                Text("Installing here asks you to confirm these. A draft grants itself nothing.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Release") {
-                Button("Save and validate") { generate(install: false) }
+            Section("Check and install here") {
+                Button("Save and check") { generate(install: false) }
                     .accessibilityIdentifier("developer.studio.validate")
-                Button("Install in this app") { generate(install: true) }
+                Button("Install on this iPhone") { generate(install: true) }
                     .accessibilityIdentifier("developer.studio.install")
-                Button("Publish update") { publishUpdate() }
+                Button("Build a new local version") { buildLocalVersion() }
                     .accessibilityIdentifier("developer.studio.update")
-                Button("Roll back") { rollback() }
+                Button("Go back to the previous local version") { rollback() }
                     .accessibilityIdentifier("developer.studio.rollback")
                 Button(showPreview ? "Hide native preview" : "Preview on this device") { showPreview.toggle(); refreshPreview() }
                     .accessibilityIdentifier("developer.studio.preview")
@@ -149,7 +202,7 @@ struct DeveloperStudioView: View {
             }
             if showPreview, let previewDocument {
                 Section("Native preview") {
-                    Text("This is the actual Product UI renderer, not the web Studio.")
+                    Text("The actual renderer, in your current appearance.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     // Embedded preview inside a Studio screen: the Studio keeps its tab bar.
@@ -184,7 +237,7 @@ struct DeveloperStudioView: View {
         do {
             let generated = try DeveloperModuleStore.save(draft)
             issues = []
-            status = "Saved \(draft.moduleId)@\(draft.version) \(generated.frontendSha256.prefix(12))"
+            status = "Saved on this iPhone · version \(draft.version) · build \(generated.frontendSha256.prefix(12))"
             refreshPreview()
             reload()
             if install { Task { await installCurrent() } }
@@ -194,10 +247,27 @@ struct DeveloperStudioView: View {
         }
     }
 
-    private func publishUpdate() {
+    /// A local build, named as one. It submits nothing, publishes nothing
+    /// and writes no marketing copy into your module.
+    private func buildLocalVersion() {
         draft.version = draft.bumpedVersion()
-        draft.paragraphs.append("Updated to \(draft.version) without rebuilding Modula.")
         generate(install: true)
+    }
+
+    /// Leaving never silently drops edits: a valid draft is saved first,
+    /// an invalid one stays open with the reasons in front of you.
+    private func leaveEditor() {
+        let problems = ModuleProjectGenerator.validate(draft)
+        guard problems.isEmpty else {
+            issues = problems
+            status = "This draft has not been saved — fix the points below, or keep editing."
+            ModulaFeedback.play(.error)
+            return
+        }
+        generate(install: false)
+        guard issues.isEmpty else { return }
+        editing = false
+        reload()
     }
 
     private func installCurrent() async {
@@ -244,7 +314,7 @@ struct DeveloperStudioView: View {
         )
         let session = ModuleSession(
             manifest: manifest,
-            environment: ModuleEnvironment(colorScheme: "light", oled: false, reduceMotion: false, textScale: 1)
+            environment: ModuleEnvironment(colorScheme: colorScheme == .dark ? "dark" : "light", oled: false, reduceMotion: reduceMotion, textScale: 1)
         )
         session.runtimeKind = .declarativeProductUI
         session.state = .ready

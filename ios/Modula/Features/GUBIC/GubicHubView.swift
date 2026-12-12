@@ -59,7 +59,7 @@ struct GubicStateView: View {
                                  message: "This Modula server doesn't have the GUBIC routes yet. Nothing is shown until they're deployed.",
                                  symbol: "server.rack")
             case .signedOut:
-                ModulaEmptyState(title: "Sign in to use GUBIC", message: "Your library, lobbies and achievements live in your Modula account.", symbol: "person.crop.circle")
+                ModulaEmptyState(title: "Sign in to use GUBIC", message: "Your library, lobbies and achievements belong to your Modula identity.", symbol: "person.crop.circle")
                 ModulaButton(title: "Sign in to Modula", symbol: "person.crop.circle") { app.navigation.open(.auth(.login)) }
             case .failed(let message):
                 ModulaEmptyState(title: "Couldn't load GUBIC", message: message, symbol: "exclamationmark.triangle")
@@ -188,6 +188,14 @@ struct GubicHubView: View {
         .padding(.top, ModulaSpacing.xs)
     }
 
+    /// Indexed once per render rather than searched per shelf row
+    /// (X item 22: no avoidable main-thread work; artwork already goes
+    /// through the shared downsampling pipeline, and no gain is claimed
+    /// here because none was measured on a device).
+    private var gamesByID: [String: GubicGame] {
+        Dictionary(store.allGames.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
     private var filtered: [GubicGame] {
         store.allGames.filter { game in
             (category == nil || game.categories.contains(category!))
@@ -196,22 +204,38 @@ struct GubicHubView: View {
     }
 
     @ViewBuilder private var discover: some View {
-        sampleCard
         if store.discoverState == .loading && store.allGames.isEmpty {
             ModulaLoadingState(title: "Loading games…")
         } else if store.discoverState != .loaded {
             GubicStateView(state: store.discoverState, emptyTitle: "No games yet", emptyMessage: "", retry: { Task { await store.loadDiscover() } })
+            // The bundled sample is the honest door in an empty place,
+            // never permanent top billing above a real catalogue.
+            sampleCard
         } else if store.allGames.isEmpty {
-            GubicStateView(state: .loaded, emptyTitle: "No published games yet",
-                           emptyMessage: "Games appear here once developers publish them and they pass review.",
+            GubicStateView(state: .loaded, emptyTitle: "No games are published yet",
+                           emptyMessage: "The first ones will live here, inside the Hub.",
                            retry: { Task { await store.loadDiscover() } })
+            sampleCard
+            GubicAccentButton(title: "Making a game?", symbol: "hammer", compact: true) { tab = .create }
         } else {
             if !store.categories.isEmpty { categoryChips }
             if query.isEmpty && category == nil {
-                if !store.featured.isEmpty { GubicShelf(title: "Featured", games: store.featured, store: store) }
-                if !store.newReleases.isEmpty { GubicShelf(title: "New releases", games: store.newReleases, store: store) }
+                // Each game exactly once: server-named shelves, then the rest.
+                ForEach(GubicPresentation.shelves(featured: store.featured.map(\.id),
+                                                  newReleases: store.newReleases.map(\.id),
+                                                  all: store.allGames.map(\.id)), id: \.title) { shelf in
+                    GubicShelf(title: shelf.title,
+                               games: shelf.ids.compactMap { gamesByID[$0] },
+                               store: store, vertical: true)
+                }
+            } else if filtered.isEmpty {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    Text("Nothing matches this search or filter.").foregroundStyle(.secondary)
+                    Button("Clear search and filter") { query = ""; category = nil }
+                }
+            } else {
+                GubicShelf(title: category.map { $0.capitalized } ?? "Results", games: filtered, store: store, vertical: true)
             }
-            GubicShelf(title: category.map { $0.capitalized } ?? (query.isEmpty ? "All games" : "Results"), games: filtered, store: store, vertical: true)
         }
     }
 
@@ -227,7 +251,7 @@ struct GubicHubView: View {
                         Text("\(item.name.capitalized) · \(item.count)")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(selected ? Color.white : app.appearance.liveAccent)
-                            .padding(.horizontal, ModulaSpacing.md).frame(minHeight: 36)
+                            .padding(.horizontal, ModulaSpacing.md).frame(minHeight: ModulaLayout.minimumTouch)
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -361,7 +385,7 @@ struct GubicLibrarySection: View {
                         HStack(spacing: ModulaSpacing.md) {
                             GubicGameArt(url: item.game?.iconURL, size: 56)
                             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                Text(item.game?.title ?? item.gameId).font(.headline).lineLimit(1)
+                                Text(item.game?.title ?? "A game no longer listed").font(.headline).lineLimit(1)
                                 Text(stats(item)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer()
@@ -376,10 +400,7 @@ struct GubicLibrarySection: View {
     }
 
     private func stats(_ item: GubicLibraryItem) -> String {
-        let minutes = item.totalPlaySeconds / 60
-        var parts = ["\(item.playCount) \(item.playCount == 1 ? "play" : "plays")", "\(minutes) min"]
-        if item.achievementsUnlocked > 0 { parts.append("\(item.achievementsUnlocked) achievements") }
-        if item.game == nil { parts.append("no longer listed") }
-        return parts.joined(separator: " · ")
+        GubicPresentation.libraryLine(playCount: item.playCount, totalPlaySeconds: item.totalPlaySeconds,
+                                      achievements: item.achievementsUnlocked, listed: item.game != nil)
     }
 }

@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// Creator / publish: the manifest checklist, the developer's real submissions and the Premium
-/// gate for paid games. Builds and releases stay in Developer Studio.
+/// Creator: the package requirements and the developer's real, read-only
+/// submissions. Native Studio makes local module drafts only — it cannot
+/// create a publisher, build a game or submit one, and this page says so
+/// instead of sending people there to do the impossible.
 struct GubicCreatorView: View {
     let store: GubicStore
     @Environment(AppEnvironment.self) private var app
@@ -13,12 +15,12 @@ struct GubicCreatorView: View {
         VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Make a game").font(.title3.bold())
-                Text("Build an HTML5 or Phaser game, release it from Developer Studio, then submit it to GUBIC for review. Free games can be published on every plan.")
+                Text("Games are packages reviewed before they reach Gubic. Submitting one from this app is not available yet; your existing submissions and their real status are below.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             checklist
-            ModulaButton(title: "Open Developer Studio", symbol: "hammer") { app.navigation.open(.developer(.studio)) }
-                .accessibilityIdentifier("gubic.create.studio")
+            Text("Developer Studio in this app makes local module drafts; it does not build or submit games.")
+                .font(.footnote).foregroundStyle(.secondary)
             monetisation
             Text("Your submissions").font(.title3.bold())
             submissionsList
@@ -28,9 +30,9 @@ struct GubicCreatorView: View {
 
     private var checklist: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            Text("Package checklist (gubic.game.json)").font(.headline)
+            Text("What a game package must contain").font(.headline)
             ForEach(Self.rules, id: \.self) { rule in
-                Label(rule, systemImage: "checkmark.circle").font(.subheadline)
+                Label(rule, systemImage: "circle").font(.subheadline)
                     .foregroundStyle(.primary)
                     .symbolRenderingMode(.hierarchical)
             }
@@ -54,12 +56,12 @@ struct GubicCreatorView: View {
     @ViewBuilder private var monetisation: some View {
         let allowed = store.capabilities.allows("gubic_creator_monetisation")
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            Label(allowed ? "Paid games available on your plan" : "Paid games and in-game purchases",
+            Label(allowed ? "Your plan includes paid-game capability" : "Paid games and in-game purchases",
                   systemImage: allowed ? "checkmark.seal" : "lock").font(.headline)
             if !allowed {
                 GubicPremiumNote(text: store.capabilities.loaded
-                    ? "Paid games need Modula Horizon Plus. Free games can be published on every plan."
-                    : "Plan details couldn't be loaded, so paid publishing stays locked. Free games can be published on every plan.")
+                    ? "Paid games need Modula Horizon Plus, and no purchase path for games is live yet."
+                    : "Plan details couldn't be loaded, so nothing about paid games is promised here.")
             }
         }
     }
@@ -71,7 +73,7 @@ struct GubicCreatorView: View {
             GubicStateView(state: state, emptyTitle: "", emptyMessage: "", retry: { Task { await load() } })
         } else if publishers.isEmpty {
             GubicStateView(state: .loaded, emptyTitle: "No publisher yet",
-                           emptyMessage: "Create a publisher and a game product in Developer Studio first.", symbol: "person.badge.plus")
+                           emptyMessage: "No publisher is linked to this identity, and one cannot be created in the app yet.", symbol: "person.badge.plus")
         } else if submissions.isEmpty {
             GubicStateView(state: .loaded, emptyTitle: "No submissions yet",
                            emptyMessage: "Submissions you send for review show up here with their status.", symbol: "tray")
@@ -85,7 +87,7 @@ struct GubicCreatorView: View {
                             .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, ModulaSpacing.xxs)
                             .modulaGlass(in: Capsule(), interactive: false, tint: app.appearance.liveAccent.opacity(0.2))
                     }
-                    Text("\(item.version) · \(item.monetisation)").font(.subheadline).foregroundStyle(.secondary)
+                    Text([item.version.isEmpty ? nil : "Version \(item.version)", item.monetisation == "free" ? "Free" : nil].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                     if let reason = item.decisionReason { Text(reason).font(.footnote).foregroundStyle(.secondary) }
                 }
                 .padding(.vertical, ModulaSpacing.xs)
