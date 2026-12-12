@@ -842,6 +842,8 @@ final class BoardStore {
             if let j = page.widgets.firstIndex(where: { $0.id == id }) { removed = RemovedWidget(widget: page.widgets[j], pageID: page.id, index: j) }
         }
         mutate { layout in for i in layout.pages.indices { layout.pages[i].widgets.removeAll { $0.id == id } } }
+        // Find 31: a removed Focus widget takes its Live Activity with it.
+        FocusLiveActivityController.end(widgetID: id)
         lastRemoved = removed
     }
 
@@ -920,7 +922,12 @@ final class BoardStore {
         layout.pages.lazy.flatMap(\.widgets).first { $0.id == id }
     }
 
-    func reset() { mutate { $0 = .default } }
+    func reset() {
+        // Find 31: Board reset (and the account-change purge, which resets
+        // the Board first) ends every Focus Live Activity.
+        FocusLiveActivityController.endAll()
+        mutate { $0 = .default }
+    }
 
     /// Undo for Delete Page / Reset Board: puts a whole earlier layout back.
     func restore(_ snapshot: BoardLayout) { mutate { $0 = snapshot } }
@@ -3801,6 +3808,24 @@ struct BoardFocusFace: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Focus timer, \(minutes) minutes")
+        // Find 31: keep an existing Live Activity true (length changed,
+        // session finished while Modula was closed, or the clock runs out
+        // with the Board open). Reconciling never creates one: only the
+        // Start/Resume tap below does, so a dismissed activity stays gone.
+        .task(id: liveActivityTaskID) {
+            FocusLiveActivityController.sync(widgetID: widgetID, state: state, length: length, createIfMissing: false)
+            guard let started = state.started else { return }
+            let wait = started.addingTimeInterval(length - state.elapsed).timeIntervalSinceNow + 1
+            guard wait > 0 else { return }
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            FocusLiveActivityController.sync(widgetID: widgetID, state: BoardStore.shared.stopwatch(key),
+                                             length: length, createIfMissing: false)
+        }
+    }
+
+    private var liveActivityTaskID: String {
+        "\(widgetID)|\(minutes)|\(state.started?.timeIntervalSince1970 ?? 0)|\(state.elapsed)"
     }
 
     private func ring(_ progress: Double, done: Bool, width: CGFloat) -> some View {
@@ -3822,6 +3847,11 @@ struct BoardFocusFace: View {
             else if let s = next.started { next.elapsed += Date().timeIntervalSince(s); next.started = nil }
             else { next.started = Date() }
             withAnimation(reduceMotion ? nil : .snappy) { BoardStore.shared.setStopwatch(key, next) }
+            // Find 31: Start/Resume is the only tap that may create the
+            // Live Activity; Pause updates it, restarting a finished
+            // session ends it.
+            FocusLiveActivityController.sync(widgetID: widgetID, state: next, length: length,
+                                             createIfMissing: next.started != nil)
             HapticEngine.shared.play(running ? .selection : .mediumImpact)
         } label: {
             Image(systemName: done ? "arrow.counterclockwise" : running ? "pause.fill" : "play.fill")
@@ -3836,6 +3866,7 @@ struct BoardFocusFace: View {
         if !done, state.elapsed > 0 || state.started != nil, size != .circle {
             Button {
                 withAnimation(reduceMotion ? nil : .snappy) { BoardStore.shared.setStopwatch(key, BoardStopwatchState()) }
+                FocusLiveActivityController.end(widgetID: widgetID)
                 HapticEngine.shared.play(.selection)
             } label: {
                 Image(systemName: "xmark").font(.system(size: d * 0.32, weight: .bold))
