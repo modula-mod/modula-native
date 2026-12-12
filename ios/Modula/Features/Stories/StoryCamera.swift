@@ -15,6 +15,38 @@ enum StoryCaptureMode: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+/// CM7 pure camera decisions, kept value-typed so they can be tested
+/// without a camera, a permission prompt or a phone.
+enum StoryCameraLayout {
+    static let minimumControl: CGFloat = 44
+}
+
+enum StoryCameraAudioTruth {
+    /// True only once we know the session has no microphone input.
+    /// While the system prompt is still undecided we claim nothing;
+    /// after a refusal, a restriction, or a failed input, the camera
+    /// must say the video will record without sound before recording.
+    static func recordsWithoutSound(status: AVAuthorizationStatus, inputAdded: Bool) -> Bool {
+        !inputAdded && status != .notDetermined
+    }
+
+    static let withoutSoundMessage = "Microphone off — video will record without sound"
+}
+
+enum StoryCameraRecordAction {
+    /// The explicit VoiceOver Record action exists only where a hold
+    /// or tap could really start a recording right now.
+    static func isAvailable(mode: StoryCaptureMode, canVideo: Bool, isRecording: Bool, isReady: Bool, countingDown: Bool) -> Bool {
+        guard canVideo, !isRecording, isReady, !countingDown else { return false }
+        switch mode {
+        // Video, Hands-free and Boomerang already record on the
+        // default tap; only Photo hides recording behind a hold.
+        case .photo: return true
+        case .text, .video, .boomerang, .handsFree, .ar, .layout: return false
+        }
+    }
+}
+
 enum StoryCameraEffect: String, CaseIterable, Identifiable, Sendable {
     case none, beauty, portrait, greenScreen, glasses, crown, bear, hearts, moliboo
     var id: String { rawValue }
@@ -66,6 +98,7 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
     @Published var finishedVideo: URL?
     @Published var zoom: CGFloat = 1
     @Published var position: AVCaptureDevice.Position = .back
+    @Published var recordsWithoutSound = false
 
     private let videoOutput = AVCaptureVideoDataOutput()
     private let movieOutput = AVCaptureMovieFileOutput()
@@ -241,10 +274,15 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
             }
             self.session.addInput(input)
             self.device = device
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+            let audioStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+            var audioInputAdded = false
+            if audioStatus == .authorized,
                let mic = AVCaptureDevice.default(for: .audio), let audio = try? AVCaptureDeviceInput(device: mic), self.session.canAddInput(audio) {
                 self.session.addInput(audio)
+                audioInputAdded = true
             }
+            let withoutSound = StoryCameraAudioTruth.recordsWithoutSound(status: audioStatus, inputAdded: audioInputAdded)
+            DispatchQueue.main.async { self.recordsWithoutSound = withoutSound }
             if !self.configured {
                 self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
                 self.videoOutput.alwaysDiscardsLateVideoFrames = true
@@ -268,7 +306,13 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
             if !self.session.isRunning { self.session.startRunning() }
             DispatchQueue.main.async { self.unavailable = nil; self.isReady = true }
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-                AVCaptureDevice.requestAccess(for: .audio) { granted in if granted { self.configureAndRun() } }
+                AVCaptureDevice.requestAccess(for: .audio) { granted in
+                    if granted {
+                        self.configureAndRun()
+                    } else {
+                        DispatchQueue.main.async { self.recordsWithoutSound = true }
+                    }
+                }
             }
         }
     }
@@ -523,6 +567,11 @@ struct StoryCaptureStage: View {
         }
     }
     private var accent: Color { app.appearance.liveAccent }
+    /// System Reduce Motion or Modula's Extra motion reduction: no
+    /// travel, scale, spin or forced scroll animation in this camera.
+    /// Direct gestures under the finger and the recording progress
+    /// itself stay functional.
+    private var motion: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
 
     /// Glyph a Forge face effect draws over detected faces.
     /// Built-in face effects use their own decorations, so this is
@@ -610,7 +659,7 @@ struct StoryCaptureStage: View {
                     .font(.system(size: 110, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.45), radius: 14)
-                    .contentTransition(.numericText(countsDown: true))
+                    .contentTransition(motion.isReduced ? .identity : .numericText(countsDown: true))
                     .accessibilityLabel("Capturing in \(countdown)")
             }
             chrome
@@ -636,7 +685,7 @@ struct StoryCaptureStage: View {
             guard let url else { return }
             engine.finishedVideo = nil
             if mode == .video {
-                withAnimation(.snappy) { clips.append(StoryClip(url: url, seconds: max(engine.recordedSeconds, 0.2), speed: speed.rawValue)) }
+                withAnimation(motion.animation(.snappy)) { clips.append(StoryClip(url: url, seconds: max(engine.recordedSeconds, 0.2), speed: speed.rawValue)) }
                 HapticEngine.shared.play(.selection)
             } else if mode == .boomerang {
                 Task {
@@ -699,8 +748,8 @@ struct StoryCaptureStage: View {
                 )
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: showsEffects)
-        .animation(.snappy(duration: 0.2), value: engine.isRecording)
+        .animation(motion.animation(.snappy(duration: 0.22)), value: showsEffects)
+        .animation(motion.animation(.snappy(duration: 0.2)), value: engine.isRecording)
         .accessibilityIdentifier("story.camera")
     }
 
@@ -739,6 +788,8 @@ struct StoryCaptureStage: View {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 .font(.subheadline.weight(.semibold))
+                .frame(minHeight: StoryCameraLayout.minimumControl)
+                .contentShape(Rectangle())
             }
         }
         .foregroundStyle(.white.opacity(0.8))
@@ -757,6 +808,18 @@ struct StoryCaptureStage: View {
             if mode == .video, !clips.isEmpty || engine.isRecording {
                 segmentBar.padding(.horizontal, 14).padding(.bottom, 8)
             }
+            if engine.recordsWithoutSound, canVideo, mode == .photo || mode == .video || mode == .handsFree {
+                Label(StoryCameraAudioTruth.withoutSoundMessage, systemImage: "mic.slash.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.62), in: Capsule())
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("story.camera.withoutSound")
+            }
             HStack(alignment: .top) {
                 leftRail
                 Spacer()
@@ -764,7 +827,7 @@ struct StoryCaptureStage: View {
             .padding(.leading, 12)
             .padding(.top, 4)
             Spacer(minLength: 0)
-            if showsEffects, mode != .ar { effectsTray.transition(.move(edge: .bottom).combined(with: .opacity)) }
+            if showsEffects, mode != .ar { effectsTray.transition(motion.transition(.move(edge: .bottom).combined(with: .opacity))) }
             if mode == .video { speedRow.padding(.bottom, 6) }
             if mode == .ar { arStickerRow.padding(.bottom, 6) }
             bottomControls
@@ -851,7 +914,7 @@ struct StoryCaptureStage: View {
 
     private func undoClip() {
         guard let last = clips.last else { return }
-        withAnimation(.snappy) { _ = clips.removeLast() }
+        withAnimation(motion.animation(.snappy)) { _ = clips.removeLast() }
         try? FileManager.default.removeItem(at: last.url)
         HapticEngine.shared.play(.selection)
     }
@@ -874,11 +937,31 @@ struct StoryCaptureStage: View {
     }
 
     private var speedRow: some View {
-        ModulaSegmentedControl(segments: StoryClipSpeed.allCases.map { .init(id: $0, title: $0.title) },
-                               selection: $speed, compact: true, accessibilityLabel: "Clip speed",
-                               identifier: { "story.camera.speed.\($0.title)" })
-            .environment(\.colorScheme, .dark)
-            .fixedSize()
+        // Local 44 pt controls: the shared compact segmented control
+        // rests below 44 pt outside accessibility text sizes, and a
+        // camera control people reach for one-handed should not.
+        HStack(spacing: 4) {
+            ForEach(StoryClipSpeed.allCases) { item in
+                let selected = speed == item
+                Button {
+                    speed = item
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Text(item.title)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(selected ? Color.black : Color.white)
+                        .frame(minWidth: StoryCameraLayout.minimumControl, minHeight: StoryCameraLayout.minimumControl)
+                        .background(selected ? Color.white : Color.white.opacity(0.14), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clip speed \(item.title)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("story.camera.speed.\(item.title)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Clip speed")
         .disabled(engine.isRecording)
     }
 
@@ -911,7 +994,7 @@ struct StoryCaptureStage: View {
             if ar.placed > 0 {
                 Button("Clear") { ar.clear(); HapticEngine.shared.play(.selection) }
                     .font(.footnote.weight(.semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 12).frame(height: 34)
+                    .padding(.horizontal, 12).frame(minHeight: StoryCameraLayout.minimumControl)
                     .modulaGlass(in: Capsule(), interactive: true)
                     .padding(.trailing, 14)
             }
@@ -943,7 +1026,7 @@ struct StoryCaptureStage: View {
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(active ? Color.black : Color.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: StoryCameraLayout.minimumControl, height: StoryCameraLayout.minimumControl)
                     .background { if active { Circle().fill(.white) } }
                     .modulaGlass(in: Circle())
                 Text(title)
@@ -963,8 +1046,8 @@ struct StoryCaptureStage: View {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.white)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 42, height: 42)
+                .contentTransition(motion.symbolContentTransition)
+                .frame(width: StoryCameraLayout.minimumControl, height: StoryCameraLayout.minimumControl)
                 .modulaGlass(in: Circle(), interactive: true)
         }
         .buttonStyle(.plain)
@@ -1027,7 +1110,7 @@ struct StoryCaptureStage: View {
                     Label("Choose backdrop", systemImage: "photo")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 14).frame(height: 34)
+                        .padding(.horizontal, 14).frame(minHeight: StoryCameraLayout.minimumControl)
                 }
                 .buttonStyle(.plain)
                 // Glass on the picker itself: its label closure is nonisolated (Debug strict concurrency).
@@ -1106,8 +1189,8 @@ struct StoryCaptureStage: View {
                                 .foregroundStyle(on ? Color.black : Color.white.opacity(0.75))
                                 .fixedSize()
                                 .padding(.horizontal, on ? 12 : 2)
-                                .frame(height: 30)
-                                .background { if on { Capsule().fill(.white) } }
+                                .frame(minWidth: StoryCameraLayout.minimumControl, minHeight: StoryCameraLayout.minimumControl)
+                                .background { if on { Capsule().fill(.white).frame(height: 30) } }
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -1118,15 +1201,15 @@ struct StoryCaptureStage: View {
                     }
                 }
                 .padding(.horizontal, 120)
-                .animation(.spring(response: 0.32, dampingFraction: 0.8), value: mode)
+                .animation(motion.animation(.spring(response: 0.32, dampingFraction: 0.8)), value: mode)
             }
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.16),
                                          .init(color: .black, location: 0.84), .init(color: .clear, location: 1)],
                                  startPoint: .leading, endPoint: .trailing))
             .onAppear { proxy.scrollTo(mode, anchor: .center) }
-            .onChange(of: mode) { _, next in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { proxy.scrollTo(next, anchor: .center) } }
+            .onChange(of: mode) { _, next in withAnimation(motion.animation(.spring(response: 0.35, dampingFraction: 0.85))) { proxy.scrollTo(next, anchor: .center) } }
         }
-        .frame(height: 40)
+        .frame(minHeight: StoryCameraLayout.minimumControl)
         .frame(maxWidth: .infinity)
         .disabled(engine.isRecording || countdown != nil || !clips.isEmpty)
         .accessibilityElement(children: .contain)
@@ -1153,7 +1236,7 @@ struct StoryCaptureStage: View {
         switch item {
         case .text: onText()
         case .layout: onLayout()
-        default: withAnimation(.snappy(duration: 0.2)) { mode = item }
+        default: withAnimation(motion.animation(.snappy(duration: 0.2))) { mode = item }
         }
     }
 
@@ -1171,19 +1254,16 @@ struct StoryCaptureStage: View {
                                     Image(systemName: item.systemImage).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                                 }
                             }
-                            .scaleEffect(filterID == item.id ? 1 : 0.86)
-                            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: filterID)
+                            .scaleEffect(motion.isReduced || filterID == item.id ? 1 : 0.86)
+                            .animation(motion.animation(.spring(response: 0.3, dampingFraction: 0.7)), value: filterID)
                             .frame(width: 58, height: 58)
-                            .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
+                            .overlay(Circle().strokeBorder(.white.opacity(filterID == item.id ? 1 : 0.5), lineWidth: filterID == item.id ? 2.5 : 1))
                             .id(Optional(item.id))
-                            .onTapGesture {
-                                withAnimation(.snappy) {
-                                    filterID = item.id
-                                    effectIntensity = 1
-                                    selectedEffect = CameraEffect.builtInPack().first { $0.filterID == item.id } ?? .none
-                                }
-                            }
+                            .onTapGesture { selectFilter(item.id) }
+                            .accessibilityElement()
                             .accessibilityLabel("\(item.title) filter")
+                            .accessibilityAddTraits(filterID == item.id ? [.isButton, .isSelected] : [.isButton])
+                            .accessibilityAction { selectFilter(item.id) }
                     }
                 }
                 .scrollTargetLayout()
@@ -1203,6 +1283,14 @@ struct StoryCaptureStage: View {
                     .shadow(color: .black.opacity(0.6), radius: 2)
                     .offset(y: -20)
             }
+        }
+    }
+
+    private func selectFilter(_ id: String) {
+        withAnimation(motion.animation(.snappy)) {
+            filterID = id
+            effectIntensity = 1
+            selectedEffect = CameraEffect.builtInPack().first { $0.filterID == id } ?? .none
         }
     }
 
@@ -1230,14 +1318,19 @@ struct StoryCaptureStage: View {
                     .frame(width: 84, height: 84)
             }
         }
-        .scaleEffect(pressing && !reduceMotion ? 1.12 : 1)
-        .animation(.spring(response: 0.28, dampingFraction: 0.7), value: pressing)
+        .scaleEffect(pressing && !motion.isReduced ? 1.12 : 1)
+        .animation(motion.animation(.spring(response: 0.28, dampingFraction: 0.7)), value: pressing)
         .contentShape(Circle())
         .gesture(shutterGesture)
         .accessibilityElement()
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(mode == .photo ? "Take photo, hold to record" : (recording ? "Stop recording" : "Record \(mode.rawValue)"))
+        .accessibilityLabel(recording ? "Stop recording" : (mode == .photo ? (canVideo ? "Take photo, hold to record" : "Take photo") : "Record \(mode.rawValue)"))
         .accessibilityAction { tapShutter() }
+        .accessibilityActions {
+            if StoryCameraRecordAction.isAvailable(mode: mode, canVideo: canVideo, isRecording: recording, isReady: engine.isReady, countingDown: countdown != nil) {
+                Button("Record video") { startAccessibilityRecording() }
+            }
+        }
         .accessibilityIdentifier("story.camera.shutter")
         .disabled(mode != .ar && !engine.isReady)
     }
@@ -1275,10 +1368,19 @@ struct StoryCaptureStage: View {
             }
     }
 
+    /// VoiceOver cannot hold the shutter, so recording gets its own
+    /// named action instead of depending on the hold gesture. The
+    /// shutter's default action stops the recording, as a tap does.
+    private func startAccessibilityRecording() {
+        guard StoryCameraRecordAction.isAvailable(mode: mode, canVideo: canVideo, isRecording: engine.isRecording, isReady: engine.isReady, countingDown: countdown != nil) else { return }
+        engine.startRecording(maxSeconds: 60, torch: flashOn)
+        HapticEngine.shared.play(.lightImpact)
+    }
+
     private func tapShutter() {
         if countdown != nil {
             countdownTask?.cancel()
-            withAnimation(.snappy(duration: 0.2)) { countdown = nil }
+            withAnimation(motion.animation(.snappy(duration: 0.2))) { countdown = nil }
             return
         }
         if engine.isRecording {
@@ -1334,7 +1436,7 @@ struct StoryCaptureStage: View {
         let front = engine.position == .front
         if flashOn {
             if front {
-                withAnimation(.easeOut(duration: 0.06)) { screenFlash = true }
+                withAnimation(motion.animation(.easeOut(duration: 0.06))) { screenFlash = true }
             } else {
                 engine.setTorch(true)
             }
@@ -1343,7 +1445,7 @@ struct StoryCaptureStage: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             defer {
                 if flashOn { engine.setTorch(false) }
-                withAnimation(.easeIn(duration: 0.25)) { screenFlash = false }
+                withAnimation(motion.animation(.easeIn(duration: 0.25))) { screenFlash = false }
             }
             guard let frame = engine.frame else { return }
             let renderer = ImageRenderer(content: StoryCameraStill(frame: frame, faces: engine.faces, effect: effect, overlayGlyph: faceOverlayGlyph, overlayScale: 1))
@@ -1351,8 +1453,8 @@ struct StoryCaptureStage: View {
             renderer.isOpaque = true
             let image = renderer.uiImage ?? UIImage(cgImage: frame)
             HapticEngine.shared.play(.actionConfirmed)
-            if !flashOn, !reduceMotion {
-                withAnimation(.easeOut(duration: 0.06)) { screenFlash = true }
+            if !flashOn, !motion.isReduced {
+                withAnimation(motion.animation(.easeOut(duration: 0.06))) { screenFlash = true }
             }
             onPhoto(image)
         }
@@ -1360,7 +1462,7 @@ struct StoryCaptureStage: View {
 
     private func startCountdown(_ seconds: Int) {
         countdownTask?.cancel()
-        withAnimation(.snappy(duration: 0.2)) { countdown = seconds }
+        withAnimation(motion.animation(.snappy(duration: 0.2))) { countdown = seconds }
         countdownTask = Task { @MainActor in
             var left = seconds
             while left > 0 {
@@ -1368,7 +1470,7 @@ struct StoryCaptureStage: View {
                 try? await Task.sleep(for: .seconds(1))
                 if Task.isCancelled { return }
                 left -= 1
-                withAnimation(.snappy(duration: 0.2)) { countdown = left > 0 ? left : nil }
+                withAnimation(motion.animation(.snappy(duration: 0.2))) { countdown = left > 0 ? left : nil }
             }
             fire()
         }
@@ -1393,7 +1495,7 @@ struct StoryCaptureStage: View {
                 let ids = StoryFilter.catalog.map(\.id)
                 let i = ids.firstIndex(of: filterID ?? "none") ?? 0
                 let next = value.translation.width < 0 ? min(i + 1, ids.count - 1) : max(i - 1, 0)
-                withAnimation(.snappy) {
+                withAnimation(motion.animation(.snappy)) {
                     filterID = ids[next]
                     effectIntensity = 1
                     selectedEffect = CameraEffect.builtInPack().first { $0.filterID == ids[next] } ?? .none
