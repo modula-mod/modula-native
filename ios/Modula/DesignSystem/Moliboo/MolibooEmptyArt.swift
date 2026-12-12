@@ -30,7 +30,7 @@ struct MolibooEmptyArt: View {
             catalogueArt
         }
     }
-    private var catalogueArt: some View {
+    @ViewBuilder private var catalogueArt: some View {
         let calm = ModulaEffectGate.reduceMotion(systemReduceMotion) || !animated
         let canvas = ModulaMascotFigure.canvas(size)
         let k = kind ?? .pip // catalogueArt runs only with an explicit kind
