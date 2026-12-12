@@ -108,13 +108,20 @@ so existing anchors and fit profiles carry over without conversion.
   weighted cross-fades; slot swaps; easing; loop/one-shot), a state graph
   whose conditions are named signals, gaze/blink, bounded personality,
   DNA → personality and DNA → family.
-- `validate.mjs` — CLI. Refuses unknown top-level fields (mesh/editor/code
-  creep), URLs and path escapes, bone cycles, unknown references, missing
-  family bones/anchors, unbounded springs, out-of-clip keys, size budgets
-  (family JSON ≤200 KB, ≤64 bones), a skin carrying identity/certificate/
-  price fields, and `sad`. Warns, plainly, when the face set is incomplete.
-- `examples/` — `grounded-blob` (idle/walk/run/jump + smile/laugh/tease/shy/
-  sleepy, 14 bones, 32 KB pretty-printed) and `wisp-drop` (hover/glide).
+- `validate.mjs` — CLI over a validator total over JSON values (malformed
+  package data returns errors with paths, never a throw). Refuses unknown
+  fields at every level (mesh/editor/code/price/certificate creep), URLs and
+  path escapes in part and skin refs alike, bone cycles and extra parentless
+  bones, unknown or duplicate references, missing family bones/anchors,
+  numbers outside the finite ranges in `RIG_BOUNDS` (springs, gaze, blink,
+  anchors, rest/limits/keys, skin proportions), unsorted or out-of-clip keys,
+  empty required lists and clips, size budgets (family JSON ≤200 KB, ≤64
+  bones), a declared expression with no expression-layer clip of its own id,
+  and `sad` anywhere an expression can appear. Warns, plainly, when the face
+  set is incomplete. Slot swaps are decided inside a layer by the strongest
+  clip weight (≥0.5; equal weight, smallest clip id), never caller order.
+- `examples/` — `grounded-blob` (idle/walk/run/jump + smile/grin/laugh/tease/shy/
+  sleepy, 14 bones, 33 KB pretty-printed) and `wisp-drop` (hover/glide).
   Schematic parts, **not final art**; `native:eye/narrow` and `native:brow`
   are named because A2 must draw them, and the provenance field says so.
 - `preview.html` — tuning tool beside the existing Python/Node Moliboo tools:
@@ -122,7 +129,7 @@ so existing anchors and fit profiles carry over without conversion.
   click-to-poke hit regions with springs, bones/anchors/hit overlay, calm
   still pose, load-your-own rig with validation. It judges timing and
   skeleton; charm is judged on Andrei's phone in A2, not here.
-- `tests/` — 11 Node tests and six golden frames. Swift (A2) and
+- `tests/` — 17 Node tests and seven golden frames (the seventh pins competing slot weights). Swift (A2) and
   Kotlin/TypeScript (A3) evaluators conform to those numbers; regenerating
   goldens needs a rigVersion bump and a reviewed reason.
 
