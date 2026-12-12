@@ -549,7 +549,7 @@ struct CreatorStudioView: View {
         } catch {
             guard generation == performanceGeneration else { return }
             // The last true copy stays, labelled with its own window.
-            error = CreatorPerformanceWindow.failureMessage(requested: requested, showing: insightsWindow)
+            self.error = CreatorPerformanceWindow.failureMessage(requested: requested, showing: insightsWindow)
         }
     }
 }
