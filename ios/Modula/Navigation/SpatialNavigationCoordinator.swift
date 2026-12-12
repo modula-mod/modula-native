@@ -141,34 +141,32 @@ struct SpatialEdgeNotchWindow: Equatable, Sendable {
 /// A shell edge activation strip, minus any notch window cut into
 /// that edge. Segments are real views with the real gesture, not a
 /// hit-test shape with a hole in it, so what yields is exactly what
-/// is not built. The strip measures itself; until it has, it claims
-/// nothing, which is one frame.
+/// is not built.
 struct SpatialEdgeActivationStrip<EdgeGesture: Gesture>: View {
     let width: CGFloat
     let side: SpatialEdgeNotchWindow.Side
     let window: SpatialEdgeNotchWindow?
     let gesture: () -> EdgeGesture
-    @State private var frame: CGRect = .zero
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear.allowsHitTesting(false)
-            ForEach(SpatialEdgeNotchWindow.segments(
-                stripFrame: frame, side: side, window: window)) { segment in
-                Color.clear
-                    .frame(width: width, height: segment.height)
-                    .contentShape(Rectangle())
-                    .offset(y: segment.top)
-                    .highPriorityGesture(gesture())
+        // GeometryReader, never @State + onGeometryChange: the reader's
+        // size is its proposal, so the fixed-height segments inside can
+        // never feed back into the measured frame (2026-12-12 launch
+        // watchdog: the stateful version re-laid the shell out forever).
+        GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                Color.clear.allowsHitTesting(false)
+                ForEach(SpatialEdgeNotchWindow.segments(
+                    stripFrame: proxy.frame(in: .global), side: side, window: window)) { segment in
+                    Color.clear
+                        .frame(width: width, height: segment.height)
+                        .contentShape(Rectangle())
+                        .offset(y: segment.top)
+                        .highPriorityGesture(gesture())
+                }
             }
         }
         .frame(width: width)
-        .frame(maxHeight: .infinity)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { measured in
-            frame = measured
-        }
         .accessibilityHidden(true)
     }
 }
