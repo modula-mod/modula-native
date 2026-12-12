@@ -290,6 +290,34 @@ struct PageAffiliation: Equatable, Sendable, Identifiable {
         isInvited && invitedBy != "page" ? "Withdraw request" : "Revoke"
     }
 
+    /// Unhiding only clears `personHidden`. Public display also needs
+    /// the page owner's organisation verification (and the page not
+    /// hiding its roster), neither of which this button controls — so
+    /// it never promises the row will be shown.
+    var personVisibilityActionLabel: String {
+        personHidden ? "Stop hiding" : "Hide from my identity"
+    }
+
+    /// A deleted page identity comes back with empty handle and name;
+    /// that must read as what it is, never as a bare "@" or a blank.
+    var pageDisplayLabel: String {
+        if !pageDisplayName.isEmpty { return pageDisplayName }
+        if !pageHandle.isEmpty { return "@\(pageHandle)" }
+        return "A page that is no longer available"
+    }
+
+    var pageHandleLabel: String? {
+        pageHandle.isEmpty ? nil : "@\(pageHandle)"
+    }
+
+    /// Accept/Decline live in Page invites; a pending invite here
+    /// offers only Revoke, so say where the decision is made.
+    var personInvitePointer: String? {
+        isInvited && invitedBy == "page"
+            ? "Accept or decline this invite in Page invites."
+            : nil
+    }
+
     static func from(_ value: JSONValue) -> PageAffiliation? {
         guard let affiliationId = value["affiliationId"]?.string,
               let pageActorId = value["pageActorId"]?.string,
@@ -314,6 +342,16 @@ struct PageAffiliation: Equatable, Sendable, Identifiable {
 
     static func decodeList(_ value: JSONValue?) -> [PageAffiliation] {
         (value?.array ?? []).compactMap(PageAffiliation.from)
+    }
+
+    /// `GET /v1/me/affiliations` exactly as the server sends it:
+    /// `{affiliations: [...]}`. A missing key or a malformed row is a
+    /// failed read, never a successfully empty or shortened list —
+    /// this is the one screen where a hidden row must be findable.
+    static func decodeMyAffiliations(_ value: JSONValue) -> [PageAffiliation]? {
+        guard let items = value["affiliations"]?.array else { return nil }
+        let rows = items.compactMap(PageAffiliation.from)
+        return rows.count == items.count ? rows : nil
     }
 }
 
@@ -531,7 +569,10 @@ extension GreenfieldClient {
     /// makes a hidden row findable again to unhide it.
     func listMyAffiliations() async throws -> [PageAffiliation] {
         let value = try await authenticatedJSON("GET", path: "/v1/me/affiliations")
-        return PageAffiliation.decodeList(value["affiliations"] ?? value)
+        guard let rows = PageAffiliation.decodeMyAffiliations(value) else {
+            throw APIError.invalidResponse
+        }
+        return rows
     }
 
     /// The non-initiating side accepts — the consent event for the title

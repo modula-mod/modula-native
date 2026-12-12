@@ -598,7 +598,7 @@ struct PageInvitesSection: View {
                 if invite.affiliationId != store.invites.last?.affiliationId { SettingsDivider() }
             }
             SettingsDivider()
-            SettingsTileRow(title: "My Affiliations", subtitle: "All of yours, every state — hide, show or revoke", symbol: "person.2.badge.gearshape") {
+            SettingsTileRow(title: "My Affiliations", subtitle: "All of yours, every state — hide or revoke", symbol: "person.2.badge.gearshape") {
                 showsMyAffiliations = true
             }
             SettingsDivider()
@@ -734,7 +734,7 @@ struct RequestAffiliationView: View {
 /// invited, active, declined and revoked, hidden rows included — the
 /// public identity DTO only ever carries displayable rows, so without
 /// this screen a hidden affiliation could never be found to unhide it.
-/// Hide/show sends only `personHidden` (the server refuses the page's
+/// Hide and stop-hiding send only `personHidden` (the server refuses the page's
 /// flag from this side) and only for active rows, which is all the
 /// server accepts; revoke covers invited and active rows. Nothing
 /// here claims a row is shown publicly: the DTO does not carry the
@@ -742,51 +742,65 @@ struct RequestAffiliationView: View {
 struct MyAffiliationsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @State private var workingIds: Set<String> = []
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var revokeCandidate: PageAffiliation?
 
     private var store: CompanyPagesStore { app.companyPages }
+
+    /// A failure whose row is on screen is shown in that row; the
+    /// shared line below is only for one that is not.
+    private var failureRowIsListed: Bool {
+        guard let failure = store.affiliationRowFailure else { return false }
+        return store.myAffiliations.contains { $0.affiliationId == failure.affiliationId }
+    }
 
     var body: some View {
         SettingsScrollCanvas {
             SettingsHeroBanner(
                 title: "My Affiliations",
-                subtitle: "Every page you are affiliated with, have asked, or were invited by — including ones you have hidden. Hiding covers your side only; a page can also hide its own roster, and public display needs the page's organisation verification.",
+                subtitle: "Every page you are affiliated with, have asked, or were invited by — including ones you have hidden. Hiding covers your side only; a page can also hide its own roster, and public display needs the page owner's organisation verification.",
                 symbol: "person.2.badge.gearshape"
             )
 
             SettingsGroup(title: "Affiliations") {
-                if store.myAffiliationsLoaded && store.myAffiliations.isEmpty {
+                if store.myAffiliationsLoaded && store.myAffiliations.isEmpty && !store.isLoadingMyAffiliations {
                     Text("No affiliations yet — none pending, none active. Request one from Page invites.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 6)
                 }
                 ForEach(store.myAffiliations) { affiliation in
                     affiliationRow(affiliation)
                     if affiliation.affiliationId != store.myAffiliations.last?.affiliationId { SettingsDivider() }
                 }
+                if store.isLoadingMyAffiliations || (!store.myAffiliationsLoaded && store.myAffiliationsError == nil) {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(store.myAffiliationsLoaded ? "Reloading…" : "Loading…")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                    .accessibilityElement(children: .combine)
+                }
                 if let error = store.myAffiliationsError {
                     Text(error)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 6)
                     SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
                         Task { await store.loadMyAffiliations() }
                     }
-                } else if !store.myAffiliationsLoaded {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Loading…").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 8)
+                    .disabled(store.isLoadingMyAffiliations)
                 }
             }
 
-            if let error = store.actionError {
+            if let error = store.actionError, !failureRowIsListed {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
             }
         }
@@ -797,8 +811,13 @@ struct MyAffiliationsView: View {
         }
         .task { await store.loadMyAffiliations() }
         .onAppear { store.clearActionError() }
+        .onChange(of: store.affiliationRowFailure) { _, failure in
+            if let failure {
+                AccessibilityNotification.Announcement(failure.message).post()
+            }
+        }
         .confirmationDialog(
-            revokeCandidate.map { "\($0.revokeActionLabel) — \($0.pageDisplayName)?" } ?? "Revoke?",
+            revokeCandidate.map { "\($0.revokeActionLabel) — \($0.pageDisplayLabel)?" } ?? "Revoke?",
             isPresented: Binding(
                 get: { revokeCandidate != nil },
                 set: { if !$0 { revokeCandidate = nil } }
@@ -819,48 +838,105 @@ struct MyAffiliationsView: View {
 
     @ViewBuilder
     private func affiliationRow(_ affiliation: PageAffiliation) -> some View {
+        // Working state lives in the store, so it survives dismiss
+        // and reopen and a second tap cannot issue a second write.
+        let isWorking = store.isAffiliationMutating(affiliation.affiliationId)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 SettingsIconTile(symbol: "building.2")
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(affiliation.pageDisplayName.isEmpty ? "@\(affiliation.pageHandle)" : affiliation.pageDisplayName)
+                    Text(affiliation.pageDisplayLabel)
                         .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("\(affiliation.title) · \(affiliation.personStateLabel)")
                         .font(.caption).foregroundStyle(.secondary)
-                    if !affiliation.pageHandle.isEmpty {
-                        Text("@\(affiliation.pageHandle)")
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let handle = affiliation.pageHandleLabel {
+                        Text(handle)
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let pointer = affiliation.personInvitePointer {
+                        Text(pointer)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 8)
-                if workingIds.contains(affiliation.affiliationId) { ProgressView() }
+                if isWorking {
+                    ProgressView()
+                        .accessibilityLabel("Working on \(affiliation.pageDisplayLabel)")
+                }
             }
             if affiliation.canChangePersonVisibility || affiliation.canRevoke {
-                HStack(spacing: 16) {
-                    if affiliation.canChangePersonVisibility {
-                        Button(affiliation.personHidden ? "Show on my identity" : "Hide from my identity") {
-                            Task { await setHidden(affiliation) }
-                        }
-                        .font(.subheadline.weight(.semibold))
-                    }
-                    if affiliation.canRevoke {
-                        Button(affiliation.revokeActionLabel, role: .destructive) {
-                            revokeCandidate = affiliation
-                        }
-                        .font(.subheadline.weight(.semibold))
+                // At accessibility sizes the two actions stack full
+                // width instead of compressing into one truncated line.
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 4) { rowActions(affiliation) }
+                    } else {
+                        HStack(spacing: 16) { rowActions(affiliation) }
                     }
                 }
-                .padding(.leading, 42)
-                .padding(.bottom, 4)
-                .disabled(workingIds.contains(affiliation.affiliationId))
+                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 42)
+                .disabled(isWorking)
+            }
+            if let failure = store.affiliationRowFailure,
+               failure.affiliationId == affiliation.affiliationId {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(failure.message)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if failure.needsReload {
+                        // The row is stale; the reload that settles it
+                        // is here, where the failure happened.
+                        Button {
+                            Task { await store.loadMyAffiliations() }
+                        } label: {
+                            Text("Reload affiliations")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Reload affiliations, \(affiliation.pageDisplayLabel) changed elsewhere")
+                        .disabled(store.isLoadingMyAffiliations)
+                    }
+                }
+                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 42)
             }
         }
         .frame(minHeight: 52)
     }
 
+    @ViewBuilder
+    private func rowActions(_ affiliation: PageAffiliation) -> some View {
+        if affiliation.canChangePersonVisibility {
+            Button {
+                Task { await setHidden(affiliation) }
+            } label: {
+                Text(affiliation.personVisibilityActionLabel)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(affiliation.personVisibilityActionLabel), \(affiliation.pageDisplayLabel)")
+        }
+        if affiliation.canRevoke {
+            Button(role: .destructive) {
+                revokeCandidate = affiliation
+            } label: {
+                Text(affiliation.revokeActionLabel)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(affiliation.revokeActionLabel), \(affiliation.pageDisplayLabel)")
+        }
+    }
+
     private func setHidden(_ affiliation: PageAffiliation) async {
-        workingIds.insert(affiliation.affiliationId)
-        defer { workingIds.remove(affiliation.affiliationId) }
         let ok = await store.setPersonHidden(
             affiliationId: affiliation.affiliationId,
             hidden: !affiliation.personHidden
@@ -869,8 +945,6 @@ struct MyAffiliationsView: View {
     }
 
     private func revoke(_ affiliation: PageAffiliation) async {
-        workingIds.insert(affiliation.affiliationId)
-        defer { workingIds.remove(affiliation.affiliationId) }
         let ok = await store.revokeAffiliation(affiliationId: affiliation.affiliationId, pageActorId: nil)
         HapticEngine.shared.play(ok ? .success : .failure)
     }
