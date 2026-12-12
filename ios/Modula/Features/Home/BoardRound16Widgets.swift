@@ -106,7 +106,7 @@ struct BoardMoodFace: View {
 
     private func content(now: Date) -> some View {
         let today = BoardMoodLog.decode(raw)[BoardMoodLog.dayKey(now)]
-        Group {
+        return Group {
             switch BoardFamily(size) {
             case .inline, .round:
                 Menu {
