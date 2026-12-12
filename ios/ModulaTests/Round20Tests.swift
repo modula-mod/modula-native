@@ -3,7 +3,7 @@ import XCTest
 
 final class Round20Tests: XCTestCase {
     func testHeldRampKeepsFullStrengthThenEasesOut() {
-        let base = ModulaEdgeBlurRamp.layerStops(0)
+        let base = ModulaEdgeBlurRamp.materialStops()
         XCTAssertEqual(ModulaEdgeBlurRamp.held(base, solid: 0), base, "no hold leaves the ramp untouched")
         let held = ModulaEdgeBlurRamp.held(base, solid: 0.45)
         XCTAssertEqual(held.first, ModulaEdgeBlurRamp.Stop(location: 0, opacity: 1))

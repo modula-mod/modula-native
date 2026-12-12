@@ -264,3 +264,180 @@ final class ModulaGlassAccessibilityTests: XCTestCase {
         XCTAssertEqual(ModulaGlassAccessibility.increasedContrastBorderWidth, 1)
     }
 }
+
+/// 2026-12-12 blur + themes overhaul. Ratios were computed independently
+/// from the hex values below (WCAG relative luminance) before being
+/// written here; the drawing itself is a phone check.
+@MainActor
+final class AppearanceCanvasTests: XCTestCase {
+    /// canvas, surface, elevated, primary, secondary, secondary HC, tertiary
+    private let expected: [(name: String, scheme: ColorScheme,
+                            light: AppearanceStore.LightStyle, dark: AppearanceStore.DarkStyle,
+                            hexes: [String])] = [
+        ("light", .light, .standard, .standard,
+         ["#F6F8FA", "#FFFFFF", "#E9EEF2", "#11161B", "#4E5A63", "#333E47", "#5F6D78"]),
+        ("paper", .light, .paper, .standard,
+         ["#FAF6EE", "#FFFCF5", "#F0E7D8", "#221C13", "#5C5140", "#403727", "#6E624D"]),
+        ("standard", .dark, .standard, .standard,
+         ["#16181D", "#1E2128", "#282D36", "#F2F4F7", "#B7BFC9", "#D3DAE2", "#929DAB"]),
+        ("dim", .dark, .standard, .dim,
+         ["#1D242E", "#26303C", "#313D4B", "#EEF2F6", "#C0CAD5", "#DCE4EC", "#A2B1BF"]),
+        ("oled", .dark, .standard, .oled,
+         ["#000000", "#0D0E10", "#17191D", "#FFFFFF", "#B9BEC6", "#D8DCE2", "#8E959F"]),
+        ("midnight", .dark, .standard, .midnight,
+         ["#0B1220", "#121C30", "#1A2740", "#EEF3FF", "#B2C2E0", "#D6E0F2", "#8A9CC0"]),
+        ("forest", .dark, .standard, .forest,
+         ["#0D1712", "#14211A", "#1C2E23", "#EDF5EE", "#B1C6B5", "#D7E6DA", "#879D8C"]),
+        ("plum", .dark, .standard, .plum,
+         ["#191118", "#221822", "#2E2130", "#F7EEF4", "#CFB6C8", "#E8D7E3", "#A68BA0"]),
+    ]
+
+    private func palette(_ row: (name: String, scheme: ColorScheme,
+                                 light: AppearanceStore.LightStyle, dark: AppearanceStore.DarkStyle,
+                                 hexes: [String]), increased: Bool = false) -> ModulaPalette {
+        ModulaPalette.resolve(scheme: row.scheme, light: row.light, dark: row.dark,
+                              accent: Color(hex: "#369CAA"), increasedContrast: increased)
+    }
+
+    func testEveryCanvasResolvesItsOwnOpaquePalette() {
+        XCTAssertEqual(expected.count,
+                       AppearanceStore.LightStyle.allCases.count + AppearanceStore.DarkStyle.allCases.count)
+        for row in expected {
+            let p = palette(row)
+            XCTAssertEqual([p.canvas, p.surface, p.elevated, p.primary, p.secondary, p.tertiary]
+                            .map(AppearanceStore.hex(from:)),
+                           [row.hexes[0], row.hexes[1], row.hexes[2], row.hexes[3], row.hexes[4], row.hexes[6]],
+                           row.name)
+            // Higher contrast is a real change on every canvas, not a no-op.
+            let hc = palette(row, increased: true)
+            XCTAssertEqual(AppearanceStore.hex(from: hc.secondary), row.hexes[5], row.name)
+            XCTAssertNotEqual(hc.separator, p.separator, row.name)
+        }
+    }
+
+    func testStandardDimAndOLEDareThreeDifferentCanvases() {
+        let canvases = [AppearanceStore.DarkStyle.standard, .dim, .oled].map {
+            AppearanceStore.hex(from: ModulaPalette.resolve(scheme: .dark, light: .standard, dark: $0,
+                                                             accent: .teal).canvas)
+        }
+        XCTAssertEqual(canvases, ["#16181D", "#1D242E", "#000000"])
+        XCTAssertEqual(Set(canvases).count, 3, "Standard was the system background: identical to OLED")
+    }
+
+    func testTextClearsFourAndAHalfOnEverySurfaceOfEveryCanvas() {
+        for row in expected {
+            for text in row.hexes[3...6] {
+                for background in row.hexes[0...2] {
+                    XCTAssertGreaterThanOrEqual(AppearanceStore.contrastRatio(text, background) ?? 0, 4.5,
+                                                "\(row.name) \(text) on \(background)")
+                }
+            }
+        }
+    }
+
+    func testNamedAccentsClearThreeOnTheBoundingCanvases() {
+        XCTAssertEqual(AppearanceStore.accentCanvases, ["#FFFFFF", "#FAF6EE", "#1D242E"])
+        for accent in AppearanceStore.Accent.allCases {
+            XCTAssertTrue(AppearanceStore.isReadableAccent(hex: accent.hex), accent.rawValue)
+            for canvas in expected.map({ $0.hexes[0] }) {
+                XCTAssertGreaterThanOrEqual(AppearanceStore.contrastRatio(accent.hex, canvas) ?? 0, 3.0,
+                                            "\(accent.rawValue) on \(canvas)")
+            }
+        }
+        // The tightest pair in the whole set, named rather than rounded away.
+        XCTAssertEqual(AppearanceStore.contrastRatio("#369CAA", "#FAF6EE") ?? 0, 3.00, accuracy: 0.01)
+    }
+
+    func testBlurBaseIsTheThemeColourOnEveryCanvas() {
+        for row in expected {
+            let p = palette(row)
+            XCTAssertEqual(ModulaEdgeBlurBase.canvas.color(in: p), p.canvas, row.name)
+            XCTAssertEqual(ModulaEdgeBlurBase.surface.color(in: p), p.surface, row.name)
+            XCTAssertEqual(ModulaEdgeBlurBase.elevated.color(in: p), p.elevated, row.name)
+            XCTAssertEqual(AppearanceStore.hex(from: ModulaEdgeBlurBase.canvas.color(in: p)), row.hexes[0], row.name)
+        }
+        XCTAssertEqual(ModulaEdgeBlurBase.custom(.red).color(in: palette(expected[0])), .red)
+    }
+
+    func testBlurColourNeverLeavesBeforeTheMaterial() {
+        for increased in [false, true] {
+            let material = ModulaEdgeBlurRamp.materialStops(increasedContrast: increased)
+            let base = ModulaEdgeBlurRamp.baseStops(increasedContrast: increased)
+            XCTAssertEqual(material.count, base.count)
+            XCTAssertGreaterThanOrEqual(base.first!.opacity, 0.9, "the edge is the canvas")
+            for (m, b) in zip(material, base) {
+                XCTAssertEqual(m.location, b.location)
+                // Normalised to their own edge opacities: the old tint
+                // decayed faster, which is exactly the grey band.
+                XCTAssertGreaterThanOrEqual(b.opacity / base.first!.opacity + 0.0001,
+                                            m.opacity / material.first!.opacity)
+            }
+            XCTAssertEqual(base.last!.opacity, 0, accuracy: 0.0001)
+            XCTAssertEqual(material.last!.opacity, 0, accuracy: 0.0001)
+        }
+        // Increased contrast: fully the base at the edge, half the frost.
+        XCTAssertEqual(ModulaEdgeBlurRamp.baseStops(increasedContrast: true).first?.opacity, 1)
+        XCTAssertEqual(ModulaEdgeBlurRamp.materialStops(increasedContrast: true).first?.opacity, 0.5)
+        // Reduce Transparency: solid at the edge, still no hard line.
+        XCTAssertEqual(ModulaEdgeBlurRamp.solidStops.first?.opacity, 1)
+        XCTAssertEqual(ModulaEdgeBlurRamp.solidStops.last?.opacity, 0)
+        // A hold keeps the ramp's own edge opacity, not a forced 1.
+        XCTAssertEqual(ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.baseStops(), solid: 0.45).first?.opacity,
+                       ModulaEdgeBlurRamp.baseStops().first?.opacity)
+    }
+
+    func testOldBlobWithoutLightStyleAndUnknownCanvasKeepEveryOtherChoice() {
+        func store(_ json: String) -> AppearanceStore {
+            let defaults = UserDefaults(suiteName: "appearance.canvas.\(UUID().uuidString)")!
+            defaults.set(json.data(using: .utf8)!, forKey: "modula.native.appearance.v2")
+            return AppearanceStore(defaults: defaults)
+        }
+        let tail = #""accent":"coral","fontFamily":"editorial","textSize":"large","appIcon":"default","density":"compact","motion":"calm","haptics":"strong","contrastTransparency":"higherContrast","iconStyle":"filled","interfaceShape":"soft","moduleBranding":"blend"}"#
+        let old = store(#"{"theme":"dark","darkStyle":"dim","# + tail)
+        XCTAssertEqual(old.darkStyle, .dim)
+        XCTAssertEqual(old.lightStyle, .standard)
+        XCTAssertEqual(old.accent, .coral)
+
+        let future = store(#"{"theme":"dark","darkStyle":"aurora","lightStyle":"linen","# + tail)
+        XCTAssertEqual(future.darkStyle, .standard, "an unknown canvas falls back alone")
+        XCTAssertEqual(future.lightStyle, .standard)
+        XCTAssertEqual(future.theme, .dark)
+        XCTAssertEqual(future.accent, .coral)
+        XCTAssertEqual(future.fontFamily, .editorial)
+        XCTAssertEqual(future.density, .compact)
+        XCTAssertEqual(future.haptics, .strong)
+    }
+
+    func testEveryCanvasRoundTripsAndResetClearsTheSeparateDials() {
+        let defaults = UserDefaults(suiteName: "appearance.roundtrip.\(UUID().uuidString)")!
+        let store = AppearanceStore(defaults: defaults)
+        for dark in AppearanceStore.DarkStyle.allCases {
+            for light in AppearanceStore.LightStyle.allCases {
+                store.darkStyle = dark; store.lightStyle = light; store.flushPendingSave()
+                let restored = AppearanceStore(defaults: defaults)
+                XCTAssertEqual(restored.darkStyle, dark)
+                XCTAssertEqual(restored.lightStyle, light)
+            }
+        }
+        defaults.set("frosted", forKey: ModulaGlassIntensity.storageKey)
+        defaults.set("off", forKey: ModulaEffectsIntensity.storageKey)
+        defaults.set("compact", forKey: ModulaGridSize.storageKey)
+        defaults.set(false, forKey: ModulaReadableWidthPreference.storageKey)
+        store.reset()
+        XCTAssertEqual(store.darkStyle, .standard)
+        XCTAssertEqual(store.lightStyle, .standard)
+        for key in [ModulaGlassIntensity.storageKey, ModulaEffectsIntensity.storageKey,
+                    ModulaGridSize.storageKey, ModulaReadableWidthPreference.storageKey] {
+            XCTAssertNil(defaults.object(forKey: key), key)
+        }
+    }
+
+    func testFocusedRoutesLandOnTheOnePageAndFontLabelsAreHonest() {
+        XCTAssertNil(AppearanceSettingsView.anchor(for: .root))
+        XCTAssertEqual(AppearanceSettingsView.anchor(for: .darkStyle), "appearance.theme")
+        XCTAssertEqual(AppearanceSettingsView.anchor(for: .contrastTransparency), "appearance.contrastTransparency")
+        XCTAssertEqual(AppearanceSettingsView.anchor(for: .moduleBranding), "appearance.moduleBranding")
+        XCTAssertEqual(AppearanceSettingsView.fontLabel(.humanist), "Humanist (System)")
+        XCTAssertEqual(AppearanceSettingsView.fontLabel(.geometric), "Geometric (Rounded)")
+    }
+}

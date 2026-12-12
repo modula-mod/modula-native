@@ -104,6 +104,10 @@ final class AppEnvironment {
         if launchArguments.contains("--ui-standard-dark") { appearance.theme = .dark; appearance.darkStyle = .standard }
         if launchArguments.contains("--ui-dim") { appearance.theme = .dark; appearance.darkStyle = .dim }
         if launchArguments.contains("--ui-oled") { appearance.theme = .dark; appearance.darkStyle = .oled }
+        if launchArguments.contains("--ui-paper") { appearance.theme = .light; appearance.lightStyle = .paper }
+        if launchArguments.contains("--ui-midnight") { appearance.theme = .dark; appearance.darkStyle = .midnight }
+        if launchArguments.contains("--ui-forest") { appearance.theme = .dark; appearance.darkStyle = .forest }
+        if launchArguments.contains("--ui-plum") { appearance.theme = .dark; appearance.darkStyle = .plum }
         if launchArguments.contains("--ui-compact") { appearance.density = .compact }
         if launchArguments.contains("--ui-large-text") { appearance.textSize = .large }
         if launchArguments.contains("--ui-higher-contrast") { appearance.contrastTransparency = .higherContrast }

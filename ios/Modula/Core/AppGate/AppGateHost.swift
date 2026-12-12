@@ -3,6 +3,8 @@ import SwiftUI
 struct AppGateHost: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var systemContrast
     @State private var showPrivacyCover = false
 
     var body: some View {
@@ -62,6 +64,15 @@ struct AppGateHost: View {
         // either way. Reading the observable store in this body is what
         // re-renders the tree when the choice changes.
         .environment(\.modulaContrastTransparency, app.appearance.contrastTransparency)
+        // The live palette, same reasoning and same outermost position:
+        // the edge blur and the glass kit's opaque fallback must settle
+        // into the canvas the person chose (Dim, Paper, Midnight…), not
+        // a system background. Reading the observable store and the
+        // scheme here re-renders the tree when either changes.
+        .environment(\.modulaPalette, ModulaPalette.resolve(
+            app.appearance, scheme: scheme,
+            increasedContrast: systemContrast == .increased
+                || app.appearance.contrastTransparency == .higherContrast))
     }
 
     @ViewBuilder

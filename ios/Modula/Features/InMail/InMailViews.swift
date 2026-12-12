@@ -698,7 +698,8 @@ struct InMailThreadView: View {
             // expands and read-state flips stay still.
             .animation(listAnimationsEnabled && !ModulaEffectGate.reduceMotion(reduceMotion) ? .snappy(duration: 0.3) : nil, value: threadMessages.count + app.inMail.replyAttempts(for: threadID).count)
         }
-        .modulaSoftScrollEdge()
+        .modulaSoftScrollEdge(edges: .bottom)
+        .modulaCustomScrollEdge(.top)
         // Find 41: the reply bar is a bottom safeAreaInset, so iOS already moves it
         // in lockstep with the keyboard; interactive dismissal lets a drag on the
         // thread pull keyboard and composer down together instead of snapping.

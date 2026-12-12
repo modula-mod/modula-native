@@ -635,7 +635,7 @@ extension Duration {
 private extension ModuleEnvironment {
     var dictionary: [String: Any] {
         ["designContractVersion": designContractVersion, "colorScheme": colorScheme, "theme": theme,
-         "darkStyle": darkStyle, "oled": oled, "accent": accent, "fontFamily": fontFamily,
+         "darkStyle": darkStyle, "lightStyle": lightStyle, "oled": oled, "accent": accent, "fontFamily": fontFamily,
          "density": density, "motionPersonality": motionPersonality, "hapticIntensity": hapticIntensity,
          "contrastPreference": contrastPreference, "transparencyPreference": transparencyPreference,
          "iconStyle": iconStyle, "interfaceShape": interfaceShape, "moduleBranding": moduleBranding,

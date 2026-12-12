@@ -256,7 +256,7 @@ struct MolibooWorldView: View {
             .contentMargins(.bottom, 36, for: .scrollContent)
             // Nothing scrolls under the clock: content fades out beneath a scene-coloured status-bar scrim.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in if route == nil, abs(y - scrollY) >= 8 { scrollY = y } }
-            .modifier(MolibooSoftTopEdge())
+            .modulaCustomScrollEdge([.top, .bottom])
             // Sticky chat bar: pinned above the safe area / keyboard (safeAreaInset follows the keyboard), over a
             // progressive bottom blur; the inset also pads the scroll content so nothing hides beneath it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -1596,16 +1596,6 @@ private struct MolibooWorldBackButton: View {
 }
 
 /// iOS 26 soft scroll edge at the top (content blurs out under the status bar); a fade mask on earlier systems.
-struct MolibooSoftTopEdge: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectStyle(.soft, for: .top)
-        } else {
-            content
-        }
-    }
-}
-
 extension MolibooFamily {
     /// Chip colour for the selected family tab: the family's first Moliboo's deep tone.
     var chipTint: Color { (kinds.first?.palette.dark ?? .accentColor).opacity(0.9) }

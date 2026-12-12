@@ -5,7 +5,7 @@ import SwiftUI
 enum ModulaColor {
     static let accentHex = GeneratedDesignContract.accentDefault
     static let accent = GeneratedDesignContract.accentDefaultColor
-    static let background = Color(uiColor: .systemBackground)
+    // No background token here: canvases are ModulaPalette's, per theme.
     static let primaryText = Color.primary
     static let secondaryText = Color.secondary
 }

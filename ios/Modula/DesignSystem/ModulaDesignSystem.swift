@@ -374,7 +374,13 @@ enum ModulaIconRegistry {
     }
 }
 
-struct ModulaPalette {
+/// The resolved, opaque colours of one canvas. Every theme in the design
+/// contract is a real palette now — Standard dark is charcoal, Dim a
+/// lighter blue-grey, OLED true black, Midnight / Forest / Plum tinted,
+/// and light has a warm Paper beside the cool Standard. Nothing here is a
+/// system background, so a blur, a card and a canvas that all ask the
+/// palette can never disagree about what colour the app is.
+struct ModulaPalette: Equatable {
     var canvas: Color; var surface: Color; var elevated: Color; var primary: Color; var secondary: Color; var separator: Color; var accent: Color
     var tertiary: Color = GeneratedDesignContract.Theme.light.textTertiary
     var onAccent: Color = GeneratedDesignContract.Theme.light.onAccent
@@ -382,22 +388,63 @@ struct ModulaPalette {
     var warning: Color = GeneratedDesignContract.Theme.light.warning
     var danger: Color = GeneratedDesignContract.Theme.light.danger
 
-    /// Picks the generated theme for the current scheme / dark style. Accent stays user-selectable.
-    @MainActor static func theme(_ store: AppearanceStore, scheme: ColorScheme) -> GeneratedDesignContract.ThemeColors {
-        guard scheme == .dark else { return GeneratedDesignContract.Theme.light }
-        switch store.darkStyle {
-        case .oled: return GeneratedDesignContract.Theme.oled
-        case .dim: return GeneratedDesignContract.Theme.dim
-        default: return GeneratedDesignContract.Theme.dark
+    /// The generated theme for a scheme and its canvas choice. Pure, so
+    /// the Appearance miniatures and the tests resolve exactly what the
+    /// live app resolves. Exhaustive on purpose: a new canvas that is not
+    /// wired here does not compile.
+    static func themeColors(scheme: ColorScheme, light: AppearanceStore.LightStyle,
+                            dark: AppearanceStore.DarkStyle) -> GeneratedDesignContract.ThemeColors {
+        if scheme == .dark {
+            switch dark {
+            case .standard: return GeneratedDesignContract.Theme.dark
+            case .dim: return GeneratedDesignContract.Theme.dim
+            case .oled: return GeneratedDesignContract.Theme.oled
+            case .midnight: return GeneratedDesignContract.Theme.midnight
+            case .forest: return GeneratedDesignContract.Theme.forest
+            case .plum: return GeneratedDesignContract.Theme.plum
+            }
+        }
+        switch light {
+        case .standard: return GeneratedDesignContract.Theme.light
+        case .paper: return GeneratedDesignContract.Theme.paper
         }
     }
 
-    @MainActor static func resolve(_ store: AppearanceStore, scheme: ColorScheme, increasedContrast: Bool = false) -> Self {
-        let t = theme(store, scheme: scheme)
+    static func resolve(scheme: ColorScheme, light: AppearanceStore.LightStyle, dark: AppearanceStore.DarkStyle,
+                        accent: Color, increasedContrast: Bool = false) -> Self {
+        let t = themeColors(scheme: scheme, light: light, dark: dark)
         return Self(canvas: t.canvas, surface: t.surface, elevated: t.elevated, primary: t.textPrimary,
                     secondary: increasedContrast ? t.textSecondaryHighContrast : t.textSecondary,
-                    separator: increasedContrast ? t.separatorHighContrast : t.separator, accent: store.liveAccent,
+                    separator: increasedContrast ? t.separatorHighContrast : t.separator, accent: accent,
                     tertiary: t.textTertiary, onAccent: t.onAccent, success: t.success, warning: t.warning, danger: t.danger)
+    }
+
+    /// Picks the generated theme for the current scheme / canvas. Accent stays user-selectable.
+    @MainActor static func theme(_ store: AppearanceStore, scheme: ColorScheme) -> GeneratedDesignContract.ThemeColors {
+        themeColors(scheme: scheme, light: store.lightStyle, dark: store.darkStyle)
+    }
+
+    @MainActor static func resolve(_ store: AppearanceStore, scheme: ColorScheme, increasedContrast: Bool = false) -> Self {
+        resolve(scheme: scheme, light: store.lightStyle, dark: store.darkStyle,
+                accent: store.liveAccent, increasedContrast: increasedContrast)
+    }
+}
+
+private struct ModulaPaletteKey: EnvironmentKey {
+    static let defaultValue = ModulaPalette.resolve(scheme: .light, light: .standard, dark: .standard,
+                                                    accent: GeneratedDesignContract.accentDefaultColor)
+}
+
+extension EnvironmentValues {
+    /// The live palette, injected once at the root (AppGateHost) beside
+    /// `modulaContrastTransparency`, so the edge blur, the glass kit's
+    /// opaque fallback and sheet backgrounds draw the chosen canvas
+    /// without every leaf view reaching for the store and re-deriving it.
+    /// A surface that forces its own scheme (the Board wallpaper, an
+    /// Appearance miniature) names its colour explicitly instead.
+    var modulaPalette: ModulaPalette {
+        get { self[ModulaPaletteKey.self] }
+        set { self[ModulaPaletteKey.self] = newValue }
     }
 }
 

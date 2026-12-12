@@ -203,7 +203,7 @@ struct ModulaComposerMediaPanel: View {
                 if reduceTransparency {
                     shape.fill(canvas)
                 } else {
-                    shape.fill(Color(uiColor: .systemBackground).opacity(0.55))
+                    shape.fill(canvas.opacity(0.55))
                 }
             }
             // Extend the fill under the home indicator without clipping it away.

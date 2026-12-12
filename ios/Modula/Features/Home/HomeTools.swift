@@ -2407,16 +2407,16 @@ struct BoardView: View {
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
             }
             .overlay(alignment: .top) {
-                ModulaEdgeBlur(edge: .top, tint: edgeTint)
-                    .frame(height: BoardEdges.topBlurHeight)
-            }
-            .overlay(alignment: .top) {
                 // Progressive blur under the inline nav bar (same component as
                 // Discover/Profile): fades in as the page scrolls, so content
                 // never collides with the bar. At rest nothing sits behind it.
+                // One top blur, not two: an always-on wallpaper strip used to
+                // sit under this one, so the Board's top edge was blurred
+                // twice and settled into neither colour. The base is the
+                // wallpaper's own tone, or the canvas when there is none.
                 ModulaEdgeBlur(
                     edge: .top,
-                    tint: ModulaPalette.resolve(app.appearance, scheme: layout.wallpaper == "none" ? systemScheme : .dark).canvas,
+                    base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas,
                     solid: 0.45,
                     reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
                 )
@@ -2428,7 +2428,7 @@ struct BoardView: View {
             }
             .overlay(alignment: .bottom) {
                 ZStack(alignment: .bottom) {
-                    ModulaEdgeBlur(edge: .bottom, tint: edgeTint)
+                    ModulaEdgeBlur(edge: .bottom, base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas)
                         .frame(height: BoardEdges.bottomBlurHeight)
                     if layout.pages.count > 1 {
                         BoardPageDots(count: layout.pages.count, page: $page).padding(.bottom, 12)
@@ -2697,6 +2697,7 @@ struct BoardView: View {
                 if index == page { topScroll = offset }
             }
             // No system soft edge here: ModulaEdgeBlur draws both Board edges (one component, no double blur).
+            .modulaCustomScrollEdge([.top, .bottom])
             .scrollDismissesKeyboard(.interactively)
             .scrollDisabled(dragID != nil)
             .contentShape(Rectangle())
