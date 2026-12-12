@@ -14,6 +14,31 @@ final class ModulaMediaPanelTests: XCTestCase {
         }
     }
 
+    func testTrayIndicatorEmphasisIsExactAndShared() {
+        XCTAssertEqual(ComposerTrayIndicatorMath.emphasis(progress: 0, index: 0), 1)
+        XCTAssertEqual(ComposerTrayIndicatorMath.emphasis(progress: 0, index: 1), 0)
+        XCTAssertEqual(ComposerTrayIndicatorMath.emphasis(progress: 0.5, index: 0), 0.5)
+        XCTAssertEqual(ComposerTrayIndicatorMath.emphasis(progress: 0.5, index: 1), 0.5)
+        XCTAssertEqual(ComposerTrayIndicatorMath.emphasis(progress: 2, index: 0), 0)
+        XCTAssertEqual(ComposerTrayIndicatorMath.emphasis(progress: 2, index: 2), 1)
+        // Bounce is already clamped by the foundation progress; even an
+        // unclamped value can never light a capsule past full or below none.
+        XCTAssertEqual(ComposerTrayIndicatorMath.emphasis(progress: -0.4, index: 0), 0.6, accuracy: 0.0001)
+        XCTAssertEqual(ComposerTrayIndicatorMath.emphasis(progress: 9, index: 2), 0)
+    }
+
+    func testTrayIndicatorPageClampingAndProgressEdges() {
+        XCTAssertEqual(ComposerTrayIndicatorMath.clampedPage(-1, count: 3), 0)
+        XCTAssertEqual(ComposerTrayIndicatorMath.clampedPage(3, count: 3), 2)
+        XCTAssertEqual(ComposerTrayIndicatorMath.clampedPage(1, count: 3), 1)
+        XCTAssertEqual(ComposerTrayIndicatorMath.clampedPage(5, count: 0), 0)
+        // The tray reuses the foundation progress: bounce, last page, zero width.
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: -80, pageWidth: 320, count: 3), 0)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 9_999, pageWidth: 320, count: 3), 2)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 100, pageWidth: 0, count: 3), 0)
+        XCTAssertEqual(ModulaTabIndicatorMath.progress(offset: 320, pageWidth: 320, count: 3), 1)
+    }
+
     func testRegisterAddsAndUnregisterRemoves() {
         let ext = makeExtension()
         ModulaMediaPanelExtensionRegistry.register(ext)

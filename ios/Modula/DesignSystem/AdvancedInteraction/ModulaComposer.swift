@@ -10,6 +10,71 @@ import Translation
 // each other (attach → menu, mic → send). Reduce Transparency / older iOS fall back
 // to materials; Reduce Motion swaps springs for short fades.
 
+/// Pure tray page-indicator maths. Continuous progress itself is the
+/// foundation's `ModulaTabIndicatorMath.progress` (clamped at both ends,
+/// exact at boundaries, already unit-tested); this only turns it into how
+/// strongly one capsule is lit.
+enum ComposerTrayIndicatorMath {
+    /// 1 settled on this page, 0 a full page or more away, linear between,
+    /// so two neighbouring capsules always share the emphasis exactly.
+    static func emphasis(progress: CGFloat, index: Int) -> CGFloat {
+        max(0, 1 - abs(progress - CGFloat(index)))
+    }
+    /// The page an adjustable action or a capsule tap may land on.
+    static func clampedPage(_ page: Int, count: Int) -> Int {
+        min(max(0, count - 1), max(0, page))
+    }
+}
+
+/// Continuous tray scroll progress, kept out of the composer's state so a
+/// scroll frame invalidates only the small indicator, never the field, the
+/// tiles, or the dock (the foundation's tab-bar discipline).
+@MainActor @Observable
+final class ComposerTrayScrollState {
+    var progress: CGFloat = 0
+}
+
+/// The "+" tray's page capsules, following the finger. Reduce Motion gets a
+/// plain discrete indicator with no stretch and no animation (the old
+/// capsules animated `.snappy` regardless). Visually each capsule is a tap
+/// target; for VoiceOver the whole strip is one adjustable element instead
+/// of the old `accessibilityHidden` dots, so paging never depends on a swipe.
+struct ComposerTrayPageIndicator: View {
+    let count: Int
+    let page: Int
+    let scroll: ComposerTrayScrollState
+    let reduced: Bool
+    var onSelect: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<count, id: \.self) { index in
+                let emphasis = reduced
+                    ? (index == page ? CGFloat(1) : 0)
+                    : ComposerTrayIndicatorMath.emphasis(progress: scroll.progress, index: index)
+                Capsule()
+                    .fill(Color.primary.opacity(0.2 + 0.5 * Double(emphasis)))
+                    .frame(width: 6 + 10 * emphasis, height: 6)
+                    // A real tap route to every page, without growing the dot.
+                    .frame(minWidth: 24, minHeight: 24)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onSelect(index) }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Attachment page")
+        .accessibilityValue("\(page + 1) of \(count)")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: onSelect(ComposerTrayIndicatorMath.clampedPage(page + 1, count: count))
+            case .decrement: onSelect(ComposerTrayIndicatorMath.clampedPage(page - 1, count: count))
+            @unknown default: break
+            }
+        }
+        .accessibilityIdentifier("composer.attach.page-indicator")
+    }
+}
+
 struct ModulaComposerAttachment: Identifiable, Hashable, Sendable {
     let id: String
     var title: String
@@ -242,6 +307,9 @@ struct ModulaComposer: View {
     @State private var queries = ComposerQueryBox()
     @State private var attachAppeared = false
     @State private var attachPage: Int? = 0
+    @State private var attachScroll = ComposerTrayScrollState()
+    @State private var attachSettledPage: Int? = 0
+    @State private var attachUserDriven = false
     @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.24, bounce: 0)))
     private var trayDrag: CGFloat = 0
     /// Keeps the docked composer open for the moment between a pill tap and the keyboard appearing.
@@ -982,20 +1050,45 @@ struct ModulaComposer: View {
             }
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $attachPage)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                // Rounded so a slow drag does not churn state per pixel.
+                (ModulaTabIndicatorMath.progress(offset: geo.contentOffset.x,
+                                                 pageWidth: geo.containerSize.width,
+                                                 count: pages.count) * 200).rounded() / 200
+            } action: { _, progress in
+                attachScroll.progress = progress
+            }
+            .onScrollPhaseChange { _, phase in
+                switch phase {
+                case .tracking, .interacting:
+                    attachUserDriven = true
+                case .idle:
+                    // One tick when a person's swipe settles on a new page;
+                    // appear, reset and programmatic moves stay silent.
+                    if attachUserDriven, let attachPage, attachPage != attachSettledPage {
+                        HapticEngine.shared.play(.selection)
+                    }
+                    attachSettledPage = attachPage
+                    attachUserDriven = false
+                default:
+                    break
+                }
+            }
             // Parents' vertical content margins (sheet / chat bottom margins) must not shift the
             // grid inside the tray — that pushed the top row into the tray's clipped edge.
             .contentMargins(.vertical, 0, for: .scrollContent)
             .frame(height: pages.count > 1 || attachmentOptions.count > 4 ? 214 : 114)
             if pages.count > 1 {
-                HStack(spacing: 6) {
-                    ForEach(0..<pages.count, id: \.self) { index in
-                        Capsule()
-                            .fill(Color.primary.opacity((attachPage ?? 0) == index ? 0.7 : 0.2))
-                            .frame(width: (attachPage ?? 0) == index ? 16 : 6, height: 6)
+                ComposerTrayPageIndicator(
+                    count: pages.count,
+                    page: ComposerTrayIndicatorMath.clampedPage(attachPage ?? 0, count: pages.count),
+                    scroll: attachScroll,
+                    reduced: ModulaEffectGate.reduceMotion(reduceMotion)
+                ) { target in
+                    withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy) {
+                        attachPage = target
                     }
                 }
-                .animation(.snappy, value: attachPage)
-                .accessibilityHidden(true)
             }
         }
         .padding(.vertical, 8)
@@ -1024,6 +1117,9 @@ struct ModulaComposer: View {
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         .onAppear {
             attachPage = 0
+            attachSettledPage = 0
+            attachUserDriven = false
+            attachScroll.progress = 0
             attachAppeared = false
             DispatchQueue.main.async { attachAppeared = true }
         }
