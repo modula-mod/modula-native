@@ -1617,17 +1617,22 @@ struct ModulaInAppBrowserView: View {
         _ = printer.present(animated: true, completionHandler: nil)
     }
 
-    /// Hardware keyboard: ⌘W close, ⌘R reload, ⌘[ / ⌘] back/forward, ⌘L address, ⌘F find, ⇧⌘R reader.
+    /// Hardware keyboard, from the one registry (find 247): ⌘W close,
+    /// ⌘R reload, ⌘[ / ⌘] back/forward, ⌘L address, ⌘F find, ⇧⌘R
+    /// reader. This view's onAppear registers the browser claim on
+    /// ⌘F and its onDisappear removes it; modal presentation over a
+    /// chat is a hardware-keyboard check, not proven here.
     private var browserShortcuts: some View {
         Group {
-            Button("Close") { close() }.keyboardShortcut("w", modifiers: .command)
-            Button("Reload") { page.reload() }.keyboardShortcut("r", modifiers: .command)
-            Button("Back") { if page.canGoBack { page.webView.goBack() } }.keyboardShortcut("[", modifiers: .command)
-            Button("Forward") { if page.canGoForward { page.webView.goForward() } }.keyboardShortcut("]", modifiers: .command)
-            Button("Address") { showAddress = true }.keyboardShortcut("l", modifiers: .command)
-            Button("Find on page") { page.presentFind() }.keyboardShortcut("f", modifiers: .command)
-            Button("Reader") { Task { await toggleReader() } }.keyboardShortcut("r", modifiers: [.command, .shift])
+            Button(ModulaShortcutRegistry.browserClose.title) { close() }.modulaShortcut(ModulaShortcutRegistry.browserClose)
+            Button(ModulaShortcutRegistry.browserReload.title) { page.reload() }.modulaShortcut(ModulaShortcutRegistry.browserReload)
+            Button(ModulaShortcutRegistry.browserBack.title) { if page.canGoBack { page.webView.goBack() } }.modulaShortcut(ModulaShortcutRegistry.browserBack)
+            Button(ModulaShortcutRegistry.browserForward.title) { if page.canGoForward { page.webView.goForward() } }.modulaShortcut(ModulaShortcutRegistry.browserForward)
+            Button(ModulaShortcutRegistry.browserAddress.title) { showAddress = true }.modulaShortcut(ModulaShortcutRegistry.browserAddress)
+            Button(ModulaShortcutRegistry.browserFind.title) { page.presentFind() }.modulaShortcut(ModulaShortcutRegistry.browserFind)
+            Button(ModulaShortcutRegistry.browserReader.title) { Task { await toggleReader() } }.modulaShortcut(ModulaShortcutRegistry.browserReader)
         }
+        .modulaKeyboardContext(.browser)
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
