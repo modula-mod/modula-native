@@ -384,15 +384,17 @@ final class NodusDictation: ObservableObject {
         case .granted:
             start(current: current, apply: apply, listeningStatus: listeningStatus)
         case .undetermined:
-            AVAudioApplication.requestRecordPermission { granted in
-                DispatchQueue.main.async {
-                    guard self.wantsListening else { return }
-                    if granted {
-                        self.start(current: current, apply: apply, listeningStatus: listeningStatus)
-                    } else {
-                        self.wantsListening = false
-                        self.status = "Voice input stays off until the microphone is allowed in iOS Settings"
-                    }
+            // This class is MainActor-isolated and Task inherits that
+            // isolation, so the callbacks never cross into a sendable
+            // permission closure.
+            Task {
+                let granted = await AVAudioApplication.requestRecordPermission()
+                guard wantsListening else { return }
+                if granted {
+                    start(current: current, apply: apply, listeningStatus: listeningStatus)
+                } else {
+                    wantsListening = false
+                    status = "Voice input stays off until the microphone is allowed in iOS Settings"
                 }
             }
         default:
