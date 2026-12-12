@@ -293,4 +293,26 @@ final class Round11Tests: XCTestCase {
         XCTAssertGreaterThan(nameHit, descHit)
         XCTAssertNotNil(accentHit)
     }
+
+    // MARK: Find 304A Live Text gate
+
+    func testLiveTextOnlyOnSupportedStills() {
+        XCTAssertTrue(ModulaLiveTextGate.isEligible(isSupported: true, isStill: true))
+        XCTAssertFalse(ModulaLiveTextGate.isEligible(isSupported: false, isStill: true))
+        XCTAssertFalse(ModulaLiveTextGate.isEligible(isSupported: true, isStill: false))
+        XCTAssertFalse(ModulaLiveTextGate.isEligible(isSupported: false, isStill: false))
+    }
+
+    func testLiveTextOnlyOnTheSelectedUnzoomedPage() {
+        XCTAssertTrue(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 1, settledScale: 1))
+        XCTAssertTrue(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 1.05, settledScale: 1))
+        // A neighbouring page is never analysed.
+        XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: false, scale: 1, settledScale: 1))
+        // Pinching past the viewer's zoomed threshold removes it mid-gesture,
+        // and a settled zoom (double-tap, accessibility zoom) keeps it off
+        // until the page is back to unzoomed.
+        XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 1.06, settledScale: 1))
+        XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 2.2, settledScale: 2.2))
+        XCTAssertFalse(ModulaLiveTextGate.shouldEnable(isSelected: true, scale: 1, settledScale: 2.2))
+    }
 }

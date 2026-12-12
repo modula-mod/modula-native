@@ -2,6 +2,7 @@ import AVKit
 import ImageIO
 import Photos
 import SwiftUI
+import VisionKit
 
 enum ModulaMediaViewerSource: Hashable, Sendable {
     case remote(URL)
@@ -357,7 +358,20 @@ struct ModulaMediaViewerPage: View {
             // task id flips with the zoom tier, so the reload only happens on crossing.
             ModulaRemoteImage(url: url, cacheKey: "viewer:\(item.id)", maximumPixelSize: settledScale > 2 ? 4_096 : viewerMaxPixels, retryID: retryID + (settledScale > 2 ? 10_000 : 0)) { phase in
                 switch phase {
-                case .success(let image): Image(uiImage: image).resizable().scaledToFit()
+                case .success(let image):
+                    // Find 304A: Live Text, text selection only, on the decoded still already
+                    // on screen. Unsupported devices (and any animated image) keep the plain
+                    // SwiftUI image exactly as before — no button, no explanation row.
+                    if ModulaLiveTextGate.isEligible(isSupported: ImageAnalyzer.isSupported, isStill: image.images == nil) {
+                        ModulaLiveTextImageView(
+                            image: image,
+                            isEnabled: ModulaLiveTextGate.shouldEnable(isSelected: isSelected, scale: scale, settledScale: settledScale),
+                            supplementaryBottomInset: item.caption == nil ? 56 : 148
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    }
                 case .loading: ProgressView().tint(Color.modulaOnPrimary)
                 case .failure: fallback.overlay(alignment: .bottom) {
                     Button {
@@ -576,6 +590,158 @@ enum ModulaImageActions {
     }
 }
 
+
+// MARK: - Find 304A: Live Text, text selection only
+
+/// Pure gate for 304A, factored so the contract is testable without VisionKit.
+/// Live Text exists only on a supported device, on a still, on the selected page,
+/// and only while that page is unzoomed — zooming, paging away or dismissing
+/// removes the interaction rather than letting it compete with the viewer's own
+/// pinch, pan, paging and pull-to-dismiss gestures.
+enum ModulaLiveTextGate {
+    /// The viewer's own zoomed threshold (paging disables past it too).
+    static let unzoomedLimit: CGFloat = 1.05
+
+    static func isEligible(isSupported: Bool, isStill: Bool) -> Bool {
+        isSupported && isStill
+    }
+
+    static func shouldEnable(isSelected: Bool, scale: CGFloat, settledScale: CGFloat) -> Bool {
+        isSelected && scale <= unzoomedLimit && settledScale <= unzoomedLimit
+    }
+}
+
+/// One analyzer for the app, per Apple's guidance. Analysis stays on device:
+/// Modula never stores, logs, syncs or sends recognised text anywhere, and never
+/// reads it back — copy and translate are the system's own actions on the
+/// person's tap.
+@MainActor
+private enum ModulaLiveTextAnalyzer {
+    static let shared = ImageAnalyzer()
+}
+
+/// The loaded still in a `UIImageView`, so VisionKit calculates the contents rect
+/// itself, with an `ImageAnalysisInteraction` limited to text selection.
+///
+/// Gesture contract: the image view does not accept touches at all until an
+/// analysis for the exact image on screen has been applied, and it stops
+/// accepting them once zoom passes the viewer's own zoomed threshold, and
+/// when the page is paged away from or dismissed,
+/// so pinch, double-tap, paging, pull-to-dismiss and tap-for-controls keep the
+/// viewer's existing gesture stack. While unzoomed and selected, the system's
+/// text-selection interaction (long-press and the Live Text button) is the only
+/// addition. This still needs Andrei's phone QA: if zoom or paging regresses
+/// there, this slice stops rather than shipping a viewer that selects text but
+/// no longer zooms.
+///
+/// No QR or machine-readable codes, no data detectors (long-press detectors are
+/// disabled too), no Quick Actions and no subject lifting: the configuration is
+/// `.text` only and the interaction is `.textSelection` only, never `.automatic`.
+/// The decoded image already on screen is analysed — no larger original is
+/// fetched for OCR, so the viewer's decode cap bounds recognition quality on
+/// dense screenshots.
+private struct ModulaLiveTextImageView: UIViewRepresentable {
+    let image: UIImage
+    var isEnabled: Bool
+    /// Keeps the system's Live Text button clear of the page dots and caption panel.
+    var supplementaryBottomInset: CGFloat
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView()
+        view.contentMode = .scaleAspectFit
+        view.clipsToBounds = true
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .vertical)
+        // Touches belong to the viewer until an analysis is actually applied.
+        view.isUserInteractionEnabled = false
+        view.addInteraction(context.coordinator.interaction)
+        return view
+    }
+
+    func updateUIView(_ view: UIImageView, context: Context) {
+        context.coordinator.update(view, image: image, isEnabled: isEnabled, bottomInset: supplementaryBottomInset)
+    }
+
+    static func dismantleUIView(_ view: UIImageView, coordinator: Coordinator) {
+        coordinator.clear(view)
+    }
+
+    @MainActor
+    final class Coordinator {
+        let interaction = ImageAnalysisInteraction()
+        private var task: Task<Void, Never>?
+        private var generation = 0
+        private var isEnabled = false
+        private var attempted = false
+        private var bottomInset: CGFloat?
+
+        init() {
+            interaction.preferredInteractionTypes = []
+            interaction.allowLongPressForDataDetectorsInTextMode = false
+        }
+
+        func update(_ view: UIImageView, image: UIImage, isEnabled: Bool, bottomInset: CGFloat) {
+            if self.bottomInset != bottomInset {
+                self.bottomInset = bottomInset
+                interaction.supplementaryInterfaceContentInsets = UIEdgeInsets(top: 72, left: 16, bottom: bottomInset, right: 16)
+            }
+            if view.image !== image {
+                // A re-decode (zoom tier, retry) or a different photo: the old
+                // analysis and any selection on it go first, never carried over.
+                clear(view)
+                view.image = image
+                attempted = false
+            }
+            if self.isEnabled != isEnabled {
+                self.isEnabled = isEnabled
+                if !isEnabled {
+                    clear(view)
+                    attempted = false
+                }
+            }
+            // State transitions only: no per-frame work while a gesture runs.
+            guard isEnabled, !attempted else { return }
+            attempted = true
+            analyse(view, image: image)
+        }
+
+        func clear(_ view: UIImageView) {
+            task?.cancel()
+            task = nil
+            generation += 1
+            interaction.preferredInteractionTypes = []
+            interaction.analysis = nil
+            view.isUserInteractionEnabled = false
+        }
+
+        private func analyse(_ view: UIImageView, image: UIImage) {
+            generation += 1
+            let token = generation
+            task = Task { @MainActor [weak self, weak view] in
+                // Only once paging has settled: a page swiped past, zoomed or
+                // dismissed inside this window cancels the task before any
+                // analysis begins.
+                try? await Task.sleep(for: .milliseconds(400))
+                guard let self, let view, !Task.isCancelled,
+                      self.generation == token, self.isEnabled, view.image === image else { return }
+                guard let analysis = try? await ModulaLiveTextAnalyzer.shared.analyze(
+                    image, configuration: ImageAnalyzer.Configuration([.text])
+                ) else { return }
+                // Analysis takes an indeterminate time: apply it only if the exact
+                // image is still on screen, still selected and still unzoomed.
+                guard !Task.isCancelled, self.generation == token,
+                      self.isEnabled, view.image === image else { return }
+                self.interaction.analysis = analysis
+                self.interaction.preferredInteractionTypes = .textSelection
+                view.isUserInteractionEnabled = true
+            }
+        }
+    }
+}
 
 // MARK: - Round 11: video pages in the gallery
 
