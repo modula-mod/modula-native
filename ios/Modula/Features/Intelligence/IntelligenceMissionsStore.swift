@@ -28,7 +28,22 @@ final class IntelligenceMissionsStore {
         }
     }
 
+    // MARK: - Persisted view choices
+
+    /// Device view preferences only: each key holds one raw value from the
+    /// fixed choices below. No mission or approval ids, objectives, names or
+    /// any other account content is ever written, so these keys need no
+    /// account-scoped purge and survive an identity switch unchanged.
+    static let missionsFilterDefaultsKey = "intelligence.missions.filter"
+    static let queueTabDefaultsKey = "intelligence.missions.queueTab"
+    static let queueHistoryStatusDefaultsKey = "intelligence.missions.queueHistoryStatus"
+
+    /// The resolved-approval statuses the history menu offers, in menu order.
+    /// One list, so the menu, the restore check and the setter cannot drift.
+    static let queueHistoryStatuses = ["approved", "rejected", "expired", "cancelled"]
+
     private let client: GreenfieldClient
+    private let defaults: UserDefaults
 
     // MARK: - Missions list
 
@@ -36,7 +51,7 @@ final class IntelligenceMissionsStore {
     private(set) var missionsNextCursor: String?
     private(set) var missionsTotal: Int?
     private(set) var missionsState: LoadState = .idle
-    var missionsFilter: IntelligenceMissionStatus?
+    private(set) var missionsFilter: IntelligenceMissionStatus?
     /// The missions endpoint itself answered 404: this server predates GAI-01.
     private(set) var missionsUnavailable = false
 
@@ -46,11 +61,11 @@ final class IntelligenceMissionsStore {
     private(set) var queueNextCursor: String?
     private(set) var queueTotal: Int?
     private(set) var queueState: LoadState = .idle
-    var queueTab: QueueTab = .pending
+    private(set) var queueTab: QueueTab = .pending
     /// History resolves one status at a time (the queue endpoint takes a
     /// single status); the view offers Approved / Rejected / Expired /
     /// Cancelled and the store remembers the choice.
-    var queueHistoryStatus = "approved"
+    private(set) var queueHistoryStatus = "approved"
     /// The queue endpoint answered 404: this server predates PR #220.
     private(set) var queueUnavailable = false
 
@@ -71,15 +86,42 @@ final class IntelligenceMissionsStore {
 
     var isDetailTransient: Bool { detail?.mission.status.isTransient == true }
 
-    init(client: GreenfieldClient) {
+    init(client: GreenfieldClient, defaults: UserDefaults = .standard) {
         self.client = client
+        self.defaults = defaults
+        missionsFilter = Self.restoredMissionsFilter(from: defaults)
+        queueTab = Self.restoredQueueTab(from: defaults)
+        queueHistoryStatus = Self.restoredQueueHistoryStatus(from: defaults)
+    }
+
+    /// Unknown or missing raw values fall back to the unchanged defaults:
+    /// all statuses, the pending queue and approved history. The unknown
+    /// mission status is not a menu choice, so it restores as all statuses
+    /// rather than as a filter the screen cannot show or clear by name.
+    private static func restoredMissionsFilter(from defaults: UserDefaults) -> IntelligenceMissionStatus? {
+        guard let raw = defaults.string(forKey: missionsFilterDefaultsKey),
+              let status = IntelligenceMissionStatus(rawValue: raw),
+              status != .unknown else { return nil }
+        return status
+    }
+
+    private static func restoredQueueTab(from defaults: UserDefaults) -> QueueTab {
+        guard let raw = defaults.string(forKey: queueTabDefaultsKey) else { return .pending }
+        return QueueTab(rawValue: raw) ?? .pending
+    }
+
+    private static func restoredQueueHistoryStatus(from defaults: UserDefaults) -> String {
+        guard let raw = defaults.string(forKey: queueHistoryStatusDefaultsKey),
+              queueHistoryStatuses.contains(raw) else { return "approved" }
+        return raw
     }
 
     /// Sign-out / account switch: drop the previous account's in-memory data so the next
     /// account never sees it while its own first page loads (stores outlive the session).
     /// Section states return to `.idle` so the next account's first visit reloads.
     /// View choices (missions filter, queue tab, history status) are not account data
-    /// and are left alone.
+    /// and are left alone: only their raw values are persisted on this
+    /// device, never anything the previous account's server state held.
     func resetForAccountChange() {
         missions = []
         missionsNextCursor = nil
@@ -143,8 +185,15 @@ final class IntelligenceMissionsStore {
     }
 
     func setMissionsFilter(_ status: IntelligenceMissionStatus?) async {
-        guard missionsFilter != status else { return }
-        missionsFilter = status
+        // Unknown is a decode fallback, not a choice the menu offers.
+        let filter = status == .unknown ? nil : status
+        guard missionsFilter != filter else { return }
+        missionsFilter = filter
+        if let filter {
+            defaults.set(filter.rawValue, forKey: Self.missionsFilterDefaultsKey)
+        } else {
+            defaults.removeObject(forKey: Self.missionsFilterDefaultsKey)
+        }
         await refreshMissions()
     }
 
@@ -214,12 +263,17 @@ final class IntelligenceMissionsStore {
     func setQueueTab(_ tab: QueueTab) async {
         guard queueTab != tab else { return }
         queueTab = tab
+        defaults.set(tab.rawValue, forKey: Self.queueTabDefaultsKey)
         await refreshQueue()
     }
 
     func setQueueHistoryStatus(_ status: String) async {
-        guard queueHistoryStatus != status else { return }
+        // Only the fixed menu choices can be held or persisted, so no
+        // caller-supplied string can reach the device preference.
+        guard Self.queueHistoryStatuses.contains(status),
+              queueHistoryStatus != status else { return }
         queueHistoryStatus = status
+        defaults.set(status, forKey: Self.queueHistoryStatusDefaultsKey)
         await refreshQueue()
     }
 
