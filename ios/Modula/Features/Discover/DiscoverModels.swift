@@ -7,6 +7,10 @@ enum DiscoverLoadState: Equatable {
     case refreshing
     case loadingMore
     case failed(String)
+
+    /// Only a scope that has never loaded loads itself on entry: a loaded
+    /// scope may honestly be empty, and a failed one offers Try Again.
+    var needsInitialLoad: Bool { self == .idle }
 }
 
 struct DiscoverPerson: Identifiable, Hashable, Sendable {

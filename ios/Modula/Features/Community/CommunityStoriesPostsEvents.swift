@@ -436,7 +436,7 @@ struct CommunityEventDetailView: View {
     private var hero: some View {
         ZStack(alignment: .bottomLeading) {
             if let url = event.coverURL {
-                ModulaRemoteImage(url: url, cacheKey: "community-event:\(event.id)") { phase in
+                ModulaRemoteImage(url: url, cacheKey: "community-event:\(event.id)", maximumPixelSize: 1_200) { phase in
                     switch phase {
                     case .success(let image): Image(uiImage: image).resizable().scaledToFill()
                     default: heroFallback

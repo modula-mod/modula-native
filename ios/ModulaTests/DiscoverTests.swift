@@ -843,4 +843,13 @@ final class SearchRequestOwnershipTests: XCTestCase {
         XCTAssertFalse(store.search.matches(query: "mod", section: nil))
         XCTAssertFalse(store.search.matches(query: "modu", section: .people))
     }
+
+    /// A loaded scope may honestly be empty; entry must not refetch it or
+    /// flash its skeleton, and a failed scope keeps its Try Again.
+    func testOnlyAnIdleScopeLoadsItselfOnEntry() {
+        XCTAssertTrue(DiscoverLoadState.idle.needsInitialLoad)
+        for state in [DiscoverLoadState.loading, .loaded, .refreshing, .loadingMore, .failed("offline")] {
+            XCTAssertFalse(state.needsInitialLoad, "\(state)")
+        }
+    }
 }

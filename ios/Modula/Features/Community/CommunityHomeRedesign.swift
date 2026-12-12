@@ -78,7 +78,10 @@ struct CommunityHomeRedesignView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            // Lazy: the post, event and directory lists below are lazy
+            // stacks, and an eager outer VStack made the scroll view
+            // measure all of them up front.
+            LazyVStack(alignment: .leading, spacing: 18) {
                 header.modulaAppear()
                 search.modulaAppear(delay: 0.05)
                 scopes.modulaAppear(delay: 0.1)
@@ -223,6 +226,8 @@ struct CommunityHomeRedesignView: View {
                         Label("See all", systemImage: "chevron.right")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(accent)
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("community.home.stories.see-all")
@@ -241,13 +246,17 @@ struct CommunityHomeRedesignView: View {
     private var featuredHero: some View {
         CommunityScenicCard(
             scene: "SceneMeadow",
-            eyebrow: "FEATURED",
+            // Not "FEATURED": nothing featured this card, it is an
+            // invitation — and joining the conversation now opens the
+            // composer it always described, not a people list.
+            eyebrow: "COMMUNITY",
             title: "Share your space.",
             message: "Show your setup, your Moliboos, your modules and what you're working on.",
             accent: accent,
-            cta: "Join the conversation"
+            cta: "Write a post"
         ) {
-            app.navigation.open(.discover(.people))
+            app.navigation.open(.compose(.post))
+            HapticEngine.shared.play(.navigation)
         }
     }
 
@@ -364,6 +373,8 @@ struct CommunityHomeRedesignView: View {
                     Label("See all", systemImage: "chevron.right")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(accent)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("community.home.communities.see-all")
@@ -374,7 +385,7 @@ struct CommunityHomeRedesignView: View {
                 }
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
+                    LazyHStack(spacing: 10) {
                         ForEach(communitiesByMembers) { community in
                             CommunityHomeRedesignCommunityCard(community: community) { open(community) }
                         }
@@ -433,6 +444,8 @@ struct CommunityHomeRedesignView: View {
                     Label("See all", systemImage: "chevron.right")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(accent)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("community.home.posts.see-all")
@@ -544,12 +557,16 @@ struct CommunityHomeRedesignView: View {
             if scope == .topics {
                 categoryRail
             }
-            directoryHeader
+            // Sorted once per pass. The header, the list and — worst —
+            // every row's own task used to re-filter and re-sort the whole
+            // directory to ask whether that row was last.
+            let communities = visibleCommunities
+            directoryHeader(count: communities.count)
             LazyVStack(spacing: 12) {
-                ForEach(visibleCommunities) { community in
+                ForEach(communities) { community in
                     CommunityHomeRedesignDirectoryRow(community: community) { open(community) }
                         .task {
-                            if community.id == visibleCommunities.last?.id, app.communities.directoryNextCursor != nil {
+                            if community.id == communities.last?.id, app.communities.directoryNextCursor != nil {
                                 await load(reset: false)
                             }
                         }
@@ -580,9 +597,8 @@ struct CommunityHomeRedesignView: View {
         return list
     }
 
-    private var directoryHeader: some View {
-        let count = visibleCommunities.count
-        return HStack(spacing: 8) {
+    private func directoryHeader(count: Int) -> some View {
+        HStack(spacing: 8) {
             Text("\(count) \(count == 1 ? "community" : "communities")")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -599,7 +615,7 @@ struct CommunityHomeRedesignView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
                     .modulaGlass(in: Capsule(), interactive: true)
             }
             .accessibilityLabel("Sort communities, \(sort.title)")
@@ -624,7 +640,7 @@ struct CommunityHomeRedesignView: View {
                         }
                         .foregroundStyle(on ? Color.modulaOnPrimary : .primary)
                         .padding(.horizontal, 12)
-                        .frame(minHeight: 40)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
                         .background { if on { Capsule().fill(Color.modulaPrimaryFill) } }
                         .contentShape(Capsule())
                     }
