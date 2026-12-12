@@ -32,6 +32,10 @@ extension View {
 /// this fixes. Kept out of SearchScreen (already 746 lines) deliberately.
 struct SearchOverlayHeader: View {
     @Binding var query: String
+    /// The panel's own open state. FullBodyPanel keeps its content mounted
+    /// while it travels out (and never unmounts at all if Search reopens
+    /// inside that window), so unmount is far too late to stop a microphone.
+    var isPanelOpen: Bool
     var focused: FocusState<Bool>.Binding
     var isSaved: Bool
     var onBack: () -> Void
@@ -66,7 +70,20 @@ struct SearchOverlayHeader: View {
                 .padding(.leading, 54)
             }
         }
+        // Closing Search stops the microphone the moment the panel state
+        // closes — Back, dismiss drag, escape or opening a destination —
+        // not 700 ms later at unmount, and reopening inside that window
+        // finds no old session still listening. A hard stop, not a finish:
+        // nothing may write into the field after the panel has gone.
+        .onChange(of: isPanelOpen) { _, open in
+            if !open { dictation.stop() }
+        }
         .onDisappear { dictation.stop() }
+        // A denied permission or an unavailable language must reach a
+        // VoiceOver user, not just sit under the field.
+        .onChange(of: dictation.status) { _, status in
+            if let status { AccessibilityNotification.Announcement(status).post() }
+        }
     }
 
     private var fieldRow: some View {

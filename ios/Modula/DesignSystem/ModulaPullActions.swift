@@ -239,12 +239,17 @@ struct ModulaPullActionsModifier: ViewModifier {
             }
             .onChange(of: overlayState) { _, state in publish(state) }
             .onDisappear { ModulaPullOverlayCenter.shared.clear(owner: ownerID) }
-            .accessibilityAction(named: "Refresh") {
-                Task { await runRefresh() }
+            // With pull-to-search off the Search action is not registered at
+            // all — a VoiceOver user is never offered an action that does
+            // nothing. Search stays one visible tap away on every screen.
+            .accessibilityActions {
+                Button("Refresh") { Task { await runRefresh() } }
+                Button("Command Center") { onCommand() }
+                if pullToSearch {
+                    Button("Search") { onSearch() }
+                }
+                Button("AI Mode") { onAI() }
             }
-            .accessibilityAction(named: "Command Center") { onCommand() }
-            .accessibilityAction(named: "Search") { if pullToSearch { onSearch() } }
-            .accessibilityAction(named: "AI Mode") { onAI() }
     }
 
     private var overlayState: ModulaPullOverlayState? {
