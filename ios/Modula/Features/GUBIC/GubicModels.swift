@@ -47,6 +47,52 @@ enum GubicAPI {
     static func submissions(publisher: String) -> String { "\(submissions)?publisherId=\(encode(publisher))" }
 }
 
+/// Presentation rules for Gubic inside the Hub (overhaul B), pure and
+/// tested: a game appears once per surface, sections earn their place,
+/// and nothing raw (identifiers, runtime codes, zero statistics) is
+/// dressed up as information.
+enum GubicPresentation {
+    /// Server-named Featured and New releases, then the rest — deduped in
+    /// that order, empty shelves omitted. "All games" only when it really
+    /// is all of them; otherwise the remainder says so.
+    static func shelves(featured: [String], newReleases: [String], all: [String]) -> [(title: String, ids: [String])] {
+        var seen = Set<String>()
+        func take(_ ids: [String]) -> [String] { ids.filter { seen.insert($0).inserted } }
+        let known = Set(all)
+        var out: [(title: String, ids: [String])] = []
+        let f = take(featured.filter { known.contains($0) })
+        if !f.isEmpty { out.append(("Featured by Modula", f)) }
+        let n = take(newReleases.filter { known.contains($0) })
+        if !n.isEmpty { out.append(("New releases", n)) }
+        let rest = take(all)
+        if !rest.isEmpty { out.append((out.isEmpty ? "All games" : "More games", rest)) }
+        return out
+    }
+
+    /// Only statistics the server actually recorded. "0 plays · 0 min" is
+    /// noise, and a delisted game never falls back to its raw identifier.
+    static func libraryLine(playCount: Int, totalPlaySeconds: Int, achievements: Int, listed: Bool) -> String {
+        var parts: [String] = []
+        if playCount > 0 { parts.append(playCount == 1 ? "1 play" : "\(playCount) plays") }
+        if totalPlaySeconds >= 60 { parts.append("\(totalPlaySeconds / 60) min played") }
+        if achievements > 0 { parts.append(achievements == 1 ? "1 achievement" : "\(achievements) achievements") }
+        if !listed { parts.append("no longer listed") }
+        return parts.isEmpty ? "In your library" : parts.joined(separator: " · ")
+    }
+
+    static func runtimeTitle(_ raw: String) -> String? {
+        switch raw.lowercased() {
+        case "": return nil
+        case "html5-javascript", "html5", "browser-runtime": return "Web game"
+        case "phaser": return "Phaser"
+        case "playcanvas": return "PlayCanvas"
+        case "retro-emulation": return "Retro emulation"
+        case "streamed": return "Streamed"
+        default: return nil
+        }
+    }
+}
+
 /// Distinguishes "the server has no such route yet" from real failures so screens can say so.
 enum GubicLoadState: Equatable {
     case idle, loading, loaded, notDeployed, signedOut, failed(String)

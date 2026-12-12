@@ -37,7 +37,7 @@ struct DeveloperModuleDraft: Codable, Equatable, Sendable, Identifiable {
             version: "0.1.0",
             homeTitle: name,
             intro: "Welcome to \(name)",
-            paragraphs: ["This module was generated inside Modula. Edits here publish to the same app."],
+            paragraphs: ["This module was made inside Modula, on this iPhone."],
             primaryAction: template == "records" || template == "document" ? "New" : "Open settings",
             fields: template == "basic" || template == "dashboard" || template == "intelligence"
                 ? []

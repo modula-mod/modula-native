@@ -365,3 +365,72 @@ final class WebGameHostBridgeTests: XCTestCase {
             .score(10))
     }
 }
+
+/// Product Hub overhaul B: one taxonomy, each game once, no raw noise.
+final class ProductHubOverhaulBTests: XCTestCase {
+    func testBundledIsNeverInstalledAndInstalledWins() {
+        let products = ["vault", "finance", "other"]
+        XCTAssertEqual(ModuleLibraryTaxonomy.installedIDs(productIDs: products, installed: []), [])
+        XCTAssertEqual(ModuleLibraryTaxonomy.includedIDs(productIDs: products, installed: [],
+                                                          bundled: ["vault", "finance"]),
+                       ["vault", "finance"])
+        // Once installed, a bundled product is in exactly one group.
+        XCTAssertEqual(ModuleLibraryTaxonomy.installedIDs(productIDs: products, installed: ["vault"]), ["vault"])
+        XCTAssertEqual(ModuleLibraryTaxonomy.includedIDs(productIDs: products, installed: ["vault"],
+                                                          bundled: ["vault", "finance"]),
+                       ["finance"])
+    }
+
+    func testLoadingAndFailureAreNeverZero() {
+        XCTAssertEqual(ModuleLibraryTaxonomy.countLine(loaded: false, failed: false, count: 0), "Checking…")
+        XCTAssertFalse(ModuleLibraryTaxonomy.countLine(loaded: false, failed: true, count: 0).contains("0"))
+        XCTAssertEqual(ModuleLibraryTaxonomy.countLine(loaded: true, failed: false, count: 0), "Nothing installed yet")
+        XCTAssertEqual(ModuleLibraryTaxonomy.countLine(loaded: true, failed: false, count: 1),
+                       "1 installed for this identity")
+    }
+
+    func testStateLineKeepsYourVersionAndRealStates() {
+        XCTAssertEqual(ModuleLibraryTaxonomy.stateLine(status: "enabled", yourVersion: "2.0.2",
+                                                        latestVersion: "2.1.0", updateOffered: true),
+                       "Your version 2.0.2 · 2.1.0 is available")
+        XCTAssertEqual(ModuleLibraryTaxonomy.stateLine(status: "disabled", yourVersion: "2.0.2",
+                                                        latestVersion: "2.1.0", updateOffered: true),
+                       "Turned off · your version 2.0.2")
+        XCTAssertEqual(ModuleLibraryTaxonomy.stateLine(status: "updating", yourVersion: "2.0.2",
+                                                        latestVersion: "2.1.0", updateOffered: true),
+                       "Updating…")
+        XCTAssertEqual(ModuleLibraryTaxonomy.stateLine(status: "enabled", yourVersion: nil,
+                                                        latestVersion: "2.1.0", updateOffered: false),
+                       "Version unknown", "latest is never dressed as yours")
+    }
+
+    func testGubicShelvesShowEachGameOnce() {
+        let shelves = GubicPresentation.shelves(featured: ["a", "ghost"], newReleases: ["a", "b"],
+                                                all: ["a", "b", "c"])
+        XCTAssertEqual(shelves.map(\.title), ["Featured by Modula", "New releases", "More games"])
+        XCTAssertEqual(shelves.flatMap(\.ids), ["a", "b", "c"])
+        XCTAssertEqual(GubicPresentation.shelves(featured: [], newReleases: [], all: ["a"]).map(\.title),
+                       ["All games"])
+        XCTAssertTrue(GubicPresentation.shelves(featured: [], newReleases: [], all: []).isEmpty)
+    }
+
+    func testGubicLibraryLineOmitsZeroNoise() {
+        XCTAssertEqual(GubicPresentation.libraryLine(playCount: 0, totalPlaySeconds: 0,
+                                                      achievements: 0, listed: true),
+                       "In your library")
+        XCTAssertEqual(GubicPresentation.libraryLine(playCount: 1, totalPlaySeconds: 130,
+                                                      achievements: 1, listed: false),
+                       "1 play · 2 min played · 1 achievement · no longer listed")
+        XCTAssertNil(GubicPresentation.runtimeTitle("some-internal-code"))
+        XCTAssertEqual(GubicPresentation.runtimeTitle("html5-javascript"), "Web game")
+    }
+
+    func testStudioLanguageNeverClaimsPublishing() {
+        XCTAssertEqual(DeveloperStudioLanguage.projectLine(template: "records", version: "0.1.0",
+                                                             installedHere: false),
+                       "Records you can add and edit · version 0.1.0 · local draft")
+        XCTAssertTrue(DeveloperStudioLanguage.projectLine(template: "basic", version: "0.2.0",
+                                                            installedHere: true)
+            .contains("installed on this iPhone"))
+    }
+}

@@ -21,7 +21,7 @@ struct GubicGameDetailView: View {
                     actions(game)
                     if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
                     facts(game)
-                    achievementSection
+                    if !achievements.isEmpty { achievementSection }
                     NavigationLink { GubicLobbiesView(gameId: game.id, gameTitle: game.title, store: store) } label: {
                         HStack {
                             Label("Lobbies", systemImage: "person.3").font(.headline)
@@ -68,8 +68,12 @@ struct GubicGameDetailView: View {
             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(game.title).font(.title2.bold())
                 if !game.publisher.isEmpty {
-                    Label(game.publisher, systemImage: game.publisherVerified ? "checkmark.seal" : "person")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    if game.publisherVerified {
+                        Label(game.publisher, systemImage: "checkmark.seal")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        Text(game.publisher).font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
                 Text(game.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
             }
@@ -77,22 +81,38 @@ struct GubicGameDetailView: View {
         .padding(.top, ModulaSpacing.sm)
     }
 
-    private func actions(_ game: GubicGame) -> some View {
+    @ViewBuilder private func actions(_ game: GubicGame) -> some View {
         VStack(spacing: ModulaSpacing.sm) {
-            // Install and launch go through the verified Product Hub package flow (WebGameHost).
-            // The install plan for a game comes from the GUBIC install-plan endpoint, not the generic modules one.
-            ModulaButton(title: "Get or open", symbol: "arrow.down.circle") {
-                app.navigation.open(.productHub(.module(game.id, .overview)))
+            // One primary action, named for the real state. An installed,
+            // runnable game plays; anything else goes to the one verified
+            // install flow in the Hub; an unavailable game gets the plain
+            // reason, never a dead button.
+            if game.availability != "available" {
+                Text(ProductHubCatalogue.gameUnavailableReason(game.availability))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if app.catalogue.installations[game.id]?.isRunnable == true {
+                ModulaButton(title: "Play", symbol: "play.fill") {
+                    ModulaFeedback.play(.open)
+                    app.navigation.open(.module(game.id, localPath: nil))
+                }
+                .accessibilityIdentifier("gubic.detail.play")
+            } else {
+                ModulaButton(title: app.catalogue.installedIDs.contains(game.id) ? "Manage in Product Hub" : "Install in Product Hub",
+                             symbol: "arrow.down.circle") {
+                    app.navigation.open(.productHub(.module(game.id, .overview)))
+                }
+                .accessibilityIdentifier("gubic.detail.get")
             }
-            .disabled(game.availability != "available")
-            .accessibilityIdentifier("gubic.detail.get")
             GubicAccentButton(title: inLibrary ? "Remove from Library" : "Add to Library", symbol: inLibrary ? "minus.circle" : "plus.circle") {
                 Task {
                     do {
                         if inLibrary { try await store.removeFromLibrary(game.id) } else { try await store.addToLibrary(game.id) }
                         message = nil
+                        ModulaFeedback.play(.complete, haptics: false)
                     } catch {
                         message = (error as? APIError)?.userFacingMessage ?? error.localizedDescription
+                        ModulaFeedback.play(.error, haptics: false)
                     }
                 }
             }
@@ -102,12 +122,12 @@ struct GubicGameDetailView: View {
 
     private func facts(_ game: GubicGame) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            fact("Genre", game.genre)
-            fact("Runtime", game.runtime)
-            fact("Version", game.version)
-            if let age = game.ageRating { fact("Age rating", age) }
-            if let bytes = game.downloadBytes { fact("Download", ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) }
-            if game.availability != "available" { fact("Availability", game.availability.replacingOccurrences(of: "-", with: " ").capitalized) }
+            if !game.genre.isEmpty { fact("Genre", game.genre) }
+            if !game.categories.isEmpty { fact("Categories", game.categories.map { $0.capitalized }.joined(separator: ", ")) }
+            if let runtime = GubicPresentation.runtimeTitle(game.runtime) { fact("Built with", runtime) }
+            if !game.version.isEmpty { fact("Version", game.version) }
+            if let age = game.ageRating, !age.isEmpty { fact("Age guidance", age) }
+            if let bytes = game.downloadBytes, bytes > 0 { fact("Download", ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) }
         }
         .padding(ModulaSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -121,9 +141,6 @@ struct GubicGameDetailView: View {
     @ViewBuilder private var achievementSection: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Achievements").font(.title3.bold())
-            if achievements.isEmpty {
-                Text("This game hasn't declared any achievements.").font(.subheadline).foregroundStyle(.secondary)
-            }
             ForEach(achievements) { item in
                 HStack(spacing: ModulaSpacing.sm) {
                     Image(systemName: item.unlockedAt == nil ? "trophy" : "trophy.fill")

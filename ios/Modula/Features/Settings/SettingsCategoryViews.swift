@@ -425,9 +425,92 @@ struct BiometricsSettingsView: View {
 
 // MARK: - Modules
 
+// Product Hub overhaul B (2026-12-12). Settings is a door into the same
+// truth the Hub renders, never a parallel implementation:
+//   * Installed means an account installation for this identity. Code that
+//     ships inside Modula is "Included with Modula", listed under its own
+//     heading and never counted as installed — the old list merged the two,
+//     so "0 installed" sat one tap from an apparently installed Vault Notes.
+//   * Updates are the Hub's one update definition (your version older than
+//     the published one), not every installed product beside its latest
+//     version. There is no Auto Updates row: your version stays yours until
+//     you choose otherwise (version doctrine, 2026-12-08).
+//   * Permissions are never "granted by manifest". A manifest declares;
+//     only the verified installation descriptor says what is granted, in
+//     the detail page's human language, raw identifiers in Technical
+//     details. No toggles: no revoke route exists.
+
+/// The taxonomy, pure and tested. Counts are derived from exactly the
+/// collections that render.
+enum ModuleLibraryTaxonomy {
+    static func installedIDs(productIDs: [String], installed: Set<String>) -> [String] {
+        productIDs.filter { installed.contains($0) }
+    }
+
+    /// Bundled runtime code with no account installation. Installed always
+    /// wins, so a product is in exactly one group.
+    static func includedIDs(productIDs: [String], installed: Set<String>, bundled: Set<String>) -> [String] {
+        productIDs.filter { bundled.contains($0) && !installed.contains($0) }
+    }
+
+    /// Loading is never 0, and a failed load is never "nothing here".
+    static func countLine(loaded: Bool, failed: Bool, count: Int) -> String {
+        if failed && !loaded { return "Couldn’t check just now" }
+        guard loaded else { return "Checking…" }
+        switch count {
+        case 0: return "Nothing installed yet"
+        case 1: return "1 installed for this identity"
+        default: return "\(count) installed for this identity"
+        }
+    }
+
+    /// Installation state in words — disabled and in-flight states are real
+    /// server states, never flattened to "installed".
+    static func stateLine(status: String?, yourVersion: String?, latestVersion: String?, updateOffered: Bool) -> String {
+        switch status {
+        case "installedDisabled", "disabled":
+            return yourVersion.map { "Turned off · your version \($0)" } ?? "Turned off"
+        case "installing", "resolving", "permissionReview": return "Installing…"
+        case "enabling": return "Turning on…"
+        case "disabling": return "Turning off…"
+        case "updating": return "Updating…"
+        case "uninstalling": return "Removing…"
+        default:
+            break
+        }
+        if updateOffered, let latestVersion {
+            return yourVersion.map { "Your version \($0) · \(latestVersion) is available" }
+                ?? "\(latestVersion) is available"
+        }
+        return yourVersion.map { "Your version \($0)" } ?? "Version unknown"
+    }
+}
+
 struct ModuleSettingsHost: View {
     let route: ModuleSettingsRoute
     @Environment(AppEnvironment.self) private var app
+
+    private var installedProducts: [CatalogueProduct] {
+        let ids = Set(ModuleLibraryTaxonomy.installedIDs(
+            productIDs: app.catalogue.products.map(\.id), installed: app.catalogue.installedIDs))
+        return app.catalogue.products.filter { ids.contains($0.id) }
+    }
+
+    private var updatesSubtitle: String {
+        guard app.catalogue.loaded else {
+            return app.catalogue.error == nil ? "Checking…" : "Couldn’t check just now"
+        }
+        switch updateCount {
+        case 0: return "Your versions are the latest offered"
+        case 1: return "1 newer version is available"
+        default: return "\(updateCount) newer versions are available"
+        }
+    }
+
+    private var updateCount: Int {
+        ProductHubCatalogue.updates(products: app.catalogue.products,
+                                     installations: app.catalogue.installations).count
+    }
 
     var body: some View {
         switch route {
@@ -435,56 +518,51 @@ struct ModuleSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Modules",
-                    subtitle: "Installed modules, updates, and HostBridge permissions.",
+                    subtitle: ModuleLibraryTaxonomy.countLine(
+                        loaded: app.catalogue.loaded, failed: app.catalogue.error != nil,
+                        count: installedProducts.count),
                     symbol: "shippingbox"
                 )
-                ModuleOrbitGraphic(installedCount: app.catalogue.installedIDs.count)
                 SettingsGroup(title: "Manage") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Installed", subtitle: "On this account", symbol: "arrow.down.circle") {
+                        SettingsNavigationRow(title: "Library", subtitle: "Yours, and what is included with Modula", symbol: "square.stack") {
                             app.navigation.open(.settings(.modules(.installed)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Updates", subtitle: "Catalogue versions", symbol: "arrow.triangle.2.circlepath") {
+                        SettingsNavigationRow(
+                            title: "Updates offered",
+                            subtitle: updatesSubtitle,
+                            symbol: "arrow.triangle.2.circlepath") {
                             app.navigation.open(.settings(.modules(.updates)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Auto Updates", subtitle: "Update policy", symbol: "arrow.clockwise") {
-                            app.navigation.open(.settings(.modules(.autoUpdates)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Permissions", subtitle: "HostBridge grants", symbol: "switch.2") {
+                        SettingsNavigationRow(title: "What they can access", subtitle: "Verified permissions, in plain language", symbol: "switch.2") {
                             app.navigation.open(.settings(.modules(.permissions)))
                         }
                         SettingsDivider()
                         SettingsNavigationRow(title: "Extensions", subtitle: "Composer panel tabs from modules", symbol: "puzzlepiece.extension") {
                             app.navigation.open(.settings(.modules(.extensions)))
                         }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Product Hub", subtitle: "Modules, Gubic games and more", symbol: "square.grid.2x2") {
+                            app.navigation.open(.productHub(.collection(.featured)))
+                        }
                     }
                 }
+                Text("Your version stays yours. Modula offers updates here; it never upgrades a module behind your back, and you can always go back to a version you liked from the product page.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Modules")
             .navigationBarTitleDisplayMode(.inline)
+            .task { if !app.catalogue.loaded { await app.catalogue.load() } }
         case .installed:
             ModuleInstalledList()
         case .updates:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "") {
-                        ForEach(app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) }) { product in
-                                            LabeledContent(product.name, value: product.latestVersion ?? "Unknown version")
-                                        }
-                        if app.catalogue.installedIDs.isEmpty {
-                                            Text("No installed modules to update.")
-                                                .foregroundStyle(.secondary)
-                                        }
-                }
-            }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Module Updates")
+            ModuleUpdatesList()
         case .autoUpdates:
-            let dest = SettingsRegistry.destination(for: .modules(.autoUpdates))
-            SettingsCapabilityUnavailableView(title: dest?.title ?? "Auto Updates", reason: dest?.unavailableReason ?? "", symbol: "arrow.clockwise")
+            // Deep links to the old dead page land on the truth instead.
+            ModuleUpdatesList()
         case .permissions:
             ModulePermissionsOverview()
         case .extensions:
@@ -512,53 +590,6 @@ enum ModuleInstalledVersion {
     }
 }
 
-private struct ModuleInstalledList: View {
-    @Environment(AppEnvironment.self) private var app
-    var body: some View {
-        SettingsScrollCanvas {
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    ForEach(visibleProducts) { product in
-                        SettingsTileRow(title: product.name, subtitle: versionLine(for: product), symbol: "shippingbox") {
-                            app.navigation.open(.settings(.modules(.module(product.id, .general))))
-                        }
-                        .accessibilityIdentifier("settings.modules.installed.\(product.id)")
-                    }
-                    if app.catalogue.installedIDs.isEmpty && app.runtime.manifests.isEmpty {
-                        Text("No modules are installed on this account.")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .modulaSoftScrollEdge()
-        .navigationTitle("Installed")
-    }
-
-    private func bundled(_ id: String) -> Bool {
-        app.runtime.manifests.contains { $0.id == id }
-    }
-
-    /// Installed or bundled modules, alphabetical by name (Step M), in
-    /// main's canonical Settings row rather than the Dec-4 List.
-    private var visibleProducts: [CatalogueProduct] {
-        app.catalogue.products
-            .filter { app.catalogue.installedIDs.contains($0.id) || bundled($0.id) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    private func versionLine(for product: CatalogueProduct) -> String {
-        let manifest = app.runtime.manifests.first { $0.id == product.id }
-        let isInstalled = app.catalogue.installedIDs.contains(product.id)
-        let version = app.installedModuleVersion(moduleID: product.id,
-                                                 isInstalled: isInstalled,
-                                                 manifestVersion: manifest?.version)
-        var line = version ?? "Version unknown"
-        if !isInstalled { line += " · Bundled only" }
-        return line
-    }
-}
-
 extension AppEnvironment {
     /// See ModuleInstalledVersion. A bundled-only module reports its bundled
     /// manifest version and nothing else: a stale cached release or a gone
@@ -581,25 +612,377 @@ extension AppEnvironment {
     }
 }
 
-private struct ModulePermissionsOverview: View {
+/// One product row, everywhere in Settings: real artwork, name, kind and
+/// state in words. Never a generic shipping box.
+private struct ModuleLibraryRow: View {
+    let product: CatalogueProduct
+    let line: String
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            ModulaFeedback.play(.tick)
+            action()
+        } label: {
+            HStack(spacing: ModulaSpacing.md) {
+                ProductArtwork(product: product, size: 48)
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                    Text(product.name).font(.headline).foregroundStyle(.primary)
+                    Text("\(ProductHubKinds.singular(ProductHubKinds.normalize(product.productKind))) · \(line)")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, ModulaSpacing.xs)
+            .frame(minHeight: ModulaLayout.minimumTouch)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(product.name), \(line)")
+    }
+}
+
+private struct ModuleInstalledList: View {
     @Environment(AppEnvironment.self) private var app
+
+    private var bundledIDs: Set<String> { Set(app.runtime.manifests.map(\.id)) }
+    private func products(_ ids: [String]) -> [CatalogueProduct] {
+        let wanted = Set(ids)
+        return app.catalogue.products.filter { wanted.contains($0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    private var yours: [CatalogueProduct] {
+        products(ModuleLibraryTaxonomy.installedIDs(
+            productIDs: app.catalogue.products.map(\.id), installed: app.catalogue.installedIDs))
+    }
+    private var included: [CatalogueProduct] {
+        products(ModuleLibraryTaxonomy.includedIDs(
+            productIDs: app.catalogue.products.map(\.id),
+            installed: app.catalogue.installedIDs, bundled: bundledIDs))
+    }
+
     var body: some View {
         SettingsScrollCanvas {
-            ForEach(app.runtime.manifests, id: \.id) { manifest in
-                SettingsGroup(title: manifest.name) {
-                        if manifest.permissions.isEmpty {
-                            Text("This module declares no HostBridge permissions.")
+            if !app.catalogue.loaded && app.catalogue.error == nil {
+                ModulaLoadingState(title: "Loading your library…")
+            } else if !app.catalogue.loaded {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    Text("Couldn’t load your library. Nothing here is guessed.")
+                        .foregroundStyle(.secondary)
+                    Button("Try again") { Task { await app.catalogue.load() } }
+                }
+            } else {
+                SettingsGroup(title: "Yours") {
+                    if yours.isEmpty {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                            Text("Nothing is installed for this identity yet.")
                                 .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(manifest.permissions, id: \.self) { permission in
-                                LabeledContent(permission, value: "Granted by manifest")
+                            Button("Browse the Product Hub") {
+                                app.navigation.open(.productHub(.collection(.featured)))
                             }
                         }
+                    } else {
+                        ForEach(yours) { product in
+                            ModuleLibraryRow(product: product, line: stateLine(product)) {
+                                app.navigation.open(.settings(.modules(.module(product.id, .general))))
+                            }
+                            .accessibilityIdentifier("settings.modules.installed.\(product.id)")
+                        }
+                    }
+                }
+                if !included.isEmpty {
+                    SettingsGroup(title: "Included with Modula",
+                                  subtitle: "Ships inside Modula. Not installed by you, and not counted above.") {
+                        ForEach(included) { product in
+                            ModuleLibraryRow(product: product, line: includedLine(product)) {
+                                app.navigation.open(.settings(.modules(.module(product.id, .general))))
+                            }
+                            .accessibilityIdentifier("settings.modules.included.\(product.id)")
+                        }
+                    }
+                }
+                Text("Games in your Gubic library live with everything else of yours in the Product Hub.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Open Yours in the Product Hub") {
+                    app.navigation.open(.productHub(.collection(.installed)))
                 }
             }
         }
         .modulaSoftScrollEdge()
-        .navigationTitle("Permissions")
+        .navigationTitle("Library")
+        .task { if !app.catalogue.loaded { await app.catalogue.load() } }
+    }
+
+    private func stateLine(_ product: CatalogueProduct) -> String {
+        let manifest = app.runtime.manifests.first { $0.id == product.id }
+        return ModuleLibraryTaxonomy.stateLine(
+            status: app.catalogue.installations[product.id]?.status,
+            yourVersion: app.installedModuleVersion(moduleID: product.id, isInstalled: true,
+                                                    manifestVersion: manifest?.version),
+            latestVersion: product.latestVersion,
+            updateOffered: ProductHubCatalogue.hasUpdate(product, installations: app.catalogue.installations))
+    }
+
+    private func includedLine(_ product: CatalogueProduct) -> String {
+        let manifest = app.runtime.manifests.first { $0.id == product.id }
+        return manifest.map { "Included · version \($0.version)" } ?? "Included"
+    }
+}
+
+private struct ModuleUpdatesList: View {
+    @Environment(AppEnvironment.self) private var app
+
+    private var offered: [CatalogueProduct] {
+        ProductHubCatalogue.updates(products: app.catalogue.products,
+                                     installations: app.catalogue.installations)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            Text("An update is an offer. Stay on your version, update when you want, or go back — the product page shows what changed before any button.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if !app.catalogue.loaded && app.catalogue.error == nil {
+                ModulaLoadingState(title: "Checking for updates…")
+            } else if !app.catalogue.loaded {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    Text("Couldn’t check for updates just now.").foregroundStyle(.secondary)
+                    Button("Try again") { Task { await app.catalogue.load() } }
+                }
+            } else if offered.isEmpty {
+                Text(app.catalogue.installedIDs.isEmpty
+                     ? "Nothing is installed for this identity, so there is nothing to update."
+                     : "No newer versions are being offered. Your versions stay as they are.")
+                    .foregroundStyle(.secondary)
+            } else {
+                SettingsGroup(title: "Updates offered") {
+                    ForEach(offered) { product in
+                        ModuleLibraryRow(
+                            product: product,
+                            line: ModuleLibraryTaxonomy.stateLine(
+                                status: app.catalogue.installations[product.id]?.status,
+                                yourVersion: app.catalogue.installations[product.id]?.version,
+                                latestVersion: product.latestVersion, updateOffered: true)) {
+                            app.navigation.open(.productHub(.module(product.id, .whatsNew)))
+                        }
+                        .accessibilityIdentifier("settings.modules.update.\(product.id)")
+                    }
+                }
+            }
+        }
+        .modulaSoftScrollEdge()
+        .navigationTitle("Updates offered")
+        .task { if !app.catalogue.loaded { await app.catalogue.load() } }
+    }
+}
+
+/// Installed products first, included code named as included. Grant state is
+/// fetched per product on its own page, so this list never asserts a grant
+/// it has not verified.
+private struct ModulePermissionsOverview: View {
+    @Environment(AppEnvironment.self) private var app
+
+    private var yours: [CatalogueProduct] {
+        app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    private var included: [CatalogueProduct] {
+        let bundled = Set(app.runtime.manifests.map(\.id))
+        let ids = Set(ModuleLibraryTaxonomy.includedIDs(
+            productIDs: app.catalogue.products.map(\.id),
+            installed: app.catalogue.installedIDs, bundled: bundled))
+        return app.catalogue.products.filter { ids.contains($0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            if !app.catalogue.loaded && app.catalogue.error == nil {
+                ModulaLoadingState(title: "Loading…")
+            } else if !app.catalogue.loaded {
+                // Fail-closed (review #613.1): a failed load is never a
+                // permissions all-clear.
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    Text("Couldn’t load what they can access. Nothing here is guessed.")
+                        .foregroundStyle(.secondary)
+                    Button("Try again") { Task { await app.catalogue.load() } }
+                }
+            } else {
+                SettingsGroup(title: "Yours") {
+                    if yours.isEmpty {
+                        Text("Nothing is installed for this identity, so nothing holds permissions from you.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(yours) { product in
+                        ModuleLibraryRow(product: product, line: "See what you allowed") {
+                            app.navigation.open(.settings(.modules(.module(product.id, .permissions))))
+                        }
+                    }
+                }
+                if !included.isEmpty {
+                    SettingsGroup(title: "Included with Modula",
+                                  subtitle: "Declared access for code that ships inside Modula. Declared is not granted.") {
+                        ForEach(included) { product in
+                            ModuleLibraryRow(product: product, line: "Included · declared access") {
+                                app.navigation.open(.settings(.modules(.module(product.id, .permissions))))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .modulaSoftScrollEdge()
+        .navigationTitle("What they can access")
+        .task { if !app.catalogue.loaded { await app.catalogue.load() } }
+    }
+}
+
+/// The detail page's permission truth, reused: listing declarations (or the
+/// bundled manifest's, labelled declared), human groups, verified grants
+/// fail-closed, identifiers only in Technical details.
+private struct ModulePermissionsDetail: View {
+    let moduleID: String
+    @Environment(AppEnvironment.self) private var app
+    @State private var grants: [String]?
+    @State private var grantsFailed = false
+    @State private var checking = true
+
+    private var installed: Bool { app.catalogue.installedIDs.contains(moduleID) }
+    /// The published listing fetch failed, so any declarations below are
+    /// only the local or bundled-manifest fallback (review #613.2).
+    private var listingFailed: Bool { app.catalogue.listingFailed.contains(moduleID) }
+    private var declared: [ModuleListing.Permission] {
+        let server = app.catalogue.listings[moduleID]?.permissions ?? []
+        if !server.isEmpty { return server }
+        let local = app.catalogue.requestedLocalPermissions(moduleID)
+        if !local.isEmpty { return local }
+        return (app.runtime.manifests.first { $0.id == moduleID }?.permissions ?? [])
+            .map { ModuleListing.Permission(permission: $0, risk: "unknown", reason: "") }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+            if checking {
+                // Nothing is asserted until the catalogue, the listing and
+                // (for an installation) the grants have all been asked.
+                ModulaLoadingState(title: "Checking what this can access…")
+            } else if !app.catalogue.loaded {
+                Text("Couldn’t load what this can access. Nothing here is guessed.")
+                    .foregroundStyle(.secondary)
+                Button("Try again") { Task { await load() } }
+            } else if declared.isEmpty {
+                if listingFailed {
+                    Text("Couldn’t verify what this product declares — the published listing could not be loaded, so this is not an all-clear.")
+                        .foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                } else {
+                    Text("This product declares no permissions.").foregroundStyle(.secondary)
+                }
+            } else {
+                if listingFailed {
+                    Text("Couldn’t load the published listing, so this shows the declarations already on this iPhone. They may not be the whole list.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text(summaryLine).font(.subheadline).foregroundStyle(.secondary)
+                if listingFailed || (installed && (grantsFailed || grants == nil)) {
+                    Button("Try verifying again") { Task { await load() } }
+                }
+                ForEach(ProductHubPermissionLanguage.groups(declared)) { group in
+                    HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                        Image(systemName: group.symbol)
+                            .foregroundStyle(group.hasHighRisk ? Color.red : Color.secondary)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                            Text(group.title).font(.subheadline.weight(.semibold))
+                            Text(group.line).font(.subheadline).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if group.hasHighRisk {
+                                // Words, not red alone (VoiceOver, colour vision).
+                                Text("Includes high-risk access.")
+                                    .font(.caption.weight(.semibold)).foregroundStyle(.red)
+                            }
+                            if let line = groupLine(group) {
+                                Text(line).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                DisclosureGroup("Technical details") {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                        ForEach(declared) { permission in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(permission.permission).font(.caption.monospaced())
+                                if !permission.reason.isEmpty {
+                                    Text(permission.reason).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.top, ModulaSpacing.xs)
+                }
+                .font(.subheadline)
+                Text("There is no switch here because Modula cannot yet revoke one permission on its own. Removing the product from its page ends all of it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: moduleID) { await load() }
+    }
+
+    private var summaryLine: String {
+        // The detail page's fail-closed summary, reused: a failed retry
+        // over verified grants is labelled last verified, never plain
+        // current truth (review #613.3).
+        switch ProductHubPermissionLanguage.grantSummary(
+            installed: installed, declared: declared.map(\.permission),
+            verifiedGrants: grants, failed: grantsFailed) {
+        case .notInstalled:
+            return "Included with Modula, or not installed for this identity. This is what it declares — a declaration grants nothing."
+        case .checking:
+            return "Checking which permissions are granted…"
+        case .unverified:
+            return "Couldn’t verify which permissions are granted for this installation."
+        case .allGranted(let lastVerifiedOnly):
+            return lastVerifiedOnly
+                ? "Couldn’t verify just now. Last verified: every declared permission was granted."
+                : "Every declared permission is currently granted."
+        case .partial(let missing, let total, let lastVerifiedOnly):
+            return lastVerifiedOnly
+                ? "Couldn’t verify just now. Last verified: \(missing) of \(total) declared permissions were not granted."
+                : "\(missing) of \(total) declared permissions are not granted."
+        }
+    }
+
+    private func groupLine(_ group: ProductHubPermissionLanguage.Group) -> String? {
+        guard installed, let grants else { return nil }
+        let granted = group.permissions.filter { grants.contains($0.permission) }.count
+        let state: String
+        if granted == group.permissions.count { state = "Granted" }
+        else if granted == 0 { state = "Not granted" }
+        else { state = "\(granted) of \(group.permissions.count) granted" }
+        return grantsFailed ? "Last verified: \(state)" : state
+    }
+
+    private func load() async {
+        checking = true
+        grantsFailed = false
+        // Catalogue first (review #613.3): on a cold deep link the parent
+        // loads it concurrently, and deciding installed before it lands
+        // skipped the grant fetch for good. load() dedupes in flight, so
+        // this awaits that same load rather than starting another.
+        if !app.catalogue.loaded { await app.catalogue.load() }
+        guard app.catalogue.loaded else { checking = false; return }
+        await app.catalogue.loadListing(moduleID)
+        if installed {
+            do { grants = try await app.client.grantedModulePermissions(moduleID) }
+            catch { grantsFailed = true }
+        }
+        checking = false
     }
 }
 
@@ -611,60 +994,95 @@ private struct InstalledModuleSettings: View {
     var body: some View {
         let product = app.catalogue.product(moduleID)
         let manifest = app.runtime.manifests.first { $0.id == moduleID }
+        let installed = app.catalogue.installedIDs.contains(moduleID)
         // Step M: never the catalogue latest version (see ModuleInstalledVersion).
-        let installedVersion = app.installedModuleVersion(
-            moduleID: moduleID,
-            isInstalled: app.catalogue.installedIDs.contains(moduleID),
-            manifestVersion: manifest?.version)
+        let yourVersion = app.installedModuleVersion(moduleID: moduleID, isInstalled: installed,
+                                                     manifestVersion: manifest?.version)
         SettingsScrollCanvas {
-            SettingsGroup(title: "") {
-
             switch section {
             case .general:
-                LabeledContent("Name", value: product?.name ?? manifest?.name ?? moduleID)
-                LabeledContent("Version", value: installedVersion ?? "—")
-                LabeledContent("Installed", value: app.catalogue.installedIDs.contains(moduleID) ? "Yes" : "Bundled only")
-            case .permissions:
-                if let manifest, !manifest.permissions.isEmpty {
-                    ForEach(manifest.permissions, id: \.self) { permission in
-                        VStack(alignment: .leading) {
-                            Text(permission).font(.headline)
-                            Text("This module asked for this access. Modula only allows what’s listed here.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                if let product {
+                    HStack(spacing: ModulaSpacing.md) {
+                        ProductArtwork(product: product, size: 64)
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                            Text(product.name).font(.title3.bold())
+                            Text(installed
+                                 ? ModuleLibraryTaxonomy.stateLine(
+                                    status: app.catalogue.installations[moduleID]?.status,
+                                    yourVersion: yourVersion, latestVersion: product.latestVersion,
+                                    updateOffered: ProductHubCatalogue.hasUpdate(
+                                        product, installations: app.catalogue.installations))
+                                 : "Included with Modula · not installed for this identity")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            if !product.publisherName.isEmpty {
+                                Text(product.publisherName).font(.subheadline).foregroundStyle(.secondary)
+                            }
                         }
                     }
-                } else {
-                    Text("This module doesn’t ask for any special access.")
-                        .foregroundStyle(.secondary)
+                    .accessibilityElement(children: .combine)
                 }
+                SettingsGroup(title: "") {
+                    VStack(spacing: 0) {
+                        if installed, app.catalogue.installations[moduleID]?.isRunnable == true {
+                            SettingsNavigationRow(title: "Open", subtitle: nil, symbol: "arrow.up.forward.app") {
+                                app.navigation.open(.module(moduleID, localPath: nil))
+                            }
+                            SettingsDivider()
+                        }
+                        SettingsNavigationRow(title: "Product page",
+                                              subtitle: "Versions, what changed, and removing it",
+                                              symbol: "square.grid.2x2") {
+                            app.navigation.open(.productHub(.module(moduleID, .overview)))
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "What it can access", subtitle: nil, symbol: "switch.2") {
+                            app.navigation.open(.settings(.modules(.module(moduleID, .permissions))))
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Data", subtitle: nil, symbol: "tray.full") {
+                            app.navigation.open(.settings(.modules(.module(moduleID, .data))))
+                        }
+                    }
+                }
+                DisclosureGroup("Technical details") {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                        LabeledContent("Identifier", value: moduleID)
+                        LabeledContent("Runtime", value: manifest?.runtime ?? "—")
+                        LabeledContent("Bridge", value: ModuleRuntimeController.bridgeVersion)
+                    }
+                    .padding(.top, ModulaSpacing.xs)
+                }
+                .font(.subheadline)
+            case .permissions:
+                ModulePermissionsDetail(moduleID: moduleID)
             case .data:
-                Text("Data saved by this module isn’t removed when you clear the cache.")
+                Text("Data this product stores in your account is not removed when you clear the cache on this iPhone. Removing the product from its page asks whether to keep or delete its data, where the server offers that choice.")
                     .foregroundStyle(.secondary)
+                Button("Open the product page") {
+                    app.navigation.open(.productHub(.module(moduleID, .overview)))
+                }
             case .updates:
-                LabeledContent("Installed version", value: app.catalogue.installedIDs.contains(moduleID) ? (installedVersion ?? "Version unknown") : "Not installed")
-                LabeledContent("Latest version", value: product?.latestVersion ?? "Not published")
+                LabeledContent("Your version", value: installed ? (yourVersion ?? "Version unknown") : "Not installed")
+                LabeledContent("Latest offered", value: product?.latestVersion ?? "Not published")
+                Text("Staying is a real choice. Versions, including going back, live on the product page.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("See versions") {
+                    app.navigation.open(.productHub(.module(moduleID, .versionHistory)))
+                }
             case .diagnostics:
+                LabeledContent("Identifier", value: moduleID)
                 LabeledContent("Runtime", value: manifest?.runtime ?? "—")
                 LabeledContent("Bridge", value: ModuleRuntimeController.bridgeVersion)
             case .about:
-                Text(product?.description ?? "No description yet.")
+                Text(product?.displayDescription ?? manifest?.name ?? "No description was published.")
             }
-                    }
         }
         .modulaSoftScrollEdge()
         .modulaCanvas()
-        .navigationTitle(settingsDisplayTitle(section.rawValue))
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Open") { app.navigation.open(.module(moduleID, localPath: nil)) }
-                    Button("Product page") { app.navigation.open(.productHub(.module(moduleID, .overview))) }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-            }
-        }
+        .navigationTitle(section == .general
+                         ? (product?.name ?? manifest?.name ?? "Module")
+                         : settingsDisplayTitle(section.rawValue))
+        .task { if !app.catalogue.loaded { await app.catalogue.load() } }
     }
 }
 
