@@ -826,3 +826,55 @@ final class ArticlePublishIdentityTests: XCTestCase {
         XCTAssertEqual(Set(all.map(\.id)), Set(stored.map(\.id)))
     }
 }
+
+/// Find 164A: no menu may offer feed feedback the server cannot
+/// honour, and a local hide may not claim the feed learned anything.
+/// The SwiftUI menus themselves are not introspectable here, so they
+/// all read `PostFeedbackTruth.actionIDs` and this pins that source
+/// plus every data-menu builder; the string sweep over the sources is
+/// recorded in the PR.
+final class Find164FeedTruthTests: XCTestCase {
+    func testProductionCapabilityIsOffAndNoMenuOffersNotInterested() {
+        let caps = PostBackendCapabilities.production
+        XCTAssertFalse(caps.notInterested)
+        XCTAssertEqual(PostFeedbackTruth.actionIDs(isOwn: false, capabilities: caps), ["hide"])
+        for items in [
+            PostContextActions.menu(isOwn: false, saved: false, capabilities: caps),
+            PostContextActions.immersivePanel(isOwn: false, saved: false, capabilities: caps),
+            PostContextActions.railContextActions(saved: false, capabilities: caps),
+        ] {
+            XCTAssertFalse(items.contains { $0.id == "not-interested" })
+            XCTAssertFalse(items.contains { $0.title.localizedCaseInsensitiveContains("not interested") })
+            XCTAssertTrue(items.contains { $0.id == "hide" })
+        }
+    }
+
+    func testCapabilityOnRestoresRowInOrderAndHideOffRemovesHide() {
+        var caps = PostBackendCapabilities.production
+        caps.notInterested = true
+        XCTAssertEqual(PostFeedbackTruth.actionIDs(isOwn: false, capabilities: caps), ["not-interested", "hide"])
+        XCTAssertTrue(PostContextActions.menu(isOwn: false, saved: false, capabilities: caps)
+            .contains { $0.id == "not-interested" })
+        caps.hideLocally = false
+        XCTAssertEqual(PostFeedbackTruth.actionIDs(isOwn: false, capabilities: caps), ["not-interested"])
+        caps.notInterested = false
+        XCTAssertEqual(PostFeedbackTruth.actionIDs(isOwn: false, capabilities: caps), [])
+    }
+
+    func testOwnPostsGetNoFeedbackRowsWhateverTheCapabilities() {
+        var caps = PostBackendCapabilities.production
+        caps.notInterested = true
+        XCTAssertEqual(PostFeedbackTruth.actionIDs(isOwn: true, capabilities: caps), [])
+        let own = PostContextActions.menu(isOwn: true, saved: false, capabilities: caps)
+        XCTAssertFalse(own.contains { $0.id == "not-interested" || $0.id == "hide" })
+    }
+
+    func testHideCopySaysForNowAndClaimsNoLearning() {
+        for copy in [PostFeedbackTruth.postHiddenForNow, PostFeedbackTruth.reelHiddenForNow] {
+            XCTAssertTrue(copy.hasSuffix("hidden for now"), copy)
+            for lie in ["fewer", "less", "like this", "learn"] {
+                XCTAssertFalse(copy.localizedCaseInsensitiveContains(lie), copy)
+            }
+        }
+    }
+}

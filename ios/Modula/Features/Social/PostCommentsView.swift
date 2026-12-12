@@ -1941,6 +1941,13 @@ struct PostCommentsView: View {
         .accessibilityValue(comment.likeCount > 0 ? "\(comment.likeCount)" : "")
     }
 
+    private func toggleSpoiler(_ id: SocialCommentID) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if revealedSpoilers.contains(id) { revealedSpoilers.remove(id) } else { revealedSpoilers.insert(id) }
+        }
+        HapticEngine.shared.play(.selection)
+    }
+
     private func commentRow(_ comment: SocialComment, store: PostCommentsStore, indented: Bool = false) -> some View {
         // Round 38 speed: per-row values computed once (ViewThatFits builds both layouts).
         let stamp = ActivityRelativeTime.string(from: comment.createdAt)
@@ -2006,15 +2013,19 @@ struct PostCommentsView: View {
                     commentLikeButton(comment, store: store)
                 }
                 if let quoted = comment.quoted {
+                    // Find 253a: the quoted words go through the same visible
+                    // text as everywhere else, in the label as well as on
+                    // screen; a deleted quote contributes nothing at all.
+                    let quotedText = quoted.deleted ? "Comment deleted" : ModulaRichText.plainText(quoted.text)
                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(quoted.authorName ?? "Comment").font(.caption.weight(.semibold))
-                        Text(quoted.deleted ? "Comment deleted" : quoted.text).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        Text(quotedText).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .leading) { Capsule().fill(app.appearance.liveAccent).frame(width: 3) }
                     .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .accessibilityLabel("Quoting \(quoted.authorName ?? "a comment"): \(quoted.text)")
+                    .accessibilityLabel("Quoting \(quoted.authorName ?? "a comment"): \(quotedText)")
                 }
                 let local = ModulaLocalSticker.extract(comment.text)
                 if !local.stickers.isEmpty {
@@ -2031,12 +2042,19 @@ struct PostCommentsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .onTapGesture {
                             guard hasSpoiler else { return }
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                if revealedSpoilers.contains(comment.id) { revealedSpoilers.remove(comment.id) } else { revealedSpoilers.insert(comment.id) }
-                            }
-                            HapticEngine.shared.play(.selection)
+                            toggleSpoiler(comment.id)
                         }
-                        .accessibilityHint(hasSpoiler ? "Contains a spoiler. Double-tap to reveal." : "")
+                        .accessibilityHint(hasSpoiler ? "Contains a spoiler." : "")
+                        // Find 253a: a tap gesture on text is not a reliable
+                        // VoiceOver control, so reveal and hide are named
+                        // actions on the comment itself.
+                        .accessibilityActions {
+                            if hasSpoiler {
+                                Button(revealedSpoilers.contains(comment.id) ? "Hide spoiler" : "Reveal spoiler") {
+                                    toggleSpoiler(comment.id)
+                                }
+                            }
+                        }
                     if foldable {
                         Button(folded ? "Read more" : "Show less") {
                             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
@@ -2055,7 +2073,7 @@ struct PostCommentsView: View {
                         Task { await store.vote(comment, option: option) }
                     }
                 }
-                if let url = ModulaLinkDetector.firstWebURL(in: comment.text), comment.media.isEmpty {
+                if let url = ModulaLinkDetector.firstWebURL(in: ModulaRichText.redactingHiddenContent(in: comment.text)), comment.media.isEmpty {
                     ModulaRichLinkCard(url: url, compact: true)
                 }
                 if !comment.reactions.isEmpty {
@@ -2373,8 +2391,8 @@ struct PostCommentsView: View {
                             url: app.actingActor.actingProfile?.avatarURL ?? app.profile.ownProfile?.avatarURL
                         )
                     },
-                    reply: store?.replyingTo.map { ModulaComposerReply(title: Self.composerContext("Replying to", author: $0.author), excerpt: $0.text) }
-                        ?? store?.quoting.map { ModulaComposerReply(title: Self.composerContext("Quoting", author: $0.author), excerpt: $0.text) },
+                    reply: store?.replyingTo.map { ModulaComposerReply(title: Self.composerContext("Replying to", author: $0.author), excerpt: ModulaRichText.plainText($0.text)) }
+                        ?? store?.quoting.map { ModulaComposerReply(title: Self.composerContext("Quoting", author: $0.author), excerpt: ModulaRichText.plainText($0.text)) },
                     onCancelReply: { store?.replyingTo = nil; store?.quoting = nil },
                     attachmentOptions: attachmentOptions,
                     onAttachmentOption: handleAttachmentOption,

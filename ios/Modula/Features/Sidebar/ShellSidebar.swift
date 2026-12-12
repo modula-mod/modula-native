@@ -323,6 +323,55 @@ struct ShellSidebarItem: Identifiable {
     var keywords: String = ""
 }
 
+/// The sidebar's recent searches: local only, newest first, newline
+/// separated, never synced (find 262A). Deliberately no in-memory cache and
+/// no AppStorage copy: every read goes to UserDefaults, so once the
+/// account-change purge removes the key, a sidebar still mounted for its
+/// closing fade -- or reopened inside that window -- can neither show the
+/// departing identity's terms nor write them back when the next search is
+/// remembered. The view keeps only a version counter to re-render on its
+/// own writes, the same shape as the Discover idle list.
+enum ShellSidebarRecentSearches {
+    static let key = "shell.sidebar.recentSearches"
+    static let limit = 6
+
+    static func load(defaults: UserDefaults = .standard) -> [String] {
+        (defaults.string(forKey: key) ?? "")
+            .split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    /// Remember one search that led somewhere. Under two characters is not
+    /// a search worth keeping; an exact repeat in any case moves to the
+    /// front instead of duplicating. Returns whether anything was stored.
+    @discardableResult
+    static func record(_ raw: String, defaults: UserDefaults = .standard) -> Bool {
+        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 2 else { return false }
+        var list = load(defaults: defaults)
+            .filter { $0.caseInsensitiveCompare(query) != .orderedSame }
+        list.insert(query, at: 0)
+        store(list, defaults: defaults)
+        return true
+    }
+
+    static func remove(_ term: String, defaults: UserDefaults = .standard) {
+        store(load(defaults: defaults).filter { $0 != term }, defaults: defaults)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+    }
+
+    private static func store(_ terms: [String], defaults: UserDefaults) {
+        let capped = Array(terms.prefix(limit))
+        if capped.isEmpty {
+            defaults.removeObject(forKey: key)
+        } else {
+            defaults.set(capped.joined(separator: "\n"), forKey: key)
+        }
+    }
+}
+
 /// The sidebar's list, floating on the panel's frosting exactly like
 /// Modules and Search (2026-12-11): one plain surface of clean rows — an
 /// icon in a fixed column, a name, a real badge when there is one — under
@@ -344,8 +393,10 @@ struct ShellSidebarView: View {
     @AppStorage(ModulaMascotSettings.kindKey) private var mascotRaw = ModulaMascotKind.pip.rawValue
     @AppStorage("shell.sidebar.developerExpanded") private var developerExpanded = false
     @State private var query = ""
-    /// Local-only, newest first, newline separated (never synced).
-    @AppStorage("shell.sidebar.recentSearches") private var recentSearchesRaw = ""
+    /// Bumped on this view's own recent-search writes only; the terms
+    /// themselves are read from UserDefaults on every render, never cached
+    /// here (find 262A, see ShellSidebarRecentSearches).
+    @State private var recentSearchesVersion = 0
     @State private var searching = false
     @FocusState private var searchFocused: Bool
     /// Scales with Dynamic Type; 50 pt at the default size, the panels' row
@@ -660,22 +711,22 @@ struct ShellSidebarView: View {
     // MARK: Search
 
     private var recentSearches: [String] {
-        recentSearchesRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+        _ = recentSearchesVersion
+        return ShellSidebarRecentSearches.load()
     }
 
     private func rememberQuery() {
-        let q = trimmedQuery
-        guard q.count >= 2 else { return }
-        var list = recentSearches.filter { $0.caseInsensitiveCompare(q) != .orderedSame }
-        list.insert(q, at: 0)
-        recentSearchesRaw = list.prefix(6).joined(separator: "\n")
+        if ShellSidebarRecentSearches.record(trimmedQuery) { recentSearchesVersion += 1 }
     }
 
     private var recentSearchSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: ModulaSpacing.xs) {
                 PanelSectionTitle(title: "Recent searches")
-                Button("Clear") { recentSearchesRaw = "" }
+                Button("Clear") {
+                    ShellSidebarRecentSearches.clear()
+                    recentSearchesVersion += 1
+                }
                     .font(.footnote.weight(.semibold))
                     .buttonStyle(.plain)
                     .foregroundStyle(.primary)
@@ -691,7 +742,8 @@ struct ShellSidebarView: View {
                 .accessibilityLabel("Search \(term)")
                 .contextMenu {
                     Button("Remove", systemImage: "xmark", role: .destructive) {
-                        recentSearchesRaw = recentSearches.filter { $0 != term }.joined(separator: "\n")
+                        ShellSidebarRecentSearches.remove(term)
+                        recentSearchesVersion += 1
                     }
                 }
             }

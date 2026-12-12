@@ -687,7 +687,7 @@ struct CommunityEventCard: View {
                         Text(event.title).font(.headline)
                         Text(event.startsAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.subheadline).foregroundStyle(.secondary)
-                        Text("\(event.goingCount) going · \(event.interestedCount) interested")
+                        Text(event.attendanceSummary)
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()

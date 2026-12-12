@@ -8,7 +8,8 @@ import SwiftUI
 /// reaches a little less far in from the edge. Behind the innermost part only one faint layer
 /// shows, and at the outer edge all three add up. So the blur ramps from 0 to full with no hard
 /// line. A last tint layer settles into `tint` (a wallpaper tone) or follows light/dark, so it
-/// never reads as a grey band. With Reduce Transparency it's a solid tint ramp, still with no hard edge.
+/// never reads as a grey band. With Reduce Transparency (the system setting or Modula's own
+/// Appearance choice, find 218) it's a solid tint ramp, still with no hard edge.
 struct ModulaEdgeBlur: View {
     var edge: VerticalEdge = .top
     /// The colour the outer edge settles into (e.g. the Board wallpaper's tone). Nil follows the appearance.
@@ -20,10 +21,22 @@ struct ModulaEdgeBlur: View {
     /// Fraction of the height (from the outer edge) held at full strength before the ramp starts,
     /// e.g. ~0.45 when the blur sits behind a whole header (nav bar + search field) and then fades below it.
     var solid: CGFloat = 0
-    /// Overrides the system Reduce Transparency setting (e.g. Modula's own Appearance › Contrast choice).
+    /// An explicit caller override, which still wins outright. Nil (the default)
+    /// follows Reduce Transparency from either source — the system setting or
+    /// Modula's own Appearance choice — through the shared glass resolver, so a
+    /// caller no longer has to hand-OR the two to be obeyed (find 218).
     var reduceTransparency: Bool? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+
+    private var opaqueRamp: Bool {
+        reduceTransparency ?? ModulaGlassAccessibility.resolve(
+            systemReduceTransparency: systemReduceTransparency,
+            systemContrast: systemContrast,
+            inApp: inAppContrastTransparency).opaque
+    }
 
     /// Fade below a 44 pt bar while nothing is pinned under it (Profile, Settings, Discover).
     static let restingFade: CGFloat = 34
@@ -34,7 +47,7 @@ struct ModulaEdgeBlur: View {
         let dark = scheme == .dark
         let tone = tint ?? (dark ? Color.black : Color.white)
         ZStack {
-            if reduceTransparency ?? systemReduceTransparency {
+            if opaqueRamp {
                 Rectangle().fill(tone).mask(ramp(ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.solidStops, solid: solid)))
             } else {
                 ForEach(0..<ModulaEdgeBlurRamp.layers, id: \.self) { index in

@@ -855,3 +855,94 @@ final class ProductHubDistrictSpineTests: XCTestCase {
             .grow(UnitPoint(x: 0, y: 0.5)))
     }
 }
+
+/// Hub more/better (2026-12-12): the complete catalogue over #442
+/// cursors, real reviews, publisher provenance and the new sort/search
+/// facts. Pure logic only; no server is contacted.
+final class ProductHubMoreTests: XCTestCase {
+    private func product(_ id: String, name: String, kind: String = "module",
+                         publisher: String = "modula", publisherName: String = "Modula",
+                         version: String? = "1.0.0") -> CatalogueProduct {
+        CatalogueProduct(moduleId: id, productKind: kind, name: name,
+                         description: "\(name) description", publisherId: publisher,
+                         publisherName: publisherName, latestVersion: version,
+                         status: "published", installable: true, platforms: ["ios"],
+                         betaClassification: nil, installability: nil)
+    }
+
+    func testCursorRulesRealFakeRepeatedAndCapped() {
+        // #442 keyset cursors are opaque; the old server's was the limit.
+        XCTAssertEqual(ProductHubCataloguePaging.follow("eyJ2Ijox", seen: [], added: 100, pages: 1), "eyJ2Ijox")
+        XCTAssertNil(ProductHubCataloguePaging.follow("100", seen: [], added: 100, pages: 1))
+        XCTAssertNil(ProductHubCataloguePaging.follow("abc", seen: ["abc"], added: 100, pages: 2))
+        XCTAssertNil(ProductHubCataloguePaging.follow("abc", seen: [], added: 0, pages: 2))
+        XCTAssertNil(ProductHubCataloguePaging.follow("abc", seen: [], added: 100,
+                                                        pages: ProductHubCataloguePaging.maxPages))
+        XCTAssertNil(ProductHubCataloguePaging.follow(nil, seen: [], added: 3, pages: 1))
+    }
+
+    func testTruncationOnlyWhenMoreMayReallyExist() {
+        // Small catalogue, old fake cursor: complete.
+        XCTAssertFalse(ProductHubCataloguePaging.isTruncated(cursor: "100", lastPageCount: 7, pages: 1))
+        XCTAssertTrue(ProductHubCataloguePaging.isTruncated(cursor: "100", lastPageCount: 100, pages: 1))
+        XCTAssertTrue(ProductHubCataloguePaging.isTruncated(
+            cursor: "abc", lastPageCount: 100, pages: ProductHubCataloguePaging.maxPages))
+        XCTAssertFalse(ProductHubCataloguePaging.isTruncated(cursor: nil, lastPageCount: 100, pages: 1))
+    }
+
+    func testPageDecodeKeepsPanelAndExtensionKinds() throws {
+        let json = """
+        {"items":[
+          {"moduleId":"a.panel","productKind":"panel","name":"Panel","description":"d",
+           "publisherId":"p","publisherName":"P","latestVersion":"1.0.0","status":"published",
+           "installable":true,"platforms":["ios"],"betaClassification":null,"installability":null},
+          {"moduleId":"a.ext","productKind":"extension","name":"Ext","description":"d",
+           "publisherId":"p","publisherName":"P","latestVersion":"1.0.0","status":"published",
+           "installable":true,"platforms":["ios"],"betaClassification":null,"installability":null}],
+         "nextCursor":"eyJ2Ijox"}
+        """
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        let page = try XCTUnwrap(ProductHubCataloguePaging.page(from: value))
+        XCTAssertEqual(page.products.map(\.productKind), ["panel", "extension"])
+        XCTAssertEqual(page.nextCursor, "eyJ2Ijox")
+        XCTAssertEqual(ProductHubKinds.singular("extension"), "Browser extension")
+        XCTAssertNil(ProductHubCataloguePaging.page(from: .object(["items": .string("no")])))
+    }
+
+    func testReviewsParseRejectBadRatingsAndMergeOnce() throws {
+        let json = """
+        {"reviews":[
+          {"reviewId":"r1","version":"2.0.2","rating":5,"reviewText":"  Lovely. ",
+           "authorHandle":"sam.modula","isOwnReview":false,"createdAt":"2026-12-01T10:00:00Z"},
+          {"reviewId":"bad","version":"2.0.2","rating":9,"reviewText":null,
+           "authorHandle":null,"isOwnReview":false,"createdAt":null},
+          {"reviewId":"r2","version":"2.0.0","rating":4,"reviewText":null,
+           "authorHandle":null,"isOwnReview":true,"createdAt":null}],
+         "nextCursor":"next"}
+        """
+        let page = ProductReviewPage(json: try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+        XCTAssertEqual(page.reviews.map(\.id), ["r1", "r2"])
+        XCTAssertEqual(page.reviews[0].text, "Lovely.")
+        XCTAssertEqual(page.reviews[0].authorLine, "@sam.modula")
+        XCTAssertEqual(page.reviews[1].authorLine, "Your review")
+        XCTAssertEqual(page.nextCursor, "next")
+        XCTAssertEqual(ProductReviewPage.merging(page.reviews, page.reviews).map(\.id), ["r1", "r2"])
+    }
+
+    func testMoreFromPublisherExcludesSelfDuplicatesAndOthers() {
+        let all = [product("a", name: "A"), product("b", name: "B"), product("b", name: "B again"),
+                   product("c", name: "C", publisher: "other", publisherName: "Other")]
+        XCTAssertEqual(
+            ProductHubCatalogue.moreFromPublisher(all, excluding: "a", publisherID: "modula").map(\.id),
+            ["b"])
+    }
+
+    func testPublisherSortAndVersionSearch() {
+        let items = ProductHubCatalogue.items(
+            products: [product("a", name: "Alpha", publisher: "z", publisherName: "Zeta", version: "2.0.2"),
+                       product("b", name: "Beta", publisher: "a", publisherName: "Acme")],
+            games: [], installations: [:], libraryIDs: [])
+        XCTAssertEqual(ProductHubSections.sorted(items, by: .publisher).map(\.id), ["b", "a"])
+        XCTAssertEqual(ProductHubSearch.rank(items, query: "2.0.2").map(\.id), ["a"])
+    }
+}

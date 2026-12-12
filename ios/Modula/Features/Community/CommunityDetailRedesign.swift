@@ -408,7 +408,7 @@ struct CommunityDetailRedesignView: View {
                 }
                 HStack(spacing: 10) {
                     rsvpButton(event)
-                    Label("\(event.goingCount) going", systemImage: "person.2")
+                    Label(event.capacitySummary ?? "\(event.goingCount) going", systemImage: "person.2")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     Button {
@@ -441,7 +441,9 @@ struct CommunityDetailRedesignView: View {
         .disabled(
             event.status != "scheduled" || app.communities.actionInProgress
                 || !app.communities.capabilities.canVoteAndRSVP
+                || event.goingBlockedByCapacity
         )
+        .accessibilityHint(event.goingBlockedByCapacity ? "This event is full." : "")
         .accessibilityIdentifier("community.detail.event.rsvp.\(event.id)")
     }
 
