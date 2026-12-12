@@ -597,6 +597,9 @@ struct TransferFlowView: View {
     @State private var error: String?
     @State private var createdTransfer: IdentityTransfer?
     @State private var stepUpRetry: IdentityStepUpRetry?
+    /// Bumped whenever the offer did not go through, so the committed slide
+    /// never locks the person out of retrying (or out of a dismissed step-up).
+    @State private var slideReset = 0
 
     private var store: IdentityStore { app.identities }
 
@@ -644,18 +647,18 @@ struct TransferFlowView: View {
                     Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 14)
                 }
                 SettingsGroup(title: "") {
-                    SettingsToggleCard {
-                        Button {
-                            Task { await initiate() }
-                        } label: {
-                            Text(working ? "Sending…" : "Send Transfer Offer")
-                                .font(.body.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                        }
-                        .buttonStyle(.plain)
-                        .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-                        .disabled(working)
-                    }
+                    // Deliberateness for a final, no-undo offer — never a
+                    // replacement for authentication: the server's step-up
+                    // sheet still runs after, exactly as it did for the tap.
+                    // The foundation control carries its own always-visible
+                    // standard confirm button and accessibility action.
+                    ModulaSlideToConfirm(
+                        title: "Slide to send transfer offer",
+                        confirmTitle: working ? "Sending…" : "Send Transfer Offer",
+                        isEnabled: !working,
+                        resetToken: slideReset
+                    ) { Task { await initiate() } }
+                    .padding(.vertical, 6)
                 }
             } else {
                 SettingsGroup(title: "Recipient", subtitle: "Enter the handle of the account that will own this identity.") {
@@ -702,6 +705,7 @@ struct TransferFlowView: View {
     }
 
     private func initiate() async {
+        guard !working else { return }
         working = true
         defer { working = false }
         error = nil
@@ -712,6 +716,10 @@ struct TransferFlowView: View {
             )
             HapticEngine.shared.play(.success)
         } catch {
+            // Nothing was sent: unlock the slide. The step-up sheet is modal
+            // while it is up, its retry re-runs this under `working`, and a
+            // dismissed sheet leaves a usable control instead of a dead one.
+            slideReset += 1
             if APIError.requiresStepUp(error) != nil {
                 stepUpRetry = IdentityStepUpRetry(
                     reason: "Confirm it's you to offer this transfer. It's valid for a short window."
@@ -854,6 +862,9 @@ struct IncomingTransferDetailView: View {
     @State private var error: String?
     @State private var stepUpRetry: IdentityStepUpRetry?
     @State private var confirmsDecline = false
+    /// Bumped whenever acceptance did not go through, so the committed slide
+    /// never locks the person out of retrying (or out of a dismissed step-up).
+    @State private var slideReset = 0
 
     private var store: IdentityStore { app.identities }
 
@@ -880,17 +891,17 @@ struct IncomingTransferDetailView: View {
                     Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 14)
                 }
                 SettingsGroup(title: "") {
+                    // The irreversible side gets the deliberate control; the
+                    // server's step-up sheet still runs after it, and Decline
+                    // keeps its proportionate confirmation dialog below.
+                    ModulaSlideToConfirm(
+                        title: "Slide to accept transfer",
+                        confirmTitle: working ? "Accepting…" : "Accept Transfer",
+                        isEnabled: !working,
+                        resetToken: slideReset
+                    ) { Task { await accept() } }
+                    .padding(.vertical, 6)
                     SettingsToggleCard {
-                        Button {
-                            Task { await accept() }
-                        } label: {
-                            Text(working ? "Accepting…" : "Accept Transfer")
-                                .font(.body.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                        }
-                        .buttonStyle(.plain)
-                        .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-                        .disabled(working)
                         Button(role: .destructive) { confirmsDecline = true } label: {
                             Label("Decline", systemImage: "xmark.circle")
                         }
@@ -925,6 +936,7 @@ struct IncomingTransferDetailView: View {
     }
 
     private func accept() async {
+        guard !working else { return }
         working = true
         defer { working = false }
         error = nil
@@ -933,6 +945,8 @@ struct IncomingTransferDetailView: View {
             HapticEngine.shared.play(.success)
             dismiss()
         } catch {
+            // Nothing was accepted: unlock the slide (see the offer flow).
+            slideReset += 1
             if APIError.requiresStepUp(error) != nil {
                 stepUpRetry = IdentityStepUpRetry(
                     reason: "Confirm it's you to accept this transfer. It's valid for a short window."
