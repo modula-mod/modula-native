@@ -49,6 +49,7 @@ struct IntelligenceMissionsView: View {
                         Image(systemName: "xmark")
                             .font(.body.weight(.semibold))
                     }
+                    .accessibilityLabel("Close")
                     .accessibilityIdentifier("intelligence.missions.close")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -58,6 +59,7 @@ struct IntelligenceMissionsView: View {
                         Image(systemName: "plus")
                             .font(.body.weight(.semibold))
                     }
+                    .accessibilityLabel("New mission")
                     .accessibilityIdentifier("intelligence.missions.create")
                 }
             }

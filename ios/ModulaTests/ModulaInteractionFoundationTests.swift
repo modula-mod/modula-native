@@ -172,4 +172,53 @@ final class ModulaInteractionFoundationTests: XCTestCase {
         XCTAssertEqual(ModulaTabIndicatorMath.badgeAccessibilityValue(count: 0), "0 new")
         XCTAssertEqual(ModulaTabIndicatorMath.badgeAccessibilityValue(count: nil), "")
     }
+
+    // MARK: - Find 51: App Intents
+
+    func testAppIntentRoutesAreOpenOnlyRealDestinations() {
+        XCTAssertEqual(ModulaAppIntentBridge.route(for: "open.product-hub", parameter: nil), .productHub(.featured))
+        XCTAssertEqual(ModulaAppIntentBridge.route(for: "open.installed-modules", parameter: nil),
+                       .productHub(.collection(.installed)))
+        XCTAssertEqual(ModulaAppIntentBridge.route(for: "open.moliboo-world", parameter: nil), MolibooWorldEntry.route)
+        XCTAssertEqual(ModulaAppIntentBridge.route(for: "open.in-mail", parameter: nil), .messages(.inMail(.inbox)))
+        // Nothing that sends, captures or writes presence is routable.
+        for id in ["send.message", "capture.note", "capture.task", "set.focus", "ask.moliboo", "open.gubic"] {
+            XCTAssertNil(ModulaAppIntentBridge.route(for: id, parameter: nil), id)
+        }
+    }
+
+    func testAppIntentSearchQueryIsTrimmedCappedAndEmptyIsNil() {
+        XCTAssertNil(ModulaAppIntentBridge.normalizedSearchQuery(nil))
+        XCTAssertNil(ModulaAppIntentBridge.normalizedSearchQuery("   \n "))
+        XCTAssertEqual(ModulaAppIntentBridge.normalizedSearchQuery("  vault  "), "vault")
+        XCTAssertEqual(ModulaAppIntentBridge.normalizedSearchQuery(String(repeating: "a", count: 500))?.count, 200)
+        XCTAssertEqual(ModulaAppIntentBridge.route(for: "search.modula", parameter: "  "),
+                       .search(.root(nil)))
+    }
+
+    @MainActor
+    func testIntentInboxExpiresAndClearsOnAccountChange() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        ModulaIntentInbox.deliver(.search(.root("private query")), now: start)
+        XCTAssertEqual(ModulaIntentInbox.take(now: start.addingTimeInterval(60)), .search(.root("private query")))
+        XCTAssertNil(ModulaIntentInbox.take(now: start), "taken once")
+
+        ModulaIntentInbox.deliver(.messages(.inbox), now: start)
+        XCTAssertNil(ModulaIntentInbox.take(now: start.addingTimeInterval(ModulaIntentInbox.lifetime + 1)),
+                     "a stale route never fires on a later open")
+        XCTAssertNil(ModulaIntentInbox.pending, "expiry drops it, not just refuses it")
+
+        ModulaIntentInbox.deliver(.drafts(.root), now: start)
+        ModulaIntentInbox.clear()
+        XCTAssertNil(ModulaIntentInbox.take(now: start), "sign-out clears the previous account route")
+    }
+
+    // MARK: - Find 56: accessibility sizes
+
+    func testSegmentedTargetGrowsAtAccessibilitySizes() {
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: false, accessibilitySize: false), 36)
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: false), 32)
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: false, accessibilitySize: true), 44)
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: true), 44)
+    }
 }

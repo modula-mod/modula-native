@@ -542,7 +542,20 @@ struct ModulaFormField<Focus: Hashable>: View {
         return Color.primary.opacity(contrast == .increased ? 0.28 : 0.1)
     }
 }
-struct ModulaIconButton: View { let title: String; let symbol: String; var action: () -> Void; var body: some View { Button(action: action) { Image(systemName: symbol).frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch) }.accessibilityLabel(title) } }
+struct ModulaIconButton: View {
+    let title: String
+    let symbol: String
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
+    }
+}
 struct ModulaAvatar: View {
     var initials: String
     var url: URL? = nil
@@ -1255,6 +1268,7 @@ struct ModulaInfoRow: View {
                 .symbolEffect(.bounce, options: .nonRepeating, value: shown)
                 .frame(width: 40, height: 40)
                 .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(title).font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
