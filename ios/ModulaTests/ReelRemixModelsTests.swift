@@ -329,14 +329,44 @@ final class ReelRemixModelsTests: XCTestCase {
     func testPublishedAndCandidateDraftsAreImmutableAndTrialTimeIsHonest() {
         var draft = ReelRemixDraft.fresh(source: sampleReel(), kind: .duet, template: nil)
         XCTAssertFalse(draft.isImmutable)
-        draft.linkCandidatePostID = "post-9"
+        draft.linkCandidate = ReelLinkCandidate(
+            postID: "post-9", caption: "My take", publishedAt: Date(),
+            recordedAt: Date(), thumbnailURL: nil, duration: 12)
         XCTAssertTrue(draft.isImmutable)
         XCTAssertTrue(draft.outcomeNotes.joined().contains("Nothing is linked yet"))
         XCTAssertTrue(draft.outcomeNotes.joined().contains("Private or scheduled"))
-        draft.linkCandidatePostID = nil; draft.status = .published
+        draft.linkCandidate = nil; draft.status = .published
         draft.serverLinked = true; draft.trial = true; draft.trialState = .started
         draft.trialStartedAt = Date(timeIntervalSince1970: 0)
         XCTAssertTrue(draft.isImmutable)
         XCTAssertTrue(draft.outcomeNotes(now: Date(timeIntervalSince1970: 90_000)).joined().contains("have passed"))
+    }
+
+    func testLinkCandidateIdentifiesThePublishedVideoAndExpires() throws {
+        let recorded = Date(timeIntervalSince1970: 1_784_000_100)
+        let candidate = ReelLinkCandidate(reel: sampleReel(), recordedAt: recorded)
+        XCTAssertEqual(candidate.postID, "reel-1")
+        XCTAssertEqual(candidate.caption, "Original caption")
+        XCTAssertEqual(candidate.publishedAt, Date(timeIntervalSince1970: 1_784_000_000))
+        XCTAssertFalse(candidate.isExpired(now: recorded.addingTimeInterval(24 * 60 * 60 - 1)))
+        XCTAssertTrue(candidate.isExpired(now: recorded.addingTimeInterval(24 * 60 * 60)))
+        XCTAssertFalse(ReelServerFailure.candidateExpired.mayHaveLanded)
+
+        var draft = ReelRemixDraft.fresh(source: sampleReel(), kind: .duet, template: nil)
+        draft.trial = true
+        draft.linkCandidate = candidate
+        let live = draft.outcomeNotes(now: recorded).joined(separator: " ")
+        XCTAssertTrue(live.contains("Nothing is linked yet"))
+        XCTAssertTrue(live.contains("not backdated"))
+        let expired = draft.outcomeNotes(now: candidate.expiresAt).joined(separator: " ")
+        XCTAssertTrue(expired.contains("confirmation window ended"))
+        XCTAssertTrue(expired.contains("no longer be linked"))
+        XCTAssertFalse(expired.contains("not backdated"))
+
+        // The snapshot survives persistence, so identification does not
+        // depend on the reel still being in the feed.
+        let decoded = try JSONDecoder().decode(
+            ReelRemixDraft.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(decoded.linkCandidate, candidate)
     }
 }

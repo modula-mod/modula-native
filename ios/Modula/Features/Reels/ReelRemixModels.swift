@@ -81,6 +81,8 @@ enum ReelServerFailure: String, Codable, Hashable, Sendable {
     case accountChanged
     /// Timeout / connection lost after the request may have been sent.
     case outcomeUnknown
+    /// Local refusal, never sent: the link candidate is too old to confirm.
+    case candidateExpired
     case unknown
 
     /// Plain reason, to follow "… because ".
@@ -98,6 +100,7 @@ enum ReelServerFailure: String, Codable, Hashable, Sendable {
         case .rateLimited: "too many requests were made — wait a moment"
         case .accountChanged: "the account changed"
         case .outcomeUnknown: "the connection was lost before the server answered"
+        case .candidateExpired: "the 24-hour confirmation window has ended"
         case .unknown: "something went wrong"
         }
     }
@@ -116,7 +119,8 @@ enum ReelServerFailure: String, Codable, Hashable, Sendable {
         switch self {
         case .outcomeUnknown, .server, .invalidResponse, .unknown: true
         case .forbidden, .conflict, .validation, .notFound, .unavailable,
-             .offline, .unauthenticated, .rateLimited, .accountChanged: false
+             .offline, .unauthenticated, .rateLimited, .accountChanged,
+             .candidateExpired: false
         }
     }
 
@@ -378,6 +382,41 @@ enum ReelRemixDraftStatus: String, Codable, Sendable {
     }
 }
 
+/// The exact public video recorded after a handoff, snapshotted from the
+/// published post at publish time so Remix drafts can identify it (caption,
+/// publish time, thumbnail when the server already had one, duration) and
+/// open it, instead of asking the person to confirm a bare id. A candidate
+/// with no snapshot is never recorded, and a pre-snapshot persisted id is
+/// ignored on decode rather than offered for linking. Confirmation is
+/// bounded to 24 hours: after that the draft cannot link it, so a trial is
+/// never requested days after publish as if it were fresh.
+struct ReelLinkCandidate: Codable, Hashable, Sendable {
+    let postID: String
+    let caption: String?
+    let publishedAt: Date
+    let recordedAt: Date
+    let thumbnailURL: URL?
+    let duration: TimeInterval?
+
+    static let confirmationWindow: TimeInterval = 24 * 60 * 60
+    var expiresAt: Date { recordedAt.addingTimeInterval(Self.confirmationWindow) }
+    func isExpired(now: Date = Date()) -> Bool { now >= expiresAt }
+}
+
+extension ReelLinkCandidate {
+    init(reel: Reel, recordedAt: Date = Date()) {
+        let video = reel.canonicalPost?.media.first(where: \.isVideo)
+        self.init(
+            postID: reel.id,
+            caption: reel.caption,
+            publishedAt: reel.createdAt,
+            recordedAt: recordedAt,
+            thumbnailURL: video?.thumbnailURL ?? video?.previewURL ?? reel.media?.posterURL,
+            duration: video?.duration ?? reel.media?.duration
+        )
+    }
+}
+
 struct ReelRemixDraft: Identifiable, Codable, Hashable, Sendable {
     let id: String
     let sourceReelID: String
@@ -411,18 +450,27 @@ struct ReelRemixDraft: Identifiable, Codable, Hashable, Sendable {
     /// explicit confirmation before any link is attempted. The owned
     /// composer only reports public publishes, so a private/scheduled
     /// publish followed by an unrelated public one must never auto-link.
-    var linkCandidatePostID: String? = nil
+    var linkCandidate: ReelLinkCandidate? = nil
 
     /// Published (or awaiting link confirmation) drafts are records, not
     /// editable notes: kind/caption/trial must not rewrite the outcome.
-    var isImmutable: Bool { status != .draft || linkCandidatePostID != nil }
+    var isImmutable: Bool { status != .draft || linkCandidate != nil }
 
     var outcomeNotes: [String] { outcomeNotes(now: Date()) }
 
     func outcomeNotes(now: Date) -> [String] {
         if status == .draft {
-            return linkCandidatePostID == nil ? [] :
-                ["A public video was published after this handoff. Nothing is linked yet — confirm in Remix drafts only if it is this video. Private or scheduled videos are never linked."]
+            guard let candidate = linkCandidate else { return [] }
+            let published = candidate.publishedAt.formatted(date: .abbreviated, time: .shortened)
+            let expiry = candidate.expiresAt.formatted(date: .abbreviated, time: .shortened)
+            if candidate.isExpired(now: now) {
+                return ["A public video published \(published) was recorded after this handoff, but its confirmation window ended \(expiry). Nothing was linked, and it can no longer be linked from this draft. Dismiss it in Remix drafts to edit this draft again."]
+            }
+            var notes = ["A public video published \(published) was recorded after this handoff. Nothing is linked yet — Remix drafts shows that video and can open it; confirm only if it is the video for this draft, by \(expiry). After that it cannot be linked from this draft. Private or scheduled videos are never linked."]
+            if trial {
+                notes.append("If you confirm and the link lands, the trial is requested at confirmation time, not backdated to when the video was published.")
+            }
+            return notes
         }
         var notes: [String] = []
         if serverLinked {

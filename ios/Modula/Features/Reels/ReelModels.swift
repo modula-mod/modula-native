@@ -524,20 +524,28 @@ final class ReelStore {
     /// Record a public publish as a link *candidate* only. The owned
     /// composer reports public videos only, so a private/scheduled
     /// publish leaves the handoff in place and the next public video may
-    /// be unrelated — it must never auto-link. The person confirms (or
-    /// rejects) the exact video in Remix drafts.
+    /// be unrelated — it must never auto-link. The composer ingests the
+    /// published post immediately before this call, so the candidate is
+    /// snapshotted from that reel (caption, publish time, thumbnail and
+    /// duration when present); if the published reel is not here, nothing
+    /// is recorded, because an unidentified video must never be offered
+    /// for confirmation. Always returns false because nothing has linked:
+    /// the sole caller discards the result and flashes only that the post
+    /// was posted, never a link failure.
     @discardableResult
     func linkPublishedRemix(postID: String) async -> Bool {
         guard let draftID = pendingRemixDraftID else { return false }
         pendingRemixDraftID = nil
         let handoffAt = pendingRemixHandoffAt
         pendingRemixHandoffAt = nil
+        // Snapshot before any await, while the just-ingested reel is here.
+        let published = items.first { $0.id == postID } ?? pendingOwn.first { $0.id == postID }
         let scope = await captureAccountScope()
-        guard await isCurrent(scope), let handoffAt,
+        guard await isCurrent(scope), let handoffAt, let published,
               Date().timeIntervalSince(handoffAt) < 4 * 60 * 60,
               var draft = ReelRemixDraftStore.shared.draft(id: draftID),
               !draft.isImmutable else { return false }
-        draft.linkCandidatePostID = postID
+        draft.linkCandidate = ReelLinkCandidate(reel: published)
         ReelRemixDraftStore.shared.upsert(draft)
         return false
     }
@@ -545,11 +553,13 @@ final class ReelStore {
     func rejectRemixLinkCandidate(draftID: String) {
         guard var draft = ReelRemixDraftStore.shared.draft(id: draftID),
               draft.status == .draft else { return }
-        draft.linkCandidatePostID = nil
+        draft.linkCandidate = nil
         ReelRemixDraftStore.shared.upsert(draft)
     }
 
-    /// Link only after explicit confirmation of the candidate video.
+    /// Link only after explicit confirmation of the identified candidate
+    /// video, and only inside its 24-hour window. An expired candidate is
+    /// refused locally and left visible until the person dismisses it.
     /// Every post-await write re-checks account scope and that the exact
     /// draft still exists, so a switch/purge/delete cannot resurrect it.
     @discardableResult
@@ -557,15 +567,17 @@ final class ReelStore {
         let scope = await captureAccountScope()
         guard scope.binding != nil else { return .unauthenticated }
         guard let original = ReelRemixDraftStore.shared.draft(id: draftID),
-              original.status == .draft, let postID = original.linkCandidatePostID
+              original.status == .draft, let candidate = original.linkCandidate
         else { return .notFound }
+        guard !candidate.isExpired() else { return .candidateExpired }
+        let postID = candidate.postID
         let outcome = await linkRemix(sourceID: original.sourceReelID, remixReelID: postID, kind: original.kind)
         guard await isCurrent(scope),
               ReelRemixDraftStore.shared.draft(id: draftID) == original
         else { return .accountChanged }
         if outcome.failure == .accountChanged { return .accountChanged }
         var draft = original
-        draft.linkCandidatePostID = nil
+        draft.linkCandidate = nil
         draft.publishedPostID = postID
         draft.serverLinked = outcome.succeeded
         draft.linkFailure = outcome.failure

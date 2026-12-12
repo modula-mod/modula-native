@@ -228,7 +228,7 @@ struct ReelRemixEditorView: View {
     private var truthNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("What happens today").font(.headline)
-            Text("The composer publishes your own standalone video. The original reel is not added to it — there is no side-by-side or clip-first layout yet — and the template idea, caption note and attribution below are not carried into the composer. Only a public video can be linked: private, followers-only or scheduled videos are never linked. A public publish is recorded as a candidate only, and nothing links until you confirm that exact video in Remix drafts — so a later unrelated public video cannot be linked by mistake.")
+            Text("The composer publishes your own standalone video. The original reel is not added to it — there is no side-by-side or clip-first layout yet — and the template idea, caption note and attribution below are not carried into the composer. Only a public video can be linked: private, followers-only or scheduled videos are never linked. A public publish is recorded as a candidate only, and nothing links until you check that video in Remix drafts — it shows the caption and publish time and can open the video — and confirm it within 24 hours, so a later unrelated public video cannot be linked by mistake.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
         .accessibilityIdentifier("reels.remix.truth")
@@ -826,24 +826,8 @@ struct ReelRemixDraftsView: View {
                                 ReelRemixDraftStore.shared.remove(draft)
                             }
                         }
-                        if draft.linkCandidatePostID != nil {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Button("Link that published video") {
-                                    guard !linkingIDs.contains(draft.id) else { return }
-                                    linkingIDs.insert(draft.id)
-                                    Task {
-                                        _ = await app.reels.confirmRemixLink(draftID: draft.id)
-                                        linkingIDs.remove(draft.id)
-                                    }
-                                }
-                                .frame(minHeight: 44)
-                                .disabled(linkingIDs.contains(draft.id))
-                                Button("Not this video") {
-                                    app.reels.rejectRemixLinkCandidate(draftID: draft.id)
-                                }
-                                .frame(minHeight: 44)
-                                .disabled(linkingIDs.contains(draft.id))
-                            }
+                        if let candidate = draft.linkCandidate {
+                            candidateSection(draft: draft, candidate: candidate)
                         }
                     }
                 }
@@ -878,6 +862,87 @@ struct ReelRemixDraftsView: View {
                 if let reel = app.reels.reel(id: draft.sourceReelID) {
                     ReelRemixEditorView(source: reel, draft: draft)
                 }
+            }
+        }
+    }
+
+    /// The recorded video itself, not a bare prompt: thumbnail when the
+    /// published post already had one, its caption (or that it had none),
+    /// publish time and duration, an open action, and the deadline.
+    /// Expired candidates can be opened and dismissed, never linked.
+    @ViewBuilder
+    private func candidateSection(draft: ReelRemixDraft, candidate: ReelLinkCandidate) -> some View {
+        let expired = candidate.isExpired()
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Published video to check").font(.headline)
+            if let thumbnailURL = candidate.thumbnailURL {
+                AsyncImage(url: thumbnailURL) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    Color.secondary.opacity(0.15)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 180)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
+            }
+            if let caption = candidate.caption,
+               !ModulaRichText.plainText(caption).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Caption: \(ModulaRichText.plainText(caption))").font(.subheadline)
+            } else {
+                Text("The published video has no caption.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Text("Published \(candidate.publishedAt.formatted(date: .abbreviated, time: .shortened))")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if let duration = candidate.duration, duration > 0 {
+                Text("\(Int(duration.rounded())) seconds long")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if expired {
+                Text("Its confirmation window ended \(candidate.expiresAt.formatted(date: .abbreviated, time: .shortened)), so it can no longer be linked from this draft.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text("Confirm by \(candidate.expiresAt.formatted(date: .abbreviated, time: .shortened)).")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if draft.trial {
+                    Text("A trial would be requested when you confirm, not backdated to publish time.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            Button("Open that video") { openCandidate(candidate) }
+                .frame(minHeight: 44)
+                .disabled(linkingIDs.contains(draft.id))
+            if !expired {
+                Button("Link that published video") {
+                    guard !linkingIDs.contains(draft.id) else { return }
+                    linkingIDs.insert(draft.id)
+                    Task {
+                        _ = await app.reels.confirmRemixLink(draftID: draft.id)
+                        linkingIDs.remove(draft.id)
+                    }
+                }
+                .frame(minHeight: 44)
+                .disabled(linkingIDs.contains(draft.id))
+            }
+            Button(expired ? "Dismiss expired video" : "Not this video") {
+                app.reels.rejectRemixLinkCandidate(draftID: draft.id)
+            }
+            .frame(minHeight: 44)
+            .disabled(linkingIDs.contains(draft.id))
+        }
+    }
+
+    private func openCandidate(_ candidate: ReelLinkCandidate) {
+        dismiss()
+        Task {
+            if await app.reels.ensureDetail(id: candidate.postID) {
+                if case .reels = app.navigation.currentRoute {
+                    // Already on Reels: ensureDetail made it the active reel.
+                } else {
+                    app.navigation.push(.reels(.reel(candidate.postID)))
+                }
+            } else {
+                app.navigation.flash("That video could not be opened. Nothing was linked.", symbol: "exclamationmark.circle")
             }
         }
     }
