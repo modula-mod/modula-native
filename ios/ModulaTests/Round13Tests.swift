@@ -66,7 +66,8 @@ final class Round13Tests: XCTestCase {
             defaults: defaults,
             widgetDefaults: nil,
             diskDirectories: [],
-            temporaryDirectory: tempRoot
+            temporaryDirectory: tempRoot,
+            spotlightPurge: {}
         )
 
         XCTAssertNil(defaults.object(forKey: DiscoverSearchRecents.key))
@@ -155,7 +156,8 @@ final class Round13Tests: XCTestCase {
             defaults: defaults,
             widgetDefaults: nil,
             diskDirectories: [],
-            temporaryDirectory: tempRoot
+            temporaryDirectory: tempRoot,
+            spotlightPurge: {}
         )
 
         XCTAssertEqual(SearchRecentPeople.load(defaults: defaults), [],
