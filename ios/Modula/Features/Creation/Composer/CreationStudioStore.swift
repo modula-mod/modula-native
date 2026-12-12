@@ -555,6 +555,63 @@ final class CreationStudioStore {
         }
     }
 
+    /// Find 167: apply on-device redaction to one local still. Nil on
+    /// success, otherwise what to tell the user with the editor still open
+    /// and the draft untouched. Fail-closed throughout: no fallback to
+    /// the original bytes, eligibility re-checked after the flatten (an
+    /// upload may have started meanwhile), the account re-checked too,
+    /// and no suspension between that re-validation and the swap.
+    func redactMedia(
+        _ id: String,
+        boxes: [RedactionBox],
+        currentAccountID: @MainActor () -> String?
+    ) async -> String? {
+        guard let item = draft.media.first(where: { $0.id == id }) else {
+            return "That photo is no longer in this draft."
+        }
+        let kind = draft.kind
+        let accountID = draft.accountID
+        let maxPixel: CGFloat = ModulaPreferences.highResolutionUploads ? 4096 : 2048
+        preparingMedia = true
+        defer { preparingMedia = false }
+        do {
+            try ImageRedaction.ensureCurrent(expected: accountID, current: currentAccountID())
+            let prepared = try await Task.detached(priority: .userInitiated) { [mediaStore] in
+                try ImageRedaction.prepare(
+                    media: item, draftKind: kind, boxes: boxes,
+                    mediaStore: mediaStore, maxPixel: maxPixel
+                )
+            }.value
+            try ImageRedaction.ensureCurrent(expected: accountID, current: currentAccountID())
+            guard draft.accountID == accountID,
+                  let index = draft.media.firstIndex(where: { $0.id == id }) else {
+                return "That photo is no longer in this draft."
+            }
+            let live = draft.media[index]
+            if let refusal = ImageRedaction.refusal(media: live, draftKind: draft.kind) {
+                throw ImageRedactionError.refused(refusal)
+            }
+            let redacted = try ImageRedaction.commit(
+                replacing: live, prepared: prepared, accountID: accountID, mediaStore: mediaStore
+            )
+            draft.media[index] = redacted
+            draft.accessibility.altTextByMediaID[live.id] = nil
+            if !redacted.altText.isEmpty {
+                draft.accessibility.altTextByMediaID[redacted.id] = redacted.altText
+            }
+            persist(debounce: false)
+            return nil
+        } catch ImageRedactionError.refused(.alreadyUploaded) {
+            return "This photo has already started uploading, so the original may have reached the server. Remove it and add it again to redact it first."
+        } catch ImageRedactionError.accountChanged {
+            return "The account changed while you were editing, so nothing was applied."
+        } catch ImageRedactionError.noBoxes {
+            return "Add at least one cover first."
+        } catch {
+            return "The redacted photo could not be made, so your draft is unchanged and nothing was uploaded."
+        }
+    }
+
     func setAltText(_ id: String, text: String) {
         guard let index = draft.media.firstIndex(where: { $0.id == id }) else { return }
         draft.media[index].altText = text

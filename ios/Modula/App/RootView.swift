@@ -93,6 +93,10 @@ struct RootView: View {
         // hosted here so a send elsewhere is still confirmed.
         .messagingScheduleDispatcher()
         .messagingExtrasToast()
+        // Find 241: opt-in, on-device continuous-use break reminder.
+        // The host receives this view's scene phase and suppresses
+        // itself while locked, signed out, in a call, or under a sheet.
+        .overlay { BreakReminderHost(scenePhase: scenePhase) }
         .modulaConsumesIntentRoutes()
         .background(palette.canvas.ignoresSafeArea())
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in

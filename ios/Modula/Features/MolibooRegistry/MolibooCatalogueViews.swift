@@ -74,10 +74,26 @@ struct MolibooCollectionBrowser: View {
                     }
                 }
                 .modulaHorizontalRail()
-                Text("\(shown.count) of \(roster.count)")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, ModulaSpacing.md)
-                    .accessibilityIdentifier("moliboo.collection.count")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(shown.count) of \(roster.count) characters")
+                        .font(.subheadline.weight(.semibold))
+                    Text("The built-in roster. Your bonded Moliboo is not a catalogue item — its certificate lives in Studio.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, ModulaSpacing.md)
+                .accessibilityIdentifier("moliboo.collection.count")
+                if shown.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Moliboos match", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("Try another name, number or family.")
+                    } actions: {
+                        Button("Show everyone") { search = ""; family = nil }
+                            .buttonStyle(.modulaSecondary)
+                    }
+                    .accessibilityIdentifier("moliboo.collection.empty")
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                     ForEach(shown) { c in
                         if let kind = c.kind {
@@ -110,7 +126,9 @@ struct MolibooCollectionBrowser: View {
         return VStack(spacing: ModulaSpacing.xxs) {
             ModulaMascotFigure(kind: kind, pose: .still(), size: 34)
                 .frame(width: 72, height: 66)
-            Text(c.name).font(.caption.weight(.bold)).lineLimit(1)
+            Text(c.name).font(.caption.weight(.bold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 3) {
                 Text("#\(c.catalogueNumber)").font(.caption2.monospaced())
                 Image(systemName: state.symbol).font(.caption2)
@@ -234,13 +252,15 @@ struct MolibooCollectionEntry: View {
                 }
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("All Moliboos").font(.subheadline.weight(.semibold))
-                    Text("\(MolibooRegistryStore.bundled?.characters.filter { $0.kind != nil }.count ?? 0) characters · personalities, moves and artwork")
+                    Text("\(MolibooRegistryStore.bundled?.characters.filter { $0.kind != nil }.count ?? 0) built-in characters · personalities, moves and artwork")
                         .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
             }
             .padding(ModulaSpacing.sm)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

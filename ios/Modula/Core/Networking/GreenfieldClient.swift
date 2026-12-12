@@ -1040,9 +1040,11 @@ actor GreenfieldClient {
     }
 
     /// Authenticated JSON with an `Idempotency-Key` header (account data requests, support cases).
-    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, idempotencyKey: String) async throws -> JSONValue {
+    /// `expectedAccount` binds the write to the account it was prepared
+    /// for, exactly as the plain overload does; nil keeps the old behaviour.
+    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, idempotencyKey: String, expectedAccount: AccountBinding? = nil) async throws -> JSONValue {
         guard Self.isSafeIdempotencyKey(idempotencyKey) else { throw APIError.invalidResponse }
-        return try await authenticated(method, path: path, body: body, headers: ["Idempotency-Key": idempotencyKey])
+        return try await authenticated(method, path: path, body: body, headers: ["Idempotency-Key": idempotencyKey], expectedAccount: expectedAccount)
     }
 
     /// Authenticated JSON for an acting-as write (Company Pages §3):

@@ -319,3 +319,38 @@ final class Find65StableThreadTests: XCTestCase {
         XCTAssertTrue(result.pending.isEmpty)
     }
 }
+
+/// Cluster 5: the composer offers only what this client can finish.
+final class StoryComposerAvailabilityTests: XCTestCase {
+    func testVideoIsLocalWorkNeverAGreyShare() {
+        for music in [false, true] {
+            for video in [false, true] {
+                var caps = StoryBackendCapabilities.production
+                caps.music = music
+                caps.video = video
+                let plan = StoryComposerAvailability.resolve(hasVideo: true, capabilities: caps)
+                XCTAssertEqual(plan.primaryAction, .saveVideoToPhotos,
+                               "no client video upload path exists, whatever a server flag says")
+                XCTAssertFalse(plan.showsCaptionAndAudience, "a caption and audience would go nowhere")
+                XCTAssertFalse(plan.showsMusic, "music is not in the exported file")
+            }
+        }
+    }
+
+    func testPhotoSharesAndMusicFollowsTheCapability() {
+        var caps = StoryBackendCapabilities.production
+        XCTAssertEqual(StoryComposerAvailability.resolve(hasVideo: false, capabilities: caps),
+                       StoryComposerAvailability(primaryAction: .share, showsCaptionAndAudience: true, showsMusic: false))
+        caps.music = true
+        XCTAssertTrue(StoryComposerAvailability.resolve(hasVideo: false, capabilities: caps).showsMusic)
+    }
+
+    func testLayerTapRoutesUseTheGestureClamps() {
+        var layer = StoryLayer(id: "l", content: .emoji("x"), x: 0.1, y: 0.9, scale: 3.5, rotation: 33)
+        layer.centre()
+        XCTAssertEqual(layer.x, 0.5); XCTAssertEqual(layer.y, 0.5)
+        layer.stepScale(1.25); XCTAssertEqual(layer.scale, 4, "same ceiling as pinch")
+        layer.scale = 0.35; layer.stepScale(0.8); XCTAssertEqual(layer.scale, 0.3, "same floor as pinch")
+        layer.straighten(); XCTAssertEqual(layer.rotation, 0)
+    }
+}
