@@ -1315,49 +1315,69 @@ extension AppEnvironment {
     }
 }
 
-// MARK: - The District Spine (edge reel, 2026-12-11)
+// MARK: - The District Spine (edge notch reel, 2026-12-12)
 //
-// Modula's own control, designed from the Hub's geography: a hairline
-// track with one node per real district — Discover, each kind that
-// actually has something browsable (plus Gubic, whose empty state is a
-// designed place), Yours, and Updates, because Updates is a real place
-// in the live Hub and a control that loses it would be a regression.
-// No Studio node (work mode is a deliberate threshold), no node for an
-// empty kind, no "0", no looping: the ends are ends.
+// Andrei, on the phone build of the floating capsule this replaces:
+// "the edge picker is bad should be exactly like that, like inside the
+// actual edge. Also the width of the screen should be full width." So
+// the control is no longer an object floating over the shelf: it is a
+// notch cut into the physical screen edge itself -- flush, its outer
+// side offscreen, the canvas flowing into it through concave S-curves
+// top and bottom -- and the districts run on a looping reel through
+// that fixed notch. The district in the middle is a vertical accent
+// pill carrying its name; its neighbours peek above and below inside
+// the notch as quiet icons. The shelf underneath is full width with
+// only the normal content inset: no reserved gutter, the notch simply
+// overlays the edge it is cut into. Modula's own code, districts,
+// accent and tick throughout; the reference supplied the mechanism,
+// nothing else.
 //
-// Conflict map, verified against the live shell on this head, and why
-// this is the safe bounded version rather than true edge arbitration:
-//   * Right edge: `SpatialSurfaceContainer` lays a 28pt strip
-//     (`SpatialSheetMetrics.edgeActivationWidth`) ABOVE the content with
-//     a high-priority drag, below the top bar and above the bottom
-//     chrome, live at tab roots. `spatial.canBegin` exclusion regions
-//     are only consulted when that drag ENDS — the strip still absorbs
-//     every touch under it, so registering an exclusion rectangle
-//     cannot hand touches to a content-level spine, and axis
-//     arbitration would mean rewriting the shell strip's hit testing.
-//   * Left edge: `ShellSidebarContainer` lays the same shape at 22pt
-//     (stack roots only); pushed screens belong to system Back.
-//   * So the spine claims a bounded window just INSIDE those strips
-//     (30pt from the right, 24pt from the left) and never touches the
-//     shell's gestures at all: sidebar, identity sheet, Back, Modules
-//     and Search panels behave precisely as before, from the real edge.
-//     The cost, stated plainly: a horizontal drag that starts on the
-//     spine itself is rejected rather than opening a shell surface —
-//     start it on the edge, as today. True in-window axis arbitration
-//     belongs in the spatial coordinator as its own reviewed change.
-//   * A touch starting in the spine's window is the spine's; anywhere
-//     else the shelf scrolls. Axis is decided once, early, and locked.
-//   * The spine exists only while browsing districts: detail is pushed
-//     over it, panels cover it, Hub search hides it, and the Coming
-//     soon collection (not a district) falls back to segment + rail.
+// Districts are unchanged and still only real ones: Discover, each
+// kind that actually has something browsable (plus Gubic, whose empty
+// state is a designed place), Yours, and Updates, because Updates is
+// a real place in the live Hub. No Studio node (work mode is a
+// deliberate threshold), no node for an empty kind, no "0". The reel
+// loops, as the reference does: past Updates comes Discover again.
+//
+// Conflict map, and the bounded window that resolves it:
+//   * The shell owns both edges: `SpatialSurfaceContainer` lays a
+//     28pt strip on the right (Profile), `ShellSidebarContainer` a
+//     22pt strip on the left (sidebar), each above the content with a
+//     high-priority drag. The old capsule dodged them by floating
+//     inside, which is exactly what looked wrong.
+//   * Now the notch registers its one measured window (side + global
+//     vertical span) with `SpatialNavigationCoordinator`, and the
+//     strip on that side is built as the segments either side of the
+//     window (`SpatialEdgeActivationStrip`). Inside the 220pt window
+//     the reel is the only claimant; everywhere else on the edge the
+//     sidebar and Profile swipes behave precisely as before, and on a
+//     pushed Hub the system Back swipe keeps the whole edge except
+//     this window. Axis is decided once, early, and locked: a
+//     horizontal drag that starts in the notch is rejected, never
+//     half a reel turn and half a panel.
+//   * The notch exists only while browsing districts: detail is
+//     pushed over it, panels cover it, Hub search hides it, and the
+//     Coming soon collection (not a district) falls back to segment
+//     + rail. Its window is unregistered the moment it leaves, so no
+//     other screen ever has a hole in its edge.
+//   * Vertically it is placed from the container's measured height
+//     and the shell's occupied bottom chrome, so the notch can never
+//     reach the floating tab capsule, on any phone.
 //
 // One ScrollView still, but each district keeps its own scroll anchor
-// by item id (P1, `ProductHubScrollAnchors`): a scrub previews each
-// shelf where it was left, a cancelled scrub returns the starting
-// district and its anchor untouched, and only a settled user scroll is
-// ever recorded. Query, sort and filters persist because they are the
-// one session's, and a scrub never fetches — every district renders
-// from the warm item list.
+// by item id (P1, `ProductHubScrollAnchors`): the reel previews each
+// shelf where it was left as it turns, a cancelled turn returns the
+// starting district and its anchor untouched, and only a settled user
+// scroll is ever recorded. Query, sort and filters persist because
+// they are the one session's, and turning the reel never fetches --
+// every district renders from the warm item list.
+//
+// Dragging is never the only way: tapping the pill opens the named
+// list, tapping a peeking neighbour goes there, VoiceOver gets an
+// adjustable control plus a named action per district, Reduce Motion
+// snaps detent to detent with no reel travel or growth, and side
+// (left / right / off), haptics and sounds stay the user's toggles in
+// Settings > Gestures.
 
 enum ProductHubSpineSide: String, CaseIterable, Identifiable {
     case right, left, off
@@ -1369,8 +1389,8 @@ enum ProductHubSpineSide: String, CaseIterable, Identifiable {
         case .off: "Off"
         }
     }
-    /// Clearance from the physical edge: the shell's strip plus a breath.
-    var edgeClearance: CGFloat { self == .left ? 24 : 30 }
+    /// The shell strip this side's notch window is cut out of.
+    var notchSide: SpatialEdgeNotchWindow.Side { self == .left ? .left : .right }
 }
 
 enum ProductHubSpinePreferences {
@@ -1391,10 +1411,22 @@ struct ProductHubDistrict: Equatable, Identifiable {
 }
 
 enum ProductHubDistricts {
-    static let pitch: CGFloat = 44
-    static let maximumVisible = 7
+    /// Finger travel per district on the reel.
+    static let pitch: CGFloat = 58
+    /// One row of the named panel a tap on the pill opens.
+    static let rowHeight: CGFloat = 44
     static let minimum = 4
     static let cancelDistance: CGFloat = 72
+    /// The fixed notch: tall enough for the named pill and a peeking
+    /// neighbour each side, no taller. Depth is how far the cut comes
+    /// in from the physical edge at rest; it opens a little under the
+    /// finger. The hit window is a full 44pt target either way -- the
+    /// extra points are invisible, over the shelf's own edge.
+    static let notchHeight: CGFloat = 220
+    static let notchDepth: CGFloat = 32
+    static let notchAwakeDepth: CGFloat = 38
+    static let notchFlare: CGFloat = 38
+    static let hitWidth: CGFloat = 44
 
     static func make(items: [ProductHubItem], query: String, gubicEnabled: Bool) -> [ProductHubDistrict] {
         let browsable = items.filter { $0.state.isBrowsable }
@@ -1433,99 +1465,118 @@ enum ProductHubDistricts {
         districts.count >= minimum && items.contains { $0.state.isBrowsable }
     }
 
-    /// The named panel is capped at the nodes' own window and scrolls
-    /// inside it, so it can never outgrow the free window or reach the
-    /// tab capsule (review 6307956112 #3).
+    /// The named panel is capped at the notch's own height and
+    /// scrolls inside it, so it can never outgrow the window it grew
+    /// from or reach the tab capsule.
     static func panelHeight(count: Int) -> CGFloat {
-        min(CGFloat(max(count, 0)) * pitch, CGFloat(maximumVisible) * pitch)
+        min(CGFloat(max(count, 0)) * rowHeight, notchHeight)
     }
 
     static func index(of districts: [ProductHubDistrict], place: ProductHubPlace, kind: String?) -> Int? {
         districts.firstIndex { $0.place == place && $0.kind == kind }
     }
 
-    /// A fixed scrubber, not a reel (review 6307956112 #1): the nodes
-    /// keep their places in the bounded window, so the selection is
-    /// the moving thing and it follows the finger — drag down towards
-    /// the node below and the selection goes there, exactly as a tap
-    /// on that node would. Clamped, never wrapping.
-    static func detent(start: Int, translationY: CGFloat, count: Int) -> Int {
+    /// Where the notch's top sits in its container: centred a little
+    /// above the middle, where a thumb already is, then clamped so it
+    /// never touches the top or the shell's bottom chrome (the tab
+    /// capsule plus whatever accessory is drawn), however short the
+    /// container. A container too short for both clamps keeps the
+    /// chrome clear and gives up the top margin, never the reverse.
+    static func notchTop(containerHeight: CGFloat, bottomClearance: CGFloat) -> CGFloat {
+        let wanted = containerHeight * 0.46 - notchHeight / 2
+        let lowest = containerHeight - bottomClearance - notchHeight
+        return min(max(wanted, 8), max(lowest, 0))
+    }
+
+    /// The reel, unwrapped: a continuous position in districts, so
+    /// turning past the last one is just a larger number and the loop
+    /// has no seam to snap across. Content follows the finger, as a
+    /// wheel does -- drag down and the reel comes down with you, so
+    /// the district above arrives in the notch; drag up for the next.
+    static func reelPosition(start: Int, translationY: CGFloat) -> CGFloat {
+        CGFloat(start) - translationY / pitch
+    }
+
+    /// An unwrapped reel slot as a real district index. This is the
+    /// whole loop: slot 5 of five districts is district 0 again, slot
+    /// -1 is the last.
+    static func wrapped(_ slot: Int, count: Int) -> Int {
         guard count > 0 else { return 0 }
-        return min(max(start + Int((translationY / pitch).rounded()), 0), count - 1)
+        return ((slot % count) + count) % count
     }
 
-    /// How far the selection ring sits from the current node's centre.
-    /// Only the ring moves — the track and nodes never offset, so there
-    /// is no whole-spine sawtooth. The ring's absolute position
-    /// (detent x pitch + this) is the finger's, continuous across a
-    /// detent; past either end it resists and stops just past half a pitch,
-    /// with no tick — silence is the edge of the map.
-    static func ringOffset(start: Int, translationY: CGFloat, count: Int) -> CGFloat {
-        guard count > 0 else { return 0 }
-        let index = detent(start: start, translationY: translationY, count: count)
-        let raw = translationY - CGFloat(index - start) * pitch
-        let limit = pitch / 2
-        guard abs(raw) > limit else { return raw }
-        // Reachable only clamped at an end: damped, then held.
-        let damped = limit + (abs(raw) - limit) / 3
-        return (raw < 0 ? -1 : 1) * min(damped, limit + 6)
+    /// The detent a reel position is in, unwrapped.
+    static func detent(position: CGFloat) -> Int {
+        Int(position.rounded())
     }
 
-    static func window(count: Int, current: Int) -> Range<Int> {
-        guard count > maximumVisible else { return 0..<max(count, 0) }
-        let lower = min(max(current - maximumVisible / 2, 0), count - maximumVisible)
-        return lower..<(lower + maximumVisible)
+    /// Where a released reel settles: the finger's predicted end,
+    /// believed only so far -- a flick may carry the reel a district
+    /// and a half past where the finger left it, never spin it round
+    /// the Hub -- then the nearest detent.
+    static func settleTarget(start: Int, translationY: CGFloat,
+                             predictedY: CGFloat) -> Int {
+        let actual = reelPosition(start: start, translationY: translationY)
+        let predicted = reelPosition(start: start, translationY: predictedY)
+        let carried = min(max(predicted, actual - 1.5), actual + 1.5)
+        return detent(position: carried)
     }
 
-    /// Sliding well away from the edge, inward, abandons the scrub.
+    /// How far a slot sits from the notch's centre, in points, for a
+    /// distance in districts. Non-linear on purpose: the first
+    /// district of travel is given room for the named pill, the rest
+    /// compress towards the notch's ends, so neighbours peek inside
+    /// the cut instead of being pushed out of it.
+    static func slotOffset(distance: CGFloat) -> CGFloat {
+        let magnitude = abs(distance)
+        let points = magnitude <= 1
+            ? magnitude * 76
+            : 76 + (magnitude - 1) * 42
+        return distance < 0 ? -points : points
+    }
+
+    /// The named pill's height for a district: its name, stood on
+    /// end, with a breath each side -- longer names get a longer
+    /// pill, within bounds the notch can hold.
+    static func pillHeight(title: String) -> CGFloat {
+        min(112, max(72, CGFloat(title.count) * 7.5 + 28))
+    }
+
+    /// A tap in the notch: the pill itself (the middle) opens the
+    /// named list; a peeking neighbour above or below is a step that
+    /// way round the loop. Nil means the middle.
+    static func tapStep(locationY: CGFloat) -> Int? {
+        let fromCentre = locationY - notchHeight / 2
+        if fromCentre < -48 { return -1 }
+        if fromCentre > 48 { return 1 }
+        return nil
+    }
+
+    /// Sliding well away from the edge, inward, abandons the turn.
     static func isCancel(translationX: CGFloat, side: ProductHubSpineSide) -> Bool {
         side == .left ? translationX > cancelDistance : translationX < -cancelDistance
     }
 
-    /// Nil while undecided; then vertical (the spine's) or not, once.
+    /// Nil while undecided; then vertical (the reel's) or not, once.
     static func isVertical(translation: CGSize) -> Bool? {
         guard max(abs(translation.width), abs(translation.height)) > 10 else { return nil }
         return abs(translation.height) >= abs(translation.width) / 1.2
     }
 
-    /// The awake name flag belongs to its node, not the spine's centre
-    /// (P1): how far the flag's centre sits from the window's centre,
-    /// following the ring mid-scrub, clamped so an end district's flag
-    /// neither floats away from its node nor clips outside the window
-    /// at larger type. Transform only; the flag never takes touches.
-    static func flagOffset(current: Int, count: Int, ringOffset: CGFloat = 0,
-                           flagHeight: CGFloat = 40) -> CGFloat {
-        let range = window(count: count, current: current)
-        guard !range.isEmpty else { return 0 }
-        let height = CGFloat(range.count) * pitch
-        let position = min(max(current - range.lowerBound, 0), range.count - 1)
-        let nodeCentre = (CGFloat(position) + 0.5) * pitch + ringOffset
-        let half = min(flagHeight / 2, height / 2)
-        return min(max(nodeCentre, half), height - half) - height / 2
-    }
-
-    /// How the named panel arrives (P2): it grows from its door — the
-    /// current node on the spine's edge — or, under Reduce Motion, it
-    /// simply fades at final geometry. The panel is laid out at final
-    /// size either way; entrance is transform and opacity only.
+    /// How the named panel arrives: it grows from its door -- the
+    /// notch's centre on the spine's edge -- or, under Reduce Motion,
+    /// it simply fades at final geometry. The panel is laid out at
+    /// final size either way; entrance is transform and opacity only.
     enum PanelEntrance: Equatable {
         case fade
         case grow(UnitPoint)
     }
 
-    static func panelEntrance(reduceMotion: Bool, side: ProductHubSpineSide,
-                              current: Int, count: Int) -> PanelEntrance {
+    static func panelEntrance(reduceMotion: Bool, side: ProductHubSpineSide) -> PanelEntrance {
         guard !reduceMotion else { return .fade }
-        let range = window(count: count, current: current)
-        guard !range.isEmpty else { return .fade }
-        let position = min(max(current - range.lowerBound, 0), range.count - 1)
-        // Panel and node window are the same height and centred
-        // together, so the node's fraction is the door's fraction.
         // Physical sides: the overlay is forced left-to-right, so a
         // left spine's panel grows from its leading edge.
-        return .grow(UnitPoint(
-            x: side == .left ? 0 : 1,
-            y: (CGFloat(position) + 0.5) / CGFloat(range.count)))
+        return .grow(UnitPoint(x: side == .left ? 0 : 1, y: 0.5))
     }
 }
 
@@ -1621,6 +1672,39 @@ final class ProductHubSpineTick {
     }
 }
 
+/// The cut itself: flush with the physical edge, its outer side the
+/// edge, the canvas flowing in through concave S-curves -- tangent
+/// to the edge where they leave it, tangent to the notch's inner
+/// wall where they arrive, so there is no corner anywhere. Drawn for
+/// the right edge and mirrored for the left.
+struct ProductHubNotchShape: Shape {
+    let side: ProductHubSpineSide
+    var flare: CGFloat = ProductHubDistricts.notchFlare
+
+    func path(in rect: CGRect) -> Path {
+        let width = rect.width
+        let curve = min(flare, rect.height / 2)
+        // Measured from the inner wall: 0 is the wall, `width` the
+        // physical screen edge.
+        func x(_ fromWall: CGFloat) -> CGFloat {
+            side == .left ? rect.maxX - fromWall : rect.minX + fromWall
+        }
+        var path = Path()
+        path.move(to: CGPoint(x: x(width), y: rect.minY))
+        path.addCurve(
+            to: CGPoint(x: x(0), y: rect.minY + curve),
+            control1: CGPoint(x: x(width), y: rect.minY + curve * 0.55),
+            control2: CGPoint(x: x(0), y: rect.minY + curve * 0.45))
+        path.addLine(to: CGPoint(x: x(0), y: rect.maxY - curve))
+        path.addCurve(
+            to: CGPoint(x: x(width), y: rect.maxY),
+            control1: CGPoint(x: x(0), y: rect.maxY - curve * 0.45),
+            control2: CGPoint(x: x(width), y: rect.maxY - curve * 0.55))
+        path.closeSubpath()
+        return path
+    }
+}
+
 struct ProductHubDistrictSpine: View {
     let districts: [ProductHubDistrict]
     let currentIndex: Int
@@ -1640,34 +1724,53 @@ struct ProductHubDistrictSpine: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
     @State private var startIndex: Int?
-    @State private var candidate: Int?
     @State private var applied: Int?
-    @State private var startWindowLower = 0
-    @State private var ringOffset: CGFloat = 0
+    /// The reel's continuous, unwrapped position while a finger (or
+    /// its settle) owns it; nil at rest, when the current district
+    /// simply is the position.
+    @State private var dragPosition: CGFloat?
     @State private var rejected = false
     @State private var axisLocked = false
     @State private var cancelling = false
     @State private var awake = false
     @State private var awakeToken = 0
+    @State private var settleToken = 0
+    /// Whose notch window is registered with the shell, so one Hub
+    /// leaving can never clear another Hub's window.
+    @State private var owner = UUID().uuidString
     @ScaledMetric(relativeTo: .subheadline) private var flagHeight: CGFloat = 40
 
-    private var effective: Int { cancelling ? (startIndex ?? currentIndex) : (candidate ?? currentIndex) }
-    private var district: ProductHubDistrict { districts[min(max(effective, 0), districts.count - 1)] }
+    private var district: ProductHubDistrict {
+        districts[min(max(currentIndex, 0), districts.count - 1)]
+    }
+
+    /// What the reel shows: the finger's position, snapped detent to
+    /// detent under Reduce Motion, held at the start while a cancel
+    /// is on offer, and the current district at rest.
+    private var reelPosition: CGFloat {
+        if cancelling, let startIndex { return CGFloat(startIndex) }
+        guard let dragPosition else { return CGFloat(currentIndex) }
+        return reduceMotion
+            ? CGFloat(ProductHubDistricts.detent(position: dragPosition))
+            : dragPosition
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             if side == .left {
-                spine
+                notch
                 inward
             } else {
                 inward
-                spine
+                notch
             }
         }
+        .frame(height: ProductHubDistricts.notchHeight)
         // A short spring for the grow; Reduce Motion keeps the fade
-        // alone, at final geometry (DESIGN 2.3). Interruptible either
-        // way: an outside tap or a scrub mid-entrance simply wins.
+        // alone, at final geometry. Interruptible either way: an
+        // outside tap or a turn mid-entrance simply wins.
         .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: panelOpen)
         .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: hintVisible)
         .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: awake)
@@ -1689,7 +1792,7 @@ struct ProductHubDistrictSpine: View {
                             if index == currentIndex { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
                         }
                         .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: ProductHubDistricts.rowHeight)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1703,6 +1806,9 @@ struct ProductHubDistrictSpine: View {
             .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
             .transition(panelTransition)
         } else if awake {
+            // The count the pill has no room for, at the notch's own
+            // centre -- the district it names is always the middle
+            // one now, so the flag never has to chase a node.
             Text(cancelling ? "Release to stay" : flagText(district))
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
@@ -1711,18 +1817,14 @@ struct ProductHubDistrictSpine: View {
                 .background { surface(Capsule()) }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                // Anchored to its node (P1), transform only.
-                .offset(y: ProductHubDistricts.flagOffset(
-                    current: effective, count: districts.count,
-                    ringOffset: reduceMotion || cancelling ? 0 : ringOffset,
-                    flagHeight: flagHeight))
                 .transition(.opacity)
         } else if hintVisible {
             // One quiet line, once per identity, never a tour. Tapping
-            // a node, opening the panel or scrubbing answers it for
-            // good; the close button is for people who need none of it.
+            // the pill, opening the panel or turning the reel answers
+            // it for good; the close button is for people who need
+            // none of it.
             HStack(spacing: 2) {
-                Text("Drag to move around the Hub")
+                Text("Drag the edge to move around the Hub")
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 14)
@@ -1747,14 +1849,12 @@ struct ProductHubDistrictSpine: View {
         }
     }
 
-    /// The panel grows from its door (P2): final layout from frame
-    /// one, scale from the current node plus opacity, one glass
-    /// surface, no animated frame, blur or material. System menus
-    /// stay system menus — this is the one Hub panel that is ours.
+    /// The panel grows from its door: final layout from frame one,
+    /// scale from the notch's centre plus opacity, one glass surface,
+    /// no animated frame, blur or material. System menus stay system
+    /// menus -- this is the one Hub panel that is ours.
     private var panelTransition: AnyTransition {
-        switch ProductHubDistricts.panelEntrance(
-            reduceMotion: reduceMotion, side: side,
-            current: currentIndex, count: districts.count) {
+        switch ProductHubDistricts.panelEntrance(reduceMotion: reduceMotion, side: side) {
         case .fade:
             .opacity
         case .grow(let origin):
@@ -1773,34 +1873,61 @@ struct ProductHubDistrictSpine: View {
             ? item.title : "\(item.title) · nothing matches"
     }
 
-    private var spine: some View {
-        let range = ProductHubDistricts.window(count: districts.count, current: effective)
-        return VStack(spacing: 0) {
-            ForEach(range, id: \.self) { index in
-                node(index)
+    /// The notch and the reel inside it. The cut is opaque black --
+    /// a hair lifted in the dark, where the canvas is black too, with
+    /// a hairline rim so the concave contour reads against anything
+    /// scrolling underneath. The reel is clipped to the cut: a
+    /// district exists in the notch or not at all.
+    private var notch: some View {
+        let depth = awake && !reduceMotion
+            ? ProductHubDistricts.notchAwakeDepth
+            : ProductHubDistricts.notchDepth
+        let shape = ProductHubNotchShape(side: side)
+        let centre = ProductHubDistricts.detent(position: reelPosition)
+        return ZStack {
+            shape.fill(scheme == .dark ? Color(white: 0.07) : Color.black)
+            ForEach(Array((centre - 3)...(centre + 3)), id: \.self) { slot in
+                slotView(slot)
             }
         }
-        .frame(width: 48)
-        .background {
-            ZStack {
-                surface(Capsule())
-                Capsule().fill(Color.primary.opacity(reduceTransparency ? 0.35 : 0.16))
-                    .frame(width: 2)
-                    .padding(.vertical, 16)
-            }
+        .frame(width: depth, height: ProductHubDistricts.notchHeight)
+        .clipShape(shape)
+        .overlay {
+            shape.stroke(
+                Color.white.opacity(reduceTransparency ? 0.3 : (scheme == .dark ? 0.16 : 0.08)),
+                lineWidth: 0.5)
         }
-        .clipShape(Capsule())
+        // Flush: the cut's outer side is the screen edge, and the
+        // rest of the 44pt target is invisible, inward.
+        .frame(width: ProductHubDistricts.hitWidth,
+               height: ProductHubDistricts.notchHeight,
+               alignment: side == .left ? .leading : .trailing)
         .contentShape(Rectangle())
-        .gesture(scrub)
+        .gesture(turn)
+        // The one measured window the shell's edge strip yields.
+        // Registered from the real frame, never from assumed insets,
+        // and handed back the moment the notch leaves.
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { frame in
+            app.navigation.spatial.setEdgeNotchWindow(SpatialEdgeNotchWindow(
+                owner: owner, side: side.notchSide,
+                minY: frame.minY, maxY: frame.maxY))
+        }
+        .onDisappear { app.navigation.spatial.clearEdgeNotchWindow(owner: owner) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Hub district")
-        .accessibilityValue("\(flagText(district)), \(effective + 1) of \(districts.count)")
+        .accessibilityValue("\(flagText(district)), \(currentIndex + 1) of \(districts.count)")
         .accessibilityHint("Swipe up or down to change district")
         .accessibilityIdentifier("product-hub.spine")
         .accessibilityAdjustableAction { direction in
+            // The loop, by voice as by finger: up is the next
+            // district, down the one before, round either end.
             switch direction {
-            case .increment: if currentIndex + 1 < districts.count { commit(currentIndex + 1) }
-            case .decrement: if currentIndex > 0 { commit(currentIndex - 1) }
+            case .increment:
+                commit(ProductHubDistricts.wrapped(currentIndex + 1, count: districts.count))
+            case .decrement:
+                commit(ProductHubDistricts.wrapped(currentIndex - 1, count: districts.count))
             @unknown default: break
             }
         }
@@ -1811,30 +1938,50 @@ struct ProductHubDistrictSpine: View {
         }
     }
 
-    private func node(_ index: Int) -> some View {
-        let isCurrent = index == effective
-        return Image(systemName: districts[index].symbol)
-            .font(.system(size: isCurrent ? 18 : 14, weight: .semibold))
-            .foregroundStyle(isCurrent ? app.appearance.liveAccent : .secondary)
-            .frame(width: isCurrent ? 36 : 28, height: isCurrent ? 36 : 28)
-            .background {
-                if isCurrent {
-                    Circle().fill(app.appearance.liveAccent.opacity(0.16))
-                        .overlay { Circle().stroke(app.appearance.liveAccent, lineWidth: 1.5) }
-                        .offset(y: reduceMotion ? 0 : ringOffset)
-                }
-            }
-            .frame(width: 48, height: ProductHubDistricts.pitch)
+    /// One slot of the reel. There is no separate pill and icon to
+    /// swap: a slot IS both, interpolated by how close it is to the
+    /// middle -- far away a quiet icon, arriving it grows the accent
+    /// capsule and its name stands up inside it, leaving it gives
+    /// both back. That is the whole morph, and it is continuous
+    /// because the position is.
+    private func slotView(_ slot: Int) -> some View {
+        let item = districts[ProductHubDistricts.wrapped(slot, count: districts.count)]
+        let distance = CGFloat(slot) - reelPosition
+        let closeness = max(0, 1 - abs(distance))
+        let named = ProductHubDistricts.pillHeight(title: item.title)
+            + (awake && !reduceMotion ? 10 : 0)
+        return ZStack {
+            Capsule().fill(app.appearance.liveAccent.opacity(closeness))
+            Text(item.title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.modulaOnPrimary)
+                .lineLimit(1)
+                .fixedSize()
+                // Read from the edge inwards: bottom-to-top on the
+                // right, top-to-bottom on the left.
+                .rotationEffect(.degrees(side == .left ? 90 : -90))
+                .opacity(max(0, closeness * 2 - 1))
+            Image(systemName: item.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.6))
+                .opacity(1 - closeness)
+        }
+        .frame(width: 24 + closeness * 3,
+               height: 30 + closeness * (named - 30))
+        .clipShape(Capsule())
+        .opacity(1 - max(0, abs(distance) - 1) * 0.45)
+        .offset(y: ProductHubDistricts.slotOffset(distance: distance))
+        .allowsHitTesting(false)
     }
 
-    private var scrub: some Gesture {
+    private var turn: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if startIndex == nil {
                     startIndex = currentIndex
                     applied = currentIndex
-                    startWindowLower = ProductHubDistricts.window(
-                        count: districts.count, current: currentIndex).lowerBound
+                    settleToken += 1
+                    dragPosition = CGFloat(currentIndex)
                     rejected = false
                     axisLocked = false
                     cancelling = false
@@ -1845,23 +1992,27 @@ struct ProductHubDistrictSpine: View {
                 if !axisLocked {
                     guard let vertical = ProductHubDistricts.isVertical(translation: value.translation) else { return }
                     guard vertical else {
-                        // Horizontal belongs to the shell's edge, decided once.
+                        // Horizontal belongs to the shell's edge,
+                        // decided once. The window is bounded, so the
+                        // same swipe a little above or below the notch
+                        // is the sidebar's or Profile's, as always.
                         rejected = true
                         awake = false
                         return
                     }
                     axisLocked = true
-                    // A real scrub is the hint answered.
+                    // A real turn is the hint answered.
                     onHintAnswered()
                 }
                 panelOpen = false
-                let index = ProductHubDistricts.detent(
-                    start: start, translationY: value.translation.height, count: districts.count)
-                candidate = index
+                let position = ProductHubDistricts.reelPosition(
+                    start: start, translationY: value.translation.height)
+                dragPosition = position
                 cancelling = ProductHubDistricts.isCancel(translationX: value.translation.width, side: side)
-                ringOffset = cancelling ? 0 : ProductHubDistricts.ringOffset(
-                    start: start, translationY: value.translation.height, count: districts.count)
-                let target = cancelling ? start : index
+                let target = cancelling
+                    ? start
+                    : ProductHubDistricts.wrapped(
+                        ProductHubDistricts.detent(position: position), count: districts.count)
                 if target != applied {
                     applied = target
                     onSelect(districts[target])
@@ -1872,37 +2023,75 @@ struct ProductHubDistrictSpine: View {
                 }
             }
             .onEnded { value in
-                defer {
-                    startIndex = nil
-                    candidate = nil
-                    applied = nil
-                    ringOffset = 0
-                    rejected = false
-                    axisLocked = false
-                    cancelling = false
-                    restSoon()
+                let start = startIndex
+                let wasRejected = rejected
+                let wasLocked = axisLocked
+                let wasCancelling = cancelling
+                let wasApplied = applied
+                startIndex = nil
+                applied = nil
+                rejected = false
+                axisLocked = false
+                cancelling = false
+                defer { restSoon() }
+                guard !wasRejected, let start else {
+                    dragPosition = nil
+                    return
                 }
-                guard !rejected, let start = startIndex else { return }
-                if !axisLocked {
-                    // A tap: a node goes there; the current node opens the
-                    // named list, so dragging is never required.
-                    let visible = ProductHubDistricts.window(count: districts.count, current: start).count
-                    let tapped = startWindowLower
-                        + min(max(Int(value.startLocation.y / ProductHubDistricts.pitch), 0), visible - 1)
-                    if tapped == start {
+                if !wasLocked {
+                    // A tap: a peeking neighbour goes there, one turn
+                    // of the reel; the pill itself opens the named
+                    // list, so dragging is never required.
+                    if let step = ProductHubDistricts.tapStep(locationY: value.startLocation.y) {
+                        panelOpen = false
+                        commit(ProductHubDistricts.wrapped(start + step, count: districts.count))
+                        settleReel(to: CGFloat(start + step))
+                    } else {
+                        dragPosition = nil
                         onHintAnswered()
                         panelOpen.toggle()
                         // Opening is the vocabulary's soft drop; closing
                         // is a dismissal, and dismissals are silent.
                         if panelOpen, haptics { HapticEngine.shared.play(.drop) }
-                    } else {
-                        panelOpen = false
-                        commit(tapped)
                     }
-                } else if !cancelling, applied != start, haptics {
-                    HapticEngine.shared.play(.drop)
+                } else if wasCancelling {
+                    settleReel(to: CGFloat(start))
+                } else {
+                    // The flick may carry it a little past the finger,
+                    // then the nearest detent -- round the loop if
+                    // that is where it lands.
+                    let slot = ProductHubDistricts.settleTarget(
+                        start: start, translationY: value.translation.height,
+                        predictedY: value.predictedEndTranslation.height)
+                    let target = ProductHubDistricts.wrapped(slot, count: districts.count)
+                    if target != wasApplied {
+                        onSelect(districts[target])
+                        if sounds { ProductHubSpineTick.shared.play() }
+                    }
+                    if target != start, haptics { HapticEngine.shared.play(.drop) }
+                    settleReel(to: CGFloat(slot))
                 }
             }
+    }
+
+    /// The reel comes to rest on its detent, then hands the position
+    /// back to the current district -- same picture, no seam, because
+    /// an unwrapped slot and its district draw identically. Reduce
+    /// Motion is already there.
+    private func settleReel(to position: CGFloat) {
+        settleToken += 1
+        let token = settleToken
+        guard !reduceMotion else {
+            dragPosition = nil
+            return
+        }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+            dragPosition = position
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            if settleToken == token, startIndex == nil { dragPosition = nil }
+        }
     }
 
     private func commit(_ index: Int) {
@@ -1912,7 +2101,7 @@ struct ProductHubDistrictSpine: View {
         onHintAnswered()
         onSelect(districts[index])
         // One word for a committed district, however it was reached:
-        // the scrub release's soft drop, not a second navigation tick.
+        // the reel release's soft drop, not a second navigation tick.
         if haptics { HapticEngine.shared.play(.drop) }
         awake = true
         restSoon()

@@ -9,7 +9,7 @@ import {useAlive, useDebounced} from '../../ui/hooks';
 import {
   DATE_ONLY, Intent, activityDetailRows, activitySourceLabel, addDays, amountText, confirmedMoment,
   countUpFrames, destructiveConfirmation, displayMoney, financeError, formatMoney, invoiceStatusLabel,
-  keypadPress, localMonth, localTimeZone, localToday, parseAmount, parseQuantity, parseTaxBps,
+  keypadPress, localMonth, monthBars, monthBreakdownRows, localTimeZone, localToday, parseAmount, parseQuantity, parseTaxBps,
   paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice,
   slideConfirmProgress, slideConfirmRelease, type ActivityItem, type ConfirmedMoment, type CursorPage,
   type DevicePreferences, type FinanceDestructiveAction, type FinanceSettings, type Invoice,
@@ -210,6 +210,7 @@ function OverviewTab({theme, host, prefs, setPrefs, go, onCurrency}: Props & {on
   const creator = data.creator;
   const balance = creator.balances.find(b => b.currency === creator.currency) ?? creator.balances[0];
   return <>
+    <Section theme={theme} title="Earnings">
     <ModuleCard theme={theme}>
       <ThemedText theme={theme} role="caption" secondary>Creator earnings</ThemedText>
       {paymentsSwitchedOn(creator) && balance ? <>
@@ -232,10 +233,13 @@ function OverviewTab({theme, host, prefs, setPrefs, go, onCurrency}: Props & {on
       </> : <ThemedText theme={theme} secondary>
         Creator payments aren’t switched on yet. Your invoices and expenses below work in full.</ThemedText>}
     </ModuleCard>
+    </Section>
     <View style={[styles.row, {gap: theme.spacing.sm}]}>
       <View style={{flex: 1}}><ModuleButton theme={theme} title="New invoice" onPress={() => go({name: 'invoiceEditor'})}/></View>
       <View style={{flex: 1}}><ModuleButton theme={theme} title="Add expense" variant="secondary" onPress={() => go({name: 'entry'})}/></View>
     </View>
+    <Section theme={theme} title="This month"
+      footer="Your bookkeeping and the Modula creator ledger, per currency. Not a bank balance: Modula holds no client money.">
     {data.currencies.length === 0
       ? <Empty theme={theme} message="Nothing recorded yet. Sprout is ready when you are."/>
       : data.currencies.map(row => <ModuleCard key={row.currency} theme={theme}>
@@ -250,6 +254,24 @@ function OverviewTab({theme, host, prefs, setPrefs, go, onCurrency}: Props & {on
               <ThemedText theme={theme} role="title">{displayMoney(row.moneyOutMinor, row.currency, hidden)}</ThemedText>
             </View>
           </View>
+          {monthBars(row, hidden).map(bar =>
+            <View key={bar.label} accessible
+              accessibilityLabel={`${bar.label} this month, ${formatMoney(bar.minor, row.currency)}`}
+              style={{gap: 2}}>
+              <ThemedText theme={theme} role="caption" secondary>{bar.label}</ThemedText>
+              <View style={{height: 10, borderRadius: 5, backgroundColor: theme.colors.surfaceRaised}}>
+                <View style={{height: 10, borderRadius: 5, width: `${Math.round(bar.fraction * 100)}%`,
+                  backgroundColor: bar.label === 'In' ? theme.colors.accent : theme.colors.textSecondary}}/>
+              </View>
+            </View>)}
+          {monthBreakdownRows(row, hidden).map(part =>
+            <View key={part.label} accessible accessibilityLabel={`${part.label}, ${part.value}`}
+              style={[styles.row, {gap: theme.spacing.sm}]}>
+              <ThemedText theme={theme} role="caption" secondary style={{flex: 1}}>{part.label}</ThemedText>
+              <ThemedText theme={theme} role="caption">{part.value}</ThemedText>
+            </View>)}
+          {hidden ? <ThemedText theme={theme} role="caption" secondary>
+            Amounts and chart hidden.</ThemedText> : null}
           <ThemedText theme={theme} role="caption" secondary>
             {row.invoicesDue.count === 0 ? 'No invoices due'
               : `Invoices due: ${row.invoicesDue.count} · ${displayMoney(row.invoicesDue.amountMinor, row.currency, hidden)}`}
@@ -257,7 +279,8 @@ function OverviewTab({theme, host, prefs, setPrefs, go, onCurrency}: Props & {on
               ? ` · ${row.invoicesDue.overdueCount} overdue (${displayMoney(row.invoicesDue.overdueAmountMinor, row.currency, hidden)})` : ''}
           </ThemedText>
         </ModuleCard>)}
-    <Section theme={theme} title="Recent">
+    </Section>
+    <Section theme={theme} title="Recent activity">
       {data.recent.length === 0
         ? <ThemedText theme={theme} secondary>No activity yet.</ThemedText>
         : data.recent.map(item => <ActivityRow key={item.id} theme={theme} item={item} hidden={hidden}

@@ -159,7 +159,7 @@ struct StoryTray: View {
         let displayGroups = self.displayGroups
         let suggestions: [SocialAuthor] = compact ? [] : self.suggestedAuthors(excluding: displayGroups)
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: compact ? 8 : 10) {
+            LazyHStack(alignment: .top, spacing: compact ? 8 : 10) {
                 if showsComposer(displayGroups) {
                     Button(action: onCreate ?? {}) {
                         trayCell(
@@ -237,20 +237,16 @@ struct StoryTray: View {
                             trayCell(
                                 avatar: ModulaAvatar(initials: author.initials, url: author.avatarURL, size: avatarSize - 2, name: author.displayName)
                                     .padding(4)
+                                    // Dashed and badgeless: this person has
+                                    // no story up. A solid ring with a plus
+                                    // promised one, and the tap opened an
+                                    // identity instead.
                                     .overlay(
                                         Circle().strokeBorder(
                                             Color.primary.opacity(0.2),
-                                            lineWidth: 2
+                                            style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])
                                         )
-                                    )
-                                    .overlay(alignment: .bottomTrailing) {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 9, weight: .heavy))
-                                            .foregroundStyle(Color.modulaOnPrimary)
-                                            .frame(width: 20, height: 20)
-                                            .background(Color.modulaPrimaryFill, in: Circle())
-                                            .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 2))
-                                    },
+                                    ),
                                 title: author.displayName.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? author.displayName,
                                 secondary: true
                             )
@@ -277,8 +273,9 @@ struct StoryTray: View {
                 )
             }
         }
+        // No ceiling: 104 pt clipped the names at accessibility text
+        // sizes, which is exactly when the name matters most.
         .frame(minHeight: compact ? 88 : 94)
-        .frame(maxHeight: compact ? 96 : 104)
         .accessibilityIdentifier("home.story.tray")
     }
 
@@ -289,7 +286,7 @@ struct StoryTray: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(secondary ? Color.secondary : Color.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .truncationMode(.tail)
                 .frame(width: labelWidth)
         }
         .frame(minWidth: 44, minHeight: 44)
@@ -315,17 +312,23 @@ struct StoryTray: View {
             seenNames.insert(own.displayName.lowercased())
             seenKeys.insert(own.handle.lowercased())
         }
-        return HomeMode.allCases.flatMap { app.home.visiblePosts(for: $0) }
-            .compactMap(\.author)
-            .filter { author in
-                guard !isSelf(author.handle, id: author.id) else { return false }
-                guard !ModulaFixtureFilter.isFixture(name: author.displayName, handle: author.handle) else { return false }
-                guard seen.insert(author.id).inserted else { return false }
-                guard seenKeys.insert(author.handle.lowercased()).inserted else { return false }
-                return seenNames.insert(author.displayName.lowercased()).inserted
+        // Stop at the room the row actually has. `filter` walked every
+        // retained post in all three feeds (up to 450) on every tray
+        // render, then threw all but six people away.
+        var result: [SocialAuthor] = []
+        for mode in HomeMode.allCases {
+            for post in app.home.visiblePosts(for: mode) {
+                if result.count >= room { return result }
+                guard let author = post.author,
+                      !isSelf(author.handle, id: author.id),
+                      !ModulaFixtureFilter.isFixture(name: author.displayName, handle: author.handle),
+                      seen.insert(author.id).inserted,
+                      seenKeys.insert(author.handle.lowercased()).inserted,
+                      seenNames.insert(author.displayName.lowercased()).inserted else { continue }
+                result.append(author)
             }
-            .prefix(room)
-            .map { $0 }
+        }
+        return result
     }
 
     private func showsComposer(_ displayGroups: [StoryGroup]) -> Bool {
@@ -601,7 +604,7 @@ struct StoryCoverCard: View {
     @ViewBuilder
     private var cover: some View {
         if let item = group.representative, let url = item.media?.posterURL ?? item.media?.url, item.kind != .text {
-            ModulaRemoteImage(url: url, cacheKey: "story-cover:\(item.id)") { phase in
+            ModulaRemoteImage(url: url, cacheKey: "story-cover:\(item.id)", maximumPixelSize: 720) { phase in
                 switch phase {
                 case .success(let image): Image(uiImage: image).resizable().scaledToFill()
                 default: fallback
@@ -738,7 +741,7 @@ struct StoryInsightsView: View {
     @ViewBuilder
     private var insightThumb: some View {
         if let url = item.media?.url {
-            ModulaRemoteImage(url: url, cacheKey: "story-insight:\(item.id)") { phase in
+            ModulaRemoteImage(url: url, cacheKey: "story-insight:\(item.id)", maximumPixelSize: 360) { phase in
                 switch phase {
                 case .success(let image):
                     Image(uiImage: image).resizable().scaledToFill()

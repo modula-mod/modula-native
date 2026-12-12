@@ -90,6 +90,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var thumb
     /// Scrolling rows run to the screen edge: how far past each side to bleed (measured).
     @State private var bleed = ModulaRailBleed()
@@ -97,6 +98,14 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     @State private var fade = ModulaRailFade()
 
     static var maxFixedSegments: Int { 5 }
+
+    /// 36/32 pt is the resting chrome size, below the 44 pt target Apple
+    /// asks for. At accessibility text sizes the labels are already large
+    /// and the row scrolls rather than truncating, so the target grows to
+    /// 44 instead of staying a small strip under big text (find 56).
+    static func minimumHeight(compact: Bool, accessibilitySize: Bool) -> CGFloat {
+        accessibilitySize ? 44 : (compact ? 32 : 36)
+    }
 
     init(segments: [Segment], selection: Binding<ID>, forceScroll: Bool = false, compact: Bool = false,
          accessibilityLabel: String = "Tabs", identifier: ((ID) -> String)? = nil, onSelection: ((ID) -> Void)? = nil) {
@@ -239,7 +248,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             // 375 pt phone (measured SE: 202 pt of content at 10 pt, Saved cut
             // off past the slot edge; ~152 pt at 5 pt). Wider tabs keep 14 pt.
             .padding(.horizontal, compact ? 5 : 14)
-            .frame(maxWidth: scrolling ? nil : .infinity, minHeight: compact ? 32 : 36)
+            .frame(maxWidth: scrolling ? nil : .infinity, minHeight: Self.minimumHeight(compact: compact, accessibilitySize: dynamicTypeSize.isAccessibilitySize))
             .background {
                 if selected {
                     ModulaSegmentThumb(dark: scheme == .dark)
@@ -253,6 +262,9 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         .accessibilityLabel(segment.title)
         .accessibilityValue(segment.badgeCount.map { "\($0) new" } ?? "")
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+        .accessibilityShowsLargeContentViewer {
+            if let image = segment.systemImage { Label(segment.title, systemImage: image) } else { Text(segment.title) }
+        }
         .accessibilityIdentifier(identifier?(segment.id) ?? "modula.segmented.\(segment.title)")
     }
 }

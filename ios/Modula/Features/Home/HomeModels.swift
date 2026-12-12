@@ -7,6 +7,12 @@ enum HomeLoadState: Equatable {
     case refreshing
     case loadingMore
     case failed(String)
+
+    /// Only a feed that has never loaded loads itself on entry. A loaded
+    /// feed may honestly be empty (a new Following feed is), and a failed
+    /// feed already offers Try Again — neither should refetch, and flash a
+    /// skeleton, every time Home is revisited or the feed is switched back to.
+    var needsInitialLoad: Bool { self == .idle }
 }
 
 struct HomeFeedDisplayOptions: Equatable, Codable, Sendable {

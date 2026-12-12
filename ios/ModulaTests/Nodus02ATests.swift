@@ -206,6 +206,291 @@ final class Nodus02AMemoryTests: XCTestCase {
         XCTAssertNil(suggestion)
         XCTAssertTrue(snapshot.suggestions.isEmpty)
     }
+
+    // Find 23 — user-governed memory centre over the canonical store.
+    private func memoryStore() -> (NodusMemoryStore, PrivateFileStore, String) {
+        let files = PrivateFileStore(domain: .nodusMemory)
+        let filename = "tests-\(UUID().uuidString).json"
+        return (NodusMemoryStore(files: files, filename: filename), files, filename)
+    }
+
+    func testLearningModesGateWhatChatsMayLearn() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let chat = UUID()
+        // Default is the shipped behaviour: queued, not saved.
+        var outcome = try await store.learn(text: "I like metric units.", kind: .preference,
+                                            scope: .global, originConversationID: chat)
+        XCTAssertEqual(outcome, .queuedForApproval)
+        var snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.items.isEmpty)
+        XCTAssertEqual(snapshot.suggestions.first?.originConversationID, chat)
+
+        try await store.setLearningMode(.manualOnly)
+        outcome = try await store.learn(text: "I like early mornings.", kind: .preference, scope: .global)
+        XCTAssertEqual(outcome, .skippedManualOnly)
+
+        try await store.setLearningMode(.automatic)
+        outcome = try await store.learn(text: "I like early mornings.", kind: .preference,
+                                        scope: .global, originConversationID: chat)
+        XCTAssertEqual(outcome, .saved)
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items.first?.learnedVia, "automatic")
+        XCTAssertEqual(snapshot.items.first?.originConversationID, chat)
+        // Sensitive and duplicate candidates never land, in any mode.
+        outcome = try await store.learn(text: "My password is hunter2.", kind: .generalFact, scope: .global)
+        XCTAssertEqual(outcome, .skippedSensitive)
+        outcome = try await store.learn(text: "i like early mornings", kind: .preference, scope: .global)
+        XCTAssertEqual(outcome, .duplicate)
+        // The mode itself persists.
+        let relaunched = NodusMemoryStore(files: files, filename: filename)
+        let mode = await relaunched.snapshot().mode
+        XCTAssertEqual(mode, .automatic)
+    }
+
+    func testSpecialistCasebookNeverSeesPersonalMemoryAndReverse() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let ember = NodusMemoryPartition.specialist(id: "ember")
+        _ = try await store.add(text: "My sister is a doctor in Porto", kind: .personReference, scope: .global)
+        _ = try await store.add(text: "The Porto build uses CMake presets", kind: .project,
+                                scope: .global, partition: ember)
+        let casebook = await store.retrieve(query: "Porto", conversationID: nil, partition: ember)
+        XCTAssertEqual(casebook.map(\.item.text), ["The Porto build uses CMake presets"])
+        let personal = await store.retrieve(query: "Porto", conversationID: nil)
+        XCTAssertEqual(personal.map(\.item.text), ["My sister is a doctor in Porto"])
+        // Learning into a casebook writes no Personal memory.
+        try await store.setLearningMode(.automatic)
+        _ = try await store.learn(text: "Prefer clang-format in this repo.", kind: .preference,
+                                  scope: .global, partition: ember)
+        let personalAfter = await store.retrieve(query: "clang-format repo", conversationID: nil)
+        XCTAssertTrue(personalAfter.isEmpty)
+    }
+
+    func testPinRecallLogDedupeExportAndDeleteActuallyDeletes() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let chat = UUID()
+        let pinned = try await store.add(text: "Always use en-GB spelling", kind: .instruction, scope: .global)
+        try await store.setPinned(id: pinned.id, pinned: true)
+        // Pinned and active: recalled even without keyword overlap.
+        var matches = await store.retrieve(query: "unrelated zebras", conversationID: chat)
+        XCTAssertEqual(matches.map(\.item.id), [pinned.id])
+        // Retrieval alone logs nothing; the recall is recorded by the
+        // caller once a reply has actually been generated.
+        var snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.recalls.isEmpty)
+        await store.recordRecall(itemIDs: [pinned.id], conversationID: chat)
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.recalls.last?.conversationID, chat)
+        XCTAssertEqual(snapshot.recalls.last?.itemIDs, [pinned.id])
+        // Disabled is kept but never recalled.
+        try await store.setActive(id: pinned.id, active: false)
+        matches = await store.retrieve(query: "en-GB spelling", conversationID: chat)
+        XCTAssertTrue(matches.isEmpty)
+        snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.items.contains { $0.id == pinned.id })
+
+        _ = try await store.add(text: "Prefer metric units", kind: .preference, scope: .global)
+        _ = try await store.add(text: "prefer  metric units.", kind: .preference, scope: .global)
+        let duplicates = await store.duplicateCount()
+        XCTAssertEqual(duplicates, 1)
+        let removed = try await store.deduplicate()
+        XCTAssertEqual(removed, 1)
+
+        let export = try await store.exportJSON()
+        XCTAssertTrue(export.contains("Always use en-GB spelling"))
+        XCTAssertTrue(export.contains("recallLog"))
+
+        try await store.delete(id: pinned.id)
+        snapshot = await store.snapshot()
+        XCTAssertFalse(snapshot.items.contains { $0.id == pinned.id })
+        XCTAssertFalse(snapshot.recalls.contains { $0.itemIDs.contains(pinned.id) })
+    }
+
+    func testAutomaticModeIsFailClosedForSensitiveAndUncertainStatements() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        try await store.setLearningMode(.automatic)
+        let sensitive: [(String, NodusMemoryKind)] = [
+            ("My PIN is 4821.", .generalFact),
+            ("Always use my PIN 4821.", .instruction),
+            ("I was diagnosed with diabetes.", .generalFact),
+            ("My diabetes is type two.", .generalFact),
+            ("My address is 12 Oak Road.", .generalFact),
+            ("I live at 12 Oak Road.", .generalFact),
+            ("My salary is 42000 a year.", .generalFact),
+            ("My date of birth is 3 March 1990.", .personReference),
+            ("My birthday is 3 March.", .personReference),
+            ("My card number is 4242 4242 4242 4242.", .generalFact),
+            ("My passport number is X1234567.", .generalFact),
+            ("My national insurance number is QQ123456C.", .generalFact),
+            ("I prefer my medication in the morning.", .preference),
+        ]
+        for (text, kind) in sensitive {
+            let outcome = try await store.learn(text: text, kind: kind, scope: .global)
+            XCTAssertEqual(outcome, .skippedSensitive, text)
+        }
+        var snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.items.isEmpty)
+        XCTAssertTrue(snapshot.suggestions.isEmpty)
+        // Not recognised as sensitive, but not clearly safe either: facts,
+        // people, projects and anything carrying a value wait for approval.
+        for (text, kind) in [
+            ("My sister is a doctor in Porto.", NodusMemoryKind.personReference),
+            ("My project is a lunar greenhouse.", .project),
+            ("The greenhouse is in Porto.", .generalFact),
+            ("I prefer the 4821 account.", .preference),
+            ("Always call me after 6.", .instruction),
+        ] {
+            let outcome = try await store.learn(text: text, kind: kind, scope: .global)
+            XCTAssertEqual(outcome, .queuedForApproval, text)
+        }
+        snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.items.isEmpty)
+        // A clear preference with no value in it is the only thing saved.
+        let saved = try await store.learn(text: "I prefer metric units.", kind: .preference, scope: .global)
+        XCTAssertEqual(saved, .saved)
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items.map(\.text), ["I prefer metric units."])
+    }
+
+    func testPartitionBoundaryFailsClosed() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        for invalid in ["", " ", "a/b", "a b", "ember|personal"] {
+            do {
+                _ = try await store.add(text: "Casebook note", kind: .project, scope: .global,
+                                        partition: .specialist(id: invalid))
+                XCTFail("Expected invalid partition to throw: \(invalid)")
+            } catch {
+                XCTAssertEqual(error as? NodusMemoryError, .invalidPartition)
+            }
+        }
+        try await store.setLearningMode(.automatic)
+        do {
+            _ = try await store.learn(text: "I prefer metric units.", kind: .preference,
+                                      scope: .global, partition: .specialist(id: ""))
+            XCTFail("Expected invalid partition to throw")
+        } catch {
+            XCTAssertEqual(error as? NodusMemoryError, .invalidPartition)
+        }
+        // Corrupted or future keys on disk are quarantined, never Personal.
+        let corrupted = """
+        {"schemaVersion":2,"items":[
+        {"id":"\(UUID().uuidString)","scope":"global","kind":"preference","text":"Quarantine zebra one",
+        "source":"manual","createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z",
+        "confirmedAt":"2026-12-01T10:00:00Z","active":true,"sensitivity":"normal","partitionKey":"specialist:"},
+        {"id":"\(UUID().uuidString)","scope":"global","kind":"preference","text":"Quarantine zebra two",
+        "source":"manual","createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z",
+        "confirmedAt":"2026-12-01T10:00:00Z","active":true,"sensitivity":"normal","partitionKey":"future:v9"}],
+        "suggestions":[]}
+        """
+        try files.saveData(Data(corrupted.utf8), filename: filename)
+        let relaunched = NodusMemoryStore(files: files, filename: filename)
+        let snapshot = await relaunched.snapshot()
+        XCTAssertEqual(snapshot.items.count, 2)
+        XCTAssertTrue(snapshot.items.allSatisfy { $0.partition == nil })
+        let personal = await relaunched.retrieve(query: "quarantine zebra", conversationID: nil)
+        let casebook = await relaunched.retrieve(query: "quarantine zebra", conversationID: nil,
+                                                 partition: .specialist(id: "ember"))
+        XCTAssertTrue(personal.isEmpty)
+        XCTAssertTrue(casebook.isEmpty)
+    }
+
+    func testDedupeKeepsTheActiveCopyAndItsPin() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let old = Date(timeIntervalSince1970: 1_700_000_000)
+        let disabled = try await store.add(text: "Prefer metric units", kind: .preference,
+                                           scope: .global, now: old)
+        try await store.setPinned(id: disabled.id, pinned: true, now: old)
+        try await store.setActive(id: disabled.id, active: false, now: old)
+        let active = try await store.add(text: "prefer  metric units.", kind: .preference, scope: .global)
+        let removed = try await store.deduplicate()
+        XCTAssertEqual(removed, 1)
+        let snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items.map(\.id), [active.id])
+        XCTAssertEqual(snapshot.items.first?.active, true)
+        XCTAssertEqual(snapshot.items.first?.isPinned, true)
+        let matches = await store.retrieve(query: "metric units", conversationID: nil)
+        XCTAssertEqual(matches.map(\.item.id), [active.id])
+    }
+
+    func testLegacyProvenanceAndThisChatFilters() async throws {
+        let (_, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let chat = UUID()
+        let legacy = """
+        {"schemaVersion":1,"items":[
+        {"id":"\(UUID().uuidString)","scope":"global","kind":"preference","text":"Approved long ago",
+        "source":"suggestion","createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z",
+        "confirmedAt":"2026-12-01T10:00:00Z","active":true,"sensitivity":"normal"},
+        {"id":"\(UUID().uuidString)","scope":"conversation","conversationID":"\(chat.uuidString)",
+        "kind":"general-fact","text":"Saved from an old message","source":"message",
+        "createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z",
+        "confirmedAt":"2026-12-01T10:00:00Z","active":true,"sensitivity":"normal"}],
+        "suggestions":[
+        {"id":"\(UUID().uuidString)","scope":"conversation","conversationID":"\(chat.uuidString)",
+        "kind":"project","text":"Legacy pending project","createdAt":"2026-12-01T10:00:00Z",
+        "sensitivity":"normal"}]}
+        """
+        try files.saveData(Data(legacy.utf8), filename: filename)
+        let store = NodusMemoryStore(files: files, filename: filename)
+        var snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items.map(\.learnedViaLabel), ["Approved by you", "Saved from a message"])
+        XCTAssertEqual(snapshot.items(inChat: chat).map(\.text), ["Saved from an old message"])
+        XCTAssertEqual(snapshot.pendingSuggestions(inChat: chat).map(\.text), ["Legacy pending project"])
+        XCTAssertEqual(snapshot.schemaVersion, 2)
+        // A global memory saved from a message carries its origin chat.
+        _ = try await store.add(text: "Global message save", kind: .generalFact, scope: .global,
+                                source: .message, originConversationID: chat, learnedVia: "message")
+        snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.items(inChat: chat).contains { $0.text == "Global message save" })
+    }
+
+    func testRecallLogRecordsOnlyMemoriesIncludedAfterTruncation() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let first = try await store.add(
+            text: "Alpha " + String(repeating: "metric ", count: 40), kind: .preference, scope: .global)
+        let second = try await store.add(text: "BravoUniqueMarker metric", kind: .preference, scope: .global)
+        let matches = [NodusMemoryMatch(item: first, relevance: 1), NodusMemoryMatch(item: second, relevance: 0.5)]
+        let standard = NodusContextBudget.standard
+        let budget = NodusContextBudget(
+            systemCharacters: standard.systemCharacters, conversationCharacters: standard.conversationCharacters,
+            memoryCharacters: 100, knowledgeCharacters: standard.knowledgeCharacters,
+            searchCharacters: standard.searchCharacters, maximumOutputTokens: standard.maximumOutputTokens,
+            maximumInferencePasses: standard.maximumInferencePasses)
+        let prompt = NodusContextBuilder.build(
+            question: "metric?", conversation: NodusConversation(), memory: matches,
+            knowledge: [], search: nil, budget: budget)
+        XCTAssertFalse(prompt.contains("BravoUniqueMarker"))
+        let included = NodusContextBuilder.includedMemoryItemIDs(memory: matches, budget: budget)
+        XCTAssertEqual(included, [first.id])
+        await store.recordRecall(itemIDs: included, conversationID: nil)
+        let snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.recalls.last?.itemIDs, [first.id])
+    }
+
+    func testPreMemoryCentreFileStillDecodes() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let old = """
+        {"schemaVersion":1,"items":[{"id":"\(UUID().uuidString)","scope":"global","kind":"preference",
+        "text":"Prefer metric units","source":"manual","createdAt":"2026-12-01T10:00:00Z",
+        "updatedAt":"2026-12-01T10:00:00Z","confirmedAt":"2026-12-01T10:00:00Z","active":true,
+        "sensitivity":"normal"}],"suggestions":[]}
+        """
+        try files.saveData(Data(old.utf8), filename: filename)
+        _ = store
+        let relaunched = NodusMemoryStore(files: files, filename: filename)
+        let snapshot = await relaunched.snapshot()
+        XCTAssertEqual(snapshot.items.map(\.text), ["Prefer metric units"])
+        XCTAssertEqual(snapshot.mode, .suggested)
+        XCTAssertTrue(snapshot.recalls.isEmpty)
+        XCTAssertEqual(snapshot.items.first?.partition, .personal)
+    }
 }
 
 final class Nodus02ASearchAndReasoningTests: XCTestCase {
@@ -297,6 +582,50 @@ final class Nodus02ASearchAndReasoningTests: XCTestCase {
         XCTAssertEqual(generateCalls, 1)
         XCTAssertEqual(result.message.citations.first?.url?.host, "swift.org")
         XCTAssertEqual(result.message.details?.searchedWeb, true)
+    }
+
+    func testRecallIsLoggedOnlyForASuccessfullyGeneratedReply() async throws {
+        let conversationFiles = PrivateFileStore(domain: .nodusConversations)
+        let knowledgeFiles = PrivateFileStore(domain: .nodusKnowledge)
+        let memoryFiles = PrivateFileStore(domain: .nodusMemory)
+        let suffix = UUID().uuidString
+        defer {
+            try? conversationFiles.remove(filename: "\(suffix).json")
+            try? knowledgeFiles.remove(filename: "\(suffix).json")
+            try? memoryFiles.remove(filename: "\(suffix).json")
+        }
+        let conversations = NodusConversationStore(files: conversationFiles, filename: "\(suffix).json")
+        let memory = NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json")
+        let item = try await memory.add(text: "Prefer metric units", kind: .preference, scope: .global)
+        var conversation = try await conversations.create()
+        // Search on with no provider: retrieval runs, then the turn fails
+        // before any model dispatch, so nothing may be logged.
+        conversation.searchEnabled = true
+        try await conversations.upsert(conversation)
+        let engine = NodusConversationEngine(
+            conversations: conversations,
+            knowledge: NodusKnowledgeStore(files: knowledgeFiles, filename: "\(suffix).json"),
+            memory: memory,
+            intelligence: try makeIntelligence(runtime: FakeNodusRuntime(text: "The Moon has phases.")),
+            searchProvider: nil
+        )
+        do {
+            _ = try await engine.send(question: "Explain the Moon phases in metric units.",
+                                      conversationID: conversation.id)
+            XCTFail("Expected the unconfigured search turn to fail")
+        } catch {}
+        var snapshot = await memory.snapshot()
+        XCTAssertTrue(snapshot.recalls.isEmpty)
+
+        conversation.searchEnabled = false
+        try await conversations.upsert(conversation)
+        let result = try await engine.send(question: "Explain the Moon phases in metric units.",
+                                           conversationID: conversation.id)
+        XCTAssertEqual(result.message.details?.memoryItemIDs, [item.id])
+        snapshot = await memory.snapshot()
+        XCTAssertEqual(snapshot.recalls.count, 1)
+        XCTAssertEqual(snapshot.recalls.first?.itemIDs, [item.id])
+        XCTAssertEqual(snapshot.recalls.first?.conversationID, conversation.id)
     }
 
     func testPromptInjectionFixtureIsDelimitedAsUntrustedContent() {

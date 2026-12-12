@@ -126,7 +126,7 @@ private struct FollowSuggestionCard: View, Equatable {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Opens profile")
+            .accessibilityHint("Opens their identity")
             Spacer(minLength: 0)
             Button(person.followsViewer ? "Follow back" : "Follow", action: onFollow)
                 .buttonStyle(.modulaPrimaryWide)

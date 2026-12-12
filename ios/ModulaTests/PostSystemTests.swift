@@ -72,6 +72,26 @@ final class PostSystemTests: XCTestCase {
     }
 
     @MainActor
+    func testActingAsPillIsReservedWithoutGrowingTheOccupiedHeight() {
+        // The pill is part of what the resting chrome draws, so the tab
+        // reservation, the video tile and the edge strip all clear it --
+        // but screens inside the tabs keep the bar-plus-accessory height
+        // they always read, pill or no pill.
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        let acting = ShellChromeMetrics.resolve(policy: policy, accessoryVisible: true,
+                                                actingAsPillVisible: true)
+        XCTAssertEqual(acting.occupiedBottomHeight, 122)
+        XCTAssertEqual(acting.actingAsPillHeight, 28)
+        XCTAssertEqual(acting.reservedBottomHeight, 150)
+        let plain = ShellChromeMetrics.resolve(policy: policy, accessoryVisible: true)
+        XCTAssertEqual(plain.reservedBottomHeight, plain.occupiedBottomHeight)
+        // Policy first: a hidden bar draws no pill, so it reserves none.
+        let hidden = ShellChromePolicy.policy(for: .post("x", .root), isTabRoot: false)
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: hidden, accessoryVisible: true,
+                                                  actingAsPillVisible: true).reservedBottomHeight, 0)
+    }
+
+    @MainActor
     func testChromeReservationGrowsWithDynamicType() {
         // The bar the metrics reserve is the bar the view draws, at every
         // text size — otherwise large type hides content under the glass.

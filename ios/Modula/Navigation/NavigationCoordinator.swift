@@ -762,19 +762,27 @@ enum ShellTabBarMetrics {
 }
 
 /// One source of truth for content clearance around persistent shell chrome.
-/// The custom chrome sits in a `safeAreaInset` OUTSIDE the system TabView, and
-/// the TabView does not propagate that inset into its tabs' scroll views
-/// (2026-12-11 phone video: Home and Product Hub content rendered underneath
-/// the Tools row and the tab bar). RootView therefore reserves
-/// `occupiedBottomHeight` itself, as bottom scroll content margins inside
-/// each tab's stack; screens add only the optical clearance.
+/// RootView reserves `reservedBottomHeight` as real layout -- bottom
+/// padding on the TabView itself, so the tabs end where the resting bar
+/// begins. A `safeAreaInset` outside the TabView and scroll content
+/// margins were both tried and both left scroll views running full-bleed
+/// underneath the capsules (2026-12-11 and 2026-12-12 phone videos);
+/// screens add only the optical clearance, never the bar again.
 struct ShellChromeMetrics: Equatable, Sendable {
     let bottomBarHeight: CGFloat
     let accessoryHeight: CGFloat
+    /// The acting-as pill, only while it is actually shown above the bar.
+    var actingAsPillHeight: CGFloat = 0
     let containerReservesOccupiedRegion: Bool
     let opticalClearance: CGFloat
 
+    /// Tab capsule plus accessory bar. Screens inside the tabs keep reading
+    /// this one; it does not grow when the pill appears.
     var occupiedBottomHeight: CGFloat { bottomBarHeight + accessoryHeight }
+    /// Everything the resting chrome draws, pill included: what RootView
+    /// reserves below the tabs, and what anything floating over the shell
+    /// (the video tile, the right-edge strip) has to clear.
+    var reservedBottomHeight: CGFloat { occupiedBottomHeight + actingAsPillHeight }
     var contentBottomInset: CGFloat {
         // RootView reserves the whole occupied region, so a screen adding
         // the accessory height again would double-count it.
@@ -782,7 +790,7 @@ struct ShellChromeMetrics: Equatable, Sendable {
     }
 
     /// The "Acting as <identity>" pill above the bar, with its bottom padding.
-    /// RootView adds it to the reserved region only while it is shown.
+    /// In the metrics only while it is shown -- see `actingAsPillVisible`.
     static let actingPillHeight: CGFloat = 28
 
     /// `accessoryVisible` is the effective truth the shell drew with —
@@ -790,9 +798,12 @@ struct ShellChromeMetrics: Equatable, Sendable {
     /// (`AccessoryBarCustomization.showsBar`). It defaults to false so a
     /// surface that does not draw the bar (a spatial sheet, a focused
     /// route) never reserves height for one; the shell always passes it.
+    /// `actingAsPillVisible` is the same shape: only the shell knows an
+    /// identity is being acted as, and a hidden bar draws no pill either.
     static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true,
                         dynamicTypeSize: DynamicTypeSize = .large,
-                        accessoryVisible: Bool = false) -> Self {
+                        accessoryVisible: Bool = false,
+                        actingAsPillVisible: Bool = false) -> Self {
         Self(
             // The floating capsule + identity circle and the offset they
             // float at, from the same metrics the bar draws with. Dynamic
@@ -807,6 +818,9 @@ struct ShellChromeMetrics: Equatable, Sendable {
             accessoryHeight: policy.bottomBarVisible && accessoryVisible
                 ? ShellTabBarMetrics.accessoryBarHeight(for: dynamicTypeSize)
                     + ShellTabBarMetrics.accessoryGap
+                : 0,
+            actingAsPillHeight: policy.bottomBarVisible && actingAsPillVisible
+                ? Self.actingPillHeight
                 : 0,
             containerReservesOccupiedRegion: containerReservesOccupiedRegion,
             opticalClearance: policy.bottomBarVisible ? 16 : 8

@@ -143,7 +143,7 @@ struct FeedBuilderView: View {
                 }
             }
             Menu {
-                Button("Profiles") { addRule(.profiles([])) }
+                Button("Identities") { addRule(.profiles([])) }
                 Button("People you follow") { addRule(.following) }
                 Button("Hashtags") { addRule(.hashtags([])) }
                 Button("Topics") { addRule(.topics([])) }

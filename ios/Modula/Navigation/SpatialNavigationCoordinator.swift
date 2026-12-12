@@ -95,6 +95,84 @@ enum SpatialDragOrigin: Hashable, Sendable {
     case bottomBar
 }
 
+/// One bounded window in a physical screen edge that a content
+/// control owns -- today the Product Hub's district notch, cut into
+/// the edge itself. The shell's activation strip on that side is
+/// built as the segments either side of the window, so inside it the
+/// control is the only claimant and everywhere else the edge swipe
+/// behaves precisely as before. Measured, never assumed: the control
+/// registers its real global span, the strip measures its own frame,
+/// and the hole is the difference.
+struct SpatialEdgeNotchWindow: Equatable, Sendable {
+    enum Side: Equatable, Sendable { case left, right }
+    struct Segment: Equatable, Identifiable {
+        let top: CGFloat
+        let height: CGFloat
+        var id: CGFloat { top }
+    }
+    /// Whose window it is, so one screen leaving can never clear
+    /// another screen's.
+    let owner: String
+    let side: Side
+    let minY: CGFloat
+    let maxY: CGFloat
+
+    /// The pieces of an edge strip that stay the shell's: the whole
+    /// strip, unless a notch window on this side overlaps it, and
+    /// then what is above and below the window. Never a segment of
+    /// no height, never a hole on the other side.
+    static func segments(stripFrame: CGRect, side: Side,
+                         window: SpatialEdgeNotchWindow?) -> [Segment] {
+        guard stripFrame.height > 0 else { return [] }
+        let whole = [Segment(top: 0, height: stripFrame.height)]
+        guard let window, window.side == side else { return whole }
+        let holeTop = min(max(window.minY - stripFrame.minY, 0), stripFrame.height)
+        let holeBottom = min(max(window.maxY - stripFrame.minY, 0), stripFrame.height)
+        guard holeBottom > holeTop else { return whole }
+        var segments: [Segment] = []
+        if holeTop > 0 { segments.append(Segment(top: 0, height: holeTop)) }
+        if holeBottom < stripFrame.height {
+            segments.append(Segment(top: holeBottom, height: stripFrame.height - holeBottom))
+        }
+        return segments
+    }
+}
+
+/// A shell edge activation strip, minus any notch window cut into
+/// that edge. Segments are real views with the real gesture, not a
+/// hit-test shape with a hole in it, so what yields is exactly what
+/// is not built. The strip measures itself; until it has, it claims
+/// nothing, which is one frame.
+struct SpatialEdgeActivationStrip<EdgeGesture: Gesture>: View {
+    let width: CGFloat
+    let side: SpatialEdgeNotchWindow.Side
+    let window: SpatialEdgeNotchWindow?
+    let gesture: () -> EdgeGesture
+    @State private var frame: CGRect = .zero
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear.allowsHitTesting(false)
+            ForEach(SpatialEdgeNotchWindow.segments(
+                stripFrame: frame, side: side, window: window)) { segment in
+                Color.clear
+                    .frame(width: width, height: segment.height)
+                    .contentShape(Rectangle())
+                    .offset(y: segment.top)
+                    .highPriorityGesture(gesture())
+            }
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { measured in
+            frame = measured
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// Last change, so views can animate a replace (e.g. Dock → Profile) as close-then-open.
 struct SpatialTransition: Equatable, Sendable {
     var from: SpatialSheet?
@@ -132,6 +210,10 @@ final class SpatialNavigationCoordinator {
     /// Global frames of inner horizontal galleries / module surfaces that own horizontal drags.
     /// Not observed: written from geometry callbacks while scrolling.
     @ObservationIgnored private(set) var exclusionRegions: [String: CGRect] = [:]
+    /// The one notch window currently cut into an edge, if any.
+    /// Observed, unlike the exclusions: the strip on that side must
+    /// rebuild around it, and rebuild whole when it goes.
+    private(set) var edgeNotchWindow: SpatialEdgeNotchWindow?
 
     // MARK: Queries
 
@@ -214,6 +296,14 @@ final class SpatialNavigationCoordinator {
     }
 
     // MARK: Gesture arbitration
+
+    func setEdgeNotchWindow(_ window: SpatialEdgeNotchWindow) {
+        if edgeNotchWindow != window { edgeNotchWindow = window }
+    }
+
+    func clearEdgeNotchWindow(owner: String) {
+        if edgeNotchWindow?.owner == owner { edgeNotchWindow = nil }
+    }
 
     func setExclusion(_ id: String, frame: CGRect?) {
         if let frame, !frame.isEmpty { exclusionRegions[id] = frame } else { exclusionRegions[id] = nil }

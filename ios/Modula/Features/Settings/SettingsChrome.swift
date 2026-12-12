@@ -812,6 +812,10 @@ struct GeneralBehaviourSettingsPage: View {
     /// unreachable `GesturesSettingsHost`, so they could not be changed in the app.
     @AppStorage("settings.gestures.doubleTapLike") private var doubleTapLike = true
     @AppStorage("settings.gestures.swipeReply") private var swipeReply = true
+    /// Live reader: `ModulaPullActionsModifier` drops the Search slot from
+    /// the pull-down chooser when this is off. The visible search controls
+    /// are never affected.
+    @AppStorage("settings.gestures.pullToSearch") private var pullToSearch = true
     @AppStorage("chat.screenEffects") private var chatScreenEffects = true
     @AppStorage(ModulaKeepAwake.reelsKey) private var keepAwakeReels = false
     @AppStorage(ModulaKeepAwake.readerKey) private var keepAwakeReader = false
@@ -854,6 +858,9 @@ struct GeneralBehaviourSettingsPage: View {
                     }
                 SettingsDivider()
                 SettingsTileToggle(title: "Edge swipe to go back", symbol: "hand.draw.fill", isOn: $edgeBack).settingsAnchor("gestures.edgeBack")
+                SettingsDivider()
+                SettingsTileToggle(title: "Pull down and slide for Search", symbol: "magnifyingglass", isOn: $pullToSearch)
+                    .accessibilityIdentifier("settings.gestures.pullToSearch")
                 SettingsDivider()
                 HStack(spacing: 12) {
                     SettingsIconTile(symbol: "square.grid.2x2")

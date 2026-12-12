@@ -27,11 +27,21 @@ enum ModulaPullDestination: String, CaseIterable, Equatable, Sendable {
         }
     }
 
-    static func resolve(horizontal: CGFloat, sideThreshold: CGFloat = 88, aiThreshold: CGFloat = 168) -> Self {
+    /// `includeSearch` is the Gestures setting: with pull-to-search off the
+    /// right-hand slide simply has no Search slot (refresh until the AI
+    /// threshold), and the always-visible search controls are the route.
+    /// One pull commits exactly one destination, so choosing Search can
+    /// never also refresh or show a refresh spinner.
+    static func resolve(horizontal: CGFloat, sideThreshold: CGFloat = 88, aiThreshold: CGFloat = 168,
+                        includeSearch: Bool = true) -> Self {
         if horizontal <= -sideThreshold { return .command }
         if horizontal >= aiThreshold { return .ai }
-        if horizontal >= sideThreshold { return .search }
+        if includeSearch, horizontal >= sideThreshold { return .search }
         return .refresh
+    }
+
+    static func shown(includeSearch: Bool) -> [Self] {
+        allCases.filter { includeSearch || $0 != .search }
     }
 }
 
@@ -61,6 +71,7 @@ struct ModulaPullActionsChooser: View {
     var refreshing: Bool
     var progress: CGFloat = 1
     var liftsAboveContent = true
+    var includeSearch = true
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -75,7 +86,7 @@ struct ModulaPullActionsChooser: View {
         let opaque = reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
         let frost = reduceMotion ? 0 : (1 - settle) * 12
         HStack(spacing: ModulaSpacing.hairline) {
-            ForEach(ModulaPullDestination.allCases, id: \.self) { item in
+            ForEach(ModulaPullDestination.shown(includeSearch: includeSearch), id: \.self) { item in
                 slot(item)
             }
         }
@@ -116,7 +127,7 @@ struct ModulaPullActionsChooser: View {
             } else {
                 Image(systemName: item.symbol)
                     .font(.system(size: 16, weight: selected ? .semibold : .medium))
-                    .symbolEffect(.bounce, value: selected)
+                    .symbolEffect(.bounce, value: reduceMotion ? false : selected)
             }
             Text(item.title)
                 .font(.caption2.weight(selected ? .semibold : .medium))
@@ -171,6 +182,9 @@ struct ModulaPullActionsModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(AppEnvironment.self) private var app
+    /// Gestures setting. Off removes only the Search slot from this pull;
+    /// Search itself stays one tap away on every screen that pulls.
+    @AppStorage("settings.gestures.pullToSearch") private var pullToSearch = true
 
     private let revealDistance: CGFloat = 48
     private let armDistance: CGFloat = 108
@@ -225,12 +239,17 @@ struct ModulaPullActionsModifier: ViewModifier {
             }
             .onChange(of: overlayState) { _, state in publish(state) }
             .onDisappear { ModulaPullOverlayCenter.shared.clear(owner: ownerID) }
-            .accessibilityAction(named: "Refresh") {
-                Task { await runRefresh() }
+            // With pull-to-search off the Search action is not registered at
+            // all — a VoiceOver user is never offered an action that does
+            // nothing. Search stays one visible tap away on every screen.
+            .accessibilityActions {
+                Button("Refresh") { Task { await runRefresh() } }
+                Button("Command Center") { onCommand() }
+                if pullToSearch {
+                    Button("Search") { onSearch() }
+                }
+                Button("AI Mode") { onAI() }
             }
-            .accessibilityAction(named: "Command Center") { onCommand() }
-            .accessibilityAction(named: "Search") { onSearch() }
-            .accessibilityAction(named: "AI Mode") { onAI() }
     }
 
     private var overlayState: ModulaPullOverlayState? {
@@ -243,7 +262,8 @@ struct ModulaPullActionsModifier: ViewModifier {
             refreshing: refreshing,
             interacting: interacting,
             anchorY: anchorY,
-            liftsAboveContent: liftsAboveContent
+            liftsAboveContent: liftsAboveContent,
+            includeSearch: pullToSearch
         )
     }
 
@@ -261,9 +281,11 @@ struct ModulaPullActionsModifier: ViewModifier {
             .onChanged { value in
                 guard !refreshing else { return }
                 guard atTop || pull > 24 else { return }
+                // Never claim a drag that began in the swipe-back edge.
+                guard value.startLocation.x >= 28 else { return }
                 guard value.translation.height > 36 || pull > 40 else { return }
                 horizontal = value.translation.width
-                let next = ModulaPullDestination.resolve(horizontal: horizontal, sideThreshold: sideThreshold)
+                let next = ModulaPullDestination.resolve(horizontal: horizontal, sideThreshold: sideThreshold, includeSearch: pullToSearch)
                 if next != destination {
                     destination = next
                     HapticEngine.shared.play(.selection)
@@ -409,6 +431,7 @@ struct ModulaPullOverlayState: Equatable {
     var interacting: Bool
     var anchorY: CGFloat
     var liftsAboveContent: Bool
+    var includeSearch: Bool
 }
 
 /// Shared pull-menu state so the frost can live above the whole shell.
@@ -483,7 +506,8 @@ struct ModulaPullOverlayHost: View {
                         destination: state.destination,
                         refreshing: state.refreshing,
                         progress: state.chooserProgress,
-                        liftsAboveContent: state.liftsAboveContent
+                        liftsAboveContent: state.liftsAboveContent,
+                        includeSearch: state.includeSearch
                     )
                     .padding(.top, max(state.anchorY, 0) + 6)
                     .frame(maxWidth: .infinity, alignment: .top)

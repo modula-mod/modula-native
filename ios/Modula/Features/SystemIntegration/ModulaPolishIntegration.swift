@@ -13,16 +13,31 @@ import SwiftUI
 @MainActor
 enum ModulaIntentInbox {
     static let notification = Notification.Name("modula.intent.route")
+    /// Long enough to unlock App Lock or finish a cold launch, short enough
+    /// that a route invoked hours ago (a search query included) never fires
+    /// on some later, unrelated open.
+    static let lifetime: TimeInterval = 300
     private(set) static var pending: AppRoute?
+    private static var deliveredAt: Date?
 
-    static func deliver(_ route: AppRoute) {
+    static func deliver(_ route: AppRoute, now: Date = Date()) {
         pending = route
+        deliveredAt = now
         NotificationCenter.default.post(name: notification, object: nil)
     }
 
-    static func take() -> AppRoute? {
-        defer { pending = nil }
+    static func take(now: Date = Date()) -> AppRoute? {
+        defer { clear() }
+        guard let deliveredAt, now.timeIntervalSince(deliveredAt) <= lifetime,
+              now.timeIntervalSince(deliveredAt) >= 0 else { return nil }
         return pending
+    }
+
+    /// Sign-out / identity switch: a route the previous account invoked
+    /// (above all a search query) must not open under the next account.
+    static func clear() {
+        pending = nil
+        deliveredAt = nil
     }
 }
 
@@ -59,6 +74,7 @@ struct OpenSavedIntent: AppIntent {
     static var title: LocalizedStringResource { "Open Saved" }
     static var description: IntentDescription { IntentDescription("Opens your saved posts in Modula.") }
     static var openAppWhenRun: Bool { true }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     @MainActor func perform() async throws -> some IntentResult {
         ModulaIntentInbox.deliver(.saved(.root)); return .result()
     }
@@ -69,6 +85,7 @@ struct OpenDraftsIntent: AppIntent {
     static var title: LocalizedStringResource { "Open Drafts" }
     static var description: IntentDescription { IntentDescription("Opens your unfinished drafts in Modula.") }
     static var openAppWhenRun: Bool { true }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     @MainActor func perform() async throws -> some IntentResult {
         ModulaIntentInbox.deliver(.drafts(.root)); return .result()
     }
@@ -79,6 +96,7 @@ struct OpenActivityIntent: AppIntent {
     static var title: LocalizedStringResource { "Open Activity" }
     static var description: IntentDescription { IntentDescription("Opens your Modula activity.") }
     static var openAppWhenRun: Bool { true }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     @MainActor func perform() async throws -> some IntentResult {
         ModulaIntentInbox.deliver(.activity(.all)); return .result()
     }
@@ -89,6 +107,7 @@ struct OpenSettingsIntent: AppIntent {
     static var title: LocalizedStringResource { "Open Modula Settings" }
     static var description: IntentDescription { IntentDescription("Opens Modula Settings.") }
     static var openAppWhenRun: Bool { true }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     @MainActor func perform() async throws -> some IntentResult {
         ModulaIntentInbox.deliver(.settings(.root)); return .result()
     }

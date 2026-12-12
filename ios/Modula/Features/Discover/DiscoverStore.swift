@@ -105,6 +105,14 @@ final class DiscoverStore {
     /// dropped whole, so a slow reply for an old query/scope/account can
     /// never overwrite, append to or fail fresher results.
     private var searchGeneration = 0
+    /// Bumped by every scope refresh and by account change. A page
+    /// requested under an older generation is dropped: pull-to-refresh
+    /// while the next page was in flight used to append the stale page
+    /// to the fresh list and restore its cursor, so paging walked
+    /// backwards. This guard covers loadMore pages only; the refresh
+    /// paths themselves still publish without a generation check
+    /// (pre-existing), so the store is not race-free as a whole.
+    private var scopeGenerations: [DiscoverRoute: Int] = [:]
 
     convenience init(client: GreenfieldClient) {
         self.init(repository: GreenfieldDiscoverRepository(client: client))
@@ -125,23 +133,24 @@ final class DiscoverStore {
     }
 
     func loadIfNeeded(_ scope: DiscoverRoute) async {
-        switch scope {
-        case .trending:
-            if trending.dashboard == nil { await refresh(.trending) }
-        case .explore:
-            if explore.items.isEmpty { await refresh(.explore) }
-        case .people:
-            if people.items.isEmpty { await refresh(.people) }
-        case .topics:
-            if topics.items.isEmpty { await refresh(.topics) }
-        case .posts:
-            if posts.items.isEmpty { await refresh(.posts) }
-        case .modules:
-            if modules.items.isEmpty { await refresh(.modules) }
+        // By state, not by emptiness: every honestly empty scope used to
+        // refetch on every visit — and flash its skeleton, because a
+        // refresh with no items is `.loading`. People also re-fetched the
+        // whole dashboard the trending load had just filled it from.
+        let state: DiscoverLoadState = switch scope {
+        case .trending: trending.loadState
+        case .explore: explore.loadState
+        case .people: people.loadState
+        case .topics: topics.loadState
+        case .posts: posts.loadState
+        case .modules: modules.loadState
         }
+        guard state.needsInitialLoad else { return }
+        await refresh(scope)
     }
 
     func refresh(_ scope: DiscoverRoute) async {
+        scopeGenerations[scope, default: 0] += 1
         switch scope {
         case .trending: await refreshTrending()
         case .explore: await refreshExplore()
@@ -157,8 +166,10 @@ final class DiscoverStore {
         case .explore:
             guard let cursor = explore.nextCursor, explore.loadState == .loaded else { return }
             explore.loadState = .loadingMore
+            let generation = scopeGenerations[.explore, default: 0]
             do {
                 let page = try await repository.explore(cursor: cursor)
+                guard generation == scopeGenerations[.explore, default: 0] else { return }
                 let existing = Set(explore.items.map(\.id))
                 // P10 — server order verbatim: the server already enforces the
                 // viewer's "Your Algorithm" controls in Explore ranking.
@@ -166,32 +177,39 @@ final class DiscoverStore {
                 explore.nextCursor = page.nextCursor
                 explore.loadState = .loaded
             } catch {
+                guard generation == scopeGenerations[.explore, default: 0] else { return }
                 explore.loadState = .loaded
                 actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more."
             }
         case .posts:
             guard let cursor = posts.nextCursor, posts.loadState == .loaded else { return }
             posts.loadState = .loadingMore
+            let generation = scopeGenerations[.posts, default: 0]
             do {
                 let page = try await repository.posts(cursor: cursor)
+                guard generation == scopeGenerations[.posts, default: 0] else { return }
                 let existing = Set(posts.items.map(\.id))
                 posts.items.append(contentsOf: page.items.filter { !existing.contains($0.id) })
                 posts.nextCursor = page.nextCursor
                 posts.loadState = .loaded
             } catch {
+                guard generation == scopeGenerations[.posts, default: 0] else { return }
                 posts.loadState = .loaded
                 actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more posts."
             }
         case .modules:
             guard let cursor = modules.nextCursor, modules.loadState == .loaded else { return }
             modules.loadState = .loadingMore
+            let generation = scopeGenerations[.modules, default: 0]
             do {
                 let page = try await repository.modules(cursor: cursor)
+                guard generation == scopeGenerations[.modules, default: 0] else { return }
                 let existing = Set(modules.items.map(\.id))
                 modules.items.append(contentsOf: page.items.filter { !existing.contains($0.id) })
                 modules.nextCursor = page.nextCursor
                 modules.loadState = .loaded
             } catch {
+                guard generation == scopeGenerations[.modules, default: 0] else { return }
                 modules.loadState = .loaded
                 actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more modules."
             }
@@ -209,7 +227,7 @@ final class DiscoverStore {
 
     func loadHashtagIfNeeded(_ tag: String) async {
         let normalized = HashtagTag.normalized(tag)
-        guard hashtagTimelines[normalized]?.items.isEmpty != false else { return }
+        guard (hashtagTimelines[normalized]?.loadState ?? .idle).needsInitialLoad else { return }
         await refreshHashtag(normalized)
     }
 
@@ -280,7 +298,7 @@ final class DiscoverStore {
     }
 
     func loadTopicFeedIfNeeded(_ slug: String) async {
-        guard topicFeeds[slug]?.items.isEmpty != false else { return }
+        guard (topicFeeds[slug]?.loadState ?? .idle).needsInitialLoad else { return }
         await refreshTopicFeed(slug)
     }
 
@@ -451,15 +469,25 @@ final class DiscoverStore {
         topicPreferences = [:]
         persistTopicPreferences()
         HapticEngine.shared.play(.selection)
-        var failed = false
-        for key in keys {
-            do {
-                try await repository.clearAlgorithmPreference(for: key)
-            } catch {
-                failed = true
+        // Independent deletes go out together; twenty tuned topics used
+        // to be twenty round trips in series behind one tap.
+        let repository = repository
+        let failures = await withTaskGroup(of: Bool.self) { group in
+            for key in keys {
+                group.addTask {
+                    do {
+                        try await repository.clearAlgorithmPreference(for: key)
+                        return false
+                    } catch {
+                        return true
+                    }
+                }
             }
+            var count = 0
+            for await failed in group where failed { count += 1 }
+            return count
         }
-        topicPreferencesStale = failed
+        topicPreferencesStale = failures > 0
     }
 
     /// Topics after "Your Algorithm": the Topics tab lists curated server feeds,
@@ -665,6 +693,14 @@ final class DiscoverStore {
         // first search reuse a generation an in-flight request from the
         // previous account still held, so its late reply passed the guard.
         searchGeneration += 1
+        // The same rule for scope pages: a loadMore page in flight for
+        // the previous account must not pass its guard after the reset
+        // and append that account's items, cursor and loaded state into
+        // the next account's empty store. Increment every scope, never
+        // zero or clear, matching searchGeneration.
+        for scope in DiscoverRoute.allCases {
+            scopeGenerations[scope, default: 0] += 1
+        }
         UserDefaults.standard.removeObject(forKey: TopicPreferences.storageKey)
         // Drop the repository's cached pages (dashboard, search) so the next account is
         // never served the previous account's data. Unstructured Task matches the

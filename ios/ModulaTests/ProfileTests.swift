@@ -368,6 +368,44 @@ final class ProfileTests: XCTestCase {
         XCTAssertNotNil(ModulaProfileCodeView.qrImage(for: payload))
     }
 
+    func testIdentityCardStartsMinimalAndNeverOffersNonPublicFields() {
+        let profile = ModulaProfile(
+            id: "p2", handle: "ana.modula", displayName: "Ana", kind: "person",
+            avatarURL: URL(string: "https://example.com/a.png"), coverURL: nil,
+            coverColour: nil, bio: "Builder", pronouns: nil,
+            location: ProfileLocation(label: "Secret town", visibility: .private),
+            website: nil, followerCount: 12, followingCount: 0, moduleCount: 0,
+            postCount: 3, joinedAt: nil, focusStatus: nil, identityClaims: [],
+            links: [
+                ProfileLink(id: "l1", label: "Site", url: URL(string: "https://example.com"),
+                            domain: "example.com", visibility: .public),
+                ProfileLink(id: "l2", label: "Hidden", url: URL(string: "https://hidden.example"),
+                            domain: "hidden.example", visibility: .followers),
+            ],
+            featuredModuleIds: [], isFollowing: false, followsViewer: false,
+            version: 1, visibility: .public
+        )
+        let subject = ModulaCodeSubject(profile: profile)
+        XCTAssertEqual(subject.kind, "Identity")
+        XCTAssertNil(subject.location)
+        XCTAssertEqual(subject.links.count, 1)
+        XCTAssertFalse(subject.links[0].contains("hidden"))
+        // Privacy defaults: name, handle and code only.
+        let minimal = subject.applying(IdentityShareSelection())
+        XCTAssertNil(minimal.avatarURL)
+        XCTAssertNil(minimal.detail)
+        XCTAssertNil(minimal.stats)
+        XCTAssertTrue(minimal.links.isEmpty)
+        XCTAssertEqual(minimal.url, subject.url)
+        var chosen = IdentityShareSelection()
+        chosen.bio = true
+        chosen.links = true
+        let shared = subject.applying(chosen)
+        XCTAssertEqual(shared.detail, "Builder")
+        XCTAssertEqual(shared.links.count, 1)
+        XCTAssertNil(shared.stats)
+    }
+
     func testHapticSemanticsCoverProfileMap() {
         let required: [HapticSemantic] = [
             .selection, .navigation, .lightImpact, .mediumImpact, .confirmation,

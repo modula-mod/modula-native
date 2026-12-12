@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   Intent, activityDetailRows, activitySourceLabel, confirmedMoment, countUpFrames,
   destructiveConfirmation, displayMoney, financeError,
-  formatMoney, invoiceStatusLabel, keypadPress, parseAmount, parseQuantity, parseTaxBps,
+  formatMoney, invoiceStatusLabel, monthBars, monthBreakdownRows, keypadPress, parseAmount, parseQuantity, parseTaxBps,
   paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice,
   slideConfirmProgress, slideConfirmRelease, SLIDE_CONFIRM_THRESHOLD,
   type ActivityItem, type CreatorSummary,
@@ -177,4 +177,27 @@ test('in-place receipt detail is only what the server sent, and hidden stays hid
   const bare = activityDetailRows(item({source: 'creator_ledger', kind: 'payout', manual: false}), false);
   assert.deepEqual(bare.map(row => row.label), ['Amount', 'Source', 'Date', 'Kind']);
   assert.equal(bare[1]?.value, 'Sent by provider');
+});
+
+test('month chart is server totals per currency, with words, and hides fully', () => {
+  const row = {currency: 'GBP', moneyInMinor: 20000, moneyOutMinor: 5000,
+    inBreakdown: {manualIncomeMinor: 10000, invoicePaymentsMinor: 4000, creatorEarningsMinor: 6000},
+    outBreakdown: {expensesMinor: 5000},
+    invoicesDue: {count: 0, amountMinor: 0, overdueCount: 0, overdueAmountMinor: 0}};
+  assert.deepEqual(monthBars(row, false).map(bar => [bar.label, bar.fraction]),
+    [['In', 1], ['Out', 0.25]]);
+  assert.deepEqual(monthBreakdownRows(row, false).map(part => part.value),
+    ['£100.00', '£40.00', '£60.00', '£50.00']);
+  // A proportion leaks, so hidden means no bars and no rows.
+  assert.deepEqual(monthBars(row, true), []);
+  assert.deepEqual(monthBreakdownRows(row, true), []);
+  // Empty month: no chart. Signed creator month: no bar, truthful words.
+  const empty = {...row, moneyInMinor: 0, moneyOutMinor: 0,
+    inBreakdown: {manualIncomeMinor: 0, invoicePaymentsMinor: 0, creatorEarningsMinor: 0},
+    outBreakdown: {expensesMinor: 0}};
+  assert.deepEqual(monthBars(empty, false), []);
+  const refunds = {...empty, moneyInMinor: -1500,
+    inBreakdown: {manualIncomeMinor: 0, invoicePaymentsMinor: 0, creatorEarningsMinor: -1500}};
+  assert.deepEqual(monthBars(refunds, false), []);
+  assert.equal(monthBreakdownRows(refunds, false)[0]?.value, '-£15.00');
 });

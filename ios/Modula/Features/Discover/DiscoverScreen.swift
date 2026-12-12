@@ -6,6 +6,7 @@ struct DiscoverScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     /// Only flips at the threshold, so scrolling doesn't storm state every frame.
     @State private var collapsed = false
     /// Expanded header height, reserved in both states so collapsing never changes the
@@ -173,8 +174,10 @@ struct DiscoverScreen: View {
             // The header is an overlay: reserve its expanded height once (fixed, so the
             // collapse threshold can't feed back into the inset).
             .padding(.top, 8 + expandedHeaderHeight)
-            // Clear the floating Tools pill and the tab bar.
-            .padding(.bottom, 140)
+            // The shell's own number, not a copy of it: 140 was right for
+            // one chrome configuration and wrong whenever the Tools row
+            // or tab bar changed height.
+            .padding(.bottom, shellChromeMetrics.contentBottomInset)
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.discover)
         }
@@ -292,7 +295,9 @@ struct DiscoverScreen: View {
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.people) } }
                 .padding(.top, 40)
         case _ where items.isEmpty:
-            ModulaEmptyState(title: "No people found.", message: "Try another filter.", symbol: "person.2",
+            ModulaEmptyState(title: "No people found.",
+                             message: state.filter.isActive ? "Nobody loaded matches these filters." : "People to follow will show up here.",
+                             symbol: "person.2",
                              primaryTitle: hiddenHere > 0 ? "Show \(hiddenHere) Hidden" : nil,
                              primaryAction: hiddenHere > 0 ? { showHiddenPeople() } : nil)
                 .padding(.top, 28)
@@ -345,9 +350,11 @@ struct DiscoverScreen: View {
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.topics) } }
                 .padding(.top, 40)
         case _ where items.isEmpty:
+            // Curated topic feeds, not a trend: saying "trending" here
+            // promised a ranking this tab does not have.
             ModulaEmptyState(
-                title: "Nothing trending here yet.",
-                message: "Check back soon.",
+                title: "No topics yet.",
+                message: "Topic feeds will show up here as Modula adds them.",
                 symbol: "number"
             )
             .padding(.top, 28)
@@ -403,7 +410,12 @@ struct DiscoverScreen: View {
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.posts) } }
                 .padding(.top, 40)
         case _ where items.isEmpty:
-            ModulaEmptyState(title: "No posts match these filters.", message: "Try another filter or refresh.", symbol: "text.bubble")
+            ModulaEmptyState(title: state.filter.kind == .all ? "No posts yet." : "No posts match this filter.",
+                             message: state.filter.kind == .all ? "Public posts will show up here." : "Nothing loaded is \(state.filter.kind.title.lowercased()).",
+                             symbol: "text.bubble",
+                             primaryTitle: state.filter.kind == .all ? nil : "Show everything",
+                             primaryAction: state.filter.kind == .all ? nil : { app.discover.setPostFilter(PostFilters()) },
+                             primaryIdentifier: "discover.posts.filter.clear")
                 .padding(.top, 28)
         default:
             LazyVStack(spacing: 14) {

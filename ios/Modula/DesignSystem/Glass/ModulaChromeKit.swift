@@ -32,6 +32,7 @@ struct ModulaCloseButton: View {
         }
         .buttonStyle(ModulaCloseButtonStyle())
         .accessibilityLabel(title)
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: "xmark") }
         .modifier(ModulaOptionalIdentifier(identifier: identifier))
     }
 

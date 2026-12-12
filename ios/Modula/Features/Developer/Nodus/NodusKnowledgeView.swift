@@ -60,7 +60,7 @@ struct NodusKnowledgeView: View {
                 Menu {
                     Button("Add Text", systemImage: "text.badge.plus") { showingTextEntry = true }
                     Button("Import Markdown, TXT, PDF, or JSON", systemImage: "doc.badge.plus") { showingImporter = true }
-                } label: { Image(systemName: "plus") }
+                } label: { Label("Add knowledge", systemImage: "plus").labelStyle(.iconOnly) }
             }
         }
         .task { await refresh() }

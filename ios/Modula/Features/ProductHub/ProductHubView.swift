@@ -2052,15 +2052,21 @@ struct ProductHubView: View {
                 chrome(all, spine: spine, proxy: proxy)
                 content(all, spinePresent: spine != nil, proxy: proxy)
             }
+            // Full width, normal inset only (Andrei, 2026-12-12: "the
+            // width of the screen should be full width"). The district
+            // reel is a notch cut into the physical edge, over this
+            // shelf -- no gutter is reserved for it on either side,
+            // whichever hand it is on, and turning it off changes
+            // nothing about the shelf's width.
             .padding(.horizontal, ModulaLayout.contentInset)
-            // The shelf reserves the spine's width, so no cell, price or
-            // button is ever underneath its nodes.
-            .padding(.leading, spine?.side == .left ? 64 : 0)
-            .padding(.trailing, spine?.side == .right ? 64 : 0)
             .padding(.top, 10)
-            // Clear the floating tab capsule with the shared shell metrics,
-            // so the last section is never trapped under it. No blur band.
-            .padding(.bottom, shellChromeMetrics.contentBottomInset + 72)
+            // The last section rests clear of the floating tab
+            // capsule by the shell's own measured chrome -- occupied
+            // height plus optical clearance, derived, not the old
+            // magic 72 -- so nothing is ever trapped under the glass
+            // at the end of the scroll. No blur band.
+            .padding(.bottom, shellChromeMetrics.occupiedBottomHeight
+                     + shellChromeMetrics.opticalClearance)
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.modules)
         }
@@ -2104,8 +2110,12 @@ struct ProductHubView: View {
         .simultaneousGesture(TapGesture().onEnded { spinePanelOpen = false })
         .overlay {
             if let spine, !isSearchPresented {
-                HStack(spacing: 0) {
-                    if spine.side == .right { Spacer() }
+                // Placed from the measured container and the shell's
+                // occupied bottom chrome, so the notch sits where a
+                // thumb is and can never reach the tab capsule.
+                // Flush: side safe areas are ignored, because the cut
+                // is in the physical edge, not the safe one.
+                GeometryReader { geometry in
                     ProductHubDistrictSpine(
                         districts: spine.districts, currentIndex: spine.index,
                         side: spine.side, query: session.query,
@@ -2120,10 +2130,14 @@ struct ProductHubView: View {
                             session.kind = district.kind
                         }
                     }
-                    if spine.side == .left { Spacer() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: spine.side == .left ? .topLeading : .topTrailing)
+                    .padding(.top, ProductHubDistricts.notchTop(
+                        containerHeight: geometry.size.height,
+                        bottomClearance: shellChromeMetrics.occupiedBottomHeight
+                            + shellChromeMetrics.opticalClearance))
                 }
-                .padding(.leading, spine.side == .left ? spine.side.edgeClearance : 0)
-                .padding(.trailing, spine.side == .right ? spine.side.edgeClearance : 0)
+                .ignoresSafeArea(edges: [.leading, .trailing])
                 // Physical sides, not leading/trailing: a left-handed
                 // person in an RTL language is still left-handed.
                 .environment(\.layoutDirection, .leftToRight)

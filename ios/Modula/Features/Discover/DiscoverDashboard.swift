@@ -247,7 +247,7 @@ struct DiscoverHeroCarousel: View {
                 ModulaRemoteImage(url: url, cacheKey: "discover-hero:\(url.absoluteString)", maximumPixelSize: 1200) { phase in
                     switch phase {
                     case .success(let image): Image(uiImage: image).resizable().scaledToFill()
-                    default: LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    default: DiscoverTopicArtwork(seed: post.id)
                     }
                 }
             } else {
@@ -447,7 +447,9 @@ struct DiscoverMosaic: View {
     @ViewBuilder
     private func grid(_ items: [DiscoverMosaicTile]) -> some View {
         let rows = stride(from: 0, to: items.count, by: 3).map { Array(items[$0..<min($0 + 3, items.count)]) }
-        VStack(spacing: gap) {
+        // Lazy rows: every tile holds an image load, and a reel tile can
+        // hold a decoder — none of that should exist below the fold.
+        LazyVStack(spacing: gap) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 mosaicRow(row, style: index % 3)
             }
@@ -504,7 +506,7 @@ struct DiscoverMosaic: View {
                 .overlay(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.6))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: .navigation))
-        .transition(.scale(scale: 0.9).combined(with: .opacity))
+        .transition(calm ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
     }
 }
 
@@ -550,7 +552,7 @@ private struct DiscoverMosaicTileView: View {
         }
         .contentShape(Rectangle())
         .onScrollVisibilityChange(threshold: 0.7) { visible in
-            withAnimation(.easeOut(duration: 0.25)) { onScreen = visible }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { onScreen = visible }
         }
         .accessibilityLabel(label)
     }

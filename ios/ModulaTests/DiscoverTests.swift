@@ -689,13 +689,20 @@ actor ScriptedDiscoverRepository: DiscoverRepository {
         var fails = false
     }
 
+    struct PostsResponse: Sendable {
+        var hold: String?
+        var page: PostsPage?
+    }
+
     private let gate: AuditRequestGate
     private var responses: [Response]
+    private var postsResponses: [PostsResponse]
     private var calls: [String] = []
 
-    init(gate: AuditRequestGate, responses: [Response]) {
+    init(gate: AuditRequestGate, responses: [Response], postsResponses: [PostsResponse] = []) {
         self.gate = gate
         self.responses = responses
+        self.postsResponses = postsResponses
     }
 
     func recordedCalls() -> [String] { calls }
@@ -713,7 +720,12 @@ actor ScriptedDiscoverRepository: DiscoverRepository {
     func dashboard() async throws -> DiscoverDashboard { throw APIError.invalidResponse }
     func people(cursor: String?) async throws -> PeoplePage { throw APIError.invalidResponse }
     func topics(cursor: String?) async throws -> TopicsPage { throw APIError.invalidResponse }
-    func posts(cursor: String?) async throws -> PostsPage { throw APIError.invalidResponse }
+    func posts(cursor: String?) async throws -> PostsPage {
+        guard !postsResponses.isEmpty else { throw APIError.invalidResponse }
+        let response = postsResponses.removeFirst()
+        if let hold = response.hold { await gate.hold(hold) }
+        return response.page ?? PostsPage(items: [], nextCursor: nil)
+    }
     func modules(cursor: String?) async throws -> ModulesPage { throw APIError.invalidResponse }
     func follow(person: DiscoverPerson) async throws { throw APIError.invalidResponse }
     func unfollow(person: DiscoverPerson) async throws { throw APIError.invalidResponse }
@@ -842,5 +854,41 @@ final class SearchRequestOwnershipTests: XCTestCase {
         XCTAssertTrue(store.search.matches(query: " mod ", section: .people))
         XCTAssertFalse(store.search.matches(query: "mod", section: nil))
         XCTAssertFalse(store.search.matches(query: "modu", section: .people))
+    }
+
+    /// A loaded scope may honestly be empty; entry must not refetch it or
+    /// flash its skeleton, and a failed scope keeps its Try Again.
+    func testOnlyAnIdleScopeLoadsItselfOnEntry() {
+        XCTAssertTrue(DiscoverLoadState.idle.needsInitialLoad)
+        for state in [DiscoverLoadState.loading, .loaded, .refreshing, .loadingMore, .failed("offline")] {
+            XCTAssertFalse(state.needsInitialLoad, "\(state)")
+        }
+    }
+
+    /// Account change bumps the scope generations too: a loadMore page
+    /// in flight for the previous account appends nothing, restores no
+    /// cursor and settles no state in the next account's empty store.
+    func testAccountChangeDropsAnInFlightScopePage() async {
+        func post(_ id: String) -> DiscoverPost {
+            DiscoverPost(id: id, author: nil, createdAt: Date(), text: nil, kind: .text,
+                         media: nil, likeCount: 0, replyCount: 0, audience: nil)
+        }
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [], postsResponses: [
+            .init(page: PostsPage(items: [post("old-1")], nextCursor: "c1")),
+            .init(hold: "posts-more", page: PostsPage(items: [post("old-2")], nextCursor: "c2")),
+        ])
+        let store = DiscoverStore(repository: fake)
+        await store.refresh(.posts)
+        XCTAssertEqual(store.posts.items.map(\.id), ["old-1"])
+        let paging = Task { await store.loadMore(.posts) }
+        await gate.waitForArrival("posts-more")
+        store.resetForAccountChange()
+        await gate.release("posts-more")
+        await paging.value
+        XCTAssertTrue(store.posts.items.isEmpty)
+        XCTAssertNil(store.posts.nextCursor)
+        XCTAssertEqual(store.posts.loadState, .idle)
+        XCTAssertNil(store.actionError)
     }
 }

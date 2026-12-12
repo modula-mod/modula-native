@@ -99,18 +99,29 @@ struct SpatialSurfaceContainer<Content: View>: View {
                     // Right-edge strip below the top bar and above the bottom bar / accessory, so
                     // toolbar buttons and tabs keep their taps. The left edge stays the sidebar's
                     // (and the system Back gesture's).
-                    Color.clear
-                        .frame(width: SpatialSheetMetrics.edgeActivationWidth)
-                        .frame(maxHeight: .infinity)
-                        .contentShape(Rectangle())
+                    // Minus any notch window cut into this edge (the
+                    // Product Hub's district reel): inside that one
+                    // bounded window the reel is the only claimant,
+                    // above and below it this swipe is untouched.
+                    SpatialEdgeActivationStrip(
+                        width: SpatialSheetMetrics.edgeActivationWidth,
+                        side: .right, window: spatial.edgeNotchWindow,
+                        gesture: { edgeOpenGesture(width: width) })
                         .padding(.top, insets.top + 52)
                         // Derived, not the old magic 120: the accessory
                         // bar made the chrome taller, and the strip must
                         // end above whatever the shell actually drew.
-                        .padding(.bottom, insets.bottom + chromeMetrics.occupiedBottomHeight + ModulaSpacing.xs)
+                        // Geometry change, deliberate (2026-12-12): the
+                        // metrics environment used to stop at the shell, so
+                        // this container read 0 and the strip ran all the
+                        // way down behind the bar. Now that RootView injects
+                        // the real metrics around the spatial surfaces, the
+                        // strip ends above the tab capsule, the accessory
+                        // bar and the acting-as pill -- the right-edge
+                        // profile swipe no longer starts in the chrome band,
+                        // and the tabs keep every tap there.
+                        .padding(.bottom, insets.bottom + chromeMetrics.reservedBottomHeight + ModulaSpacing.xs)
                         .ignoresSafeArea()
-                        .highPriorityGesture(edgeOpenGesture(width: width))
-                        .accessibilityHidden(true)
                 }
 
                 // Modules Dock is rendered exactly once, below, by SpatialDockLayer.
@@ -122,9 +133,19 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 if visible, let target = shownTarget ?? spatial.profileTarget ?? (openDrag != 0 ? .me : nil) {
                     scrim(progress: progress, width: width)
                         .zIndex(2)
-                    sheet(target: target, width: width, insets: insets, progress: progress)
+                    sheet(target: target, width: width, progress: progress)
                         .offset(x: reduceMotion ? 0 : (1 - progress) * travel)
                         .opacity(reduceMotion ? progress : 1)
+                        // Explicit, never SwiftUI's default fade
+                        // (2026-12-12 video, 0:26-0:27): a tap-opened sheet
+                        // was inserted already settled, so the default
+                        // opacity transition ghosted the whole opaque
+                        // identity surface over Home -- clock, Board and tab
+                        // bar readable through it -- and ghosted it back out
+                        // on close. It slides in and out as one opaque
+                        // surface; a drag still drives `progress` directly,
+                        // and Reduce Motion keeps the fade alone.
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
                         .zIndex(3)
                 }
 
@@ -166,7 +187,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
             .accessibilityHidden(!spatial.isProfileOpen)
     }
 
-    private func sheet(target: SpatialProfileTarget, width: CGFloat, insets: EdgeInsets, progress: CGFloat) -> some View {
+    private func sheet(target: SpatialProfileTarget, width: CGFloat, progress: CGFloat) -> some View {
         @Bindable var spatial = self.spatial
         // Floating card: all four corners rounded, inset a little from the top and bottom safe areas.
         let shape = RoundedRectangle(cornerRadius: SpatialSheetMetrics.cornerRadius, style: .continuous)
@@ -191,9 +212,11 @@ struct SpatialSurfaceContainer<Content: View>: View {
         .clipShape(shape)
         .overlay(alignment: .leading) { grabber }
         .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.2), radius: 24, x: -6, y: 0)
-        .padding(.top, insets.top + SpatialSheetMetrics.verticalGap)
-        .padding(.bottom, insets.bottom + SpatialSheetMetrics.verticalGap)
-        .ignoresSafeArea()
+        // In the container's safe area, like the panels: the gap is air
+        // below the Dynamic Island and above the home indicator, not a
+        // captured inset re-added and then refused (that pair cancelled
+        // out and parked the sheet under the status bar).
+        .padding(.vertical, SpatialSheetMetrics.verticalGap)
         // Root only: on a pushed screen a rightward swipe is the system Back gesture.
         .simultaneousGesture(closeGesture(width: width), including: spatial.sheetPath.isEmpty ? .all : .subviews)
         .accessibilityElement(children: .contain)
@@ -571,35 +594,37 @@ struct FullBodyPanel<Content: View>: View {
                 // safe-area jump, so a closing panel keeps the finger for
                 // its short fade rather than re-laying itself out.
                 FullBodyPanelBackdrop(reduceTransparency: reduceTransparency)
-                    .frame(width: containerWidth, height: containerHeight, alignment: .top)
                     .ignoresSafeArea()
                     .opacity(FullBodyPanelMath.backdropOpacity(progress: progress))
                     .accessibilityHidden(true)
 
                 content
                     .environment(\.fullBodyPanelScrollState, scroll)
-                    // Safe area, deterministically, from exactly one source
-                    // (2026-12-11 snap): the content root refuses the system
-                    // safe area outright, so the ScrollView and the
-                    // NavigationStack inside can never re-add a top inset
-                    // the manual padding below already carries — whatever
-                    // state flips around them. The captured insets are the
-                    // only insets, applied once, before sizing.
-                    .ignoresSafeArea()
-                    // The content clears the Dynamic Island at the top and
-                    // the home indicator — or the keyboard, which the
-                    // bottom inset already carries — at the bottom.
-                    .padding(.top, topInset)
-                    .padding(.bottom, bottomInset)
-                    // Laid out once, at the settled size, anchored to the
-                    // top (never centre, which let a height change move the
-                    // header half the difference), painting no background of
-                    // its own: rows float on the frosting.
-                    .frame(width: containerWidth, height: containerHeight, alignment: .top)
+                    // Safe area from exactly one source: the system one
+                    // this panel already lives in (2026-12-12 phone video).
+                    // The previous construction refused it twice --
+                    // `ignoresSafeArea()` inside the manual top/bottom
+                    // padding and again around a fixed full-screen frame --
+                    // which cancelled the captured insets back out: the
+                    // sidebar wordmark sat under the Dynamic Island with
+                    // its greeting colliding with the status bar, and the
+                    // Search field was hidden behind the Island, tabs hard
+                    // against it. Only Modules looked right, because its
+                    // NavigationStack re-added the window inset the panel
+                    // had cancelled. Content now simply stays in the safe
+                    // area the container was given: Dynamic Island, home
+                    // indicator, landscape notch and the keyboard are all
+                    // the same one inset, a NavigationStack placed at the
+                    // safe top adds nothing further, and no captured
+                    // number can drift from the window. `topInset` remains
+                    // only as the dismiss drag's global header-zone origin.
+                    // Anchored to the top (never centre, which let a height
+                    // change move the header half the difference), painting
+                    // no background of its own: rows float on the frosting.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     // The whole panel takes the dismiss drag, including
                     // the clear space between rows over the frosting.
                     .contentShape(Rectangle())
-                    .ignoresSafeArea()
                     // Direction from the content, not a travelling slab:
                     // it rises / descends a little while it fades in and
                     // sharpens, all from the backdrop's one progress.
@@ -637,7 +662,7 @@ struct FullBodyPanel<Content: View>: View {
                     // safe-area flip ever lands on the content or its
                     // scroll view, which is what snapped the panels.
                     Color.clear
-                        .frame(width: containerWidth, height: containerHeight, alignment: .top)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
                         .accessibilityHidden(true)

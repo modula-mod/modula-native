@@ -173,12 +173,15 @@ struct ShellSidebarContainer<Content: View>: View {
                         // must not disable the left-edge open (it disabled the Profile swipe on the right).
                         if !presented,
                            !app.navigation.selectedStackHasPushedViews, app.navigation.presented == nil {
-                            Color.clear
-                                .frame(width: 22)
-                                .contentShape(Rectangle())
+                            // Minus any notch window cut into this
+                            // edge (a left-handed Product Hub reel):
+                            // that one bounded window is the reel's,
+                            // the rest of the edge stays the sidebar's.
+                            SpatialEdgeActivationStrip(
+                                width: 22, side: .left,
+                                window: app.navigation.spatial.edgeNotchWindow,
+                                gesture: { openDrag(width: fullWidth) })
                                 .ignoresSafeArea(edges: .leading)
-                                .highPriorityGesture(openDrag(width: fullWidth))
-                                .accessibilityHidden(true)
                         }
                     }
 
@@ -208,10 +211,9 @@ struct ShellSidebarContainer<Content: View>: View {
                     // stretching rows across it. No card around it either way.
                     ShellSidebarView(width: min(fullWidth, 560), onSelect: open,
                                      onClose: { close(haptic: true) })
-                        // Landscape: the notch inset, carried by hand like
-                        // the panel's top and bottom (one inset source).
-                        .padding(.leading, insets.leading)
-                        .padding(.trailing, insets.trailing)
+                        // No hand-carried notch inset: the panel content
+                        // lives in the system safe area (one inset source),
+                        // so landscape is already clear of the notch.
                         .frame(maxWidth: 560, maxHeight: .infinity, alignment: .topLeading)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
@@ -360,6 +362,11 @@ struct ShellSidebarView: View {
             header
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, ModulaSpacing.sm)
+                // Anchored chrome (find 33): one fixed header geometry at
+                // every state -- searching or not, greeting or not -- so
+                // the wordmark, search and close controls never jump or
+                // collide, and only the list below moves.
+                .frame(minHeight: 56, alignment: .top)
             if searching {
                 searchField
                     .padding(.horizontal, ModulaLayout.contentInset)

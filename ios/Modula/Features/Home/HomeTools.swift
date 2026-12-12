@@ -388,6 +388,10 @@ struct HomeFeedsSheet: View {
                         .foregroundStyle(pinned ? accent : .secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.secondary.opacity(0.12)))
+                        // A 28 pt pin in the corner of a card was the
+                        // smallest target on Home; 44 pt to tap.
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(app.feeds.pinBusyID == card.id)
@@ -1265,10 +1269,14 @@ struct BoardClockFace: View {
     var showsSeconds = true
     /// Round 29 speed: no per-second ticks while the app isn't active.
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: showsSeconds && scenePhase == .active ? 1 : 30)) { ctx in
+        // Reduce Motion gets no ticking second hand and no per-second
+        // Canvas redraw of sixty tick marks on the Home scroll path.
+        TimelineView(.periodic(from: .now, by: showsSeconds && !reduceMotion && scenePhase == .active ? 1 : 30)) { ctx in
             let now = ctx.date
+            Group {
             switch BoardFamily(size) {
             case .inline:
                 HStack(spacing: 12) {
@@ -1280,7 +1288,7 @@ struct BoardClockFace: View {
                 .padding(.horizontal, 16)
             case .wide:
                 HStack(spacing: 18) {
-                    BoardAnalogClock(date: now, showsSeconds: showsSeconds).frame(width: 142, height: 142)
+                    BoardAnalogClock(date: now, showsSeconds: showsSeconds && !reduceMotion).frame(width: 142, height: 142)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(now, format: .dateTime.weekday(.wide)).font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
                         Text(now, format: .dateTime.hour().minute()).font(.system(size: 44, weight: .semibold, design: .rounded)).monospacedDigit()
@@ -1296,19 +1304,23 @@ struct BoardClockFace: View {
                         Text(now, format: .dateTime.weekday(.wide)).font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
                         Text(now, format: .dateTime.hour().minute()).font(.system(size: size == .small || size == .circle ? 46 : 86, weight: .semibold, design: .rounded))
                             .monospacedDigit().minimumScaleFactor(0.5).lineLimit(1)
-                        if showsSeconds {
+                        if showsSeconds && !reduceMotion {
                             Text(now, format: .dateTime.second(.twoDigits)).font(.system(size: 15, weight: .semibold, design: .rounded))
                                 .monospacedDigit().foregroundStyle(.secondary)
                         }
                     }
                     .padding(BoardMetrics.padding)
                 } else {
-                    BoardAnalogClock(date: now, showsSeconds: showsSeconds).padding(size == .circle ? 10 : 14)
+                    BoardAnalogClock(date: now, showsSeconds: showsSeconds && !reduceMotion).padding(size == .circle ? 10 : 14)
                 }
             }
+            }
+            // Inside the timeline: the label used to read Date() once,
+            // outside it, so VoiceOver kept announcing the time the
+            // widget first rendered.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(now, format: .dateTime.hour().minute()))
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(Date(), format: .dateTime.hour().minute()))
     }
 }
 
