@@ -240,7 +240,7 @@ final class PostCommentsStore {
         return await client.isCurrent(binding)
     }
 
-    static let mediaLimit = 4
+    nonisolated static let mediaLimit = 4
     var remainingMediaCapacity: Int { max(0, Self.mediaLimit - pendingMedia.count) }
     /// What a picker may offer: nil at zero capacity, so no picker is
     /// presented offering one item that reservation would only refuse.
