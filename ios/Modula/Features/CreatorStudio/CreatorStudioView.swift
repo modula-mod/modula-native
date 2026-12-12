@@ -1,5 +1,49 @@
 import SwiftUI
 
+/// The Performance windows Creator Studio may ask for: exactly the two
+/// `days` values this screen already requested before the choice existed
+/// (7 for the best post, 28 for Performance). No 90 days here — the server
+/// bound for this surface has not been verified, and a picker must not
+/// invent a contract. The stored value is only this raw number: a device
+/// view preference with no account content, ids, names or history.
+enum CreatorPerformanceWindow: Int, CaseIterable, Equatable, Sendable {
+    case sevenDays = 7
+    case twentyEightDays = 28
+
+    /// The window Performance always showed before the choice existed.
+    static let standard: CreatorPerformanceWindow = .twentyEightDays
+
+    /// Unknown stored values (an older or newer build, a hand-edited
+    /// default) fall back to the standard window rather than asking the
+    /// server for a number this screen never verified.
+    static func stored(_ rawValue: Int) -> CreatorPerformanceWindow {
+        CreatorPerformanceWindow(rawValue: rawValue) ?? .standard
+    }
+
+    var days: Int { rawValue }
+    var menuLabel: String { "\(days) days" }
+    var periodLabel: String { "Last \(days) days" }
+    var insightsPath: String { "/v1/creator/insights?days=\(days)" }
+
+    /// The response carries its own `days`; numbers are only shown when
+    /// they are the window that was asked for, so a label can never sit
+    /// over another window's totals and trends.
+    func accepts(responseDays: Int) -> Bool { responseDays == days }
+
+    /// Failure copy names both windows when they differ: the last true
+    /// copy stays on screen under its own label, never relabelled as the
+    /// window that failed.
+    static func failureMessage(requested: CreatorPerformanceWindow, showing: CreatorPerformanceWindow?) -> String {
+        guard let showing else {
+            return "Couldn’t load insights for the last \(requested.days) days. Pull to try again."
+        }
+        if showing == requested {
+            return "Couldn’t refresh the last \(requested.days) days. Showing the last copy loaded."
+        }
+        return "Couldn’t load the last \(requested.days) days. Showing the last \(showing.days) days."
+    }
+}
+
 /// Creator Studio home — a workbench, not a dashboard (UI inspiration pack §3.1).
 /// Order a creator works: Next up → Your best post → Ask your Moliboo →
 /// Performance → Monetisation → LIVE.
@@ -10,7 +54,17 @@ import SwiftUI
 /// in Discover/Feeds.
 struct CreatorStudioView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Device view preference only (7 or 28); see CreatorPerformanceWindow.
+    @AppStorage("creatorStudio.performanceWindowDays")
+    private var storedWindowDays = CreatorPerformanceWindow.standard.days
     @State private var insights: CreatorInsightsResponse?
+    /// The window `insights` actually belongs to. Labels follow this, not
+    /// the menu, so totals and trends can never be mislabelled while a
+    /// different window loads or fails.
+    @State private var insightsWindow: CreatorPerformanceWindow?
+    @State private var performanceGeneration = 0
+    @State private var isLoadingPerformance = false
     @State private var weekInsights: CreatorInsightsResponse?
     @State private var error: String?
     @State private var replies: CreatorStudioEngagement.LoadedReplies?
@@ -22,10 +76,11 @@ struct CreatorStudioView: View {
     @State private var liveGate: LiveBroadcastGate?
     @State private var showsLive = false
 
-    /// Home window is fixed at 28 days; the best-post window is 7 days.
-    /// The detail screen offers 7 / 28 / 90.
-    private let window = 28
-    private let weekWindow = 7
+    /// Performance is 7 or 28 days, 28 by default; the best-post window
+    /// stays 7 days whatever Performance shows.
+    private var selectedWindow: CreatorPerformanceWindow {
+        CreatorPerformanceWindow.stored(storedWindowDays)
+    }
 
     var body: some View {
         SettingsScrollCanvas {
@@ -229,13 +284,15 @@ struct CreatorStudioView: View {
     /// tracking has started (viewTrackingSince); before that they are
     /// absent, not zero, and there is no "not tracked yet" apology copy.
     /// Trends use the existing first-half vs second-half helper, labelled
-    /// as such — a previous-28-days comparison needs a server offset
+    /// as such — a previous-period comparison needs a server offset
     /// parameter that does not exist yet.
-    @ViewBuilder
     private var performanceCard: some View {
-        if let insights {
-            SettingsGroup(title: "Performance", subtitle: "Last \(window) days") {
-                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+        // The subtitle is the window of the numbers below it when there
+        // are numbers; only an empty card follows the menu.
+        SettingsGroup(title: "Performance", subtitle: (insightsWindow ?? selectedWindow).periodLabel) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                performanceWindowMenu
+                if let insights {
                     HStack(spacing: ModulaSpacing.gutter) {
                         headlineStat(label: "Posts", value: insights.totals.posts.formatted(), trend: trendShort(insights.series.map(\.posts)))
                         headlineStat(label: "Interactions", value: insights.totals.engagement.formatted(), trend: trendShort(insights.series.map(\.engagement)))
@@ -248,16 +305,64 @@ struct CreatorStudioView: View {
                             headlineStat(label: "Profile views", value: insights.totals.profileViews.formatted(), trend: trendShort(insights.series.map(\.profileViews)))
                         }
                     }
+                    if let error {
+                        Text(error).font(.caption).foregroundStyle(.secondary)
+                    }
                     SettingsNavigationRow(title: "View analytics", subtitle: "Charts, trends and top posts", symbol: "chart.line.uptrend.xyaxis") {
                         app.navigation.open(.settings(.creator(.insights)))
                     }
+                } else if let error {
+                    ModulaEmptyState(title: "Insights unavailable", message: error, symbol: "chart.xyaxis.line")
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 240)
                 }
             }
-        } else if let error {
-            ModulaEmptyState(title: "Insights unavailable", message: error, symbol: "chart.xyaxis.line")
-        } else {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 240)
+            .animation(reduceMotion ? nil : .snappy, value: insightsWindow)
         }
+    }
+
+    /// A visible menu, never a gesture: the two verified windows, with
+    /// the reset beside the choice it resets.
+    private var performanceWindowMenu: some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Text("Window").font(.subheadline.weight(.medium))
+            Spacer(minLength: 0)
+            if isLoadingPerformance {
+                ProgressView().controlSize(.small)
+            }
+            Menu {
+                ForEach(CreatorPerformanceWindow.allCases, id: \.days) { window in
+                    Button {
+                        select(window)
+                    } label: {
+                        if window == selectedWindow {
+                            Label(window.menuLabel, systemImage: "checkmark")
+                        } else {
+                            Text(window.menuLabel)
+                        }
+                    }
+                }
+                Divider()
+                Button("Reset to \(CreatorPerformanceWindow.standard.menuLabel)") {
+                    select(.standard)
+                }
+                .disabled(selectedWindow == .standard)
+            } label: {
+                HStack(spacing: ModulaSpacing.xxs) {
+                    Text(selectedWindow.menuLabel).font(.subheadline)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Performance window")
+            .accessibilityValue(selectedWindow.periodLabel)
+        }
+    }
+
+    private func select(_ window: CreatorPerformanceWindow) {
+        storedWindowDays = window.days
+        Task { await loadPerformance(window) }
     }
 
     private func headlineStat(label: String, value: String, trend: String?) -> some View {
@@ -380,15 +485,9 @@ struct CreatorStudioView: View {
             await gate.load()
             liveGate = gate
         }
+        await loadPerformance(selectedWindow)
         do {
-            let value = try await app.client.authenticatedJSON("GET", path: "/v1/creator/insights?days=\(window)")
-            insights = try GreenfieldValueDecoder.decode(CreatorInsightsResponse.self, from: value)
-            error = nil
-        } catch {
-            if insights == nil { self.error = "Couldn’t load insights. Pull to try again." }
-        }
-        do {
-            let value = try await app.client.authenticatedJSON("GET", path: "/v1/creator/insights?days=\(weekWindow)")
+            let value = try await app.client.authenticatedJSON("GET", path: CreatorPerformanceWindow.sevenDays.insightsPath)
             weekInsights = try GreenfieldValueDecoder.decode(CreatorInsightsResponse.self, from: value)
         } catch {
             weekInsights = nil
@@ -405,6 +504,52 @@ struct CreatorStudioView: View {
             payoutsError = nil
         } catch {
             if payouts == nil { self.payoutsError = "Couldn’t load payouts. Pull to try again." }
+        }
+    }
+
+    /// One window's insights, generation-guarded: choosing another
+    /// window (or refreshing) supersedes any load still in flight, and a
+    /// stale response is dropped rather than shown under a new label.
+    /// The account binding is captured before the request, so an identity
+    /// change mid-flight clears instead of keeping the previous copy.
+    private func loadPerformance(_ requested: CreatorPerformanceWindow) async {
+        performanceGeneration += 1
+        let generation = performanceGeneration
+        isLoadingPerformance = true
+        defer {
+            if generation == performanceGeneration { isLoadingPerformance = false }
+        }
+        guard app.auth.isSignedIn else {
+            insights = nil; insightsWindow = nil
+            error = "Sign in to see your Studio."; return
+        }
+        let binding = await app.client.currentAccountBinding()
+        guard generation == performanceGeneration else { return }
+        guard let binding else {
+            insights = nil; insightsWindow = nil
+            error = "Sign in to see your Studio."; return
+        }
+        do {
+            let value = try await app.client.authenticatedJSON(
+                "GET", path: requested.insightsPath, expectedAccount: binding
+            )
+            let decoded = try GreenfieldValueDecoder.decode(CreatorInsightsResponse.self, from: value)
+            guard requested.accepts(responseDays: decoded.days) else {
+                throw APIError.invalidResponse
+            }
+            guard generation == performanceGeneration else { return }
+            insights = decoded
+            insightsWindow = requested
+            error = nil
+        } catch APIError.accountChanged {
+            guard generation == performanceGeneration else { return }
+            insights = nil
+            insightsWindow = nil
+            error = nil
+        } catch {
+            guard generation == performanceGeneration else { return }
+            // The last true copy stays, labelled with its own window.
+            error = CreatorPerformanceWindow.failureMessage(requested: requested, showing: insightsWindow)
         }
     }
 }
