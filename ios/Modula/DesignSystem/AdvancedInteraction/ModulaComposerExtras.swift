@@ -41,7 +41,7 @@ enum ModulaVoiceRecorderFailure: Equatable, Sendable {
         switch self {
         case .permissionDenied: "Microphone is off for Modula, so voice notes can't record."
         case .couldNotStart: "Couldn't start recording. Nothing was recorded — try again."
-        case .alreadyRecording: "A voice note is already recording in the pill above. Send or discard it first."
+        case .alreadyRecording: "A voice note is already recording in the red pill. Send or discard it first."
         }
     }
 }
@@ -273,6 +273,18 @@ final class ModulaRecordingLayer: ObservableObject {
 
     @Published private(set) var session: Session?
 
+    init() {}
+
+    /// A live microphone cannot be conjured in a test, so the states a kept
+    /// note lands in (held review, emptied recorder) are installed directly.
+    /// Production has exactly one way in: adopt(), live and named.
+    init(sessionForTesting session: Session) { self.session = session }
+
+    /// One microphone: while a kept note is actually recording, dictation
+    /// everywhere refuses too, not just other voice-note recorders. A note
+    /// held in review has released the microphone, so it does not block.
+    var isKeptRecordingRunning: Bool { session?.recorder.isRecording == true }
+
     @discardableResult
     func adopt(recorder: ModulaVoiceRecorder, destination: String, identityKey: String,
                onUse: @escaping (ModulaVoiceNote) -> Void) -> Bool {
@@ -283,9 +295,18 @@ final class ModulaRecordingLayer: ObservableObject {
     }
 
     /// Send is the recorder's own finish or held review note, once. The
-    /// session clears first, so a double tap cannot send twice.
-    func send() {
+    /// session clears first, so a double tap cannot send twice. The
+    /// identity is revalidated here, at the moment of sending, not trusted
+    /// from view lifecycle: this singleton can outlive a shell host that
+    /// was dismantled and recreated across a sign-out or account switch,
+    /// and a note recorded by one identity must be destroyed, never sent
+    /// through the old destination closure under another.
+    func send(currentIdentityKey: String?) {
         guard let session else { return }
+        guard session.identityKey == currentIdentityKey else {
+            discard()
+            return
+        }
         self.session = nil
         let note = session.recorder.isRecording ? session.recorder.finish() : session.recorder.takeReviewNote()
         if let note { session.onUse(note) }
@@ -329,13 +350,19 @@ struct ModulaRecordingLayerHost: View {
         Group {
             if let session = layer.session {
                 ModulaRecordingLayerPill(recorder: session.recorder, destination: session.destination,
-                                         send: { layer.send() }, discard: { layer.discard() },
+                                         // identityKey is computed from the live app
+                                         // environment when tapped, not when rendered.
+                                         send: { layer.send(currentIdentityKey: identityKey) },
+                                         discard: { layer.discard() },
                                          pruneStale: { layer.pruneStale() })
                     .padding(.horizontal, ModulaSpacing.md)
                     .padding(.bottom, chromeMetrics.reservedBottomHeight + ModulaSpacing.xs)
             }
         }
-        .onChange(of: identityKey) { _, key in layer.identityChanged(to: key) }
+        // initial: true, because this host may be created after the switch
+        // that should have purged the singleton (shell dismantled and
+        // rebuilt in the same update). Send revalidates regardless.
+        .onChange(of: identityKey, initial: true) { _, key in layer.identityChanged(to: key) }
     }
 }
 
@@ -401,9 +428,13 @@ private struct ModulaRecordingLayerPill: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recording.layer")
-        .onChange(of: recorder.isRecording) { _, recording in
-            if !recording { pruneStale() }
-        }
+        // Both halves of the recorder state: a note that stops by itself
+        // into review and is then sent or discarded in a preserved
+        // composer changes only the review, and the empty pill must not
+        // linger blocking every other recorder. initial: true catches a
+        // session emptied while no host was on screen.
+        .onChange(of: recorder.isRecording, initial: true) { _, _ in pruneStale() }
+        .onChange(of: recorder.review) { _, _ in pruneStale() }
     }
 }
 
