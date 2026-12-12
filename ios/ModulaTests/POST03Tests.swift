@@ -291,8 +291,8 @@ final class Find180TranslationPolicyTests: XCTestCase {
         // what was asked for; French posts cannot become French.
         XCTAssertNotNil(decide(detected: "en", explicitTarget: "fr"))
         XCTAssertNil(decide(detected: "fr", explicitTarget: "fr"))
-        XCTAssertNil(decide(detected: "fr", explicitTarget: "fr", explicitRequest: true))
-        XCTAssertNil(decide(detected: "fr", explicitTarget: "fr", autoDetect: false))
+        XCTAssertNil(decide(detected: "fr", explicitRequest: true, explicitTarget: "fr"))
+        XCTAssertNil(decide(detected: "fr", autoDetect: false, explicitTarget: "fr"))
         // An explicit target is an instruction: preferred languages do not veto it.
         XCTAssertNotNil(decide(detected: "ro", explicitTarget: "fr", preferred: ["en-GB", "ro"]))
     }
@@ -324,8 +324,8 @@ final class Find180TranslationPolicyTests: XCTestCase {
 
     func testSettingAndLengthGateEverything() {
         XCTAssertNil(decide(showButton: false))
-        XCTAssertNil(decide(showButton: false, explicitRequest: true))
-        XCTAssertNil(decide(textCount: 11, explicitRequest: true))
+        XCTAssertNil(decide(explicitRequest: true, showButton: false))
+        XCTAssertNil(decide(explicitRequest: true, textCount: 11))
         XCTAssertNotNil(decide(textCount: 12))
     }
 
