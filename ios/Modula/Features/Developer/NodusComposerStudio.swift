@@ -360,6 +360,34 @@ final class NodusDictation: ObservableObject {
     private var listeningStatusText: String?
 
     static let defaultListeningStatus = "Listening on this iPhone — audio is not uploaded"
+    static let keptRecordingStatus = "A voice note is recording in the red pill. Send or discard it before dictating."
+
+    /// Find 382, one microphone: a voice note kept recording in the shell
+    /// layer owns the microphone, so dictation refuses everywhere it lives
+    /// (composers, search, Nodus; tap, hold and VoiceOver share this path)
+    /// instead of fighting the note for the audio session.
+    private let keptRecordingIsRunning: @MainActor () -> Bool
+
+    init(keptRecordingIsRunning: @escaping @MainActor () -> Bool = { ModulaRecordingLayer.shared.isKeptRecordingRunning }) {
+        self.keptRecordingIsRunning = keptRecordingIsRunning
+    }
+
+    /// Refusal must not go through stop(): its teardown deactivates the
+    /// shared audio session, which is the very session the kept note is
+    /// recording on. The microphone is not listening at either call site,
+    /// so dropping the generation and any finishing task is enough, and
+    /// the audio session is left exactly as the recorder set it.
+    private func refuseWhileKeptRecording() {
+        activeGeneration = nil
+        isPending = false
+        isFinishing = false
+        sessionStartingText = nil
+        sessionApply = nil
+        task?.cancel()
+        task = nil
+        request = nil
+        status = Self.keptRecordingStatus
+    }
 
     func toggle(current: @escaping () -> String, apply: @escaping (String) -> Void,
                 listeningStatus: String = NodusDictation.defaultListeningStatus) {
@@ -379,6 +407,10 @@ final class NodusDictation: ObservableObject {
     func startListening(current: @escaping () -> String, apply: @escaping (String) -> Void,
                         listeningStatus: String = NodusDictation.defaultListeningStatus) {
         guard !isListening, !isPending else { return }
+        guard !keptRecordingIsRunning() else {
+            refuseWhileKeptRecording()
+            return
+        }
         // A still-finishing session is superseded outright: its generation
         // dies here, so its final result can never land in this session.
         stop()
@@ -485,13 +517,24 @@ final class NodusDictation: ObservableObject {
         isListening = false
         if status == listeningStatusText { status = nil }
         listeningStatusText = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // Hosts stop dictation on close whether or not it ever listened
+        // (search does); that must never deactivate the shared session
+        // out from under a voice note kept recording in the red pill.
+        if !keptRecordingIsRunning() {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func start(generation: Int, current: @escaping () -> String,
                        apply: @escaping (String) -> Void,
                        listeningStatus: String) {
         guard activeGeneration == generation else { return }
+        // Revalidated after the permission chain, not only at the tap: a
+        // note kept recording in the meantime still owns the microphone.
+        guard !keptRecordingIsRunning() else {
+            refuseWhileKeptRecording()
+            return
+        }
         guard let recognizer, recognizer.isAvailable else {
             stop()
             status = "Speech recognition is not available right now"

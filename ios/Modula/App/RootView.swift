@@ -57,6 +57,9 @@ struct RootView: View {
         .overlay { CelebrationHost() }
         // Persistent mini player (video dock): above every screen, below sheets.
         .overlay { ModulaVideoDockHost() }
+        // Find 382: a voice note the person chose to keep recording while
+        // browsing, above every screen with its destination named.
+        .overlay(alignment: .bottom) { ModulaRecordingLayerHost() }
         // Chrome metrics go HERE, around the sidebar, the spatial surfaces
         // and every overlay above -- not on the shell alone. On the shell
         // alone (until 2026-12-12) the containers and overlays added around

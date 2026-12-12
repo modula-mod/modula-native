@@ -282,6 +282,10 @@ struct ModulaComposer: View {
     var showsFormatting = false
     /// Hold the mic to record a voice note (tap still dictates).
     var onVoiceNote: ((ModulaVoiceNote) -> Void)? = nil
+    /// Find 382: the named chat a voice note will go to. Only a composer
+    /// that can name its destination may offer to keep recording while
+    /// the person browses elsewhere; comments and creation leave it nil.
+    var voiceNoteDestination: String? = nil
     /// Where this composer sits, for the mascot preference (Settings → Chats → Composer).
     var mascot: ModulaMascotPlacement = .other
     /// Keyboard down: the field, attach control and send button collapse into one floating glass pill.
@@ -328,6 +332,8 @@ struct ModulaComposer: View {
     @State private var cancelDrag: CGFloat = 0
     @State private var showTranslate = false
     @State private var handsFreeRecording = false
+    /// Find 382: explicit, per-recording opt-in. Never remembered.
+    @State private var keepRecordingWhileBrowsing = false
     /// Debounced formatting-bar visibility: a tool tap that briefly drops focus no longer
     /// collapses the card and snaps it back.
     @State private var formatBarShown = false
@@ -516,7 +522,19 @@ struct ModulaComposer: View {
                 if focused { focused = false }
             }
         }
-        .onDisappear { if dictation.isListening { dictation.stop() } }
+        .onDisappear {
+            if dictation.isListening { dictation.stop() }
+            // Find 382: hand the live recorder to the shell layer only on
+            // the explicit opt-in, with a named destination and the
+            // current identity. Otherwise leaving behaves as it always did.
+            if keepRecordingWhileBrowsing, handsFreeRecording, recorder.isRecording,
+               let voiceNoteDestination, let onVoiceNote,
+               let key = ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId,
+                                                     actingActorId: app.actingActor.actingActorId) {
+                ModulaRecordingLayer.shared.adopt(recorder: recorder, destination: voiceNoteDestination,
+                                                  identityKey: key, onUse: onVoiceNote)
+            }
+        }
         #if DEBUG
         .onAppear {
             if DebugSettingsHarness.composerState == "attach", !attachmentOptions.isEmpty { attachMenuOpen = true }
@@ -538,6 +556,7 @@ struct ModulaComposer: View {
         .onChange(of: recorder.review) { _, review in
             guard review != nil else { return }
             handsFreeRecording = false
+            keepRecordingWhileBrowsing = false
             cancelDrag = 0
         }
     }
@@ -555,6 +574,29 @@ struct ModulaComposer: View {
                 }
                 // I09: renders nothing unless a recording stopped by itself
                 // or the microphone refused.
+                if handsFreeRecording, recorder.isRecording, let voiceNoteDestination {
+                    Button {
+                        keepRecordingWhileBrowsing.toggle()
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: keepRecordingWhileBrowsing ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(keepRecordingWhileBrowsing ? Color.red : Color.secondary)
+                            Text(keepRecordingWhileBrowsing
+                                 ? "Will keep recording for \(voiceNoteDestination) if you browse elsewhere"
+                                 : "Keep recording if I browse elsewhere")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(keepRecordingWhileBrowsing ? [.isSelected] : [])
+                    .accessibilityHint("The microphone stays on, a red pill names the chat, and recording still stops at five minutes or when Modula leaves the screen")
+                    .accessibilityIdentifier("composer.voice.keepRecording")
+                }
                 ModulaVoiceRecorderStrip(recorder: recorder, useTitle: "Send voice note") { note in
                     onVoiceNote?(note)
                     HapticEngine.shared.play(.success)

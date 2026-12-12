@@ -148,4 +148,116 @@ final class VoiceRecorderReviewTests: XCTestCase {
             XCTAssertTrue(stop.message.hasSuffix("Your voice note is here."), stop.message)
         }
     }
+
+    func testRecordingLayerRefusesAnythingButALiveNamedIdentifiedNote() {
+        // Find 382: the layer never starts a recording of its own, never
+        // carries an unnamed destination, and never exists signed out.
+        let layer = ModulaRecordingLayer()
+        let recorder = ModulaVoiceRecorder()
+        XCTAssertFalse(layer.adopt(recorder: recorder, destination: "Ana", identityKey: "a|") { _ in },
+                       "a recorder that is not recording is not adopted")
+        XCTAssertNil(layer.session)
+        XCTAssertNil(ModulaRecordingIdentity.key(accountId: nil, actingActorId: "page"))
+        XCTAssertNil(ModulaRecordingIdentity.key(accountId: "  ", actingActorId: nil))
+        XCTAssertEqual(ModulaRecordingIdentity.key(accountId: " a ", actingActorId: nil), "a|")
+        XCTAssertNotEqual(ModulaRecordingIdentity.key(accountId: "a", actingActorId: nil),
+                          ModulaRecordingIdentity.key(accountId: "a", actingActorId: "page"),
+                          "switching acting identity is a different identity for audio")
+        XCTAssertTrue(ModulaVoiceRecorderFailure.alreadyRecording.message.contains("already recording"))
+        // No session: send, discard and identity changes are all no-ops.
+        layer.send(currentIdentityKey: nil); layer.discard(); layer.identityChanged(to: nil); layer.pruneStale()
+        XCTAssertNil(layer.session)
+        XCTAssertFalse(layer.isKeptRecordingRunning)
+    }
+
+    /// A kept note in the state tests can reach honestly: stopped by itself
+    /// into review, with its real temporary file and destination closure.
+    private func keptReviewLayer(identityKey: String = "a|", probe: RecordingSentProbe) throws -> (ModulaRecordingLayer, ModulaVoiceRecorder, URL) {
+        let recorder = ModulaVoiceRecorder()
+        let url = try noteFile()
+        recorder.hold(ModulaVoiceNote(fileURL: url, durationMs: 2_000, waveform: []), stop: .limit)
+        let layer = ModulaRecordingLayer(sessionForTesting: .init(
+            recorder: recorder, destination: "Ana", identityKey: identityKey,
+            onUse: { probe.urls.append($0.fileURL) }))
+        return (layer, recorder, url)
+    }
+
+    func testSendRevalidatesIdentityAndDestroysAnotherIdentitysNote() throws {
+        // The singleton outliving a rebuilt shell host is the case view
+        // lifecycle cannot cover: send itself must refuse and destroy.
+        for current in ["b|", "a|page", nil] as [String?] {
+            let probe = RecordingSentProbe()
+            let (layer, recorder, url) = try keptReviewLayer(probe: probe)
+            layer.send(currentIdentityKey: current)
+            XCTAssertTrue(probe.urls.isEmpty, "never sent under \(String(describing: current))")
+            XCTAssertNil(layer.session)
+            XCTAssertNil(recorder.review)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "the audio is deleted, not parked")
+        }
+    }
+
+    func testSendUnderTheSameIdentityHandsTheNoteOverOnce() throws {
+        let probe = RecordingSentProbe()
+        let (layer, _, url) = try keptReviewLayer(probe: probe)
+        XCTAssertFalse(layer.isKeptRecordingRunning, "a held review has released the microphone")
+        layer.send(currentIdentityKey: "a|")
+        layer.send(currentIdentityKey: "a|")
+        XCTAssertEqual(probe.urls, [url], "once, to the named destination closure")
+        XCTAssertNil(layer.session)
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    func testInitialPurgeDecisionDestroysAMismatchedSessionAndKeepsItsOwn() throws {
+        // identityChanged is what the host now runs with initial: true, so a
+        // host created after the switch purges on arrival.
+        let probe = RecordingSentProbe()
+        let (stale, _, staleURL) = try keptReviewLayer(probe: probe)
+        stale.identityChanged(to: "b|")
+        XCTAssertNil(stale.session)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleURL.path))
+        let (own, _, ownURL) = try keptReviewLayer(probe: probe)
+        own.identityChanged(to: "a|")
+        XCTAssertNotNil(own.session, "the same identity keeps its note")
+        own.discard()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ownURL.path))
+    }
+
+    func testPillPrunesWhenThePreservedComposerDecidesTheReview() throws {
+        // Self-stop into review, then discard or send in the composer that
+        // lent the recorder: only the review changes, and the empty pill
+        // must go rather than blocking every other recorder.
+        let probe = RecordingSentProbe()
+        let (discarded, discardedRecorder, _) = try keptReviewLayer(probe: probe)
+        discarded.pruneStale()
+        XCTAssertNotNil(discarded.session, "a held note is not stale")
+        discardedRecorder.discardReviewNote()
+        discarded.pruneStale()
+        XCTAssertNil(discarded.session)
+        let (taken, takenRecorder, takenURL) = try keptReviewLayer(probe: probe)
+        XCTAssertEqual(takenRecorder.takeReviewNote()?.fileURL, takenURL)
+        taken.pruneStale()
+        XCTAssertNil(taken.session)
+        try? FileManager.default.removeItem(at: takenURL)
+    }
+
+    func testDictationRefusesWhileAKeptRecordingRuns() {
+        // Tap, hold and the VoiceOver Dictate action all land in toggle or
+        // startListening; neither may open the microphone or a permission
+        // chain while the red pill is recording, and both say why.
+        let dictation = NodusDictation(keptRecordingIsRunning: { true })
+        var applied: [String] = []
+        dictation.toggle(current: { "draft" }, apply: { applied.append($0) })
+        XCTAssertFalse(dictation.isListening)
+        XCTAssertFalse(dictation.isPending, "no permission chain was started")
+        XCTAssertEqual(dictation.status, NodusDictation.keptRecordingStatus)
+        dictation.startListening(current: { "draft" }, apply: { applied.append($0) })
+        XCTAssertFalse(dictation.isListening)
+        XCTAssertFalse(dictation.isPending)
+        XCTAssertEqual(dictation.status, NodusDictation.keptRecordingStatus)
+        XCTAssertTrue(applied.isEmpty, "the draft was never touched")
+    }
 }
+
+/// Outside the MainActor test class: the destination closure is a plain
+/// closure, exactly as the composer hands it over.
+private final class RecordingSentProbe { var urls: [URL] = [] }
