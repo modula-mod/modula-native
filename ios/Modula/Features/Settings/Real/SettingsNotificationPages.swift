@@ -159,8 +159,11 @@ final class NotificationPreferencesModel {
 /// One server notification switch and, where the worker requires it,
 /// the switch that must also be on. Keys are the explicit boolean
 /// fields `NotificationPreferencesService.patch` accepts in server
-/// main; stored-but-unenforced fields (bundle style, frequency,
-/// digest mode, channel/category maps) deliberately have no row.
+/// main; fields without a consistent native row today
+/// (bundle style, frequency and digest mode have no worker
+/// consumer found; channel/category maps are enforced only on
+/// some server paths, and DIMON has a gate but no producer found)
+/// deliberately have no row.
 /// Per-module preferences have no row either: the worker can honour
 /// `modulePreferences`, but no server producer in main sends a
 /// `moduleId`, so a per-module switch would change nothing today.

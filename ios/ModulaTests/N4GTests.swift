@@ -132,12 +132,12 @@ final class NotificationPreferenceRowTests: XCTestCase {
         XCTAssertEqual(announcements?.fallback, true)
     }
 
-    func testStoredButUnenforcedFieldsHaveNoRow() {
+    func testFieldsWithoutConsistentNativeRowAreNotOffered() {
         let keys = Set(NotificationPreferenceRow.all.map(\.key))
-        for unenforced in ["bundleStyle", "frequency", "digestMode",
+        for notOffered in ["bundleStyle", "frequency", "digestMode",
                            "channelPreferences", "categoryPreferences",
                            "modulePreferences", "dimonTransactionConfirmationEnabled"] {
-            XCTAssertFalse(keys.contains(unenforced), "\(unenforced) must not be offered")
+            XCTAssertFalse(keys.contains(notOffered), "\(notOffered) must not be offered")
         }
     }
 
