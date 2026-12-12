@@ -1470,7 +1470,7 @@ struct MascotAssistantSettingsSection: View {
             .font(.subheadline.weight(.semibold))
 
             if store.enabled {
-                Text("When a comment on a post you wrote matches a keyword, \(store.resident?.displayName ?? \"your Moliboo\") drafts a reply for you to send.")
+                Text("When a comment on a post you wrote matches a keyword, \(store.resident?.displayName ?? "your Moliboo") drafts a reply for you to send.")
                     .font(.caption).foregroundStyle(.secondary)
 
                 assistantMascotPicker
