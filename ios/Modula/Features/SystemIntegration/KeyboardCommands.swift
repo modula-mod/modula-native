@@ -8,7 +8,7 @@ struct ModulaKeyboardCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
-            Button("Command Center") { openCommandCenter() }
+            Button("Command Centre") { openCommandCenter() }
                 .keyboardShortcut("k", modifiers: [.command])
             Button("Create") { openCreate() }
                 .keyboardShortcut("n", modifiers: [.command])

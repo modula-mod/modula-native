@@ -117,34 +117,25 @@ enum CommandRegistry {
         let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
         var sections: [CommandSectionModel] = []
 
-        let recent = recentIDs.compactMap { byID[$0] }
-        if !recent.isEmpty {
-            sections.append(.init(id: "recent", title: "Recent", commands: Array(recent.prefix(6))))
+        // Each command once, in the first section that earns it: Suggested
+        // used to offer Create Post and the Create section directly below
+        // offered it again (2026-12-12 phone video). Filtering before the
+        // limit means a section still fills with commands not yet shown.
+        var shown: Set<CommandID> = []
+        func add(_ id: String, _ title: String, _ commands: [ModulaCommand], limit: Int) {
+            let fresh = Array(commands.filter { !shown.contains($0.id) }.prefix(limit))
+            guard !fresh.isEmpty else { return }
+            shown.formUnion(fresh.map(\.id))
+            sections.append(.init(id: id, title: title, commands: fresh))
         }
-
-        let contextual = contextualSuggestions(context: context, capabilities: capabilities)
-            .filter { command in !recent.contains(where: { $0.id == command.id }) }
-        if !contextual.isEmpty {
-            sections.append(.init(id: "suggested", title: "Suggested", commands: Array(contextual.prefix(4))))
-        }
-
-        let create = visible.filter { $0.category == .create }
-        if !create.isEmpty {
-            sections.append(.init(id: "create", title: "Create", commands: Array(create.prefix(6))))
-        }
-
-        let navigate = visible.filter { $0.category == .navigate }
-        if !navigate.isEmpty {
-            sections.append(.init(id: "navigate", title: "Navigate", commands: Array(navigate.prefix(6))))
-        }
-
-        let modules = visible.filter {
+        add("recent", "Recent", recentIDs.compactMap { byID[$0] }, limit: 6)
+        add("suggested", "Suggested", contextualSuggestions(context: context, capabilities: capabilities), limit: 4)
+        add("create", "Create", visible.filter { $0.category == .create }, limit: 6)
+        add("navigate", "Navigate", visible.filter { $0.category == .navigate }, limit: 6)
+        add("modules", "Modules", visible.filter {
             if case .moduleOpen = $0.action { return true }
             return $0.id.rawValue.hasPrefix("module.")
-        }
-        if !modules.isEmpty {
-            sections.append(.init(id: "modules", title: "Modules", commands: Array(modules.prefix(6))))
-        }
+        }, limit: 6)
 
         return sections
     }

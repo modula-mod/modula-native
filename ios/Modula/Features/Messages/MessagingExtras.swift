@@ -149,6 +149,22 @@ enum MessageScheduleStore {
     static func due(_ items: [ScheduledChatMessage], now: Date) -> [ScheduledChatMessage] {
         items.filter { isDue($0, now: now) }.sorted { $0.sendAt < $1.sendAt }
     }
+
+    /// How long the app-wide dispatcher may sleep after a pass. An empty
+    /// or far-off queue wakes once a minute, not every 15 seconds for the
+    /// whole session; a newly scheduled message is at least minLead out,
+    /// so a minute can never sleep past its time. Something still due
+    /// after a pass (sending unavailable) retries at the old 15 seconds
+    /// rather than spinning.
+    static func nextDispatchDelay(_ items: [ScheduledChatMessage], now: Date) -> TimeInterval {
+        let next = items.filter { !$0.failed }.map { item in
+            item.lastAttemptAt.map { max(item.sendAt, $0.addingTimeInterval(retryDelay(afterAttempts: item.attempts))) }
+                ?? item.sendAt
+        }.min()
+        guard let next else { return 60 }
+        let wait = next.timeIntervalSince(now)
+        return wait <= 0 ? 15 : min(60, max(1, wait))
+    }
 }
 
 // MARK: - Quick replies (local text snippets, "/" in the composer)
@@ -269,6 +285,9 @@ final class MessagingExtras {
     private(set) var quickReplies: [String]
     var toast: String?
     private var dispatching = false
+    /// Bumped on account change so an in-flight send cannot write the
+    /// departed account's queue back over the next account's.
+    private var generation = 0
     private var toastTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
@@ -277,6 +296,21 @@ final class MessagingExtras {
         manualUnreadIDs = MessageManualUnreadStore.load(defaults)
         scheduled = MessageScheduleStore.load(defaults)
         quickReplies = MessageQuickReplyStore.load(defaults)
+    }
+
+    /// The defaults keys were already purged on account change, but this
+    /// singleton kept pins, manual unread marks, scheduled message text
+    /// and quick replies in memory -- and a due scheduled message could
+    /// have been sent under the next account. Drop it all; quick replies
+    /// return to the generic defaults a fresh install would show.
+    func resetForAccountChange() {
+        generation += 1
+        pinnedMessages = [:]
+        manualUnreadIDs = []
+        scheduled = []
+        quickReplies = MessageQuickReplyStore.defaults
+        toastTask?.cancel()
+        toast = nil
     }
 
     // Pins
@@ -396,9 +430,11 @@ final class MessagingExtras {
         guard !dispatching else { return 0 }
         dispatching = true
         defer { dispatching = false }
+        let startedGeneration = generation
         var sent = 0
         for item in MessageScheduleStore.due(scheduled, now: now) {
             let ok = await send(item.text, item.conversationID)
+            guard generation == startedGeneration else { return sent }
             guard let index = scheduled.firstIndex(where: { $0.id == item.id }) else { continue }
             if ok {
                 scheduled.remove(at: index)

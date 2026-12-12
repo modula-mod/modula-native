@@ -182,7 +182,7 @@ struct FocusSettingsHost: View {
                     Toggle("Still allow @mentions", isOn: $allowMentions)
                         .settingsAnchor("focus.mentions")
                 }
-                SettingsAPIFootnote(text: "To use these, add the Modula filter to a Focus: iOS Settings → Focus → choose a Focus → Add Filter → Modula. While that Focus is on, the Activity badge and list follow these choices.")
+                SettingsAPIFootnote(text: "To use these, add the Modula filter to a Focus: iOS Settings → Focus → choose a Focus → Add Filter → Modula. While that Focus is on, the Activity and Chats tab badges and the Activity list follow these choices. Nothing is hidden inside Chats or Activity themselves.")
             }
             .navigationTitle("Focus")
             .navigationBarTitleDisplayMode(.inline)

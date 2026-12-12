@@ -650,7 +650,7 @@ enum ShellAccessoryActions {
                      accessibilityIdentifier: "accessory.search") {
                     app.navigation.open(.search(.root(nil)))
                 },
-                Item(id: "command", title: "Command Center", symbol: "command",
+                Item(id: "command", title: "Command Centre", symbol: "command",
                      accessibilityIdentifier: "accessory.command") {
                     PresentationCoordinator.present(.commandCenter, in: app.navigation)
                 },
@@ -935,7 +935,7 @@ struct AccessoryBarView: View {
                 Button(context.title) { onSelect(context) }
             }
             if contexts.contains(.quick) {
-                Button("Command Center") {
+                Button("Command Centre") {
                     PresentationCoordinator.present(.commandCenter, in: app.navigation)
                 }
             }
@@ -1228,7 +1228,7 @@ struct ShellAccessoryHost: View {
             if app.navigation.spatialEnabled { app.navigation.spatial.openProfile(.me) } else { app.navigation.open(.me(.overview)) }
         }
         .accessibilityAction(named: "Open sidebar") { app.navigation.presentSidebar() }
-        .accessibilityAction(named: "Command Center") { PresentationCoordinator.present(.commandCenter, in: app.navigation) }
+        .accessibilityAction(named: "Command Centre") { PresentationCoordinator.present(.commandCenter, in: app.navigation) }
         // Embedded, the tray shows dots only — VoiceOver still gets the
         // current page name.
         .accessibilityValue(Self.pageTitles[page])
@@ -1365,7 +1365,7 @@ struct ShellAccessoryHost: View {
                 }
             }
             Section("Quick Access") {
-                Button("Command Center", systemImage: "command") {
+                Button("Command Centre", systemImage: "command") {
                     PresentationCoordinator.present(.commandCenter, in: app.navigation)
                     HapticEngine.shared.play(.contextOpen)
                 }
