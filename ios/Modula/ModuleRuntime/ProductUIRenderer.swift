@@ -988,7 +988,8 @@ struct ProductUINode: View {
                 if let text = node["text"]?.string ?? node["label"]?.string, !text.isEmpty {
                     Text(text).font(.subheadline.weight(.semibold))
                 }
-                ProgressView(value: value)
+                AppearanceProgressView(value: value, style: app.appearance.progressStyle,
+                                       tint: app.appearance.liveAccent)
             }
             .accessibilityIdentifier("product-ui.progress")
         } else {
@@ -1274,7 +1275,7 @@ struct ProductUINode: View {
             if let symbol = recordSymbol {
                 Image(systemName: symbol)
                     .font(.body)
-                    .foregroundStyle(app.appearance.accent.color)
+                    .foregroundStyle(app.appearance.liveAccent)
                     .frame(width: 26)
                     .accessibilityHidden(true)
             }

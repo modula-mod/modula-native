@@ -18,6 +18,15 @@ struct ArticleEditorView: View {
     @State private var store: ArticleEditorStore
     @Environment(\.dismiss) private var dismiss
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
+
+    /// Find 333: the writing surface chosen in Settings › Appearance,
+    /// honoured here and nowhere it cannot be kept. Fonts are relative
+    /// text styles in the surface's design, so Dynamic Type, VoiceOver
+    /// and Dictation behave exactly as they did with fixed point sizes —
+    /// only now they scale.
+    private var writingSurface: AppearanceStore.WritingSurface { app.appearance.writingSurface }
+    private var writingDesign: Font.Design { writingSurface.fontDesign(appDesign: app.appearance.fontDesign) }
 
     @State private var showsPreview = false
     @State private var showsDrafts = false
@@ -215,10 +224,11 @@ struct ArticleEditorView: View {
                 get: { store.draft.longPostText },
                 set: { store.setLongPostText($0) }
             ))
-            .font(.system(size: 17, design: app.appearance.fontDesign))
+            .font(.system(.body, design: writingDesign))
+            .lineSpacing(writingSurface.lineSpacing)
             .frame(minHeight: 320)
             .scrollContentBackground(.hidden)
-            .background(Color.primary.opacity(0.04))
+            .background(writingSurface.background(scheme: scheme) ?? Color.primary.opacity(0.04))
             .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
             .accessibilityIdentifier("article.editor.longPostText")
             .accessibilityLabel("Long post text")
@@ -257,13 +267,13 @@ struct ArticleEditorView: View {
                 get: { store.draft.title },
                 set: { store.draft.title = $0 }
             ), axis: .vertical)
-            .font(.system(size: 24, weight: .bold, design: app.appearance.fontDesign))
+            .font(.system(.title, design: writingDesign, weight: .bold))
             .accessibilityIdentifier("article.editor.title")
             TextField("Subtitle (optional)", text: Binding(
                 get: { store.draft.subtitle },
                 set: { store.draft.subtitle = $0 }
             ), axis: .vertical)
-            .font(.subheadline)
+            .font(.system(.subheadline, design: writingDesign))
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("article.editor.subtitle")
             headerImageEditor
@@ -385,11 +395,12 @@ struct ArticleEditorView: View {
                     set: { store.updateBlockText(id: block.id, text: $0) }
                 ), axis: .vertical)
                 .font(blockFont(block.kind))
+                .lineSpacing(writingSurface.lineSpacing)
                 .accessibilityIdentifier("article.editor.blockText")
             }
         }
         .padding(10)
-        .background(Color.primary.opacity(0.03))
+        .background(writingSurface.background(scheme: scheme) ?? Color.primary.opacity(0.03))
         .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
     }
 
@@ -433,11 +444,11 @@ struct ArticleEditorView: View {
 
     private func blockFont(_ kind: String) -> Font {
         switch kind {
-        case "heading1": .system(size: 22, weight: .bold, design: app.appearance.fontDesign)
-        case "heading2": .system(size: 19, weight: .bold, design: app.appearance.fontDesign)
-        case "heading3": .system(size: 17, weight: .bold, design: app.appearance.fontDesign)
-        case "quote": .system(size: 17, design: app.appearance.fontDesign).italic()
-        default: .system(size: 17, design: app.appearance.fontDesign)
+        case "heading1": .system(.title2, design: writingDesign, weight: .bold)
+        case "heading2": .system(.title3, design: writingDesign, weight: .bold)
+        case "heading3": .system(.headline, design: writingDesign, weight: .bold)
+        case "quote": .system(.body, design: writingDesign).italic()
+        default: .system(.body, design: writingDesign)
         }
     }
 

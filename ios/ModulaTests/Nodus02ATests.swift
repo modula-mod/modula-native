@@ -491,6 +491,382 @@ final class Nodus02AMemoryTests: XCTestCase {
         XCTAssertTrue(snapshot.recalls.isEmpty)
         XCTAssertEqual(snapshot.items.first?.partition, .personal)
     }
+    // SCREEN-MOLIBOO slice 3 — the presentation boundary is the retrieval
+    // boundary. No Specialist producer exists yet, so these seed the store
+    // directly: the screens must already be unable to mix the partitions
+    // on the day one is written.
+    private func seedMixedMemory(_ store: NodusMemoryStore, chat: UUID) async throws
+        -> (personal: NodusMemoryItem, casebook: NodusMemoryItem) {
+        let ember = NodusMemoryPartition.specialist(id: "ember")
+        let personal = try await store.add(
+            text: "PersonalZebraMarker metric units", kind: .preference, scope: .global,
+            originConversationID: chat)
+        let casebook = try await store.add(
+            text: "CasebookZebraMarker CMake presets", kind: .project, scope: .global,
+            partition: ember, originConversationID: chat)
+        _ = try await store.suggest(
+            text: "PersonalPendingMarker early mornings", kind: .preference, scope: .global,
+            originConversationID: chat)
+        _ = try await store.suggest(
+            text: "CasebookPendingMarker clang format", kind: .workflow, scope: .global,
+            partition: ember, originConversationID: chat)
+        await store.recordRecall(itemIDs: [personal.id], conversationID: chat)
+        await store.recordRecall(itemIDs: [casebook.id], conversationID: chat, partition: ember)
+        return (personal, casebook)
+    }
+
+    func testMixedSnapshotPresentationNeverMixesPartitions() async throws {
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let chat = UUID()
+        let ember = NodusMemoryPartition.specialist(id: "ember")
+        // No casebook is invented for a Personal-only store.
+        _ = try await store.add(text: "Prefer metric units", kind: .preference, scope: .global)
+        var snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.specialistPartitions.isEmpty)
+        try await store.clear()
+
+        let seeded = try await seedMixedMemory(store, chat: chat)
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.specialistPartitions, [ember])
+        XCTAssertEqual(snapshot.items(in: .personal).map(\.text), ["PersonalZebraMarker metric units"])
+        XCTAssertEqual(snapshot.items(in: ember).map(\.text), ["CasebookZebraMarker CMake presets"])
+        XCTAssertEqual(snapshot.suggestions(in: .personal).map(\.text), ["PersonalPendingMarker early mornings"])
+        XCTAssertEqual(snapshot.suggestions(in: ember).map(\.text), ["CasebookPendingMarker clang format"])
+        XCTAssertEqual(snapshot.recalls(in: .personal).map(\.itemIDs), [[seeded.personal.id]])
+        XCTAssertEqual(snapshot.recalls(in: ember).map(\.itemIDs), [[seeded.casebook.id]])
+        XCTAssertEqual(snapshot.quarantinedCount, 0)
+        // "This chat" is Personal even when the casebook entry names the
+        // same conversation, and the store query defaults the same way.
+        XCTAssertEqual(snapshot.items(inChat: chat).map(\.id), [seeded.personal.id])
+        XCTAssertEqual(snapshot.pendingSuggestions(inChat: chat).map(\.text),
+                       ["PersonalPendingMarker early mornings"])
+        XCTAssertEqual(snapshot.recalls(inChat: chat).map(\.itemIDs), [[seeded.personal.id]])
+        let queried = await store.items(query: "ZebraMarker")
+        XCTAssertEqual(queried.map(\.id), [seeded.personal.id])
+    }
+
+    func testExportDedupeAndClearArePartitionScopedAndReverse() async throws {
+        let ember = NodusMemoryPartition.specialist(id: "ember")
+        let (store, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let seeded = try await seedMixedMemory(store, chat: UUID())
+        _ = try await store.add(text: "personalzebramarker  metric units.", kind: .preference, scope: .global)
+        _ = try await store.add(text: "casebookzebramarker  cmake presets.", kind: .project,
+                                scope: .global, partition: ember)
+        var count = await store.duplicateCount()
+        XCTAssertEqual(count, 1)
+        count = await store.duplicateCount(partition: ember)
+        XCTAssertEqual(count, 1)
+        // One tap in the Personal centre does not rewrite the casebook.
+        let removed = try await store.deduplicate()
+        XCTAssertEqual(removed, 1)
+        count = await store.duplicateCount(partition: ember)
+        XCTAssertEqual(count, 1)
+
+        let personalExport = try await store.exportJSON()
+        XCTAssertTrue(personalExport.contains("PersonalZebraMarker"))
+        XCTAssertTrue(personalExport.contains("PersonalPendingMarker"))
+        XCTAssertFalse(personalExport.contains("CasebookZebraMarker"))
+        XCTAssertFalse(personalExport.contains("CasebookPendingMarker"))
+        XCTAssertFalse(personalExport.lowercased().contains(seeded.casebook.id.uuidString.lowercased()))
+        let casebookExport = try await store.exportJSON(partition: ember)
+        XCTAssertTrue(casebookExport.contains("specialist:ember"))
+        XCTAssertTrue(casebookExport.contains("CasebookZebraMarker"))
+        XCTAssertTrue(casebookExport.contains("CasebookPendingMarker"))
+        XCTAssertFalse(casebookExport.contains("PersonalZebraMarker"))
+        XCTAssertFalse(casebookExport.contains("PersonalPendingMarker"))
+        XCTAssertFalse(casebookExport.lowercased().contains(seeded.personal.id.uuidString.lowercased()))
+
+        // Clearing Personal leaves the casebook whole.
+        try await store.clear()
+        var snapshot = await store.snapshot()
+        XCTAssertTrue(snapshot.items(in: .personal).isEmpty)
+        XCTAssertTrue(snapshot.suggestions(in: .personal).isEmpty)
+        XCTAssertTrue(snapshot.recalls(in: .personal).isEmpty)
+        XCTAssertEqual(snapshot.items(in: ember).count, 2)
+        XCTAssertEqual(snapshot.suggestions(in: ember).map(\.text), ["CasebookPendingMarker clang format"])
+        XCTAssertEqual(snapshot.recalls(in: ember).map(\.itemIDs), [[seeded.casebook.id]])
+
+        // And deleting a casebook leaves Personal whole.
+        let (other, otherFiles, otherFilename) = memoryStore()
+        defer { try? otherFiles.remove(filename: otherFilename) }
+        let otherSeeded = try await seedMixedMemory(other, chat: UUID())
+        try await other.clear(partition: ember)
+        snapshot = await other.snapshot()
+        XCTAssertTrue(snapshot.specialistPartitions.isEmpty)
+        XCTAssertEqual(snapshot.items(in: .personal).map(\.id), [otherSeeded.personal.id])
+        XCTAssertEqual(snapshot.suggestions(in: .personal).map(\.text),
+                       ["PersonalPendingMarker early mornings"])
+        XCTAssertEqual(snapshot.recalls(in: .personal).map(\.itemIDs), [[otherSeeded.personal.id]])
+    }
+
+    func testQuarantinedEntriesAreShownToNeitherSideAndDeletableAlone() async throws {
+        let (_, files, filename) = memoryStore()
+        defer { try? files.remove(filename: filename) }
+        let ember = NodusMemoryPartition.specialist(id: "ember")
+        let personalID = UUID()
+        let casebookID = UUID()
+        let quarantinedID = UUID()
+        // A corrupted or future file, including recall events whose ids
+        // cross the boundary: presentation must drop those references,
+        // not resolve them.
+        let fixture = """
+        {"schemaVersion":2,"items":[
+        {"id":"\(personalID.uuidString)","scope":"global","kind":"preference","text":"PersonalZebraMarker metric units",
+        "source":"manual","createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z",
+        "confirmedAt":"2026-12-01T10:00:00Z","active":true,"sensitivity":"normal","partitionKey":"personal"},
+        {"id":"\(casebookID.uuidString)","scope":"global","kind":"project","text":"CasebookZebraMarker CMake presets",
+        "source":"manual","createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z",
+        "confirmedAt":"2026-12-01T10:00:00Z","active":true,"sensitivity":"normal","partitionKey":"specialist:ember"},
+        {"id":"\(quarantinedID.uuidString)","scope":"global","kind":"preference","text":"QuarantineZebraMarker secret shape",
+        "source":"manual","createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z",
+        "confirmedAt":"2026-12-01T10:00:00Z","active":true,"sensitivity":"normal","partitionKey":"future:v9"}],
+        "suggestions":[
+        {"id":"\(UUID().uuidString)","scope":"global","kind":"preference","text":"QuarantinePendingMarker",
+        "createdAt":"2026-12-01T10:00:00Z","sensitivity":"normal","partitionKey":"specialist:"}],
+        "recallLog":[
+        {"id":"\(UUID().uuidString)","at":"2026-12-01T10:00:00Z","surface":"nodus-chat","partitionKey":"personal",
+        "itemIDs":["\(personalID.uuidString)","\(casebookID.uuidString)","\(quarantinedID.uuidString)"]},
+        {"id":"\(UUID().uuidString)","at":"2026-12-01T10:00:00Z","surface":"nodus-chat","partitionKey":"specialist:ember",
+        "itemIDs":["\(casebookID.uuidString)","\(personalID.uuidString)"]},
+        {"id":"\(UUID().uuidString)","at":"2026-12-01T10:00:00Z","surface":"nodus-chat","partitionKey":"future:v9",
+        "itemIDs":["\(quarantinedID.uuidString)"]}]}
+        """
+        try files.saveData(Data(fixture.utf8), filename: filename)
+        let store = NodusMemoryStore(files: files, filename: filename)
+        var snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items(in: .personal).map(\.id), [personalID])
+        XCTAssertEqual(snapshot.items(in: ember).map(\.id), [casebookID])
+        XCTAssertTrue(snapshot.suggestions(in: .personal).isEmpty)
+        XCTAssertTrue(snapshot.suggestions(in: ember).isEmpty)
+        XCTAssertEqual(snapshot.recalls(in: .personal).map(\.itemIDs), [[personalID]])
+        XCTAssertEqual(snapshot.recalls(in: ember).map(\.itemIDs), [[casebookID]])
+        XCTAssertEqual(snapshot.specialistPartitions, [ember])
+        XCTAssertEqual(snapshot.quarantinedCount, 3)
+
+        let personalExport = try await store.exportJSON()
+        XCTAssertFalse(personalExport.contains("Quarantine"))
+        XCTAssertFalse(personalExport.contains("CasebookZebraMarker"))
+        XCTAssertFalse(personalExport.lowercased().contains(casebookID.uuidString.lowercased()))
+        let casebookExport = try await store.exportJSON(partition: ember)
+        XCTAssertFalse(casebookExport.contains("Quarantine"))
+        XCTAssertFalse(casebookExport.contains("PersonalZebraMarker"))
+
+        // Clearing Personal is not a back door into either of the others.
+        try await store.clear()
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items(in: ember).map(\.id), [casebookID])
+        XCTAssertEqual(snapshot.quarantinedCount, 3)
+        try await store.deleteQuarantined()
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.quarantinedCount, 0)
+        XCTAssertEqual(snapshot.items(in: ember).map(\.id), [casebookID])
+        XCTAssertEqual(snapshot.recalls(in: ember).map(\.itemIDs), [[casebookID]])
+    }
+
+    // MARK: - Duplicate UUIDs and failed writes (#681 review blockers)
+
+    private func memoryItemJSON(
+        id: UUID, text: String, partitionKey: String,
+        createdAt: String = "2026-12-01T10:00:00Z", pinned: Bool = false
+    ) -> String {
+        """
+        {"id":"\(id.uuidString)","scope":"global","kind":"preference","text":"\(text)",
+        "source":"manual","createdAt":"\(createdAt)","updatedAt":"\(createdAt)",
+        "confirmedAt":"\(createdAt)","active":true,"sensitivity":"normal",
+        "pinned":\(pinned),"partitionKey":"\(partitionKey)"}
+        """
+    }
+
+    private func memorySuggestionJSON(id: UUID, text: String, partitionKey: String) -> String {
+        """
+        {"id":"\(id.uuidString)","scope":"global","kind":"preference","text":"\(text)",
+        "createdAt":"2026-12-01T10:00:00Z","sensitivity":"normal","partitionKey":"\(partitionKey)"}
+        """
+    }
+
+    private func memoryRecallJSON(id: UUID, partitionKey: String, itemIDs: [UUID]) -> String {
+        let ids = itemIDs.map { "\"\($0.uuidString)\"" }.joined(separator: ",")
+        return """
+        {"id":"\(id.uuidString)","at":"2026-12-01T10:00:00Z","surface":"nodus-chat",
+        "partitionKey":"\(partitionKey)","itemIDs":[\(ids)]}
+        """
+    }
+
+    private func memoryStore(
+        items: [String], suggestions: [String] = [], recalls: [String] = []
+    ) throws -> (NodusMemoryStore, PrivateFileStore, String) {
+        let (_, files, filename) = memoryStore()
+        let fixture = """
+        {"schemaVersion":2,"items":[\(items.joined(separator: ","))],
+        "suggestions":[\(suggestions.joined(separator: ","))],
+        "recallLog":[\(recalls.joined(separator: ","))]}
+        """
+        try files.saveData(Data(fixture.utf8), filename: filename)
+        return (NodusMemoryStore(files: files, filename: filename), files, filename)
+    }
+
+    /// The same UUID in Personal, a casebook and quarantine is three
+    /// different memories. Every control must touch only the side it was
+    /// shown in — the review's Blocker 1 fixture, in both directions.
+    func testDuplicateUUIDAcrossPartitionsNeverCrossesTheBoundary() async throws {
+        let ember = NodusMemoryPartition.specialist(id: "ember")
+        let shared = UUID()
+        let sharedSuggestion = UUID()
+        let (store, files, filename) = try memoryStore(
+            items: [
+                memoryItemJSON(id: shared, text: "Personal shared marker", partitionKey: "personal"),
+                memoryItemJSON(id: shared, text: "Casebook shared marker", partitionKey: "specialist:ember"),
+                memoryItemJSON(id: shared, text: "Quarantine shared marker", partitionKey: "future:v9"),
+            ],
+            suggestions: [
+                memorySuggestionJSON(id: sharedSuggestion, text: "Personal pending marker", partitionKey: "personal"),
+                memorySuggestionJSON(id: sharedSuggestion, text: "Casebook pending marker", partitionKey: "specialist:ember"),
+            ],
+            recalls: [
+                memoryRecallJSON(id: UUID(), partitionKey: "personal", itemIDs: [shared, shared]),
+                memoryRecallJSON(id: UUID(), partitionKey: "specialist:ember", itemIDs: [shared]),
+            ])
+        defer { try? files.remove(filename: filename) }
+
+        // Cross-partition duplicates are not ambiguous, so load keeps them;
+        // a repeated reference inside one event is shown once.
+        var snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items.map(\.id), [shared, shared, shared])
+        XCTAssertEqual(snapshot.recalls(in: .personal).map(\.itemIDs), [[shared]])
+        XCTAssertEqual(
+            Set(snapshot.items.map(\.partitionScopedID)).count, 3,
+            "SwiftUI identity must not merge rows across the boundary")
+
+        try await store.edit(id: shared, partition: ember, text: "Casebook edited marker")
+        try await store.setPinned(id: shared, partition: ember, pinned: true)
+        try await store.setActive(id: shared, partition: .personal, active: false)
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items(in: .personal).first?.text, "Personal shared marker")
+        XCTAssertEqual(snapshot.items(in: .personal).first?.active, false)
+        XCTAssertEqual(snapshot.items(in: .personal).first?.isPinned, false)
+        XCTAssertEqual(snapshot.items(in: ember).first?.text, "Casebook edited marker")
+        XCTAssertEqual(snapshot.items(in: ember).first?.active, true)
+        XCTAssertEqual(snapshot.items(in: ember).first?.isPinned, true)
+        XCTAssertEqual(snapshot.items.first { $0.partition == nil }?.text, "Quarantine shared marker")
+
+        // Approving the casebook suggestion adds its text to the casebook
+        // and leaves the Personal suggestion with the same UUID waiting.
+        let approved = try await store.approveSuggestion(id: sharedSuggestion, partition: ember)
+        XCTAssertEqual(approved?.text, "Casebook pending marker")
+        XCTAssertEqual(approved?.partition, ember)
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.suggestions(in: .personal).map(\.id), [sharedSuggestion])
+        XCTAssertTrue(snapshot.suggestions(in: ember).isEmpty)
+        // Rejecting in a partition where that UUID no longer waits is a
+        // no-op, not a reach into Personal.
+        try await store.rejectSuggestion(id: sharedSuggestion, partition: ember)
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.suggestions(in: .personal).count, 1)
+
+        // Deleting the casebook entry deletes neither twin and strips
+        // only the casebook's recall reference.
+        try await store.delete(id: shared, partition: ember)
+        snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items(in: .personal).map(\.id), [shared])
+        XCTAssertEqual(snapshot.items.filter { $0.partition == nil }.map(\.id), [shared])
+        XCTAssertEqual(snapshot.recalls(in: .personal).map(\.itemIDs), [[shared]])
+        XCTAssertTrue(snapshot.recalls(in: ember).isEmpty)
+    }
+
+    func testDeduplicateWithSharedUUIDTouchesOnlyItsPartition() async throws {
+        let ember = NodusMemoryPartition.specialist(id: "ember")
+        let shared = UUID()
+        let survivor = UUID()
+        let (store, files, filename) = try memoryStore(items: [
+            // The pinned copy survives, so the shared-UUID Personal copy is
+            // the one deduplication deletes.
+            memoryItemJSON(id: shared, text: "I like metric units.", partitionKey: "personal",
+                           createdAt: "2026-12-01T10:00:00Z"),
+            memoryItemJSON(id: survivor, text: "i like metric units", partitionKey: "personal",
+                           createdAt: "2026-12-02T10:00:00Z", pinned: true),
+            memoryItemJSON(id: shared, text: "Casebook CMake marker", partitionKey: "specialist:ember"),
+        ])
+        defer { try? files.remove(filename: filename) }
+        let removed = try await store.deduplicate()
+        XCTAssertEqual(removed, 1)
+        let snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items(in: .personal).map(\.id), [survivor])
+        XCTAssertEqual(snapshot.items(in: ember).map(\.id), [shared])
+        XCTAssertEqual(snapshot.items(in: ember).first?.isPinned, false)
+    }
+
+    func testDuplicateUUIDWithinOnePartitionIsRepairedWithoutDroppingAnything() async throws {
+        let shared = UUID()
+        let (store, files, filename) = try memoryStore(
+            items: [
+                memoryItemJSON(id: shared, text: "First personal marker", partitionKey: "personal"),
+                memoryItemJSON(id: shared, text: "Second personal marker", partitionKey: "personal"),
+            ],
+            suggestions: [
+                memorySuggestionJSON(id: shared, text: "Pending personal marker", partitionKey: "personal"),
+            ],
+            recalls: [
+                memoryRecallJSON(id: shared, partitionKey: "personal", itemIDs: [shared]),
+            ])
+        defer { try? files.remove(filename: filename) }
+        let snapshot = await store.snapshot()
+        XCTAssertEqual(snapshot.items.map(\.text), ["First personal marker", "Second personal marker"])
+        XCTAssertEqual(snapshot.suggestions.count, 1)
+        XCTAssertEqual(snapshot.recalls.count, 1)
+        // Entries keep identities first, so the recall still names the
+        // first entry; every later record got a fresh identity.
+        XCTAssertEqual(snapshot.items.first?.id, shared)
+        let allIDs = snapshot.items.map(\.id) + snapshot.suggestions.map(\.id) + snapshot.recalls.map(\.id)
+        XCTAssertEqual(Set(allIDs).count, allIDs.count)
+        XCTAssertEqual(snapshot.recalls(in: .personal).map(\.itemIDs), [[shared]])
+    }
+
+    /// A write that fails must change nothing and say so by throwing:
+    /// no destructive control may look like it succeeded while the file
+    /// still holds the memory (the review's Blocker 2).
+    func testFailedMemoryWriteThrowsAndChangesNothing() async throws {
+        let ember = NodusMemoryPartition.specialist(id: "ember")
+        let personal = UUID()
+        let suggestion = UUID()
+        let (store, files, filename) = try memoryStore(
+            items: [
+                memoryItemJSON(id: personal, text: "I like metric units.", partitionKey: "personal"),
+                memoryItemJSON(id: UUID(), text: "i like metric units", partitionKey: "personal",
+                               createdAt: "2026-12-02T10:00:00Z"),
+                memoryItemJSON(id: UUID(), text: "Casebook CMake marker", partitionKey: "specialist:ember"),
+                memoryItemJSON(id: UUID(), text: "Quarantine marker", partitionKey: "future:v9"),
+            ],
+            suggestions: [
+                memorySuggestionJSON(id: suggestion, text: "Pending marker", partitionKey: "personal"),
+            ])
+        defer { try? files.remove(filename: filename) }
+        let before = await store.snapshot()
+
+        // A directory where the file was makes the atomic write throw.
+        try files.remove(filename: filename)
+        try FileManager.default.createDirectory(
+            at: files.url(filename: filename), withIntermediateDirectories: true)
+
+        func expectThrow(_ label: String, _ operation: () async throws -> Void) async {
+            do {
+                try await operation()
+                XCTFail("\(label) must throw when the write fails")
+            } catch {}
+            let after = await store.snapshot()
+            XCTAssertEqual(after, before, "\(label) changed state despite a failed write")
+        }
+        await expectThrow("clear Personal") { try await store.clear() }
+        await expectThrow("delete casebook") { try await store.clear(partition: ember) }
+        await expectThrow("delete quarantined") { try await store.deleteQuarantined() }
+        await expectThrow("delete entry") { try await store.delete(id: personal) }
+        await expectThrow("edit") { try await store.edit(id: personal, text: "Changed marker") }
+        await expectThrow("deduplicate") { _ = try await store.deduplicate() }
+        await expectThrow("approve") { _ = try await store.approveSuggestion(id: suggestion) }
+        await expectThrow("learning mode") { try await store.setLearningMode(.manualOnly) }
+    }
+
 }
 
 final class Nodus02ASearchAndReasoningTests: XCTestCase {

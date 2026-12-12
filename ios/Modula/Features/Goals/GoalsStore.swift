@@ -123,6 +123,40 @@ enum GoalsListPresentation {
 
     static let emptyStateTitle = "No goals yet"
     static let emptyStateMessage = "No goals yet. Set one and I'll keep track with you."
+
+    /// An empty Completed or Archived list is not "no goals yet": the
+    /// account may have active goals, and inviting a new one as if it
+    /// had none would be false. Only Active/All carry the invitation.
+    static func emptyMessage(for filter: GoalListFilter) -> String {
+        switch filter {
+        case .active, .all: emptyStateMessage
+        case .completed: "No completed goals yet. Finished goals stay here with the date they were completed."
+        case .archived: "No archived goals. Archiving keeps a goal and its progress history out of your active list."
+        }
+    }
+
+    static func offersCreate(for filter: GoalListFilter) -> Bool {
+        filter == .active || filter == .all
+    }
+}
+
+/// How a server-returned goal joins one loaded list. Pure so the
+/// create/archive/complete transitions can be pinned without a client:
+/// a matching goal is replaced where present and INSERTED where absent
+/// (a newly created goal, or one archived into an already-loaded
+/// Archived list, used to vanish until a manual reload because adoption
+/// only replaced); a non-matching goal leaves the list.
+enum GoalsListAdoption {
+    static func apply(_ goal: GoalDto, to filter: GoalListFilter, list: [GoalDto]) -> [GoalDto] {
+        var list = list
+        let matches = filter == .all || filter.rawValue == goal.status.rawValue
+        if let index = list.firstIndex(where: { $0.id == goal.id }) {
+            if matches { list[index] = goal } else { list.remove(at: index) }
+        } else if matches {
+            list.insert(goal, at: 0)
+        }
+        return list
+    }
 }
 
 // MARK: - Store
@@ -140,10 +174,18 @@ final class GoalsStore {
     private(set) var cursorsByFilter: [GoalListFilter: String?] = [:]
     private(set) var loadedFilters: Set<GoalListFilter> = []
     private(set) var failedFilters: Set<GoalListFilter> = []
-    var isLoading = false
+    /// Per filter, never one shared flag: switching filter while Active
+    /// was loading used to drop the new load entirely and leave the tab
+    /// on a spinner that nothing was filling.
+    private(set) var loadingFilters: Set<GoalListFilter> = []
+    var isLoading: Bool { !loadingFilters.isEmpty }
     var loadErrorMessage: String?
 
     private(set) var detail: GoalDetail?
+    /// The goal whose detail load last failed, so the detail screen can
+    /// say so and offer a retry instead of spinning for ever.
+    private(set) var failedDetailID: String?
+    private var requestedDetailID: String?
     var isLoadingDetail = false
 
     /// ONE idempotency key per record-progress intent (DESIGN §7): a
@@ -173,9 +215,9 @@ final class GoalsStore {
     // MARK: Loading
 
     func load(filter: GoalListFilter) async {
-        guard !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
+        guard !loadingFilters.contains(filter) else { return }
+        loadingFilters.insert(filter)
+        defer { loadingFilters.remove(filter) }
         do {
             let page = try await client.listGoals(filter: filter)
             goalsByFilter[filter] = page.items
@@ -190,9 +232,9 @@ final class GoalsStore {
     }
 
     func loadMore(filter: GoalListFilter) async {
-        guard let cursor = cursorsByFilter[filter] ?? nil, !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
+        guard let cursor = cursorsByFilter[filter] ?? nil, !loadingFilters.contains(filter) else { return }
+        loadingFilters.insert(filter)
+        defer { loadingFilters.remove(filter) }
         do {
             let page = try await client.listGoals(filter: filter, cursor: cursor)
             var existing = goalsByFilter[filter] ?? []
@@ -205,13 +247,37 @@ final class GoalsStore {
         }
     }
 
+    /// Detail only ever for the goal asked about. The store holds one
+    /// detail, and the detail screen used to render it whatever goal it
+    /// belonged to — opening a second goal showed the first goal's
+    /// title, progress and history until (unless) the fetch landed.
+    func detail(for goalId: String) -> GoalDetail? {
+        detail?.goal.id == goalId ? detail : nil
+    }
+
+    /// Any loaded copy of this goal, in any filter (the screen was
+    /// usually reached from Active, so looking only in All found
+    /// nothing and forced a spinner over data already on the phone).
+    func knownGoal(_ goalId: String) -> GoalDto? {
+        if let goal = detail(for: goalId)?.goal { return goal }
+        return goalsByFilter.values.lazy.flatMap { $0 }.first { $0.id == goalId }
+    }
+
     func loadDetail(goalId: String) async {
+        requestedDetailID = goalId
+        if detail?.goal.id != goalId { detail = nil }
         isLoadingDetail = true
         defer { isLoadingDetail = false }
         do {
-            detail = try await client.goalDetail(goalId: goalId)
+            let fetched = try await client.goalDetail(goalId: goalId)
+            guard requestedDetailID == goalId else { return }
+            guard fetched.goal.id == goalId else { failedDetailID = goalId; return }
+            detail = fetched
+            failedDetailID = nil
         } catch {
-            detail = nil
+            guard requestedDetailID == goalId else { return }
+            if detail?.goal.id != goalId { detail = nil }
+            failedDetailID = goalId
         }
     }
 
@@ -282,16 +348,15 @@ final class GoalsStore {
     }
 
     /// Adopts a server-returned goal into every loaded list it
-    /// belongs in: replaced in place where present, and removed from
-    /// lists its new status no longer matches (except `all`).
+    /// belongs in (see `GoalsListAdoption`) and into the open detail,
+    /// so archiving or editing from the detail screen is reflected
+    /// there at once instead of showing the pre-change goal.
     private func adopt(_ goal: GoalDto) {
         for filter in goalsByFilter.keys {
-            var list = goalsByFilter[filter] ?? []
-            let matches = filter == .all || filter.rawValue == goal.status.rawValue
-            if let index = list.firstIndex(where: { $0.id == goal.id }) {
-                if matches { list[index] = goal } else { list.remove(at: index) }
-            }
-            goalsByFilter[filter] = list
+            goalsByFilter[filter] = GoalsListAdoption.apply(goal, to: filter, list: goalsByFilter[filter] ?? [])
+        }
+        if detail?.goal.id == goal.id, let current = detail {
+            detail = GoalDetail(goal: goal, recentProgress: current.recentProgress)
         }
     }
 }

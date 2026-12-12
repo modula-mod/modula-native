@@ -9,6 +9,12 @@ import SwiftUI
 // for the invitee (models C8). Listeners are shown as a count only — the
 // server sends no listener identities — and clips are listed, never opened
 // (they carry a storage key, not a URL).
+//
+// This build has no media client (models C9), so rooms are a labelled
+// preview of real server state: the list, room details, stage seats and
+// counts are real, and no Listen in, create/start, hand-raise, mute,
+// speaker or recording control is shown. Cancelling your own scheduled
+// room and leaving a room stay, because those are real server state.
 
 // MARK: Route
 
@@ -35,7 +41,18 @@ struct AudioRoomsListView: View {
 
     var body: some View {
         Group {
-            if !store.capabilities.canUse {
+            if !store.capabilities.canBrowse && store.loadFailed {
+                // A failed probe is not a disabled service.
+                VStack(spacing: ModulaSpacing.sm) {
+                    ModulaEmptyState(
+                        title: "Audio rooms couldn’t be loaded",
+                        message: store.errorMessage ?? "Something went wrong loading audio rooms.",
+                        symbol: "waveform.slash"
+                    )
+                    Button("Try again") { Task { await store.load() } }
+                        .buttonStyle(.bordered)
+                }
+            } else if !store.capabilities.canBrowse {
                 AudioRoomsUnavailableView()
             } else {
                 roomsList
@@ -44,7 +61,7 @@ struct AudioRoomsListView: View {
         .navigationTitle("Audio rooms")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if store.capabilities.canUse {
+            if store.capabilities.canJoinAudio {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         showsCreate = true
@@ -74,11 +91,22 @@ struct AudioRoomsListView: View {
                     .font(.subheadline)
                     .foregroundStyle(.red)
             }
+            if store.capabilities.availability == .previewOnly {
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(AudioRoomCopy.previewTitle)
+                            .font(.subheadline.weight(.semibold))
+                        Text(AudioRoomCopy.previewMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
             Section("Live now") {
                 if store.isLoading && store.liveRooms.isEmpty {
                     ProgressView("Loading rooms…")
                 } else if store.liveRooms.isEmpty {
-                    Text("No live rooms right now. Start one and invite people to listen in.")
+                    Text(store.capabilities.canJoinAudio ? "No live rooms right now. Start one and invite people to listen in." : "No live rooms right now.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
@@ -98,10 +126,12 @@ struct AudioRoomsListView: View {
                     }
                 }
             }
-            Section {
-                Text("Audio rooms are live voice conversations: a host and up to 13 speakers on stage, with unlimited listeners. Listeners raise a hand to speak and react while they listen.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            if store.capabilities.canJoinAudio {
+                Section {
+                    Text("Audio rooms are live voice conversations: a host and up to 13 speakers on stage, with unlimited listeners. Listeners raise a hand to speak and react while they listen.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .modulaSoftScrollEdge()
@@ -116,7 +146,7 @@ struct AudioRoomsUnavailableView: View {
     var body: some View {
         ModulaEmptyState(
             title: "Audio rooms aren’t available yet",
-            message: "Live audio rooms are still being built on the server. When they arrive, you’ll be able to host a room, invite speakers and listen in from here.",
+            message: "Live audio rooms aren’t available in this build yet. When live audio arrives, you’ll be able to host a room, invite speakers and listen in from here.",
             symbol: "waveform"
         )
         .task { await app.audioRooms.load() }
@@ -139,14 +169,14 @@ struct AudioRoomRow: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                        AudioRoomStateBadge(state: room.state, isRecording: room.isRecording)
+                        AudioRoomStateBadge(state: room.state, isRecording: room.isRecording && app.audioRooms.capabilities.canJoinAudio)
                     }
                     Text("Hosted by \(room.host.name)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     HStack(spacing: 8) {
-                        Label("\(room.speakingCount) speaking", systemImage: "mic.fill")
+                        Label("\(room.speakingCount) on stage", systemImage: "person.3.fill")
                         Label(listenerLabel, systemImage: "ear")
                         if let starts = room.scheduledStartAt, room.state == .scheduled {
                             Label(starts.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
@@ -284,8 +314,8 @@ struct AudioRoomCreateSheet: View {
                     }
                     Section("Recording") {
                         Toggle("Record this room", isOn: $record)
-                            .disabled(!store.capabilities.recordingEnabled)
-                        Text("Listeners are told when a room is being recorded. Clips are listed after the room ends.")
+                            .disabled(!store.capabilities.canRecord)
+                        Text(store.capabilities.canRecord ? "Listeners are told when a room is being recorded. Clips are listed after the room ends." : "Recording isn’t available in this build yet.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -328,7 +358,7 @@ struct AudioRoomCreateSheet: View {
                 title: String(title.prefix(AudioRoomLimits.maxTitleLength)),
                 description: description.isEmpty ? nil : String(description.prefix(AudioRoomLimits.maxDescriptionLength)),
                 scheduledAt: schedule ? startsAt : nil,
-                recordingEnabled: record && store.capabilities.recordingEnabled
+                recordingEnabled: record && store.capabilities.canRecord
             )
             onCreated(room)
         } catch {
@@ -350,7 +380,8 @@ struct AudioRoomDetailView: View {
     /// The room I am in (live) takes priority over the preview.
     private var room: AudioRoom? {
         if let current = store.currentRoom, current.id == roomID { return current }
-        return store.previewRoom
+        // Never show another room's preview under this room's route.
+        return store.previewRoom?.id == roomID ? store.previewRoom : nil
     }
 
     private var inRoom: Bool { store.currentRoom?.id == roomID }
@@ -361,6 +392,8 @@ struct AudioRoomDetailView: View {
                 roomView(room)
             } else if store.isJoining {
                 ProgressView("Joining room…")
+            } else if store.isLoading {
+                ProgressView("Loading room…")
             } else {
                 ModulaEmptyState(
                     title: "Room unavailable",
@@ -372,15 +405,16 @@ struct AudioRoomDetailView: View {
         .navigationTitle(room?.title ?? "Audio room")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if store.currentRoom?.id != roomID {
-                await store.loadPreview(roomID: roomID)
-            }
+            // Always, even for the room I am in: current state never
+            // bypasses the capabilities probe.
+            await store.loadPreview(roomID: roomID)
         }
         .onDisappear {
             store.clearPreview()
         }
         .refreshable {
-            await store.refreshCurrentRoom()
+            if inRoom { await store.refreshCurrentRoom() }
+            else { await store.loadPreview(roomID: roomID) }
         }
     }
 
@@ -396,7 +430,10 @@ struct AudioRoomDetailView: View {
                 }
                 if room.state == .ended || room.state == .cancelled {
                     endedView(room)
-                } else if !inRoom {
+                } else if !inRoom || !store.capabilities.canJoinAudio {
+                    // Preview covers a room I am somehow already in as well:
+                    // without media there are no in-room audio controls to
+                    // show, only the real state and a way to leave.
                     previewView(room)
                 } else {
                     stageView(room)
@@ -408,6 +445,12 @@ struct AudioRoomDetailView: View {
             .padding(ModulaSpacing.md)
         }
         .modulaSoftScrollEdge()
+        .confirmationDialog("End this room?", isPresented: $showsEndConfirmation, titleVisibility: .visible) {
+            Button("End room", role: .destructive) { Task { await store.endRoom(roomID: room.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Ending the room removes everyone. Leaving as host would end it too, so there is no plain Leave for the host of a live room.")
+        }
     }
 
     // MARK: Header
@@ -415,8 +458,8 @@ struct AudioRoomDetailView: View {
     private func header(_ room: AudioRoom) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             HStack(spacing: 8) {
-                AudioRoomStateBadge(state: room.state, isRecording: room.isRecording)
-                if room.isRecording {
+                AudioRoomStateBadge(state: room.state, isRecording: room.isRecording && store.capabilities.canJoinAudio)
+                if room.isRecording && store.capabilities.canJoinAudio {
                     Label("Recording", systemImage: "record.circle.fill")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.red)
@@ -442,7 +485,9 @@ struct AudioRoomDetailView: View {
                     .foregroundStyle(.secondary)
             }
             if room.isRecording {
-                Text("This room is being recorded. By staying, you agree your voice may be recorded and replayed.")
+                Text(store.capabilities.canJoinAudio
+                    ? "This room is being recorded. By staying, you agree your voice may be recorded and replayed."
+                    : "The server marks this room as recording. Live audio and recording aren’t available in this build, so nothing is played or captured here.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -457,10 +502,32 @@ struct AudioRoomDetailView: View {
 
     private func previewView(_ room: AudioRoom) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            Text("On stage now")
+            if store.capabilities.availability == .previewOnly {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AudioRoomCopy.previewTitle)
+                        .font(.subheadline.weight(.semibold))
+                    Text(AudioRoomCopy.previewMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(room.state == .live ? "On stage now" : "On stage")
                 .font(.headline)
             stageTiles(room)
-            if room.state == .live {
+            // A joined participant (the server's viewerRole, including
+            // someone who joined from another client) gets the honest
+            // way out; navigation only follows server success, so a
+            // failed leave/cancel stays here with its error.
+            if room.state == .scheduled, room.myRole == .host, store.capabilities.canJoinAudio {
+                Button {
+                    Task { await store.startScheduledRoom(roomID: room.id) }
+                } label: {
+                    Label("Start now", systemImage: "play.fill")
+                }
+                .buttonStyle(.modulaPrimaryWide)
+                .disabled(store.isJoining)
+            }
+            if room.state == .live, store.capabilities.canJoinAudio, !inRoom {
                 Button {
                     Task { await store.join(roomID: room.id) }
                 } label: {
@@ -469,29 +536,56 @@ struct AudioRoomDetailView: View {
                 .buttonStyle(.modulaPrimaryWide)
                 .disabled(store.isJoining)
                 .accessibilityIdentifier("audioRoom.join")
-            } else if room.state == .scheduled {
-                if room.myRole == .host {
-                    Button {
-                        Task { await store.startScheduledRoom(roomID: room.id) }
-                    } label: {
-                        Label("Start now", systemImage: "play.fill")
-                    }
-                    .buttonStyle(.modulaPrimaryWide)
-                    .disabled(store.isJoining)
-                    Button("Cancel room") {
-                        Task {
-                            await store.cancelScheduledRoom(roomID: room.id)
+            }
+            switch room.exitAction {
+            case .leave:
+                Button("Leave") {
+                    Task {
+                        if await store.leave(roomID: room.id) {
                             app.navigation.open(.audioRooms(.list))
                         }
                     }
+                }
+                .buttonStyle(.bordered)
+                .frame(maxWidth: .infinity)
+                .disabled(store.isWorking)
+            case .end:
+                Button("End room") { showsEndConfirmation = true }
                     .buttonStyle(.bordered)
                     .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity)
                     .disabled(store.isWorking)
-                } else {
-                    Text("This room hasn’t started yet. Come back when it’s live.")
+            case .cancel:
+                Button("Cancel room") {
+                    Task {
+                        if await store.cancelScheduledRoom(roomID: room.id) {
+                            app.navigation.open(.audioRooms(.list))
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .foregroundStyle(.red)
+                .disabled(store.isWorking)
+            case nil:
+                if inRoom {
+                    // Local state without a server participant row:
+                    // closing it locally is all that can be claimed.
+                    Button("Close") {
+                        store.dismissRoom()
+                        app.navigation.open(.audioRooms(.list))
+                    }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
+                } else if room.state == .scheduled {
+                    Text(store.capabilities.canJoinAudio ? "This room hasn’t started yet. Come back when it’s live." : "This room hasn’t started yet.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+            }
+            if room.state == .scheduled, room.isParticipant, room.myRole != .host {
+                Text("This room hasn’t started yet.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -510,7 +604,7 @@ struct AudioRoomDetailView: View {
             }
             stageTiles(room)
             if room.speakersFull {
-                Text("The stage is full — 13 people are speaking.")
+                Text("The stage is full — all 13 seats are taken.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -523,8 +617,9 @@ struct AudioRoomDetailView: View {
                 AudioRoomSpeakerTile(
                     participant: participant,
                     isMe: participant.party.id == store.myActorID,
-                    canManage: store.canManage && participant.party.id != room.host.id && participant.party.id != store.myActorID,
-                    canPromote: store.myRole == .host && participant.role != .host && participant.party.id != store.myActorID,
+                    canManage: store.capabilities.canJoinAudio && store.canManage && participant.party.id != room.host.id && participant.party.id != store.myActorID,
+                    canPromote: store.capabilities.canJoinAudio && store.myRole == .host && participant.role != .host && participant.party.id != store.myActorID,
+                    showsMuteState: store.capabilities.canJoinAudio,
                     onMute: { Task { await store.muteSpeaker(actorID: participant.party.id, muted: !participant.isMuted) } },
                     onRemove: { Task { await store.removeSpeaker(actorID: participant.party.id) } },
                     onToggleCoHost: {
@@ -593,7 +688,7 @@ struct AudioRoomDetailView: View {
     private func controlsView(_ room: AudioRoom) -> some View {
         VStack(spacing: ModulaSpacing.sm) {
             HStack(spacing: ModulaSpacing.sm) {
-                if room.myRole.canSpeak {
+                if room.myRole?.canSpeak == true {
                     Button {
                         store.toggleMute()
                     } label: {
@@ -620,7 +715,7 @@ struct AudioRoomDetailView: View {
                     .accessibilityIdentifier("audioRoom.handRaise.large")
                 }
             }
-            if room.myRole == .host && store.capabilities.recordingEnabled && room.recordingEnabled {
+            if room.myRole == .host && store.capabilities.canRecord && room.recordingEnabled {
                 Button(room.isRecording ? "Stop recording" : "Start recording") {
                     Task { await store.toggleRecording() }
                 }
@@ -635,21 +730,18 @@ struct AudioRoomDetailView: View {
                         .foregroundStyle(.red)
                         .frame(maxWidth: .infinity)
                 }
-                Button("Leave") {
-                    Task {
-                        await store.leave()
-                        app.navigation.open(.audioRooms(.list))
+                if room.exitAction == .leave {
+                    Button("Leave") {
+                        Task {
+                            if await store.leave(roomID: room.id) {
+                                app.navigation.open(.audioRooms(.list))
+                            }
+                        }
                     }
-                }
                     .buttonStyle(.bordered)
                     .frame(maxWidth: .infinity)
+                }
             }
-        }
-        .confirmationDialog("End this room?", isPresented: $showsEndConfirmation, titleVisibility: .visible) {
-            Button("End room", role: .destructive) { Task { await store.endRoom() } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Ending the room removes everyone. The recording, if any, is kept as clips.")
         }
     }
 
@@ -657,20 +749,46 @@ struct AudioRoomDetailView: View {
 
     private func endedView(_ room: AudioRoom) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            if store.capabilities.availability == .previewOnly {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AudioRoomCopy.previewTitle)
+                        .font(.subheadline.weight(.semibold))
+                    Text(AudioRoomCopy.previewMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Text(room.state == .cancelled ? "This room was cancelled." : "This room has ended.")
                 .font(.subheadline.weight(.semibold))
-            if room.recordingEnabled || !store.clips.isEmpty {
-                Text("Recording")
-                    .font(.headline)
-                if store.clips.isEmpty {
-                    Text("No clips were saved from this room.")
+            // "No clips" and "wasn't recorded" are claims about the
+            // server's answer for this room, so they wait for it.
+            switch store.clipsState.forRoom(room.id) {
+            case .idle, .loading:
+                ProgressView("Loading recording…")
+            case .failed(_, _, let message):
+                Text("The recording couldn’t be loaded. \(message)")
+                    .font(.subheadline)
+                    .foregroundStyle(.red)
+                Button("Try again") { Task { await store.loadClips(roomID: room.id) } }
+                    .buttonStyle(.bordered)
+            case .loaded(_, _, let clips):
+                if clips.isEmpty {
+                    Text(room.recordingEnabled
+                        ? "No clips were saved from this room."
+                        : "This room wasn’t recorded.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(store.clips) { clip in
+                    Text("Recording")
+                        .font(.headline)
+                    Text("Clips can’t be played in this build yet — they are listed as the server reports them.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    ForEach(clips) { clip in
                         HStack {
-                            Image(systemName: clip.isReady ? "play.circle" : "clock")
+                            Image(systemName: clip.isReady ? "waveform" : "clock")
                                 .foregroundStyle(clip.isReady ? .primary : .secondary)
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(clip.title)
                                     .font(.subheadline.weight(.medium))
@@ -683,10 +801,6 @@ struct AudioRoomDetailView: View {
                         }
                     }
                 }
-            } else {
-                Text("This room wasn’t recorded, so there’s nothing to replay.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
             Button("Back to audio rooms") {
                 store.dismissRoom()
@@ -694,7 +808,7 @@ struct AudioRoomDetailView: View {
             }
             .buttonStyle(.modulaPrimaryWide)
         }
-        .task { await store.loadClips() }
+        .task { await store.loadClips(roomID: room.id) }
     }
 }
 
@@ -707,6 +821,9 @@ struct AudioRoomSpeakerTile: View {
     /// Host-only: promote a speaker to co-host, or demote a co-host back to
     /// speaker. The server only lets the host change co-host roles.
     var canPromote = false
+    /// Host-mute flags are only shown when sound exists; in preview a
+    /// "Muted" label would imply a microphone this build does not have.
+    var showsMuteState = true
     var onMute: () -> Void = {}
     var onRemove: () -> Void = {}
     var onToggleCoHost: () -> Void = {}
@@ -720,7 +837,7 @@ struct AudioRoomSpeakerTile: View {
             Text(participant.role.label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-            if participant.isMuted {
+            if showsMuteState && participant.isMuted {
                 Label("Muted", systemImage: "mic.slash.fill")
                     .font(.caption2)
                     .foregroundStyle(.secondary)

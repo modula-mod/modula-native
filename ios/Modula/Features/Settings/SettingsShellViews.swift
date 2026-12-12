@@ -227,7 +227,7 @@ struct MediaSettingsHost: View {
             .navigationBarTitleDisplayMode(.inline)
         case .images:
             SettingsScrollCanvas {
-                SettingsGroup(title: "", subtitle: "High resolution uploads photos up to 4096 px (2048 px when off or with Data saver). Unless you keep original file data, photos are re-encoded so location and camera details stay on your iPhone.") {
+                SettingsGroup(title: "", subtitle: "High resolution uploads photos up to 4096 px (2048 px when off or with Data saver). Photos you add in the composer and in comments are re-encoded so location and camera details stay on your iPhone, unless you keep original file data with high-resolution uploads on. If a photo cannot be re-encoded, it is not added. GIFs and videos are uploaded as they are, so any details inside those files go with them.") {
                     SettingsToggleCard {
                         Toggle("Prefer high-resolution uploads", isOn: $highResUploads).settingsAnchor("settings.media.highResUploads")
                         Toggle("Keep original file data", isOn: $saveOriginals).settingsAnchor("settings.media.saveOriginals")

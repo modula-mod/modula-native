@@ -333,7 +333,6 @@ struct ArticleReaderView: View {
                                 VerificationBadgeView(badge: author.effectiveBadge, size: 14)
                                     .accessibilityLabel(author.effectiveBadge.accessibilityLabel)
                             }
-                            AffiliationBylineBadge(affiliations: author.affiliations, size: 15)
                             if trust.isPage {
                                 Text("Page")
                                     .font(.caption2.weight(.semibold))
@@ -343,6 +342,10 @@ struct ArticleReaderView: View {
                                     .background(Color.primary.opacity(0.06), in: Capsule())
                                     .accessibilityLabel("Page")
                             }
+                            // Last in the line (#675): its 44 pt hit
+                            // width pushes no chip. Not nested in any
+                            // control here.
+                            AffiliationBylineBadge(affiliations: author.affiliations, size: 15)
                         }
                         Text(bylineContext)
                             .font(.caption)

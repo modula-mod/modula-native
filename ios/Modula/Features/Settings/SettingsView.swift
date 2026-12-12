@@ -1368,6 +1368,12 @@ struct AppearanceSettingsView: View {
     @State private var confirmsReset = false
     @State private var showsAdvanced = false
     @State private var wheel = Color(hex: "#369CAA")
+    /// Why a wheel colour was refused, in words. Nil while the live accent
+    /// is the colour the person last chose successfully.
+    @State private var accentRefusal: String?
+    /// Set while the wheel is being put back to the live accent after a
+    /// refusal, so that correction is not read as a fresh choice.
+    @State private var revertingWheel = false
 
     var body: some View {
         @Bindable var store = app.appearance
@@ -1411,6 +1417,7 @@ struct AppearanceSettingsView: View {
                 themeSection(store)
                 accentSection(store)
                 brandingSection(store)
+                progressWritingSection(store)
                 navigationSection(store)
                 effectsSection
                 SettingsHapticsPreview()
@@ -1536,6 +1543,7 @@ struct AppearanceSettingsView: View {
                     let selected = store.customAccentHex == nil && store.accent == accent
                     Button {
                         store.selectNamedAccent(accent)
+                        accentRefusal = nil
                         wheel = accent.color
                         HapticEngine.shared.play(.selection)
                     } label: {
@@ -1564,16 +1572,31 @@ struct AppearanceSettingsView: View {
                     }
                     .accessibilityIdentifier("appearance.accent.custom")
                     .onChange(of: wheel) { _, newValue in
+                        if revertingWheel { revertingWheel = false; return }
                         let hex = AppearanceStore.hex(from: newValue)
                         if let match = AppearanceStore.Accent.allCases.first(where: { $0.hex.caseInsensitiveCompare(hex) == .orderedSame }) {
+                            accentRefusal = nil
                             if store.customAccentHex != nil || store.accent != match { store.selectNamedAccent(match) }
                         } else if store.customAccentHex?.caseInsensitiveCompare(hex) != .orderedSame {
-                            store.selectCustomAccent(hex: hex)
+                            if store.selectCustomAccent(hex: hex) {
+                                accentRefusal = nil
+                            } else {
+                                accentRefusal = "That colour is too close to the light or dark background to stay visible, so your accent has not changed. Choose a colour with more contrast."
+                                if wheel != store.liveAccent {
+                                    revertingWheel = true
+                                    wheel = store.liveAccent
+                                }
+                            }
                         }
                     }
             }
-            Text("Your accent colours every button, toggle and highlight. Use the wheel for any custom colour.")
+            Text("Your accent colours every button, toggle and highlight, inside modules too. Use the wheel for any custom colour that stays visible on light and dark.")
                 .font(.footnote).foregroundStyle(.secondary)
+            if let accentRefusal {
+                Label(accentRefusal, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .accessibilityIdentifier("appearance.accent.refused")
+            }
         }
         .padding(16)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -1597,6 +1620,51 @@ struct AppearanceSettingsView: View {
             Text("The wordmark at the top of Home. It only changes how Modula looks to you.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    /// Finds 317 + 333: two dials that are honoured by named real surfaces
+    /// only — no toggle here changes nothing, and the examples are labelled
+    /// as examples rather than dressed up as live data.
+    private func progressWritingSection(_ store: AppearanceStore) -> some View {
+        @Bindable var store = store
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Progress style").font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                ForEach(AppearanceStore.ProgressStyle.allCases) { style in
+                    AppearanceChoice(title: style.title, symbol: nil, value: style, selection: $store.progressStyle)
+                        .accessibilityIdentifier("appearance.progress.\(style.rawValue)")
+                }
+            }
+            HStack(spacing: 10) {
+                Text("Example").font(.caption).foregroundStyle(.secondary)
+                AppearanceProgressView(value: 0.6, style: store.progressStyle, tint: store.liveAccent)
+                    .accessibilityHidden(true)
+                Text("60%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Text("Used only where Modula knows a real percentage — model downloads, module progress and game loading. The percentage always stays readable.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Divider()
+            Text("Writing surface").font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                ForEach(AppearanceStore.WritingSurface.allCases) { surface in
+                    AppearanceChoice(title: surface.title, symbol: nil, value: surface, selection: $store.writingSurface)
+                        .accessibilityIdentifier("appearance.writing.\(surface.rawValue)")
+                }
+            }
+            Text("Writing in Modula, in your own hand.")
+                .font(.system(.body, design: store.writingSurface.fontDesign(appDesign: store.fontDesign)))
+                .lineSpacing(store.writingSurface.lineSpacing)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(store.writingSurface.background(scheme: scheme) ?? Color.primary.opacity(0.04),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityIdentifier("appearance.writing.example")
+            Text("Changes the long-post and article editor only. iOS does not let Modula restyle the system keyboard, so no keyboard skin or key sounds are promised.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityIdentifier("appearance.progress-writing")
     }
 
     /// Settings › Appearance › Custom navigation (tab bar destinations).
@@ -1852,7 +1920,14 @@ struct AppearanceLivePreview: View {
         }
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Live preview. \(label), \(store.accentTitle) accent, \(store.brandWordmark.title) header.")
+        .accessibilityLabel("Live preview. \(label), \(store.accentTitle) accent, \(store.brandWordmark.title) header.\(installedModuleName.map { " Module: \($0)." } ?? "")")
+    }
+
+    /// A real installed module, only when the catalogue is already loaded.
+    /// The preview never loads the catalogue just to decorate itself, and
+    /// never invents a module name.
+    private var installedModuleName: String? {
+        app.catalogue.products.first { app.catalogue.installations[$0.id]?.isPresent == true }?.name
     }
 
     private var chrome: some View {
@@ -1895,6 +1970,12 @@ struct AppearanceLivePreview: View {
                     .fill(LinearGradient(colors: [accent.opacity(0.55), accent.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: 78, height: 52)
                     .accessibilityHidden(true)
+            }
+            if let installedModuleName {
+                Label(installedModuleName, systemImage: "shippingbox.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
             }
             HStack {
                 Label("Home", systemImage: "house.fill").foregroundStyle(.primary).labelStyle(.titleAndIcon)

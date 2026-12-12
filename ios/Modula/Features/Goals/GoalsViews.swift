@@ -96,13 +96,16 @@ struct GoalsListView: View {
             Image(systemName: "target")
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
-            Text(GoalsListPresentation.emptyStateMessage)
+            Text(GoalsListPresentation.emptyMessage(for: filter))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button("Set a goal") { showCreate = true }
-                .font(.subheadline.weight(.semibold))
-                .accessibilityIdentifier("goals.empty.create")
+            if GoalsListPresentation.offersCreate(for: filter) {
+                Button("Set a goal") { showCreate = true }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("goals.empty.create")
+            }
         }
         .padding(ModulaSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -158,6 +161,21 @@ struct GoalCardView: View {
     let goal: GoalDto
     var onRouteToWorld: ((GoalDto) -> Void)?
 
+    private var metadataLine: String {
+        var parts = [GoalAmountText.progressLine(for: goal)]
+        if goal.status == .completed, let completed = goal.completedDate {
+            parts.append("Completed \(completed.formatted(date: .abbreviated, time: .omitted))")
+        } else if let deadline = GoalDeadlineText.label(for: goal) {
+            parts.append(deadline)
+        }
+        if goal.streakCurrentDays >= 2 {
+            parts.append("\(goal.streakCurrentDays)-day streak")
+        } else if let history = GoalHistoryText.label(for: goal) {
+            parts.append(history)
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             HStack(spacing: ModulaSpacing.xs) {
@@ -173,30 +191,14 @@ struct GoalCardView: View {
                     .font(.subheadline.weight(.semibold))
                     .monospacedDigit()
             }
-            ProgressView(value: Double(goal.progressPercent), total: 100)
-            HStack(spacing: ModulaSpacing.sm) {
-                Text(GoalAmountText.progressLine(for: goal))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if goal.status == .completed, let completed = goal.completedDate {
-                    Text("Completed \(completed.formatted(date: .abbreviated, time: .omitted))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if let deadline = GoalDeadlineText.label(for: goal) {
-                    Text(deadline)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if goal.streakCurrentDays >= 2 {
-                    Text("\(goal.streakCurrentDays)-day streak")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if let history = GoalHistoryText.label(for: goal) {
-                    Text(history)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            ProgressView(value: Double(min(max(goal.progressPercent, 0), 100)), total: 100)
+            // One wrapping line, not a fixed row of captions: at
+            // accessibility sizes the amount, deadline and streak used
+            // to squeeze each other into truncation.
+            Text(metadataLine)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if let onRouteToWorld {
                 let mode = GoalModeSuggestion.suggestedMode(for: goal)
                 Button {
@@ -227,12 +229,33 @@ struct GoalDetailView: View {
     @State private var showDeleteConfirm = false
     @State private var actionError: String?
 
-    private var goal: GoalDto? { store.detail?.goal ?? store.goals(for: .all).first { $0.id == goalID } }
+    /// This goal only, from its detail or any loaded list — never the
+    /// previously opened goal the store may still be holding.
+    private var goal: GoalDto? { store.knownGoal(goalID) }
 
     var body: some View {
         Group {
             if let goal {
                 detailBody(goal)
+            } else if store.failedDetailID == goalID {
+                // A failed load says so, with a way back and a retry —
+                // it used to spin for ever over a goal that was not coming.
+                VStack(spacing: ModulaSpacing.sm) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("Couldn't load this goal. It may have been deleted on another device, or the connection dropped.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Try again") { Task { await store.loadDetail(goalId: goalID) } }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("goals.detail.retry")
+                }
+                .padding(ModulaSpacing.lg)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("goals.detail.failed")
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -299,7 +322,7 @@ struct GoalDetailView: View {
                     .accessibilityIdentifier("goals.detail.recordProgress")
                 }
             }
-            if let detail = store.detail, !detail.recentProgress.isEmpty {
+            if let detail = store.detail(for: goalID), !detail.recentProgress.isEmpty {
                 Section("Recent progress") {
                     ForEach(detail.recentProgress) { entry in
                         HStack {
@@ -312,7 +335,7 @@ struct GoalDetailView: View {
                                 Text(note)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 0)
                             if let date = entry.recordedDate {
@@ -322,6 +345,15 @@ struct GoalDetailView: View {
                             }
                         }
                     }
+                }
+            }
+            if store.detail(for: goalID) == nil, store.failedDetailID == goalID {
+                Section {
+                    Text("Progress history couldn't be loaded. The goal above is the last copy on this phone.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("Try again") { Task { await store.loadDetail(goalId: goalID) } }
+                        .accessibilityIdentifier("goals.detail.historyRetry")
                 }
             }
             Section {

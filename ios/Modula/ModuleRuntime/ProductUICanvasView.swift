@@ -49,7 +49,7 @@ struct ProductUICanvasView: View {
                                 runtime.canvasSetType(bindingId: bindingId, type: type)
                             }
                             .buttonStyle(.bordered)
-                            .tint(store.project.contributionType == type ? app.appearance.accent.color : nil)
+                            .tint(store.project.contributionType == type ? app.appearance.liveAccent : nil)
                             .accessibilityIdentifier("product-ui.canvas.type.\(type)")
                         }
                     }

@@ -188,13 +188,27 @@ enum StoryCaptionError: Error, Sendable {
     }
 }
 
+/// CM7 pure preview decisions.
+enum StoryLoopingPreviewPolicy {
+    /// A looping preview never starts by itself under Reduce Motion;
+    /// the person's own Play or Pause choice always wins after that.
+    static func isPlaying(reduceMotion: Bool, userChoice: Bool?) -> Bool {
+        userChoice ?? !reduceMotion
+    }
+}
+
 struct StoryCaptionPill: View {
     var text: String
+    // Captions are text people have to read, so the pill follows
+    // Dynamic Type; the width stays capped at 320 pt so a long caption
+    // wraps inside the canvas instead of clipping at its edges.
+    @ScaledMetric(relativeTo: .title3) private var fontSize: CGFloat = 20
     var body: some View {
         Text(text)
-            .font(.system(size: 20, weight: .bold, design: .rounded))
+            .font(.system(size: fontSize, weight: .bold, design: .rounded))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .frame(maxWidth: 320)
@@ -239,8 +253,12 @@ struct StoryTextAnimationModifier: ViewModifier {
     var enabled: Bool
     /// Round 23 speed: the editor's looping text animation stops while the app is not active.
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func body(content: Content) -> some View {
-        if animation == .none || !enabled {
+        // Static under Reduce Motion / Extra motion reduction even if
+        // a caller forgets to gate `enabled`. The export still renders
+        // the animation the author chose; this is only the preview.
+        if animation == .none || !enabled || ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isReduced {
             content
         } else {
             // Speed: capped at 60 fps (each tick re-renders the text layer; 120 Hz doubled the cost in the editor).
@@ -257,8 +275,64 @@ struct StoryTextAnimationModifier: ViewModifier {
 
 // MARK: Looping player for the edit stage
 
-struct StoryLoopingVideo: UIViewRepresentable {
+/// Looping editor preview with real Pause and Mute controls.
+/// Under Reduce Motion it starts paused rather than looping at the
+/// person; Play is their explicit choice. The controls sit in the
+/// preview itself because its only caller is the story edit stage.
+struct StoryLoopingVideo: View {
     let url: URL
+    var onTime: @MainActor @Sendable (Double) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var playChoice: Bool?
+    @State private var isMuted = false
+
+    private var motionReduced: Bool {
+        ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isReduced
+    }
+    private var isPlaying: Bool {
+        StoryLoopingPreviewPolicy.isPlaying(reduceMotion: motionReduced, userChoice: playChoice)
+    }
+
+    var body: some View {
+        StoryLoopingPlayer(url: url, isPlaying: isPlaying && scenePhase == .active, isMuted: isMuted, onTime: onTime)
+            .overlay(alignment: .bottomTrailing) {
+                HStack(spacing: 8) {
+                    control(isPlaying ? "pause.fill" : "play.fill",
+                            label: isPlaying ? "Pause preview" : "Play preview",
+                            id: "story.video.preview.playPause") {
+                        playChoice = !isPlaying
+                    }
+                    control(isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                            label: isMuted ? "Unmute preview" : "Mute preview",
+                            id: "story.video.preview.mute") {
+                        isMuted.toggle()
+                    }
+                }
+                .padding(12)
+            }
+    }
+
+    private func control(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: StoryCameraLayout.minimumControl, height: StoryCameraLayout.minimumControl)
+                .background(Color.black.opacity(0.62), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+}
+
+private struct StoryLoopingPlayer: UIViewRepresentable {
+    let url: URL
+    var isPlaying: Bool
+    var isMuted: Bool
     var onTime: @MainActor @Sendable (Double) -> Void
 
     final class PlayerView: UIView {
@@ -274,17 +348,28 @@ struct StoryLoopingVideo: UIViewRepresentable {
         let view = PlayerView()
         view.playerLayer.videoGravity = .resizeAspectFill
         configure(view)
+        apply(view)
         return view
     }
 
     func updateUIView(_ view: PlayerView, context: Context) {
         if view.url != url { configure(view) }
+        apply(view)
     }
 
     static func dismantleUIView(_ view: PlayerView, coordinator: ()) {
         if let observer = view.observer { view.player?.removeTimeObserver(observer) }
         view.player?.pause()
         view.observer = nil
+    }
+
+    private func apply(_ view: PlayerView) {
+        view.player?.isMuted = isMuted
+        if isPlaying {
+            view.player?.play()
+        } else {
+            view.player?.pause()
+        }
     }
 
     private func configure(_ view: PlayerView) {
@@ -299,7 +384,6 @@ struct StoryLoopingVideo: UIViewRepresentable {
         view.observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { time in
             MainActor.assumeIsolated { onTime(time.seconds) }
         }
-        player.play()
     }
 }
 

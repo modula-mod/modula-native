@@ -15,25 +15,133 @@ import SwiftUI
 // page image URL, so the mark is the page's initials tile built from
 // the DTO's `pageDisplayName` — DTO data, not an invention.
 
-/// The first affiliation's badge alone, for bylines. Renders nothing
-/// when the author has no displayable affiliations.
+/// What a byline badge says, decided purely from the DTO rows so it
+/// can be tested without a view. The server sends the affiliations in
+/// its own order and there is no person-chosen primary yet, so the
+/// first row is the mark and the destination — never a client ranking.
+/// A row repeated by page id counts once, in first-seen order, so the
+/// overflow can never promise a page twice.
+struct AffiliationBadgeModel: Equatable, Sendable {
+    let primary: AffiliationByline
+    /// Every distinct page, primary first.
+    let pageNames: [String]
+
+    init?(_ affiliations: [AffiliationByline]) {
+        var seen: Set<String> = []
+        let distinct = affiliations.filter { seen.insert($0.pageActorId).inserted }
+        guard let primary = distinct.first else { return nil }
+        self.primary = primary
+        // The DTO falls back to the handle only when the name is
+        // absent; a blank name must not be read out as silence.
+        self.pageNames = distinct.map {
+            let name = $0.pageDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? $0.pageHandle : name
+        }
+    }
+
+    var overflowCount: Int { pageNames.count - 1 }
+
+    /// "+2" beside the mark when more pages follow, nothing for one.
+    var overflowText: String? {
+        overflowCount > 0 ? "+\(overflowCount)" : nil
+    }
+
+    /// VoiceOver hears every page by name, not the "+n" the eye gets.
+    var accessibilityLabel: String {
+        "Affiliated with \(pageNames.joined(separator: ", "))"
+    }
+
+    /// One destination, named: the badge carries no person handle, so
+    /// the identity's own "Affiliated with" section is not reachable
+    /// from a byline and a tap opens the first page, as it always did.
+    var accessibilityHint: String {
+        overflowCount > 0 ? "Opens \(pageNames[0]), the first page" : "Opens the page"
+    }
+
+    /// The first page's spoken name — the handle when its display name
+    /// is blank, so neither speech nor the tile is ever empty.
+    var primaryName: String { pageNames[0] }
+
+    /// Initials built from `primaryName`, not the raw DTO name.
+    var primaryInitials: String {
+        let parts = primaryName.split(separator: " ")
+        if parts.count >= 2 {
+            return String(parts[0].prefix(1) + parts[1].prefix(1)).uppercased()
+        }
+        return String(primaryName.prefix(2)).uppercased()
+    }
+
+    /// What a single-element row (messages) adds to its own label.
+    var rowLabelFragment: String { accessibilityLabel }
+
+    /// The named accessibility action / menu item that opens the first
+    /// page where a nested control cannot live.
+    var actionTitle: String { "Open \(primaryName)" }
+
+    var destinationHandle: String { primary.pageHandle }
+}
+
+/// The visual mark alone, with no control: for rows that are already
+/// one tappable, swipeable element (messages), where the route to the
+/// page is a named accessibility action and a context-menu item.
+struct AffiliationBylineMark: View {
+    let model: AffiliationBadgeModel
+    var size: CGFloat = 16
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ModulaAvatar(initials: model.primaryInitials, size: size, name: model.primaryName)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            if let overflowText = model.overflowText {
+                Text(overflowText)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    // One line at every Dynamic Type size, and never
+                    // truncated: the count is the whole point, so it
+                    // keeps its width and the name beside it gives way.
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+}
+
+/// The affiliation badge for bylines: the first page's mark, plus
+/// "+n" when the DTO carried more, so a second affiliation is never
+/// silently dropped. Renders nothing when the author has no
+/// displayable affiliations.
+///
+/// The mark keeps its byline size; the button around it does not. The
+/// label is held to at least `ModulaLayout.minimumTouch` (44 pt) both
+/// ways, leading-aligned so the mark sits beside the name instead of
+/// floating in the middle of its hit area, with a rectangular content
+/// shape. This Button form is only for sites where it is a sibling
+/// control and last in its name line, so its trailing hit width pushes
+/// nothing (post, comment, Discover/Search, article reader). Message
+/// rows use `AffiliationBylineMark` plus a named action and menu item,
+/// never a Button nested in the row Button. The honest cost is a name
+/// line at least 44 pt tall on affiliated bylines — the price of a
+/// real target, and a thing phone QA must judge.
 struct AffiliationBylineBadge: View {
     let affiliations: [AffiliationByline]
     var size: CGFloat = 16
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        if let affiliation = affiliations.first {
+        if let model = AffiliationBadgeModel(affiliations) {
             Button {
-                app.navigation.open(.profile(affiliation.pageHandle, .overview))
+                app.navigation.open(.profile(model.primary.pageHandle, .overview))
                 HapticEngine.shared.play(.navigation)
             } label: {
-                ModulaAvatar(initials: affiliation.pageInitials, size: size, name: affiliation.pageDisplayName)
-                    .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+                AffiliationBylineMark(model: model, size: size)
+                    .frame(minWidth: ModulaLayout.minimumTouch,
+                           minHeight: ModulaLayout.minimumTouch,
+                           alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Affiliated with \(affiliation.pageDisplayName)")
-            .accessibilityHint("Opens the page")
+            .accessibilityLabel(model.accessibilityLabel)
+            .accessibilityHint(model.accessibilityHint)
         }
     }
 }

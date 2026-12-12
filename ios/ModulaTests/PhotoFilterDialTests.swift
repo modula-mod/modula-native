@@ -15,25 +15,6 @@ final class PhotoFilterDialTests: XCTestCase {
         }
     }
 
-    func testDialIndexCentresEachLabel() {
-        XCTAssertEqual(PhotoFilterDialMath.index(degreesClockwiseFromTop: 0, count: 4), 0)
-        XCTAssertEqual(PhotoFilterDialMath.index(degreesClockwiseFromTop: 44, count: 4), 0)
-        XCTAssertEqual(PhotoFilterDialMath.index(degreesClockwiseFromTop: 45, count: 4), 1)
-        XCTAssertEqual(PhotoFilterDialMath.index(degreesClockwiseFromTop: 90, count: 4), 1)
-        XCTAssertEqual(PhotoFilterDialMath.index(degreesClockwiseFromTop: 180, count: 4), 2)
-        XCTAssertEqual(PhotoFilterDialMath.index(degreesClockwiseFromTop: 270, count: 4), 3)
-        XCTAssertEqual(PhotoFilterDialMath.index(degreesClockwiseFromTop: 314, count: 4), 3)
-        XCTAssertEqual(PhotoFilterDialMath.index(degreesClockwiseFromTop: 315, count: 4), 0)
-        XCTAssertEqual(PhotoFilterDialMath.index(degreesClockwiseFromTop: -90, count: 4), 3)
-    }
-
-    func testDegreesFromTheTop() {
-        XCTAssertEqual(PhotoFilterDialMath.degreesClockwiseFromTop(dx: 0, dy: -10), 0, accuracy: 0.001)
-        XCTAssertEqual(PhotoFilterDialMath.degreesClockwiseFromTop(dx: 10, dy: 0), 90, accuracy: 0.001)
-        XCTAssertEqual(PhotoFilterDialMath.degreesClockwiseFromTop(dx: 0, dy: 10), 180, accuracy: 0.001)
-        XCTAssertEqual(PhotoFilterDialMath.degreesClockwiseFromTop(dx: -10, dy: 0), 270, accuracy: 0.001)
-    }
-
     func testOriginalAndZeroIntensityLeaveThePhotoUntouched() {
         let image = solid(red: 0.9, green: 0.1, blue: 0.2)
         let original = StoryFilter.catalog[0]

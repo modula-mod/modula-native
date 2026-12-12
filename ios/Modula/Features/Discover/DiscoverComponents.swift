@@ -1,5 +1,4 @@
 import SwiftUI
-import os
 
 struct DiscoverSearchEntry: View {
     var compact: Bool = false
@@ -175,56 +174,77 @@ struct DiscoverPersonRow: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaHeroScope) private var heroScope
 
+    private func openPerson() {
+        ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "person", key: person.routeID), for: .profile(person.routeID, .overview))
+        onOpen()
+    }
+
+    /// One person stop: name, handle, verification, page kind and bio,
+    /// so nothing the row shows is dropped or read twice.
+    private var personAccessibilityLabel: String {
+        var parts = [person.displayName, "@\(person.handle)"]
+        if person.effectiveBadge.isVerified { parts.append("Verified") }
+        if let page = person.page { parts.append("\(PageCategory.label(for: page.category)) page") }
+        if let bio = person.bio, !bio.isEmpty { parts.append(bio) }
+        return parts.joined(separator: ", ")
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            Button {
-                ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "person", key: person.routeID), for: .profile(person.routeID, .overview))
-                onOpen()
-            } label: {
-                HStack(spacing: 12) {
-                    ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 44)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(person.displayName)
-                                .font(.body.weight(.semibold))
-                                .lineLimit(2)
-                            if person.effectiveBadge.isVerified {
-                                VerificationBadgeView(badge: person.effectiveBadge, size: 12)
-                            }
-                            // Company Pages §2.4: the affiliation badge
-                            // in search/people rows, only from DTO data.
-                            AffiliationBylineBadge(affiliations: person.affiliations, size: 15)
-                            if let page = person.page {
-                                // §5: the truthful page kind marker —
-                                // category + "Page", only from the DTO
-                                // page block.
-                                Text("\(PageCategory.label(for: page.category)) · Page")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Color.primary.opacity(0.06), in: Capsule())
-                                    .accessibilityLabel("\(PageCategory.label(for: page.category)) page")
-                            }
-                        }
-                        Text("@\(person.handle)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        if let bio = person.bio {
-                            Text(bio)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-                .modulaHeroSource("person", key: person.routeID)
+            // #675 B1: avatar, name, affiliation and Follow are sibling
+            // controls. The avatar is hidden from VoiceOver (one person
+            // stop, the name) and the badge is last in the name line,
+            // so its 44 pt hit width pushes no chip. Search inherits
+            // this through DiscoverPersonRow.
+            Button(action: openPerson) {
+                ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 44)
+                    .modulaHeroSource("person", key: person.routeID)
             }
             .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
-            .accessibilityLabel("\(person.displayName), @\(person.handle)")
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Button(action: openPerson) {
+                        Text(person.displayName)
+                            .font(.body.weight(.semibold))
+                            .lineLimit(2)
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
+                    .accessibilityLabel(personAccessibilityLabel)
+                    if person.effectiveBadge.isVerified {
+                        VerificationBadgeView(badge: person.effectiveBadge, size: 12)
+                            .accessibilityHidden(true)
+                    }
+                    if let page = person.page {
+                        // §5: the truthful page kind marker — category
+                        // + "Page", only from the DTO page block.
+                        // Spoken in the person stop above.
+                        Text("\(PageCategory.label(for: page.category)) · Page")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                            .accessibilityHidden(true)
+                    }
+                    // Company Pages §2.4: the affiliation badge in
+                    // search/people rows, only from DTO data.
+                    AffiliationBylineBadge(affiliations: person.affiliations, size: 15)
+                }
+                Text("@\(person.handle)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .accessibilityHidden(true)
+                if let bio = person.bio {
+                    Text(bio)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .accessibilityHidden(true)
+                }
+            }
+            Spacer(minLength: 0)
 
             Button(action: onFollow) {
                 DiscoverFollowLabel(person: person, busy: followBusy)
@@ -491,40 +511,48 @@ struct DiscoverSkeleton: View {
 }
 
 
+/// Discover and Search recent terms: local only, newest first, never
+/// synced. Deliberately cache-free (find 262B). Round 13 kept a static
+/// in-memory copy so the typeahead and the idle list need not touch
+/// UserDefaults on every keystroke, but no account-change path cleared
+/// that copy: the central purge removed the key while the cache kept the
+/// departing identity's terms for the rest of the launch, showed them
+/// again, and wrote them back on the next recorded search. A clear call
+/// wired into one reset would leave the same trap for the next exit route
+/// or a load already in flight, so there is no copy to clear: every read
+/// goes to UserDefaults, and once the purge removes the key a mounted
+/// idle list or typeahead can neither show the previous terms on its next
+/// render nor build a new list from them. The cost is one string-array
+/// read of at most twelve terms; the list is capped, so that stays small.
+/// Every caller is a view and the account-change funnel runs
+/// synchronously on the main actor, so no recorded search can interleave
+/// with the purge itself.
 enum DiscoverSearchRecents {
-    private static let key = "discover.search.recents.v1"
-    /// Speed (round 13): Search's typeahead and the idle list read recents on every keystroke and
-    /// body pass; they now come from memory, and UserDefaults is only touched on load and change.
-    private static let cache = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+    static let key = "discover.search.recents.v1"
+    static let limit = 12
 
-    static func load() -> [String] {
-        if let hit = cache.withLock({ $0 }) { return hit }
-        let stored = UserDefaults.standard.stringArray(forKey: key) ?? []
-        cache.withLock { $0 = stored }
-        return stored
+    static func load(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: key) ?? []
     }
 
-    private static func store(_ items: [String]) {
-        cache.withLock { $0 = items }
-        UserDefaults.standard.set(items, forKey: key)
+    private static func store(_ items: [String], defaults: UserDefaults) {
+        defaults.set(items, forKey: key)
     }
 
-    static func record(_ query: String) {
+    static func record(_ query: String, defaults: UserDefaults = .standard) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return }
-        var items = load().filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
+        var items = load(defaults: defaults)
+            .filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
         items.insert(trimmed, at: 0)
-        store(Array(items.prefix(12)))
+        store(Array(items.prefix(limit)), defaults: defaults)
     }
-    static func clear() {
-        cache.withLock { $0 = [] }
-        UserDefaults.standard.removeObject(forKey: key)
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
     }
-    static func remove(_ query: String) {
-        store(load().filter { $0 != query })
+    static func remove(_ query: String, defaults: UserDefaults = .standard) {
+        store(load(defaults: defaults).filter { $0 != query }, defaults: defaults)
     }
-    /// Tests only: forget the in-memory copy so the next load re-reads UserDefaults.
-    static func resetCacheForTesting() { cache.withLock { $0 = nil } }
 }
 
 struct DiscoverSearchIdle: View {

@@ -32,7 +32,7 @@ final class LiveNowStore {
             // the list would fail with a bare 404 once the server is up
             // but the flag is off, or show an empty state while the server
             // isn't deployed at all.
-            let capabilities = await repository.capabilities()
+            let capabilities = try await repository.capabilities()
             guard capabilities.enabled else {
                 loadState = .failed
                 errorMessage = "Live isn't available yet. The streaming service is still being set up."
@@ -98,6 +98,9 @@ struct LiveNowView: View {
 
     private func content(store: LiveNowStore) -> some View {
         List {
+            if (store.loadState == .loading || store.loadState == .idle) && store.liveStreams.isEmpty && store.scheduledStreams.isEmpty {
+                Section { ProgressView("Loading live\u{2026}") }
+            }
             if store.loadState == .failed {
                 Section {
                     Text(store.errorMessage ?? "Couldn't load live streams.")

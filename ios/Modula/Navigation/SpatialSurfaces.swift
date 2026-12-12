@@ -497,7 +497,10 @@ private struct FullBodyPanelHeaderModifier: ViewModifier {
         content.onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { height in
-            state?.headerHeight = height
+            // Rounded + guarded: an unrounded write to the observed panel
+            // state invalidated the panel for sub-point geometry noise.
+            let rounded = height.rounded()
+            if state?.headerHeight != rounded { state?.headerHeight = rounded }
         }
     }
 }
@@ -1029,7 +1032,7 @@ private struct SpatialSearchLayer: View {
                       reduceTransparency: reduceTransparency,
                       identifier: "spatial.search",
                       close: close) {
-            SearchScreen(route: .root(nil), presentation: .overlay,
+            SearchScreen(route: app.navigation.spatialSearchRoute, presentation: .overlay,
                          overlay: SearchOverlayContext(
                             close: { close() },
                             openDestination: { route in
@@ -1037,6 +1040,9 @@ private struct SpatialSearchLayer: View {
                                 app.navigation.open(route)
                             }
                          ))
+            // A new request is a new screen state: its query and section,
+            // never whatever the previous visit left in the field.
+            .id(app.navigation.spatialSearchRequest)
         }
         .onChange(of: spatial.isSearchOpen) { _, open in
             if open { HapticEngine.shared.play(.contextOpen) }

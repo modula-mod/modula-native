@@ -160,3 +160,125 @@ struct SocialQuotedPost: Identifiable, Hashable, Sendable {
         )
     }
 }
+
+// MARK: - Find 210a: the real Quotes list
+
+/// One page of GET /v1/posts/:postId/quotes (authenticated; server find
+/// 210a). `quoteCount` is the stored counter and can honestly exceed the
+/// visible items — private, blocked, muted, deleted or hidden quotes are
+/// skipped server-side and never sent — so the list length is never the total.
+struct PostQuotePage: Sendable, Equatable {
+    var items: [SocialPost]
+    var nextCursor: String?
+    var hasMore: Bool
+    var quoteCount: Int
+
+    static func decode(from value: JSONValue) -> PostQuotePage {
+        let payload = value["data"] ?? value
+        let nextCursor = payload["nextCursor"]?.string
+        return PostQuotePage(
+            items: (payload["items"]?.array ?? []).compactMap(SocialPayloadDecoder.post),
+            nextCursor: nextCursor,
+            hasMore: payload["hasMore"]?.bool ?? (nextCursor != nil),
+            quoteCount: max(payload["quoteCount"]?.int ?? 0, 0)
+        )
+    }
+}
+
+/// Pure list rules, tested without a view or a server.
+enum PostQuotesLogic {
+    enum Failure: Equatable {
+        /// Non-envelope 404: the route is not on this server build yet.
+        /// Deliberately NOT `APIError.isRouteNotFound`, which also matches
+        /// an envelope 404 — a live route saying this post is unavailable
+        /// must never read as "old server", and an old server must never
+        /// read as an empty list.
+        case notOnThisServer
+        case postUnavailable
+        case failed(String)
+    }
+
+    static func failure(for error: APIError) -> Failure {
+        if error == .routeNotFound { return .notOnThisServer }
+        if case .rejected(404, _) = error { return .postUnavailable }
+        return .failed(error.userFacingMessage)
+    }
+
+    /// The server scans a bounded run of quote candidates per request, so
+    /// a page can honestly be empty with hasMore true and a frontier
+    /// cursor: everything scanned was invisible to this viewer, and older
+    /// quotes remain unchecked. That is never "no quotes you can see".
+    /// One user action follows at most this many pages; after that the
+    /// list offers to search older quotes instead of scanning forever.
+    static let maxPagesPerSearch = 5
+
+    enum EmptyPresentation: Equatable {
+        case noQuotes
+        /// Only once the server says nothing remains unchecked.
+        case noneVisible
+        /// Empty so far, but a usable cursor leads to older quotes.
+        case moreToCheck
+        /// The server said more remain but gave no usable way onward
+        /// (missing, empty or repeated cursor): incomplete, not empty.
+        case couldNotContinue
+    }
+
+    static func canContinue(hasMore: Bool, nextCursor: String?) -> Bool {
+        guard hasMore, let nextCursor else { return false }
+        return !nextCursor.isEmpty
+    }
+
+    static func emptyPresentation(quoteCount: Int, hasMore: Bool, nextCursor: String?) -> EmptyPresentation {
+        if hasMore {
+            return canContinue(hasMore: hasMore, nextCursor: nextCursor) ? .moreToCheck : .couldNotContinue
+        }
+        return quoteCount > 0 ? .noneVisible : .noQuotes
+    }
+
+    /// Fetch one page, automatically following empty hasMore pages up to
+    /// maxPagesPerSearch requests in total. Stops at the first page with
+    /// visible items (a short page is a real page, never prefetched past),
+    /// at a real end, or at the bound — in which case the returned empty
+    /// page keeps its cursor so the person can search older quotes. A
+    /// missing, empty or repeated cursor is dropped while hasMore stays
+    /// true, so the list reads as incomplete rather than finished. Errors
+    /// propagate, including from a continuation: a failed check is a
+    /// failure, and an account change must never be swallowed.
+    @MainActor
+    static func followingEmptyPages(
+        startingAt startingCursor: String?,
+        fetch: @MainActor (String?) async throws -> PostQuotePage
+    ) async throws -> PostQuotePage {
+        var cursor = startingCursor
+        var requested: Set<String> = []
+        for pageNumber in 1...maxPagesPerSearch {
+            if let cursor { requested.insert(cursor) }
+            var page = try await fetch(cursor)
+            guard page.hasMore else { return page }
+            guard let next = page.nextCursor, !next.isEmpty, !requested.contains(next) else {
+                page.nextCursor = nil
+                return page
+            }
+            if !page.items.isEmpty || pageNumber == maxPagesPerSearch { return page }
+            cursor = next
+        }
+        preconditionFailure("the bounded loop always returns its last page")
+    }
+
+    /// Append a page, dropping ids already shown (a quote created between
+    /// pages can shift nothing with a cursor, but a retry can repeat one).
+    static func merging(_ shown: [SocialPost], page: [SocialPost]) -> [SocialPost] {
+        var seen = Set(shown.map(\.id))
+        return shown + page.filter { seen.insert($0.id).inserted }
+    }
+
+    /// The honest footer: only once the list is fully loaded and the stored
+    /// count is higher than what this viewer can see.
+    static func showsHiddenQuotesNote(loaded: Int, quoteCount: Int, hasMore: Bool) -> Bool {
+        !hasMore && quoteCount > loaded
+    }
+
+    static func countLabel(_ count: Int) -> String {
+        count == 1 ? "1 quote" : "\(count) quotes"
+    }
+}

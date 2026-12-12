@@ -352,4 +352,34 @@ final class GoalsTests: XCTestCase {
         dto.streakCurrentDays = 2
         XCTAssertNil(GoalHistoryText.label(for: dto), "The live streak line owns that space")
     }
+
+    // MARK: - Screen pass C — adoption and per-filter empty states
+
+    func testCreatedGoalJoinsLoadedListsWithoutAReload() throws {
+        let existing = try XCTUnwrap(GoalDto.from(goalJSON(id: "goal_1")))
+        let created = try XCTUnwrap(GoalDto.from(goalJSON(id: "goal_2")))
+        XCTAssertEqual(GoalsListAdoption.apply(created, to: .active, list: [existing]).map(\.id),
+                       ["goal_2", "goal_1"])
+        XCTAssertEqual(GoalsListAdoption.apply(created, to: .all, list: []).map(\.id), ["goal_2"])
+        XCTAssertTrue(GoalsListAdoption.apply(created, to: .archived, list: []).isEmpty)
+    }
+
+    func testArchivingMovesAGoalBetweenLoadedLists() throws {
+        let active = try XCTUnwrap(GoalDto.from(goalJSON(id: "goal_1")))
+        let archived = try XCTUnwrap(GoalDto.from(goalJSON(id: "goal_1", status: "archived")))
+        XCTAssertTrue(GoalsListAdoption.apply(archived, to: .active, list: [active]).isEmpty)
+        XCTAssertEqual(GoalsListAdoption.apply(archived, to: .archived, list: []).map(\.id), ["goal_1"],
+                       "An already-loaded Archived list gains it at once")
+        XCTAssertEqual(GoalsListAdoption.apply(archived, to: .all, list: [active]).first?.status, .archived)
+    }
+
+    func testEmptyCompletedAndArchivedNeverClaimNoGoals() {
+        XCTAssertEqual(GoalsListPresentation.emptyMessage(for: .active),
+                       GoalsListPresentation.emptyStateMessage)
+        XCTAssertTrue(GoalsListPresentation.emptyMessage(for: .completed).contains("No completed goals"))
+        XCTAssertTrue(GoalsListPresentation.emptyMessage(for: .archived).contains("No archived goals"))
+        XCTAssertTrue(GoalsListPresentation.offersCreate(for: .active))
+        XCTAssertFalse(GoalsListPresentation.offersCreate(for: .completed))
+        XCTAssertFalse(GoalsListPresentation.offersCreate(for: .archived))
+    }
 }

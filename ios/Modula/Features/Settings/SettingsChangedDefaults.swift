@@ -6,7 +6,7 @@ import SwiftUI
 /// Device-local only: nothing here talks to the server.
 ///
 /// Settings audit S08 (2026-12-10): this list is NOT every setting — appearance, browser
-/// data, digests, Nodus backup, chat effects and account or server settings are not in it —
+/// data, digests, Nodus backup and account or server settings are not in it —
 /// so the page says exactly what it covers instead of claiming everything is on its default.
 /// Reset also used to remove the default-audience key, whose shipped fallback is Everyone:
 /// one Reset All could silently widen a Followers or Only Me composer default (the composer
@@ -100,7 +100,46 @@ enum SettingsChangedDefaults {
         Entry(key: K.unitsTemperature, title: "Temperature Units", symbol: "thermometer.medium", route: .timeUnits(.root), fallback: .string("c")),
         Entry(key: K.creatorShowInsightsHint, title: "Insights Hint", symbol: "chart.line.uptrend.xyaxis", route: .creator(.studio), fallback: .bool(true)),
         Entry(key: K.creatorDefaultAudience, title: "Default Audience", symbol: "person.3", route: .creator(.studio), fallback: .string("public")),
+        // Screen pass C (2026-12-12): the rest of the real, device-local
+        // controls whose readers were verified in code, so "Changed by
+        // you" and Reset cover the gestures people actually remap too.
+        // Deliberately still out: Gesture Navigation and the Product Hub
+        // edge reel (turning a navigation layer on or off from a bulk
+        // reset can strand a visible surface — their own page closes
+        // what it must), browser data and link-safety switches, and
+        // anything server-held. Every key below is read where it claims:
+        // pull-to-Search by ModulaPullActions, the chat swipes and
+        // double-tap reaction by the inbox and chat, chat effects by the
+        // chat surface, keep-awake by Reels and Reader, story
+        // auto-advance by the story engine, Enter/spell check by the chat
+        // composer, Picture in Picture by the video player, and cellular
+        // downloads by the download request itself.
+        Entry(key: "settings.gestures.pullToSearch", title: "Pull Down for Search", symbol: "magnifyingglass", route: .gestures(.root), fallback: .bool(true)),
+        Entry(key: "messages.doubleTapReaction", title: "Double-Tap Reaction in Chats", symbol: "face.smiling", route: .gestures(.root), fallback: .string("")),
+        Entry(key: "messages.swipe.leading", title: "Swipe Right on a Chat", symbol: "arrow.right", route: .gestures(.root), fallback: .string("readToggle")),
+        Entry(key: "messages.swipe.trailing", title: "Swipe Left on a Chat", symbol: "arrow.left", route: .gestures(.root), fallback: .string("")),
+        Entry(key: "chat.screenEffects", title: "Chat Screen Effects", symbol: "sparkles", route: .gestures(.root), fallback: .bool(true)),
+        Entry(key: "display.keepAwake.reels", title: "Keep Screen On in Reels", symbol: "play.rectangle.fill", route: .gestures(.root), fallback: .bool(false)),
+        Entry(key: "display.keepAwake.reader", title: "Keep Screen On in Reader", symbol: "book.fill", route: .gestures(.root), fallback: .bool(false)),
+        Entry(key: "settings.personalisation.storyAutoAdvance", title: "Auto-Advance Stories", symbol: "play.circle", route: .personalisation(.stories), fallback: .bool(true)),
+        Entry(key: "settings.chats.enterToSend", title: "Enter to Send", symbol: "return", route: .chats(.composer), fallback: .bool(false)),
+        Entry(key: "settings.chats.spellCheck", title: "Spell Check in Chats", symbol: "textformat.abc", route: .chats(.composer), fallback: .bool(true)),
+        Entry(key: "modula.video.autoPiP", title: "Picture in Picture", symbol: "pip", route: .media(.video), fallback: .bool(true)),
+        Entry(key: "settings.downloads.allowCellular", title: "Downloads over Cellular", symbol: "antenna.radiowaves.left.and.right", route: .dataStorage(.packages), fallback: .bool(false)),
     ]
+
+    /// Gesture conflicts worth saying out loud, never silently fixing:
+    /// the same full-swipe action in both directions means one direction
+    /// does nothing new. Essential actions are never at stake — every
+    /// inbox action also lives in the row menu, and swipe-back, tabs and
+    /// visible buttons are not remappable at all.
+    static func gestureConflicts(in defaults: UserDefaults = .standard) -> [String] {
+        let leading = defaults.string(forKey: "messages.swipe.leading") ?? "readToggle"
+        let trailing = defaults.string(forKey: "messages.swipe.trailing") ?? ""
+        guard !trailing.isEmpty, leading == trailing else { return [] }
+        let name = describe(.string(leading), forKey: "messages.swipe.leading")
+        return ["Swiping a chat either way starts with \(name). Nothing is lost — every action is still in the chat menu — but one direction could do something else."]
+    }
 
     /// The stored value, or nil when the key was never written (so it is on its default).
     static func current(_ entry: Entry, in defaults: UserDefaults = .standard) -> Value? {
@@ -127,7 +166,7 @@ enum SettingsChangedDefaults {
     /// What this page covers, in the page's own words (S08). The count is the
     /// list itself, so adding an entry can never make the copy stale.
     static var coverageNote: String {
-        "This list covers \(entries.count) device preferences. It does not cover everything in Settings — appearance, browser data, digests, Nodus backup, chat effects and account or server settings are changed on their own pages."
+        "This list covers \(entries.count) device preferences. It does not cover everything in Settings — appearance, Gesture Navigation, browser data, digests, Nodus backup and account or server settings are changed on their own pages."
     }
 
     static let keptNote = "Reset never widens your default audience or turns link previews, read receipts or your share handle back on. Those stay as you set them — open the setting itself to change one."
@@ -185,6 +224,25 @@ enum SettingsChangedDefaults {
         return kept
     }
 
+    /// The control's own words where a raw value would mislead: an empty
+    /// double-tap reaction means "last used", not "not recognised", and
+    /// the inbox swipe raw values are case names, not titles.
+    static func describe(_ value: Value, forKey key: String) -> String {
+        if case .string(let raw) = value {
+            switch key {
+            case "messages.doubleTapReaction":
+                return raw.isEmpty ? "Last used" : raw
+            case "messages.swipe.leading", "messages.swipe.trailing":
+                if raw.isEmpty { return "Pin, Archive, Mute" }
+                let names = ["readToggle": "Read / Unread", "pin": "Pin", "mute": "Mute", "archive": "Archive"]
+                return names[raw] ?? "Not recognised"
+            default:
+                break
+            }
+        }
+        return describe(value)
+    }
+
     static func describe(_ value: Value) -> String {
         switch value {
         case .bool(let on): return on ? "On" : "Off"
@@ -222,6 +280,22 @@ struct SettingsChangedDefaultsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    ForEach(SettingsChangedDefaults.gestureConflicts(), id: \.self) { conflict in
+                        SettingsGroup(title: "Gestures Worth a Look") {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(conflict).font(.subheadline).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button("Open Gestures") {
+                                    dismiss()
+                                    app.navigation.open(.settings(.gestures(.root)))
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("settings.changed.gestureConflict")
+                            }
+                            .padding(14)
+                        }
+                    }
                     if changed.isEmpty {
                         ModulaEmptyState(title: "No changed device preferences", message: "Preferences in this list that you change on this device show up here, so you can find them again or put them back. " + SettingsChangedDefaults.coverageNote, symbol: "checkmark.seal")
                             .frame(minHeight: 280)
@@ -269,8 +343,8 @@ struct SettingsChangedDefaultsSheet: View {
     }
 
     private func row(_ entry: SettingsChangedDefaults.Entry) -> some View {
-        let now = SettingsChangedDefaults.current(entry).map(SettingsChangedDefaults.describe) ?? "Not recognised"
-        let shipped = SettingsChangedDefaults.describe(entry.fallback)
+        let now = SettingsChangedDefaults.current(entry).map { SettingsChangedDefaults.describe($0, forKey: entry.key) } ?? "Not recognised"
+        let shipped = SettingsChangedDefaults.describe(entry.fallback, forKey: entry.key)
         return HStack(spacing: 12) {
             Button {
                 HapticEngine.shared.play(.selection)

@@ -111,6 +111,15 @@ final class PostActionController {
         return try? await repository.communityNoteEligibility()
     }
 
+    /// Find 210a: one Quotes page; the quoting posts join shared state so
+    /// their cards behave exactly like feed cards. Errors pass through —
+    /// the view tells an old server from an unavailable post.
+    func loadQuotes(postID: SocialPostID, cursor: String?) async throws -> PostQuotePage {
+        let page = try await repository.quotes(postID: postID, cursor: cursor)
+        state.upsert(contentsOf: page.items)
+        return page
+    }
+
     func loadPost(id: SocialPostID) async throws -> SocialPost {
         let post = try await repository.post(id: id)
         state.upsert(post)
