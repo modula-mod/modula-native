@@ -12,6 +12,13 @@ struct AppGateHost: View {
                 PrivacyCoverView()
             }
         }
+        // Find 218: Modula's own Appearance > Contrast & Transparency choice,
+        // injected once here — above auth, the shell and every sheet presented
+        // from this tree (before the sheet modifier below, so presented content
+        // inherits it) — for the shared glass kit and the edge blur to resolve
+        // against the system settings. Reading the observable store in this
+        // body is what re-renders the tree when the choice changes.
+        .environment(\.modulaContrastTransparency, app.appearance.contrastTransparency)
         .task {
             await app.bootstrapLaunch()
             ModulaPerf.mark("bootstrapDone")
