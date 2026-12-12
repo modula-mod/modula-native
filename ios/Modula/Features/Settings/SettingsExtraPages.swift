@@ -381,6 +381,7 @@ struct TimeUnitsSettingsHost: View {
 
 struct KeyboardSettingsHost: View {
     let route: KeyboardSettingsRoute
+    @Environment(AppEnvironment.self) private var app
     @AppStorage("settings.keyboard.periodShortcut") private var periodShortcut = true
     @AppStorage("settings.keyboard.capsLock") private var capsLock = true
 
@@ -395,9 +396,51 @@ struct KeyboardSettingsHost: View {
                     Toggle("Auto-capitalise sentences", isOn: $capsLock)
                 }
                 SettingsAPIFootnote(text: "Applies to the post composer and chat composer. Double-space period, Caps Lock and keyboard layouts are iOS keyboard settings (Settings → General → Keyboard), which apps can’t change.")
+                shortcutList
             }
             .navigationTitle("Keyboard")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+extension KeyboardSettingsHost {
+    /// Find 247: read-only, rendered from the same registry the
+    /// shortcuts are registered from — there is no second list to
+    /// drift, and only what the code selects for the reported idiom
+    /// is shown (tab and Go chords take the .pad Commands route).
+    /// Remapping is not
+    /// offered; Gestures remapping is a separate thing.
+    @ViewBuilder
+    private var shortcutList: some View {
+        let listed = ModulaShortcutRegistry.listedEntries(
+            tabTitles: app.navigation.visibleTabs.map(\.title),
+            filterTitles: ConversationListView.InboxFilter.allCases.prefix(4).map(\.title),
+            isPad: ModulaShortcutRegistry.isPad)
+        ForEach(ModulaShortcutScope.allCases, id: \.self) { scope in
+            let scoped = listed.filter { $0.scope == scope }
+            if !scoped.isEmpty {
+                SettingsGroup(title: "Shortcuts — \(scope.title)",
+                              subtitle: scope == .global
+                                  ? "With a hardware keyboard. Where a screen below uses the same keys — ⌘F in the browser or a chat, ⌘N in Chats — that screen wins while it is open, and the shortcut here applies everywhere else. Standard text editing (⌘C, ⌘V, ⌘X, ⌘Z, ⌘A) is iOS's and is never taken over. In video, reels and stories, Space and the arrow keys control playback; Escape closes panels."
+                                  : nil) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(scoped.enumerated()), id: \.element.id) { index, entry in
+                            if index > 0 { SettingsDivider() }
+                            HStack(spacing: 12) {
+                                Text(entry.title)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(entry.chord.display)
+                                    .font(.body.monospaced().weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
         }
     }
 }
