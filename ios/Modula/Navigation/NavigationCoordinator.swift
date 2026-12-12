@@ -156,9 +156,16 @@ final class NavigationCoordinator {
             // A tab switch lands on another stack; the tapped card isn't there to morph from.
             if tab != selectedTab { ModulaHeroMorph.disarm() }
             selectedTab = tab
-            if isContextRoot(route) { roots[tab] = route; return }
-            // Opening a custom tab's own root (e.g. Saved) just shows that tab.
-            if route == root(for: tab) { return }
+            // An explicit root open must arrive: changing the root under a
+            // pushed stack left the pushed screen on display, so a feed,
+            // Hub collection or Activity mode chosen by tap or deep link
+            // was recorded but never shown. Detail routes below keep
+            // their exact stack and Back; tab reselect is RootView's,
+            // including the person's own reselect setting.
+            if isContextRoot(route) { roots[tab] = route; paths[tab] = []; return }
+            // Opening a custom tab's own root (e.g. Saved) shows that
+            // root, not whatever was pushed over it earlier.
+            if route == root(for: tab) { paths[tab] = []; return }
         }
         // A story viewer left on the stack (closed visually but never popped) made the next
         // destination — e.g. Saved from the sidebar — flash the Story Viewer first. Drop
@@ -205,6 +212,11 @@ final class NavigationCoordinator {
         guard let tab = hostTab(for: route) else { return }
         selectedTab = tab
         roots[tab] = route
+        // Same arrival rule as `open`: a replaced context is the screen
+        // shown, never a new root hidden under the old pushed stack.
+        // `replaceContextOrTop` still replaces a same-family pushed top
+        // first, so an in-place mode switch does not pop.
+        paths[tab] = []
     }
     /// Context-rail selection: swap the tab root when at a context root; otherwise replace the pushed top so Profile/Home mode changes do not hijack another tab.
     func replaceContextOrTop(with route: AppRoute) {
@@ -240,30 +252,36 @@ final class NavigationCoordinator {
     }
     /// Push onto the selected tab without stealing another tab’s root. Discover/Search use this for profile, post, and module detail so Back restores the current scope.
     func push(_ route: AppRoute) {
-        // The search layer is transient: nothing pushes underneath it. A push
-        // while it is open closes it first, so the destination lands on the
-        // origin stack (the panel's own result taps already do this via the
-        // overlay context; this is the guard for every other caller).
-        if spatialEnabled, spatial.isSearchOpen { spatial.closeSearch() }
         // Pushes stay pushes (Discover / Search / modules keep their Back); only while the
-        // profile sheet is open do they land inside the sheet's own stack.
+        // identity sheet is open do they land inside the sheet's own stack.
         if spatialEnabled, spatial.isProfileOpen {
             if Self.staysInProfileSheet(route) {
                 spatial.pushInSheet(route)
                 return
             }
             spatial.close()
+        } else if spatial.isSidebarOpen || spatial.isDockOpen || spatial.isSearchOpen {
+            // Nothing pushes underneath a full-body layer. Search had
+            // this guard; the sidebar and Modules panel are the same
+            // shape, and the sidebar exists with spatial off too. Panel
+            // rows close themselves first today -- this is the guard for
+            // every other caller (deep links, intents, module routes).
+            spatial.close()
         }
         appendDeduplicatingSearch(route)
     }
     func close() {
-        // The search layer is the topmost thing: closing navigation while it is
-        // open closes the layer, never a stack underneath it.
+        // Topmost first, the shape `SpatialNavigationCoordinator.back()`
+        // already had: closing while a layer is up closes that layer
+        // (or pops inside it), never a screen the person cannot see.
+        // A presented system sheet is not this function's to dismiss;
+        // callers that own one already clear it.
         if spatial.isSearchOpen { spatial.closeSearch(); return }
-        if spatial.isProfileOpen, !spatial.sheetPath.isEmpty {
-            spatial.sheetPath.removeLast()
+        if spatial.isProfileOpen {
+            if !spatial.sheetPath.isEmpty { spatial.sheetPath.removeLast() } else { spatial.close() }
             return
         }
+        if spatial.isSidebarOpen || spatial.isDockOpen { spatial.close(); return }
         if !paths[selectedTab, default: []].isEmpty { paths[selectedTab]?.removeLast() }
     }
 
@@ -275,7 +293,12 @@ final class NavigationCoordinator {
     ///   push, never a tab switch — closing it reveals exactly the screen underneath);
     /// - any other open layer (sidebar, dock, search) closes before navigating.
     private func routeSpatially(_ route: AppRoute) -> Bool {
-        guard spatialEnabled else { return false }
+        guard spatialEnabled else {
+            // The sidebar exists either way: classic routing must not
+            // change the screen behind its frost and leave it standing.
+            spatial.close(.sidebar)
+            return false
+        }
         if spatial.isProfileOpen {
             if Self.staysInProfileSheet(route) {
                 spatial.pushInSheet(route)
@@ -301,8 +324,10 @@ final class NavigationCoordinator {
             spatial.openSearch()
             return true
         }
-        if spatial.isDockOpen { spatial.close() }
-        if spatial.isSearchOpen { spatial.closeSearch() }
+        // One `activeSheet`, so one close covers whichever of sidebar,
+        // Modules or Search remains -- the contract above, which the
+        // sidebar used to escape because its own rows closed it first.
+        spatial.close()
         return false
     }
 

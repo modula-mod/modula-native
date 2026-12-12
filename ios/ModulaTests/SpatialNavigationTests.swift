@@ -813,3 +813,158 @@ final class SpatialSearchTests: XCTestCase {
         XCTAssertEqual(results.map(\.command.id), [match.id])
     }
 }
+
+@MainActor
+final class NavigationArrivalTests: XCTestCase {
+    // Cluster 1 Slice 1: navigation arrives, close closes the top thing.
+    // Written on top of #665 (Search payload and the sheet queue above
+    // stay exactly as that PR left them).
+
+    private func makeNavigation(spatial: Bool = true) -> NavigationCoordinator {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = spatial
+        return navigation
+    }
+
+    func testContextRootOpenClearsThePushedStackAboveIt() {
+        let navigation = makeNavigation()
+        navigation.select(.discover)
+        navigation.push(.post("discover-post", .root))
+        navigation.select(.home)
+        navigation.push(.post("p1", .root))
+        navigation.open(.home("for-you"))
+        XCTAssertEqual(navigation.root(for: .home), .home("for-you"))
+        XCTAssertTrue(navigation.path(for: .home).isEmpty, "The chosen feed is shown, not the post over it")
+        XCTAssertEqual(navigation.path(for: .discover), [.post("discover-post", .root)],
+                       "Another tab's stack is not collateral")
+    }
+
+    func testHubCollectionAndFeaturedArriveOverAModulePage() {
+        let navigation = makeNavigation()
+        navigation.select(.modules)
+        navigation.push(.productHub(.module("digital.modula.vault-notes", .overview)))
+        navigation.open(.productHub(.collection(.installed)))
+        XCTAssertEqual(navigation.root(for: .modules), .productHub(.collection(.installed)))
+        XCTAssertTrue(navigation.path(for: .modules).isEmpty)
+        // `.featured` is `.collection(.featured)`, so it was already a
+        // context root; it only lacked arrival.
+        navigation.push(.productHub(.module("digital.modula.vault-notes", .overview)))
+        navigation.open(.productHub(.featured))
+        XCTAssertEqual(navigation.root(for: .modules), .productHub(.collection(.featured)))
+        XCTAssertTrue(navigation.path(for: .modules).isEmpty, "No second Hub pushed over the module page")
+    }
+
+    func testActivityModeArrivesOverANotificationDetail() {
+        let navigation = makeNavigation()
+        navigation.select(.activity)
+        navigation.push(.notification("n1"))
+        navigation.open(.activity(.requests))
+        XCTAssertEqual(navigation.currentRoute, .activity(.requests))
+        XCTAssertTrue(navigation.path(for: .activity).isEmpty)
+    }
+
+    func testExactCustomTabRootPopsToThatRoot() {
+        let navigation = makeNavigation()
+        navigation.visibleTabs = [.home, .saved, .activity]
+        navigation.select(.saved)
+        navigation.push(.post("p1", .root))
+        navigation.select(.home)
+        navigation.open(.saved(.root))
+        XCTAssertEqual(navigation.selectedTab, .saved)
+        XCTAssertTrue(navigation.path(for: .saved).isEmpty, "Saved shows Saved, not the pushed post")
+    }
+
+    func testReplaceContextFromAnotherTabClearsTheTargetStack() {
+        let navigation = makeNavigation()
+        navigation.select(.home)
+        navigation.push(.post("p1", .root))
+        navigation.select(.discover)
+        navigation.replaceContext(with: .home("for-you"))
+        XCTAssertEqual(navigation.selectedTab, .home)
+        XCTAssertEqual(navigation.currentRoute, .home("for-you"))
+        XCTAssertTrue(navigation.path(for: .home).isEmpty)
+    }
+
+    func testReplaceContextOrTopSameFamilyStillReplacesOnlyTheTop() {
+        let navigation = makeNavigation()
+        navigation.select(.home)
+        navigation.push(.post("p1", .root))
+        navigation.push(.profile("sophia", .overview))
+        navigation.replaceContextOrTop(with: .profile("sophia", .posts))
+        XCTAssertEqual(navigation.path(for: .home), [.post("p1", .root), .profile("sophia", .posts)],
+                       "An in-place identity mode switch does not pop")
+    }
+
+    func testSidebarClosesBeforeAContextRootOpenSpatialOnAndOff() {
+        for spatial in [true, false] {
+            let navigation = makeNavigation(spatial: spatial)
+            navigation.select(.home)
+            navigation.presentSidebar()
+            XCTAssertTrue(navigation.spatial.isSidebarOpen)
+            navigation.open(.activity(.requests))
+            XCTAssertFalse(navigation.spatial.isSidebarOpen, "spatial: \(spatial)")
+            XCTAssertEqual(navigation.currentRoute, .activity(.requests), "spatial: \(spatial)")
+        }
+    }
+
+    func testPushUnderSidebarOrModulesClosesTheLayerAndLands() {
+        let navigation = makeNavigation()
+        navigation.select(.home)
+        navigation.presentSidebar()
+        navigation.push(.post("p1", .root))
+        XCTAssertTrue(navigation.spatial.isHome)
+        XCTAssertEqual(navigation.path(for: .home), [.post("p1", .root)])
+        navigation.openModulesDock()
+        XCTAssertTrue(navigation.spatial.isDockOpen)
+        navigation.push(.post("p2", .root))
+        XCTAssertTrue(navigation.spatial.isHome)
+        XCTAssertEqual(navigation.path(for: .home), [.post("p1", .root), .post("p2", .root)])
+    }
+
+    func testCloseClosesTheTopLayerAndLeavesTheTabStackAlone() {
+        let navigation = makeNavigation()
+        navigation.select(.home)
+        navigation.push(.post("p1", .root))
+
+        navigation.open(.me(.overview))
+        XCTAssertTrue(navigation.spatial.isProfileOpen)
+        navigation.close()
+        XCTAssertTrue(navigation.spatial.isHome, "Identity at its root closes itself")
+        XCTAssertEqual(navigation.path(for: .home), [.post("p1", .root)])
+
+        navigation.presentSidebar()
+        navigation.close()
+        XCTAssertTrue(navigation.spatial.isHome)
+        XCTAssertEqual(navigation.path(for: .home), [.post("p1", .root)])
+
+        navigation.openModulesDock()
+        navigation.close()
+        XCTAssertTrue(navigation.spatial.isHome)
+        XCTAssertEqual(navigation.path(for: .home), [.post("p1", .root)],
+                       "No layer close may pop the screen underneath it")
+    }
+
+    func testCloseInsideIdentitySheetPopsOnlyTheSheet() {
+        let navigation = makeNavigation()
+        navigation.select(.home)
+        navigation.push(.post("underneath", .root))
+        navigation.open(.me(.overview))
+        navigation.push(.post("inside", .root))
+        XCTAssertEqual(navigation.spatial.sheetPath, [.post("inside", .root)])
+        navigation.close()
+        XCTAssertTrue(navigation.spatial.isProfileOpen)
+        XCTAssertTrue(navigation.spatial.sheetPath.isEmpty)
+        XCTAssertEqual(navigation.path(for: .home), [.post("underneath", .root)])
+    }
+
+    func testDetailPushAndCloseKeepExactBack() {
+        let navigation = makeNavigation()
+        navigation.select(.home)
+        navigation.open(.post("p1", .root))
+        navigation.open(.post("p2", .root))
+        XCTAssertEqual(navigation.path(for: .home), [.post("p1", .root), .post("p2", .root)])
+        navigation.close()
+        XCTAssertEqual(navigation.path(for: .home), [.post("p1", .root)],
+                       "With nothing open, close still pops one screen")
+    }
+}
