@@ -508,3 +508,117 @@ final class GreenfieldBridgeIntegrationTests: XCTestCase {
         return Int(number)
     }
 }
+
+/// Finds 314 + 317 + 333. Lives in this file because the Xcode project file
+/// is owned by several open pull requests, so this slice adds no new file.
+/// Ratios were computed independently with the WCAG relative-luminance
+/// formula before being written here.
+@MainActor
+final class AppearanceCustomisationTests: XCTestCase {
+    private func makeDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "appearance.customisation.\(UUID().uuidString)")!
+    }
+
+    private func seed(_ defaults: UserDefaults, extra: String = "") {
+        let blob = """
+        {"theme":"dark","darkStyle":"oled","accent":"coral","fontFamily":"system","textSize":"standard","appIcon":"default","density":"standard","motion":"standard","haptics":"standard","contrastTransparency":"standard","iconStyle":"balanced","interfaceShape":"balanced","moduleBranding":"blend"\(extra)}
+        """
+        defaults.set(blob.data(using: .utf8)!, forKey: "modula.native.appearance.v2")
+    }
+
+    func testContrastRatioMatchesKnownValues() {
+        XCTAssertEqual(AppearanceStore.contrastRatio("#000000", "#FFFFFF") ?? 0, 21, accuracy: 0.001)
+        XCTAssertEqual(AppearanceStore.contrastRatio("#FFFF00", "#FFFFFF") ?? 0, 1.074, accuracy: 0.01)
+        XCTAssertEqual(AppearanceStore.contrastRatio("#000000", "#1C1F24") ?? 0, 1.271, accuracy: 0.01)
+        XCTAssertNil(AppearanceStore.contrastRatio("nope", "#FFFFFF"))
+        // Every named swatch the app ships clears the floor on both canvases,
+        // so the check can never refuse Modula's own palette.
+        for accent in AppearanceStore.Accent.allCases {
+            XCTAssertTrue(AppearanceStore.isReadableAccent(hex: accent.hex), accent.rawValue)
+        }
+    }
+
+    func testUnreadableWheelColourIsRefusedAndLiveAccentUnchanged() {
+        let store = AppearanceStore(defaults: makeDefaults())
+        for hex in ["#FFFF00", "#FFFFFF", "#000000", "#101216", "nope"] {
+            XCTAssertFalse(store.selectCustomAccent(hex: hex), hex)
+            XCTAssertNil(store.customAccentHex, hex)
+            XCTAssertEqual(store.liveAccentHex, AppearanceStore.Accent.modulaTeal.hex)
+        }
+        XCTAssertTrue(store.selectCustomAccent(hex: "2e7d6b"))
+        XCTAssertEqual(store.customAccentHex, "#2E7D6B")
+        // The module-environment bug: the one live value is the wheel colour,
+        // not the named swatch underneath it.
+        XCTAssertEqual(store.liveAccentHex, "#2E7D6B")
+        XCTAssertFalse(store.selectCustomAccent(hex: "#FFFF00"))
+        XCTAssertEqual(store.liveAccentHex, "#2E7D6B", "a refusal keeps the last good colour")
+        store.selectNamedAccent(.violet)
+        XCTAssertEqual(store.liveAccentHex, AppearanceStore.Accent.violet.hex)
+    }
+
+    func testStoredColourFromBeforeTheFloorIsNotSilentlyRewritten() {
+        let defaults = makeDefaults()
+        seed(defaults, extra: ",\"customAccentHex\":\"#FFFF00\"")
+        let store = AppearanceStore(defaults: defaults)
+        XCTAssertEqual(store.customAccentHex, "#FFFF00")
+        XCTAssertEqual(store.liveAccentHex, "#FFFF00")
+    }
+
+    func testProgressAndWritingPersistAndResetWithAppearance() {
+        let defaults = makeDefaults()
+        let store = AppearanceStore(defaults: defaults)
+        XCTAssertEqual(store.progressStyle, .plain)
+        XCTAssertEqual(store.writingSurface, .standard)
+        store.progressStyle = .threads
+        store.writingSurface = .typewriter
+        store.flushPendingSave()
+        let restored = AppearanceStore(defaults: defaults)
+        XCTAssertEqual(restored.progressStyle, .threads)
+        XCTAssertEqual(restored.writingSurface, .typewriter)
+        restored.reset()
+        XCTAssertEqual(restored.progressStyle, .plain)
+        XCTAssertEqual(restored.writingSurface, .standard)
+        XCTAssertEqual(AppearanceStore(defaults: defaults).progressStyle, .plain)
+    }
+
+    func testOlderAndFutureBlobsFallBackWithoutLosingAppearance() {
+        let older = makeDefaults()
+        seed(older)
+        let olderStore = AppearanceStore(defaults: older)
+        XCTAssertEqual(olderStore.progressStyle, .plain)
+        XCTAssertEqual(olderStore.writingSurface, .standard)
+        XCTAssertEqual(olderStore.accent, .coral)
+
+        // A value this build does not know must cost that one dial, never the
+        // whole snapshot — downgrading is a right, not a reset.
+        let future = makeDefaults()
+        seed(future, extra: ",\"progressStyle\":\"liquid\",\"writingSurface\":\"chalk\"")
+        let futureStore = AppearanceStore(defaults: future)
+        XCTAssertEqual(futureStore.progressStyle, .plain)
+        XCTAssertEqual(futureStore.writingSurface, .standard)
+        XCTAssertEqual(futureStore.theme, .dark)
+        XCTAssertEqual(futureStore.accent, .coral)
+    }
+
+    func testProgressFractionIsClampedAndNeverInvented() {
+        XCTAssertEqual(AppearanceProgressView.clamped(0.6), 0.6)
+        XCTAssertEqual(AppearanceProgressView.clamped(-0.5), 0)
+        XCTAssertEqual(AppearanceProgressView.clamped(1.5), 1)
+        XCTAssertEqual(AppearanceProgressView.clamped(.nan), 0)
+        XCTAssertEqual(AppearanceProgressView.clamped(.infinity), 0)
+    }
+
+    func testWritingSurfacesNameTheirOwnDesignAndStayReadable() {
+        XCTAssertEqual(AppearanceStore.WritingSurface.standard.fontDesign(appDesign: .rounded), .rounded)
+        XCTAssertEqual(AppearanceStore.WritingSurface.paper.fontDesign(appDesign: .rounded), .serif)
+        XCTAssertEqual(AppearanceStore.WritingSurface.typewriter.fontDesign(appDesign: .rounded), .monospaced)
+        XCTAssertNil(AppearanceStore.WritingSurface.standard.background(scheme: .light))
+        XCTAssertNotEqual(
+            AppearanceStore.WritingSurface.paper.background(scheme: .light),
+            AppearanceStore.WritingSurface.paper.background(scheme: .dark),
+            "cream paper under white dark-mode text would be unreadable"
+        )
+        XCTAssertGreaterThan(AppearanceStore.contrastRatio("#000000", "#F7F0E1") ?? 0, 14)
+        XCTAssertGreaterThan(AppearanceStore.contrastRatio("#FFFFFF", "#2A251D") ?? 0, 14)
+    }
+}
