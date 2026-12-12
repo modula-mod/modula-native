@@ -150,6 +150,11 @@ final class ProductUIRuntime {
         self.document = document
         self.session = session
         self.route = initialPath?.isEmpty == false ? initialPath! : "/"
+        // Inert rendering/editor features the frontend declares;
+        // sensitive capabilities still need a ModulePolicy grant.
+        ModuleCapabilityBroker.grantDeclaredInertUI(
+            required: document.requiredCapabilities,
+            optional: document.optionalCapabilities, session: session)
     }
 
     var currentView: JSONValue? {
@@ -430,7 +435,12 @@ final class ProductUIRuntime {
             if ModuleCapabilityBroker.canonical(capability) == "mediaPicker", result == "ok" {
                 filePickToken += 1
             } else if result != "ok" {
-                lastError = "This feature is unavailable on this device."
+                // `lastAction` is the editor's external command: a denied or
+                // unavailable invoke must not still dispatch it.
+                lastAction = nil
+                lastError = result == "PERMISSION_DENIED"
+                    ? "This module does not have permission for that feature."
+                    : "This feature is unavailable on this device."
             }
         case "media.attach":
             guard online else {
