@@ -56,24 +56,45 @@ enum MolibooCertificatePresentation {
         if let origin = nonEmpty(genesis.origin) ?? nonEmpty(certificate?.origin) {
             fields.append(Field(label: "Origin", value: origin, copyable: false))
         }
-        fields.append(Field(label: "Family", value: genesis.displayFamilyLabel, copyable: false))
+        if let family = sourcedFamilyLabel(genesis: genesis, certificate: certificate) {
+            fields.append(Field(label: "Family", value: family, copyable: false))
+        }
         if let character = genesis.displayCharacterName {
             fields.append(Field(label: "Character", value: character, copyable: false))
         }
         if let bond = nonEmpty(genesis.bond) ?? nonEmpty(certificate?.bond) {
             fields.append(Field(label: "Bond", value: bond, copyable: false))
         }
-        if let transfer = nonEmpty(certificate?.transferStatus) {
-            fields.append(Field(label: "Transfer status", value: humanised(transfer), copyable: false))
-        } else if !genesis.transferable {
-            // The companion payload itself says non-transferable; that is
-            // a server fact, not a default invented for a missing field.
-            fields.append(Field(label: "Transfer status", value: "Non-transferable", copyable: false))
+        if let transfer = sourcedTransferStatus(certificate: certificate) {
+            fields.append(Field(label: "Transfer status", value: transfer, copyable: false))
         }
         if let issued = certificate?.issuedAt {
             fields.append(Field(label: "Issued", value: MolibooGenesisDate.display(issued), copyable: false))
         }
         return fields
+    }
+
+    /// Family only when a real source supplies it: the server companion
+    /// field, DNA lineage, a certificate family, or the canon label for a
+    /// server-sent character number. The display fallback in
+    /// `displayFamilyLabel` is never printed as a record fact; a
+    /// server-sent "Unique lineage" still is, because the server sent it.
+    static func sourcedFamilyLabel(genesis: MolibooGenesisCompanion,
+                                   certificate: MolibooGenesisCertificate?) -> String? {
+        nonEmpty(genesis.familyLabel)
+            ?? nonEmpty(genesis.dna?.lineageFamily)
+            ?? nonEmpty(certificate?.familyLabel)
+            ?? nonEmpty(genesis.embeddedCertificate?.familyLabel)
+            ?? genesis.characterNumber.flatMap { MolibooGenesisCanon.familyLabel(for: $0) }
+    }
+
+    /// Transfer status only from a certificate the server issued.
+    /// `genesis.transferable` cannot supply it: that flag also reads false
+    /// when the payload omits transferable and transferStatus entirely,
+    /// so printing "Non-transferable" from it would present an omitted
+    /// field as a server fact. No certificate status, no row.
+    static func sourcedTransferStatus(certificate: MolibooGenesisCertificate?) -> String? {
+        nonEmpty(certificate?.transferStatus).map(humanised)
     }
 
     /// Plain words for the Registry's verification state. Only the signed
@@ -266,7 +287,7 @@ struct MolibooGenesisCertificateView: View {
                             } label: {
                                 Image(systemName: copiedLabel == field.label ? "checkmark" : "doc.on.doc")
                                     .font(.footnote.weight(.semibold))
-                                    .frame(minWidth: 32, minHeight: 32)
+                                    .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -349,7 +370,7 @@ struct MolibooGenesisCertificateView: View {
                         ShareLink(item: url) {
                             Label("Share verification link", systemImage: "square.and.arrow.up")
                                 .font(.footnote.weight(.semibold))
-                                .frame(minHeight: 36)
+                                .frame(minHeight: 44)
                         }
                         .accessibilityIdentifier("genesis.certificate.share")
                     }

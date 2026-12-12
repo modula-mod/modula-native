@@ -145,7 +145,10 @@ struct MolibooGenesisIdentitySection: View {
             if let number = genesis.characterNumber {
                 identityRow(label: "CHARACTER NO.", value: "#\(String(format: "%03d", number))")
             }
-            identityRow(label: "FAMILY", value: genesis.displayFamilyLabel)
+            if let family = MolibooCertificatePresentation.sourcedFamilyLabel(
+                genesis: genesis, certificate: genesis.embeddedCertificate) {
+                identityRow(label: "FAMILY", value: family)
+            }
             // Fields the server omitted are omitted, never defaulted into
             // a plausible-looking record.
             if let origin = genesis.origin, !origin.isEmpty {
@@ -157,7 +160,10 @@ struct MolibooGenesisIdentitySection: View {
             if let bond = genesis.bond, !bond.isEmpty {
                 identityRow(label: "BOND", value: bond)
             }
-            identityRow(label: "TRANSFER", value: genesis.transferable ? "Transferable" : "Non-transferable")
+            if let transfer = MolibooCertificatePresentation.sourcedTransferStatus(
+                certificate: genesis.embeddedCertificate) {
+                identityRow(label: "TRANSFER", value: transfer)
+            }
             Text("Renaming never changes this Moliboo's birth, registry ID or certificate.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)

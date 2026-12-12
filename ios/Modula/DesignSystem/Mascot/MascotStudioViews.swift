@@ -605,7 +605,7 @@ struct MascotStudioView: View {
             } label: {
                 Label("All categories", systemImage: "square.grid.2x2")
                     .font(.footnote.weight(.semibold))
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
             }
             .accessibilityIdentifier("studio.wardrobe.categories")
         }
@@ -626,7 +626,7 @@ struct MascotStudioView: View {
 
     /// The currency, explained where it is spent. Every line is the local
     /// store's real behaviour (`MascotProgressStore`): coins live on this
-    /// device, are earned by commenting, reacting, achievements and the
+    /// device, start at 100, and more are earned by commenting, reacting, achievements and the
     /// daily chest, and there is no way to buy them with money. Care for
     /// the companion earns nothing — the bond is not a payslip.
     private var coinsExplained: some View {
@@ -639,7 +639,7 @@ struct MascotStudioView: View {
                 Spacer(minLength: 4)
                 Text("On this device").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
-            Text("Earned by commenting, reacting, achievements and the daily chest, and spent in the coin shop below. Coins are not money and cannot be bought. Caring for your Moliboo earns none — the bond is never paid for.")
+            Text("You start with 100 coins. More are earned by commenting, reacting, achievements and the daily chest, and spent in the coin shop below. Coins are not money and cannot be bought. Caring for your Moliboo earns none — the bond is never paid for.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

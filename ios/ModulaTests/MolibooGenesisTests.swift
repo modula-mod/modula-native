@@ -266,8 +266,30 @@ final class MolibooGenesisTests: XCTestCase {
             "transferStatus": .string("non-transferable"),
         ])))
         let fields = MolibooCertificatePresentation.fields(genesis: companion, certificate: nil)
-        XCTAssertEqual(fields.map(\.label), ["Registry ID", "Family", "Transfer status"])
-        XCTAssertFalse(fields.contains { $0.value == "Modula Genesis" || $0.value == "Original" })
+        // No Family row (no server, DNA, certificate or canon-number
+        // source) and no Transfer row (no certificate status; the
+        // companion flag also reads false when the field is omitted).
+        XCTAssertEqual(fields.map(\.label), ["Registry ID"])
+        XCTAssertFalse(fields.contains {
+            ["Modula Genesis", "Original", "Unique lineage", "Non-transferable"].contains($0.value)
+        })
+    }
+
+    /// A server-sent character number is a real family source (canon
+    /// label); a number the canon does not cover produces no Family row.
+    func testCertificatePresentationFamilyFromCanonNumberOnly() throws {
+        let numbered = try XCTUnwrap(MolibooGenesisCompanion(json: .object([
+            "registryId": .string("MLB-GEN-2"),
+            "characterNumber": .number(72),
+        ])))
+        let fields = MolibooCertificatePresentation.fields(genesis: numbered, certificate: nil)
+        XCTAssertEqual(fields.first { $0.label == "Family" }?.value, "Stardust / Cosmic")
+        let uncovered = try XCTUnwrap(MolibooGenesisCompanion(json: .object([
+            "registryId": .string("MLB-GEN-3"),
+            "characterNumber": .number(999),
+        ])))
+        XCTAssertFalse(MolibooCertificatePresentation.fields(genesis: uncovered, certificate: nil)
+            .contains { $0.label == "Family" })
     }
 
     /// Only the signed state may say signed or verified. The recorded,

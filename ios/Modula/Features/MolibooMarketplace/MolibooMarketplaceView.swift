@@ -223,7 +223,7 @@ struct MolibooMarketplaceView: View {
             if !manager.catalogLoaded, manager.lastError != nil {
                 Button("Try again") { Task { await manager.refreshCatalog(force: true) } }
                     .font(.footnote.weight(.semibold))
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("moliboo.marketplace.retry")
             }
         }
@@ -413,7 +413,7 @@ struct MolibooMarketplaceView: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)
         }
         .modulaGlass(in: Capsule(), interactive: true)
         .accessibilityLabel("Sort Moliboos")
