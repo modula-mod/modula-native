@@ -33,7 +33,8 @@ failure or destruction field. Unknown keys are refused at every level, so
 *structured* stats, price, intelligence, bond, luck, code and certificates
 have nowhere to hide; free text is a display field, so reserved claim terms
 (stat names with numbers, bond, intelligence/smarter, luck, price/currency,
-Premium, no-ads, multipliers) and bidi/zero-width controls are refused in
+Premium, no-ads, multipliers — singular or plural) and bidi/zero-width
+controls (U+061C included) are refused in
 name/plainSentence/ladder text too. That is a floor, not a proof —
 paraphrase and other languages are Forge review. Ref *existence* (native
 art/clip/pose) is not checked here: A2/E2 owe it. `boundDefault` is required

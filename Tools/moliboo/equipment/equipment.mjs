@@ -117,10 +117,11 @@ const isObj = v => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isNum = v => typeof v === 'number' && Number.isFinite(v)
 const isInt = v => Number.isInteger(v)
 const own = (t, k) => typeof k === 'string' && Object.hasOwn(t, k) ? t[k] : undefined
-// Controls, C1, bidi overrides/isolates, zero-width and soft hyphen: a name
-// must read as what it is, in the direction it was written.
+// Controls, C1, bidi overrides/isolates/marks (incl. U+061C ARABIC LETTER
+// MARK), zero-width and soft hyphen: a name must read as what it is, in the
+// direction it was written.
 const text = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max &&
-  !/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/.test(v)
+  !/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/.test(v)
 const isSafeRef = v => typeof v === 'string' && v.length <= 256 && SAFE_REF.test(v)
 
 // Reserved claims in DISPLAY text (name, plainSentence, ladder rungs).
@@ -128,17 +129,21 @@ const isSafeRef = v => typeof v === 'string' && v.length <= 256 && SAFE_REF.test
 // bond/intelligence -- so the sentence item detail shows may not promise
 // them either. Deliberately a floor: paraphrase, other languages and
 // homoglyphs are Forge human review, which covers CLAIMS, not only tone.
-const STAT_WORD = /\b(might|guard|agility|heart|spark|stats?|attack|defen[cs]e|health|hp|strength|power|speed|level)\b/i
-const NUMBER_WORD = /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)\b/i
+// Plurals are the same claim as the singular ("99 hearts", "Guards: 99",
+// "Bonds grow here"), so every noun carries its optional plural. Boundaries
+// are letter lookarounds, not \b: digits may sit against the word
+// ("hearts99") while a longer cosmetic word still survives ("sparkle").
+const STAT_WORD = /(?<![\p{L}])(mights?|guards?|agilit(?:y|ies)|hearts?|sparks?|stats?|attacks?|defen[cs]es?|healths?|hps?|strengths?|powers?|speeds?|levels?)(?![\p{L}])/iu
+const NUMBER_WORD = /(?<![\p{L}])(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?)(?![\p{L}])/iu
 const RESERVED_CLAIMS = [
-  /\b(might|agility)\b/i, // game stat names with no cosmetic need
-  /\b(bond|bonding|intelligence|intelligent|smarter|cleverer|iq|luck|lucky|luckier|premium|subscription|verified|verification|moderation|permissions?|stronger|faster|tougher|healthier|more powerful|better memory|model quality)\b/i,
-  /\b(price|priced|costs?|buy|bought|paid|pounds?|dollars?|euros?|pence|cents?|coins?|gems?|no ads|ad-free|adverts?)\b|[\u00a3$\u20ac]/i,
-  /\b(drop chance|drop rate|critical|crit|damage|dps|xp|experience points|leaderboard|ranked|win rate|guaranteed)\b/i,
+  /(?<![\p{L}])(mights?|agilit(?:y|ies))(?![\p{L}])/iu, // game stat names with no cosmetic need
+  /(?<![\p{L}])(bonds?|bonding|intelligences?|intelligent|smarter|cleverer|iqs?|lucks?|lucky|luckier|premiums?|subscriptions?|verified|verifications?|moderations?|permissions?|stronger|faster|tougher|healthier|more powerful|better memory|model quality)(?![\p{L}])/iu,
+  /(?<![\p{L}])(prices?|priced|costs?|buys?|bought|paid|pounds?|dollars?|euros?|pence|cents?|coins?|gems?|no ads|ad-free|adverts?)(?![\p{L}])|[\u00a3$\u20ac]/iu,
+  /(?<![\p{L}])(drop chances?|drop rates?|criticals?|crits?|damages?|dps|xps?|experience points?|leaderboards?|ranked|win rates?|guaranteed)(?![\p{L}])/iu,
   /\+\s*([6-9]|\d{2,})/, // +1..+5 is the visual ladder; +99 is a fake stat
   /\d+\s*(%|percent|x\b|times\b|points?\b)/i,
-  /\b(doubles|triples|quadruples|multiplies|twice|heals?|revives?)\b/i,
-  /\b(grants?|gives?|adds?|boosts?|increases?|raises?)\b[^.]{0,30}\b(might|guard|agility|heart|spark|stats?|power|attack|defen[cs]e|health|speed|strength)\b/i,
+  /(?<![\p{L}])(doubles|triples|quadruples|multiplies|twice|heals?|revives?)(?![\p{L}])/iu,
+  /(?<![\p{L}])(grants?|gives?|adds?|boosts?|increases?|raises?)(?![\p{L}])[^.]{0,30}(?<![\p{L}])(mights?|guards?|agilit(?:y|ies)|hearts?|sparks?|stats?|powers?|attacks?|defen[cs]es?|healths?|speeds?|strengths?)(?![\p{L}])/iu,
 ]
 function claimFree(c, v, path) {
   if (typeof v !== 'string') return

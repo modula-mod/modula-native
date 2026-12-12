@@ -211,6 +211,31 @@ test('blocker 3: free text may not claim what structured fields cannot', () => {
     plainSentence: 'A soft hat with a stitched heart.'}).ok, true) // cosmetic words survive
 })
 
+test('blocker 3, plurals: a plural s is the same claim, U+061C is a bidi control', () => {
+  // Every plainSentence from re-review 6315277418, verbatim.
+  for (const t of ['99 hearts of protection', 'Adds 99 hearts', '99 sparks in every quest',
+      'Guards: 99', '99 powers unleashed', 'Bonds grow here'])
+    assert.equal(validateEquipment({...helmet(), plainSentence: t}).ok, false, t)
+  // The rest of the fence in the plural, incl. number words, grant verbs
+  // without digits, and digits sitting against the word.
+  for (const t of ['Two hearts stitched in.', 'Hundreds of sparks.', 'Levels 9 and up.',
+      'Attacks 12, defences 8.', 'Healths and strengths 5.', 'Speeds: 40',
+      'Mights and agilities inside.', 'Grants guards on rainy days.',
+      'Boosts powers quietly.', 'Subscriptions and premiums included.',
+      'Prices in pounds.', 'Crits, damages and leaderboards.', 'Drop chances improved.',
+      'IQs rise here.', 'hearts99', '99hearts'])
+    assert.equal(validateEquipment({...helmet(), plainSentence: t}).ok, false, t)
+  assert.equal(validateEquipment({...helmet(), name: 'Bonds Helm'}).ok, false)
+  const rung = helmet(); rung.enhancementLadder[4].plainSentence = 'At +5, 50 hearts.'
+  assert.equal(validateEquipment(rung).ok, false) // ladder rungs too
+  assert.equal(validateEquipment({...helmet(), name: 'Helm\u061Ctxt'}).ok, false) // ARABIC LETTER MARK
+  assert.equal(validateEquipment({...helmet(), plainSentence: 'A soft hat.\u061C'}).ok, false)
+  // Cosmetic plurals with no number, and longer words, still survive.
+  for (const t of ['A soft hat with stitched hearts.', 'Five sparkle stars along the hem.',
+      'Hearty colours and a powerful silhouette.'])
+    assert.equal(validateEquipment({...helmet(), plainSentence: t}).ok, true, t)
+})
+
 test('blocker 4: per-slot family table and anchored art bounds', () => {
   for (const [slot, fams] of Object.entries(SLOT_FAMILIES))
     for (const f of fams) assert.ok(FAMILIES[f].requiredAnchors.includes(SLOTS[slot]), `${slot}/${f}`)
