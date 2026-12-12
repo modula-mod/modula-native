@@ -200,9 +200,9 @@ enum StoryLoopingPreviewPolicy {
 struct StoryCaptionPill: View {
     var text: String
     // Captions are text people have to read, so the pill follows
-    // Dynamic Type instead of staying at a fixed 20 pt in a 320 pt box.
+    // Dynamic Type; the width stays capped at 320 pt so a long caption
+    // wraps inside the canvas instead of clipping at its edges.
     @ScaledMetric(relativeTo: .title3) private var fontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .title3) private var pillWidth: CGFloat = 320
     var body: some View {
         Text(text)
             .font(.system(size: fontSize, weight: .bold, design: .rounded))
@@ -211,7 +211,7 @@ struct StoryCaptionPill: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .frame(maxWidth: pillWidth)
+            .frame(maxWidth: 320)
     }
 }
 

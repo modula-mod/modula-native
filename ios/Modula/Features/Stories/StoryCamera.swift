@@ -1324,7 +1324,7 @@ struct StoryCaptureStage: View {
         .gesture(shutterGesture)
         .accessibilityElement()
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(mode == .photo ? "Take photo, hold to record" : (recording ? "Stop recording" : "Record \(mode.rawValue)"))
+        .accessibilityLabel(recording ? "Stop recording" : (mode == .photo ? (canVideo ? "Take photo, hold to record" : "Take photo") : "Record \(mode.rawValue)"))
         .accessibilityAction { tapShutter() }
         .accessibilityActions {
             if StoryCameraRecordAction.isAvailable(mode: mode, canVideo: canVideo, isRecording: recording, isReady: engine.isReady, countingDown: countdown != nil) {
