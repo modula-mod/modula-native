@@ -191,6 +191,10 @@ struct GoalCardView: View {
                     Text("\(goal.streakCurrentDays)-day streak")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                } else if let history = GoalHistoryText.label(for: goal) {
+                    Text(history)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             if let onRouteToWorld {

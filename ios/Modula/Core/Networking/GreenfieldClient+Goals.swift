@@ -85,6 +85,12 @@ struct GoalDto: Equatable, Hashable, Sendable, Identifiable {
     var completedAt: String?
     /// SERVER-computed from entry history in the actor's timezone.
     var streakCurrentDays: Int
+    /// SERVER-computed history (find 58): distinct local days with
+    /// positive progress and the longest run ever. A miss ends the
+    /// current streak; it never erases these. 0 from an older server
+    /// that does not send them yet, and the UI then shows nothing.
+    var progressDays: Int = 0
+    var streakLongestDays: Int = 0
     /// Optimistic-concurrency revision, as drafts.
     var version: Int
     var createdAt: String
@@ -112,6 +118,8 @@ struct GoalDto: Equatable, Hashable, Sendable, Identifiable {
             status: status,
             completedAt: value["completedAt"]?.string,
             streakCurrentDays: value["streakCurrentDays"]?.int ?? 0,
+            progressDays: value["progressDays"]?.int ?? 0,
+            streakLongestDays: value["streakLongestDays"]?.int ?? 0,
             version: value["version"]?.int ?? 1,
             createdAt: value["createdAt"]?.string ?? "",
             updatedAt: value["updatedAt"]?.string ?? ""

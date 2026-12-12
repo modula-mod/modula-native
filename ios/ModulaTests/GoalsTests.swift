@@ -341,4 +341,15 @@ final class GoalsTests: XCTestCase {
         XCTAssertEqual(GoalDeadlineText.label(for: try goal(deadlineAt: "2026-12-01T12:00:00.000Z"), now: now),
                        "Overdue")
     }
+
+    func testHistoryLabelSurvivesAMissWithoutInventingAGraceDay() throws {
+        var dto = try goal(streak: 0)
+        XCTAssertNil(GoalHistoryText.label(for: dto), "Older server / no progress: show nothing")
+        dto.progressDays = 1; dto.streakLongestDays = 1
+        XCTAssertEqual(GoalHistoryText.label(for: dto), "1 day of progress")
+        dto.progressDays = 4; dto.streakLongestDays = 3
+        XCTAssertEqual(GoalHistoryText.label(for: dto), "4 days of progress · longest streak 3 days")
+        dto.streakCurrentDays = 2
+        XCTAssertNil(GoalHistoryText.label(for: dto), "The live streak line owns that space")
+    }
 }

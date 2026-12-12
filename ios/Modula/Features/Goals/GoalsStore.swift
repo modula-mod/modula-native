@@ -94,6 +94,21 @@ enum GoalDeadlineText {
     }
 }
 
+enum GoalHistoryText {
+    /// Find 58, forgiveness without falsification. Shown only when the
+    /// live streak line is not (current < 2): after a miss the card says
+    /// what was actually built, from server-derived facts only. No grace
+    /// or freeze day is claimed -- goals have no declared cadence, so the
+    /// current streak stays truthful. Nil with no recorded progress, and
+    /// nil against an older server that sends no history fields.
+    static func label(for goal: GoalDto) -> String? {
+        guard goal.progressDays > 0, goal.streakCurrentDays < 2 else { return nil }
+        let days = goal.progressDays == 1 ? "1 day of progress" : "\(goal.progressDays) days of progress"
+        guard goal.streakLongestDays >= 2 else { return days }
+        return "\(days) · longest streak \(goal.streakLongestDays) days"
+    }
+}
+
 // MARK: - Empty-state logic (no-fakes doctrine, DESIGN §7)
 
 enum GoalsListPresentation {
