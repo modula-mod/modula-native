@@ -174,56 +174,77 @@ struct DiscoverPersonRow: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaHeroScope) private var heroScope
 
+    private func openPerson() {
+        ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "person", key: person.routeID), for: .profile(person.routeID, .overview))
+        onOpen()
+    }
+
+    /// One person stop: name, handle, verification, page kind and bio,
+    /// so nothing the row shows is dropped or read twice.
+    private var personAccessibilityLabel: String {
+        var parts = [person.displayName, "@\(person.handle)"]
+        if person.effectiveBadge.isVerified { parts.append("Verified") }
+        if let page = person.page { parts.append("\(PageCategory.label(for: page.category)) page") }
+        if let bio = person.bio, !bio.isEmpty { parts.append(bio) }
+        return parts.joined(separator: ", ")
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            Button {
-                ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "person", key: person.routeID), for: .profile(person.routeID, .overview))
-                onOpen()
-            } label: {
-                HStack(spacing: 12) {
-                    ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 44)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(person.displayName)
-                                .font(.body.weight(.semibold))
-                                .lineLimit(2)
-                            if person.effectiveBadge.isVerified {
-                                VerificationBadgeView(badge: person.effectiveBadge, size: 12)
-                            }
-                            // Company Pages §2.4: the affiliation badge
-                            // in search/people rows, only from DTO data.
-                            AffiliationBylineBadge(affiliations: person.affiliations, size: 15)
-                            if let page = person.page {
-                                // §5: the truthful page kind marker —
-                                // category + "Page", only from the DTO
-                                // page block.
-                                Text("\(PageCategory.label(for: page.category)) · Page")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Color.primary.opacity(0.06), in: Capsule())
-                                    .accessibilityLabel("\(PageCategory.label(for: page.category)) page")
-                            }
-                        }
-                        Text("@\(person.handle)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        if let bio = person.bio {
-                            Text(bio)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-                .modulaHeroSource("person", key: person.routeID)
+            // #675 B1: avatar, name, affiliation and Follow are sibling
+            // controls. The avatar is hidden from VoiceOver (one person
+            // stop, the name) and the badge is last in the name line,
+            // so its 44 pt hit width pushes no chip. Search inherits
+            // this through DiscoverPersonRow.
+            Button(action: openPerson) {
+                ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 44)
+                    .modulaHeroSource("person", key: person.routeID)
             }
             .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
-            .accessibilityLabel("\(person.displayName), @\(person.handle)")
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Button(action: openPerson) {
+                        Text(person.displayName)
+                            .font(.body.weight(.semibold))
+                            .lineLimit(2)
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
+                    .accessibilityLabel(personAccessibilityLabel)
+                    if person.effectiveBadge.isVerified {
+                        VerificationBadgeView(badge: person.effectiveBadge, size: 12)
+                            .accessibilityHidden(true)
+                    }
+                    if let page = person.page {
+                        // §5: the truthful page kind marker — category
+                        // + "Page", only from the DTO page block.
+                        // Spoken in the person stop above.
+                        Text("\(PageCategory.label(for: page.category)) · Page")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                            .accessibilityHidden(true)
+                    }
+                    // Company Pages §2.4: the affiliation badge in
+                    // search/people rows, only from DTO data.
+                    AffiliationBylineBadge(affiliations: person.affiliations, size: 15)
+                }
+                Text("@\(person.handle)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .accessibilityHidden(true)
+                if let bio = person.bio {
+                    Text(bio)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .accessibilityHidden(true)
+                }
+            }
+            Spacer(minLength: 0)
 
             Button(action: onFollow) {
                 DiscoverFollowLabel(person: person, busy: followBusy)
