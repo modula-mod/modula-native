@@ -536,6 +536,9 @@ enum ReelCaptionStyle {
     nonisolated(unsafe) private static var cache: [String: AttributedString] = [:]
     nonisolated(unsafe) private static var tagCache: [String: [String]] = [:]
     static func hashtags(_ caption: String) -> [String] {
+        // Find 253a B1: chips are tappable and read aloud ("Search #tag"),
+        // so a tag inside a spoiler or details body must never become one.
+        let caption = ModulaRichText.redactingHiddenContent(in: caption)
         if let hit = tagCache[caption] { return hit }
         let tags = caption.split(whereSeparator: \.isWhitespace).compactMap { token -> String? in
             let t = String(token)

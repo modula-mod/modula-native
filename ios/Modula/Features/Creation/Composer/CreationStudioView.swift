@@ -1362,6 +1362,7 @@ private struct ComposerLinkSheetItem: Identifiable {
 
 enum ComposerLinkDetector {
     static func firstURL(in text: String) -> URL? {
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         guard text.contains("."), let detector = ModulaLinkDetector.shared else { return nil }
         let range = NSRange(text.startIndex..., in: text)
         guard let url = detector.firstMatch(in: text, options: [], range: range)?.url,

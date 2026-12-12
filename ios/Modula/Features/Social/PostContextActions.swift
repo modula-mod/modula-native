@@ -1232,6 +1232,9 @@ enum PostFirstLink {
 
     static func find(in text: String?) -> URL? {
         guard let text, !text.isEmpty, text.count < 5000 else { return nil }
+        // Find 253a B1: the context menu must not offer or open a link
+        // that sits inside a spoiler or details body.
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         if let hit = cache[text] { return hit }
         let range = NSRange(text.startIndex..., in: text)
         let url = detector?.matches(in: text, range: range)
@@ -1248,6 +1251,8 @@ enum PostFirstLink {
 enum PostMuteCandidates {
     static func tags(in text: String?, muted: [String]) -> [String] {
         guard let text, text.contains("#") else { return [] }
+        // Find 253a B1: "Mute #tag" would read a hidden tag aloud.
+        let text = ModulaRichText.redactingHiddenContent(in: text)
         let mutedSet = Set(muted.map { $0.lowercased() })
         var seen = Set<String>()
         var out: [String] = []

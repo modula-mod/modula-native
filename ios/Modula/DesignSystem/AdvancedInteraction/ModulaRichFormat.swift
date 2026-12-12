@@ -244,6 +244,9 @@ enum ModulaMarkup {
     /// preconnect). Unclosed markers are not a recognised spoiler and stay
     /// literal, exactly as the parser has always treated them.
     static func redactingHiddenContent(in text: String) -> String {
+        // Cheap reject for the extraction helpers that call this on every
+        // render: hidden runs can only come from these two markers.
+        guard text.contains("||") || text.range(of: "<details", options: .caseInsensitive) != nil else { return text }
         let hidden = hiddenRuns(in: parse(text))
         guard !hidden.isEmpty else { return text }
         let result = NSMutableString(string: text)

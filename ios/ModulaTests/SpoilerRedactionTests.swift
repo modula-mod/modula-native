@@ -159,4 +159,88 @@ final class SpoilerRedactionTests: XCTestCase {
         XCTAssertTrue(ModulaRichText.hasSpoiler("||with `code` inside||"))
         XCTAssertFalse(ModulaRichText.hasSpoiler("ordinary **bold**"))
     }
+
+    // MARK: - B1: raw-text extraction helpers
+
+    func testHiddenReelHashtagNeverBecomesAChip() {
+        XCTAssertEqual(
+            ReelCaptionStyle.hashtags("hi #visible ||x #endingTag|| #alsoVisible"),
+            ["#visible", "#alsoVisible"])
+        XCTAssertEqual(ReelCaptionStyle.hashtags("||#onlyHidden||"), [])
+        XCTAssertEqual(
+            ReelCaptionStyle.hashtags("<details><summary>Notes</summary>#detailsTag</details> #visible"),
+            ["#visible"])
+        // Ordinary captions are unchanged.
+        XCTAssertEqual(ReelCaptionStyle.hashtags("one #two #three"), ["#two", "#three"])
+    }
+
+    func testHiddenMessageLinkNeverBecomesInlineContent() {
+        XCTAssertNil(MessageInlineContent.detect(
+            in: "look ||https://example.com/hidden.png||", inlineMedia: true, linkPreviews: true))
+        XCTAssertNil(MessageInlineContent.firstURL(
+            in: "<details><summary>Notes</summary>https://example.com/hidden</details>"))
+        // A visible link after a hidden one is the one that is used.
+        XCTAssertEqual(
+            MessageInlineContent.firstURL(
+                in: "||https://example.com/hidden.png|| https://example.com/visible.png")?.absoluteString,
+            "https://example.com/visible.png")
+        XCTAssertNotNil(MessageInlineContent.detect(
+            in: "look https://example.com/visible.png", inlineMedia: true, linkPreviews: true))
+    }
+
+    @MainActor
+    func testHiddenPostLinkAndTagNeverReachTheContextMenu() {
+        XCTAssertNil(PostFirstLink.find(in: "read ||https://example.com/hiddenPath||"))
+        XCTAssertNil(PostFirstLink.find(
+            in: "<details><summary>Notes</summary>https://example.com/hiddenPath</details>"))
+        XCTAssertEqual(
+            PostFirstLink.find(
+                in: "||https://example.com/hiddenPath|| https://example.com/visible")?.absoluteString,
+            "https://example.com/visible")
+        XCTAssertEqual(
+            PostMuteCandidates.tags(in: "#visibleTag ||#hiddenTag|| #secondTag", muted: []),
+            ["#visibleTag", "#secondTag"])
+        XCTAssertEqual(PostMuteCandidates.tags(in: "||#hiddenTag||", muted: []), [])
+        XCTAssertEqual(PostMuteCandidates.tags(in: "#ordinary #tags", muted: []), ["#ordinary", "#tags"])
+    }
+
+    func testNeighbouringDetectorsDoNotExtractHiddenContent() {
+        // Smart chips: the hint carries the parcel number.
+        XCTAssertTrue(MessageSmartDetail.scan("Parcel ||1Z999AA10123456784||")
+            .filter { $0.kind == .parcel }.isEmpty)
+        XCTAssertEqual(MessageSmartDetail.scan("Parcel 1Z999AA10123456784 today")
+            .first { $0.kind == .parcel }?.value, "1Z999AA10123456784")
+        // One-time codes: the chip shows the digits.
+        XCTAssertNil(MessageOneTimeCode.scan("Your code is ||482913||"))
+        XCTAssertEqual(MessageOneTimeCode.scan("Your code is 482913 ||secret||"), "482913")
+        // Hashtag matching for posts and reels.
+        XCTAssertEqual(HashtagTag.hashtags(in: "#visible ||#hiddenTag||"), ["visible"])
+        XCTAssertEqual(HashtagTag.hashtags(in: "#Modula and #modula"), ["modula"])
+        // The shared link detector, even when a caller forgets to redact.
+        XCTAssertNil(ModulaLinkDetector.firstWebURL(in: "||https://example.com/hidden||"))
+        XCTAssertEqual(
+            ModulaLinkDetector.webURLs(in: "||https://example.com/hidden|| https://example.com/visible")
+                .map(\.absoluteString),
+            ["https://example.com/visible"])
+        // The author's own draft: no structured link, mention or topic
+        // may come out of a spoiler.
+        XCTAssertNil(CreationEntityParser.firstURL(in: "||https://example.com/hidden||"))
+        XCTAssertNil(ComposerLinkDetector.firstURL(in: "||https://example.com/hidden||"))
+        let draft = "Hi @visible #visible || @hiddenPerson #hiddenTopic ||"
+        XCTAssertEqual(CreationEntityParser.mentions(in: draft).map(\.handle), ["visible"])
+        XCTAssertEqual(CreationEntityParser.topics(in: draft), ["visible"])
+        // Pinned-chat bubble: redacted before the first line is taken.
+        func preview(_ body: String) -> MessagePreview {
+            MessagePreview(id: "m1", body: body, sentAt: Date(), senderID: "u1")
+        }
+        XCTAssertEqual(
+            MessagesPinnedGridPreference.bubbleText(preview("Hi ||bubbleSecret||\nnext")),
+            "Hi Spoiler hidden")
+        XCTAssertEqual(
+            MessagesPinnedGridPreference.bubbleText(preview("Hi ||secret\nstillSecret|| there")),
+            "Hi Spoiler hidden there")
+        XCTAssertEqual(
+            MessagesPinnedGridPreference.bubbleText(preview("See you soon\nbring snacks")),
+            "See you soon")
+    }
 }
