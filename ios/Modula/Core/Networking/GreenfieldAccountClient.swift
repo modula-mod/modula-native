@@ -113,6 +113,35 @@ struct GreenfieldSessionGroup: Equatable, Sendable {
     var count: Int { sessions.count }
 }
 
+/// Defensive decoding of the sessions list. The server (verified
+/// 2026-12-12) returns revoked and expired rows too, sends lastSeenAt,
+/// and does not mark which row is this device. Native therefore shows
+/// only rows that are still active, and callers must fail closed on
+/// sign-out controls when no row is marked current: guessing could sign
+/// this iPhone out.
+enum GreenfieldSessionDecoder {
+    static func decode(_ items: [JSONValue], now: Date = Date()) -> [GreenfieldSessionInfo] {
+        items.compactMap { item in
+            guard let id = item["sessionId"]?.string ?? item["id"]?.string else { return nil }
+            if let status = item["status"]?.string, status.lowercased() != "active" { return nil }
+            if let revoked = item["revokedAt"]?.string, !revoked.isEmpty { return nil }
+            if let expires = GreenfieldTimestamp.parse(item["expiresAt"]?.string), expires <= now { return nil }
+            return GreenfieldSessionInfo(
+                id: id,
+                current: item["current"]?.bool ?? item["isCurrent"]?.bool ?? false,
+                platform: item["platform"]?.string ?? item["clientName"]?.string,
+                userAgent: item["userAgent"]?.string ?? item["user_agent"]?.string,
+                lastActive: item["lastSeenAt"]?.string ?? item["lastActiveAt"]?.string
+                    ?? item["last_active_at"]?.string ?? item["updatedAt"]?.string,
+                location: item["location"]?.string ?? item["approxLocation"]?.string
+            )
+        }
+    }
+    static func identifiesCurrent(_ sessions: [GreenfieldSessionInfo]) -> Bool {
+        sessions.contains { $0.current }
+    }
+}
+
 enum GreenfieldSessionGrouping {
     /// Other sessions only, in server order. The current session is never
     /// in here, however the server labels its device.
@@ -196,17 +225,7 @@ extension GreenfieldClient {
     func listSessions() async throws -> [GreenfieldSessionInfo] {
         let value: JSONValue = try await authenticatedJSON("GET", path: "/v1/accounts/me/sessions")
         let items = value.array ?? value["items"]?.array ?? value["sessions"]?.array ?? []
-        return items.compactMap { item in
-            guard let id = item["sessionId"]?.string ?? item["id"]?.string else { return nil }
-            return GreenfieldSessionInfo(
-                id: id,
-                current: item["current"]?.bool ?? item["isCurrent"]?.bool ?? false,
-                platform: item["platform"]?.string,
-                userAgent: item["userAgent"]?.string ?? item["user_agent"]?.string,
-                lastActive: item["lastActiveAt"]?.string ?? item["last_active_at"]?.string ?? item["updatedAt"]?.string,
-                location: item["location"]?.string ?? item["approxLocation"]?.string
-            )
-        }
+        return GreenfieldSessionDecoder.decode(items)
     }
 
     /// 404 `NOT_FOUND` ("Session not found"), including a session owned by someone else
@@ -227,7 +246,16 @@ extension GreenfieldClient {
         return false
     }
 
-    func revokeOtherSessions() async throws {
-        let _: JSONValue = try await authenticatedJSON("DELETE", path: "/v1/accounts/me/sessions")
-    }
+    // There is deliberately no bulk "sign out other sessions" call here.
+    // Verified against server main 2026-12-12: DELETE
+    // /v1/accounts/me/sessions requires step-up authentication, but then
+    // revokes every session including this one, contrary to what the UI
+    // promised. Looping DELETE /v1/sessions/:id from native would not be
+    // an acceptable workaround: that route has no step-up check, so the
+    // loop would perform the bulk action while bypassing the password
+    // confirmation the bulk route requires. The server must fix its bulk
+    // route to revoke only non-current sessions while keeping step-up,
+    // and mark the current row in the list; native can then call that
+    // one bulk route again. Until then the controls stay unavailable
+    // rather than dangerous or weaker.
 }

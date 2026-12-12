@@ -6,7 +6,7 @@ import SwiftUI
 /// - `GET /v1/auth/passkeys`, `DELETE /v1/auth/passkeys/:passkeyId`
 /// - `GET /v1/auth/recovery-codes`, `POST /v1/auth/recovery-codes/regenerate`
 /// - `GET /v1/auth/apple/status`
-/// - `DELETE /v1/accounts/me/sessions` (sign out all other devices)
+/// - Sessions are read-only here until the server bulk route stops revoking the current session; see GreenfieldAccountClient.
 /// Flows: TOTP setup (`/v1/auth/totp/enroll|verify|disable`), passkey registration
 /// (`/v1/auth/passkeys/registration/options|verify`), Apple linking (`/v1/auth/apple/link/options`, `/v1/auth/apple/link`).
 /// Step-up: STEP_UP_REQUIRED opens PasswordStepUpSheet and retries the action.
@@ -33,7 +33,6 @@ struct SettingsSecurityCenter: View {
         let action: @MainActor () async -> Void
     }
     @State private var busy: String?
-    @State private var confirmSignOutOthers = false
     @State private var pendingPasskeyDelete: RegisteredPasskey?
     @State private var regenerated: [String] = []
 
@@ -163,15 +162,13 @@ struct SettingsSecurityCenter: View {
                 }
             }
             Text(recoveryError ?? "Recovery codes get you back in if you lose your device. New codes replace the old ones; store them somewhere safe. Codes are shown once.")
-            SettingsGroup(title: "Where you're signed in", subtitle: "See each device, when it was last active, and sign it out. Signing out all other devices keeps you signed in here.") {
+            SettingsGroup(title: "Where you're signed in", subtitle: "See each signed-in session and when it was last active.") {
                 SettingsToggleCard {
                     Button { app.navigation.open(.settings(.account(.sessions))) } label: {
                         Label("Devices and sessions", systemImage: "laptopcomputer.and.iphone")
                     }
-                    Button(role: .destructive) { confirmSignOutOthers = true } label: {
-                        Label(busy == "sessions" ? "Signing out…" : "Sign out of all other devices", systemImage: "rectangle.portrait.and.arrow.right")
-                    }
-                    .disabled(busy != nil)
+                    Text("Signing out all other devices at once is unavailable until the server can do it without also signing out this iPhone.")
+                        .font(.footnote).foregroundStyle(.secondary)
             
                 }
             }
@@ -193,11 +190,6 @@ struct SettingsSecurityCenter: View {
         .navigationTitle("Security")
         .task { await load() }
         .refreshable { await load() }
-        .confirmationDialog("Sign out of all other devices?", isPresented: $confirmSignOutOthers, titleVisibility: .visible) {
-            Button("Sign Out Others", role: .destructive) { Task { await signOutOthers() } }
-        } message: {
-            Text("You'll stay signed in on this iPhone.")
-        }
         .confirmationDialog("Remove this passkey?", isPresented: Binding(get: { pendingPasskeyDelete != nil }, set: { if !$0 { pendingPasskeyDelete = nil } }), titleVisibility: .visible) {
             Button("Remove Passkey", role: .destructive) {
                 if let key = pendingPasskeyDelete { Task { await deletePasskey(key) } }
@@ -296,20 +288,6 @@ struct SettingsSecurityCenter: View {
         } catch {
             HapticEngine.shared.play(.failure)
             recoveryError = (error as? APIError)?.userFacingMessage ?? "Couldn't generate new codes. You may need to confirm your password first."
-        }
-    }
-
-    private func signOutOthers() async {
-        busy = "sessions"; defer { busy = nil }
-        do {
-            _ = try await app.client.authenticatedJSON("DELETE", path: "/v1/accounts/me/sessions")
-            HapticEngine.shared.play(.success)
-            app.navigation.flash("Signed out of other devices", symbol: "checkmark.shield.fill")
-        } catch where SettingsAuthStepUp.isRequired(error) {
-            stepUpRetry = StepUpRetry(reason: "Confirm your password to sign out your other devices.") { await signOutOthers() }
-        } catch {
-            HapticEngine.shared.play(.failure)
-            app.navigation.flash((error as? APIError)?.userFacingMessage ?? "Couldn't sign out other devices", symbol: "exclamationmark.triangle")
         }
     }
 
