@@ -555,6 +555,10 @@ struct DraftLibraryItem: Identifiable, Equatable, Sendable {
     var mediaCount: Int
     var audienceTitle: String?
     var syncState: DraftSyncState = .localOnly
+    /// True only while this item's own write is actually in flight.
+    /// Pending is waiting, never relabelled as syncing, and synced is set
+    /// by the store only after the server confirms the revision.
+    var isSyncing: Bool = false
 
     /// Known audience values only, through the one parser. An empty,
     /// unknown or wrongly-cased string shows no label at all rather

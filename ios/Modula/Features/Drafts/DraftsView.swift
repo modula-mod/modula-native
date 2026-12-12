@@ -121,6 +121,24 @@ struct DraftsView: View {
                     .modulaPrimaryCTA()
                 }
             }
+            // Find 61: draft-sync exceptions in one place. Counts come from
+            // the same per-item states the rows show; this covers drafts
+            // only and claims nothing about notes, collections or settings.
+            if app.drafts.capabilities.anyServerDraftSync, !syncExceptions.isEmpty {
+                Section("Draft sync") {
+                    ForEach(syncExceptions, id: \.self) { line in
+                        Label(line, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if filter != .all {
+                        Button("Show all drafts") { filter = .all }
+                    }
+                    Button("Try syncing again") { Task { await app.drafts.refresh() } }
+                        .disabled(app.drafts.isRefreshing)
+                }
+                .accessibilityIdentifier("drafts.syncExceptions")
+            }
             if let error = app.drafts.syncError {
                 Section {
                     Label(error, systemImage: "arrow.triangle.2.circlepath.icloud")
@@ -165,6 +183,7 @@ struct DraftsView: View {
                                     Button("Keep Both") { resolveConflictKeepingLocal(item) }
                                 }
                                 .buttonStyle(.bordered)
+                                conflictDetail(item)
                             }
                             if item.kind == .inMail, app.drafts.capabilities.serverInMailDrafts, item.syncState == .synced {
                                 HStack {
@@ -279,6 +298,44 @@ struct DraftsView: View {
         case .post: app.drafts.capabilities.serverPostDrafts
         case .inMail: app.drafts.capabilities.serverInMailDrafts
         case .story: app.drafts.capabilities.serverStoryDrafts
+        }
+    }
+
+    private var syncExceptions: [String] {
+        let all = app.drafts.libraryItems.filter { syncEnabled(for: $0.kind) }
+        func line(_ count: Int, _ one: String, _ many: String) -> String? {
+            count == 0 ? nil : "\(count) \(count == 1 ? one : many)"
+        }
+        return [
+            line(all.filter { $0.syncState == .conflict }.count,
+                 "draft needs review — it changed on another device",
+                 "drafts need review — they changed on another device"),
+            line(all.filter { $0.syncState == .failed }.count,
+                 "draft couldn\u{2019}t sync and is kept on this phone",
+                 "drafts couldn\u{2019}t sync and are kept on this phone"),
+            line(all.filter { $0.syncState == .pending && !$0.isSyncing }.count,
+                 "draft is waiting to sync", "drafts are waiting to sync"),
+        ].compactMap { $0 }
+    }
+
+    @ViewBuilder
+    private func conflictDetail(_ item: DraftLibraryItem) -> some View {
+        let fields = app.drafts.conflictFields(for: item)
+        if fields.isEmpty {
+            Text("The two copies differ in details this screen can\u{2019}t show. Keep Both preserves everything.")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                ForEach(fields) { field in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(field.name).font(.footnote.weight(.semibold))
+                        Text("On this phone: \(field.onThisPhone)").font(.footnote).lineLimit(3)
+                        Text("On the server: \(field.onServer)")
+                            .font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                }
+            }
+            .accessibilityIdentifier("drafts.conflict.\(item.id)")
         }
     }
 
@@ -462,12 +519,13 @@ struct DraftRow: View {
     }
 
     private var syncLabel: String {
+        if item.isSyncing { return "Syncing" }
         switch item.syncState {
-        case .synced: "Synced"
-        case .pending: "Waiting to sync"
-        case .conflict: "Needs review"
-        case .failed: "Sync failed"
-        case .localOnly: "On this device"
+        case .synced: return "Synced"
+        case .pending: return "Waiting to sync"
+        case .conflict: return "Needs review"
+        case .failed: return "Couldn\u{2019}t sync"
+        case .localOnly: return "On this phone"
         }
     }
 

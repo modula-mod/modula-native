@@ -107,6 +107,20 @@ struct CommandMatch: Identifiable, Sendable, Hashable {
     var id: CommandID { command.id }
 }
 
+/// Find 59: a broad entry in the palette that drills into its own page in
+/// the same sheet. Original Modula code (cmdk was inspiration only; its
+/// repo LICENSE.md is MIT, verified 2026-12-12, but no code or dependency
+/// is used). A page holds only commands that are visible right now, and
+/// running one rechecks permission, so a page can never keep an
+/// uninstalled module or a signed-out action alive.
+struct CommandPage: Identifiable, Sendable, Hashable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let icon: SemanticIcon
+    let commands: [ModulaCommand]
+}
+
 struct CommandSectionModel: Identifiable, Sendable, Hashable {
     let id: String
     let title: String

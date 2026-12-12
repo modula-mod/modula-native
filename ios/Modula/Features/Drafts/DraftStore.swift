@@ -437,6 +437,82 @@ actor GreenfieldFamilyDraftRepository: DraftFamilyRemote {
     }
 }
 
+struct DraftConflictField: Identifiable, Equatable, Sendable {
+    let name: String
+    let onThisPhone: String
+    let onServer: String
+    var id: String { name }
+}
+
+/// Find 61 field-level conflict detail over the contracts that already
+/// exist: integer server revisions, expectedVersion writes, and the
+/// captured server copy in each draft's conflict slot. Comparison uses
+/// the same payload identity the sync engine pushes, so a field is shown
+/// only when the pushed value would really differ. This is display only:
+/// resolution stays the existing Use Server / Keep Both, no three-way
+/// merge is claimed (there is no stored common ancestor to merge from),
+/// and no text is discarded here.
+enum DraftConflictSummary {
+    private static func shown(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Empty" : value
+    }
+    private static func audience(_ raw: String) -> String {
+        DraftLibraryItem.audienceTitle(for: raw) ?? shown(raw)
+    }
+    private static func field(_ name: String, _ local: String, _ server: String) -> DraftConflictField? {
+        local == server ? nil : DraftConflictField(name: name, onThisPhone: shown(local), onServer: shown(server))
+    }
+
+    static func fields(local: PostDraft, server: GreenfieldPostDraft) -> [DraftConflictField] {
+        let mine = GreenfieldDraftRepository.payload(local)
+        let theirs = GreenfieldDraftRepository.payload(server)
+        return [
+            field("Text", mine.text, theirs.text),
+            mine.audience == theirs.audience ? nil
+                : .init(name: "Audience", onThisPhone: audience(mine.audience), onServer: audience(theirs.audience)),
+            field("Feed", mine.feed, theirs.feed),
+            field("Who can reply", mine.replyPermission, theirs.replyPermission),
+            mine.content == theirs.content ? nil
+                : .init(name: "Attachments",
+                        onThisPhone: "\(mine.content.count) attached",
+                        onServer: "\(theirs.content.count) attached"),
+            mine.publishToATProto == theirs.publishToATProto ? nil
+                : .init(name: "Share beyond Modula",
+                        onThisPhone: mine.publishToATProto ? "On" : "Off",
+                        onServer: theirs.publishToATProto ? "On" : "Off"),
+        ].compactMap { $0 }
+    }
+
+    static func fields(local: PersistedInMailDraft, server: GreenfieldInMailDraft) -> [DraftConflictField] {
+        let recipients = GreenfieldFamilyDraftRepository.recipients(of: local)
+        return [
+            recipients == server.recipients ? nil
+                : .init(name: "To", onThisPhone: shown(recipients.joined(separator: ", ")),
+                        onServer: shown(server.recipients.joined(separator: ", "))),
+            field("Subject", local.subject, server.subject ?? ""),
+            field("Letter", local.body, server.body),
+            local.attachmentIDs == server.attachments.map(\.attachmentID) ? nil
+                : .init(name: "Attachments",
+                        onThisPhone: "\(local.attachmentIDs.count) attached",
+                        onServer: "\(server.attachments.count) attached"),
+        ].compactMap { $0 }
+    }
+
+    static func fields(local: StoryDraft, server: GreenfieldStoryDraft) -> [DraftConflictField] {
+        [
+            field("Caption", local.caption, server.overlayCaption ?? ""),
+            (local.visibility ?? "") == (server.overlayVisibility ?? "") ? nil
+                : .init(name: "Audience",
+                        onThisPhone: audience(local.visibility ?? ""),
+                        onServer: audience(server.overlayVisibility ?? "")),
+            local.media?.remoteAttachmentID == server.mediaAttachmentID ? nil
+                : .init(name: "Photo or video",
+                        onThisPhone: local.media?.remoteAttachmentID == nil ? "Not uploaded yet" : "A different item",
+                        onServer: "The item saved on the server"),
+        ].compactMap { $0 }
+    }
+}
+
 struct DraftPayloadIdentity: Equatable, Sendable {
     let text: String
     let feed: String
@@ -563,13 +639,14 @@ final class DraftStore {
             DraftLibraryItem(
                 id: $0.id, kind: .post, preview: $0.preview, lastEdited: $0.lastEdited,
                 mediaCount: $0.media.count, audienceTitle: DraftLibraryItem.audienceTitle(for: $0.audience),
-                syncState: $0.syncState
+                syncState: $0.syncState, isSyncing: syncingIDs.contains($0.id)
             )
         }
         let mailItems = inMails.map {
             DraftLibraryItem(
                 id: $0.id, kind: .inMail, preview: $0.preview, lastEdited: $0.lastEdited,
-                mediaCount: $0.attachmentIDs.count, audienceTitle: nil, syncState: $0.syncState
+                mediaCount: $0.attachmentIDs.count, audienceTitle: nil, syncState: $0.syncState,
+                isSyncing: syncingIDs.contains("inmail:\($0.id)")
             )
         }
         let storyItems = stories.map {
@@ -577,10 +654,31 @@ final class DraftStore {
                 id: $0.id, kind: .story, preview: $0.preview, lastEdited: $0.lastEdited,
                 mediaCount: max($0.mediaAssetIDs.count, $0.media == nil ? 0 : 1),
                 audienceTitle: DraftLibraryItem.audienceTitle(for: $0.visibility),
-                syncState: $0.syncState
+                syncState: $0.syncState, isSyncing: syncingIDs.contains("story:\($0.id)")
             )
         }
         return (postItems + mailItems + storyItems).sorted { $0.lastEdited > $1.lastEdited }
+    }
+
+    /// Find 61: the fields that actually differ between the copy on this
+    /// phone and the server copy captured when the conflict was detected.
+    /// Empty when there is no captured conflict; the screen then says so
+    /// rather than inventing a diff.
+    func conflictFields(for item: DraftLibraryItem) -> [DraftConflictField] {
+        switch item.kind {
+        case .post:
+            guard let local = posts.first(where: { $0.id == item.id }),
+                  let server = local.syncConflict?.server else { return [] }
+            return DraftConflictSummary.fields(local: local, server: server)
+        case .inMail:
+            guard let local = inMails.first(where: { $0.id == item.id }),
+                  let server = local.syncConflict?.server else { return [] }
+            return DraftConflictSummary.fields(local: local, server: server)
+        case .story:
+            guard let local = stories.first(where: { $0.id == item.id }),
+                  let server = local.syncConflict?.server else { return [] }
+            return DraftConflictSummary.fields(local: local, server: server)
+        }
     }
 
     var countsByKind: [DraftKind: Int] { [.post: posts.count, .inMail: inMails.count, .story: stories.count] }

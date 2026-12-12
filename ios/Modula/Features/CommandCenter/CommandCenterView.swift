@@ -11,6 +11,10 @@ struct CommandCenterView: View {
     @State private var searchTask: Task<Void, Never>?
     /// Shown inline (the sheet would cover a shell banner) when a command can't run.
     @State private var notice: String?
+    /// Find 59: the nested page being shown, nil at the root. Resolved
+    /// against fresh pages on every render, so a page whose commands all
+    /// went away (sign-out, uninstall) falls back to the root.
+    @State private var pageID: String?
 
     private var capabilities: CommandCapabilitySnapshot {
         app.commandCapabilities()
@@ -20,8 +24,20 @@ struct CommandCenterView: View {
         CommandRegistry.visible(capabilities: capabilities)
     }
 
+    private var pages: [CommandPage] {
+        CommandRegistry.pages(capabilities: capabilities)
+    }
+
+    private var currentPage: CommandPage? {
+        pageID.flatMap { id in pages.first { $0.id == id } }
+    }
+
     private var matches: [CommandMatch] {
-        CommandMatcher.match(query: query, in: commands, recentIDs: app.commandRecents.recentIDs)
+        // Inside a page, typing searches that page. At the root it searches
+        // every visible command, so sub-actions that live on a page still
+        // surface directly when typed.
+        CommandMatcher.match(query: query, in: currentPage?.commands ?? commands,
+                             recentIDs: app.commandRecents.recentIDs)
     }
 
     private var trimmed: String {
@@ -32,7 +48,7 @@ struct CommandCenterView: View {
     /// search). Guarded on the store's query matching the typed query so stale
     /// results from a previous query never flash while a new search is in flight.
     private var hits: [SearchHit] {
-        guard !trimmed.isEmpty, app.discover.search.query == trimmed else { return [] }
+        guard currentPage == nil, !trimmed.isEmpty, app.discover.search.query == trimmed else { return [] }
         return app.discover.search.results
     }
 
@@ -48,6 +64,12 @@ struct CommandCenterView: View {
     }
 
     private var sections: [CommandSectionModel] {
+        if let page = currentPage {
+            if trimmed.isEmpty {
+                return [.init(id: "page.\(page.id)", title: page.title, commands: page.commands)]
+            }
+            return matches.isEmpty ? [] : [.init(id: "results", title: page.title, commands: matches.map(\.command))]
+        }
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return CommandRegistry.emptyQuerySections(
                 context: context,
@@ -93,7 +115,21 @@ struct CommandCenterView: View {
 
                 // Quick actions from the retired pull chooser: Refresh / Search / AI Mode.
                 // Shown only before typing, so they never compete with search results.
-                if trimmed.isEmpty {
+                if let page = currentPage {
+                    HStack(spacing: 8) {
+                        Button {
+                            leavePage()
+                        } label: {
+                            Label("All commands", systemImage: "chevron.left")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .accessibilityIdentifier("command.page.back")
+                        Spacer(minLength: 0)
+                        Text(page.title).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                } else if trimmed.isEmpty {
                     quickActions
                 }
 
@@ -136,6 +172,17 @@ struct CommandCenterView: View {
                                     ProgressView().frame(maxWidth: .infinity)
                                 }
                             }
+                            if currentPage == nil, trimmed.isEmpty, !pages.isEmpty {
+                                CommandSectionView(title: "Pages") {
+                                    ForEach(pages) { page in pageRow(page) }
+                                }
+                            }
+                            if let page = currentPage, sectionList.isEmpty {
+                                Text("No commands in \(page.title) match that.")
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10)
+                                    .accessibilityIdentifier("command.page.empty")
+                            }
                             ForEach(sectionList) { section in
                                 CommandSectionView(title: section.title) {
                                     ForEach(section.commands, id: \.id) { command in
@@ -164,7 +211,7 @@ struct CommandCenterView: View {
                 }
             }
             .modulaSoftScrollEdge()
-            .navigationTitle("Command Center")
+            .navigationTitle(currentPage?.title ?? "Command Center")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -201,7 +248,7 @@ struct CommandCenterView: View {
                 return .handled
             }
             .onKeyPress(.escape) {
-                dismiss()
+                if currentPage != nil { leavePage() } else { dismiss() }
                 return .handled
             }
         }
@@ -231,7 +278,57 @@ struct CommandCenterView: View {
         run(flatCommands[selectedIndex])
     }
 
-    private func run(_ command: ModulaCommand) {
+    private func pageRow(_ page: CommandPage) -> some View {
+        Button {
+            pageID = page.id
+            query = ""
+            selectedIndex = 0
+            notice = nil
+            HapticEngine.shared.play(.navigation)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: page.icon.systemName)
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(page.title).font(.body.weight(.medium))
+                    Text(page.subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Text("\(page.commands.count)").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
+        .accessibilityLabel("\(page.title), \(page.commands.count) commands")
+        .accessibilityHint("Opens the \(page.title) page in the Command Center")
+        .accessibilityIdentifier("command.page.\(page.id)")
+    }
+
+    private func leavePage() {
+        pageID = nil
+        query = ""
+        selectedIndex = 0
+        notice = nil
+    }
+
+    private func run(_ shown: ModulaCommand) {
+        // Permission is rechecked here, not trusted from when the row was
+        // drawn: an uninstalled module or a signed-out action does not run.
+        // The search fallback is built from the typed query and opens
+        // Search only, so it has no registry entry to resolve.
+        guard let command = shown.id.rawValue == "search.fallback"
+            ? shown
+            : CommandRegistry.rechecked(shown, capabilities: app.commandCapabilities()) else {
+            HapticEngine.shared.play(.failure)
+            let message = "\u{201C}\(shown.title)\u{201D} isn\u{2019}t available right now."
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { notice = message }
+            AccessibilityNotification.Announcement(message).post()
+            return
+        }
         let outcome = CommandExecutor.execute(
             command,
             navigation: app.navigation,
@@ -359,7 +456,7 @@ struct CommandCenterView: View {
     private func scheduleSearch() {
         searchTask?.cancel()
         let text = trimmed
-        guard !text.isEmpty else { return }
+        guard currentPage == nil, !text.isEmpty else { return }
         searchTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled else { return }
