@@ -136,6 +136,20 @@ struct GubicHubView: View {
     @State private var query = ""
     @State private var category: String?
     @State private var playing: GubicGameSource?
+    /// Device view preference for filtered results only; the query and
+    /// category themselves stay in memory.
+    @AppStorage(GubicResultsSort.storageKey) private var resultsSortRaw = GubicResultsSort.catalogue.rawValue
+
+    private var resultsSort: GubicResultsSort { GubicResultsSort.stored(resultsSortRaw) }
+
+    /// The Picker is driven by the resolved sort, not the raw stored
+    /// string, so an unknown stored value visibly selects Catalogue
+    /// order instead of matching no tag. Picking an order stores only
+    /// that known raw value.
+    private var resultsSortSelection: Binding<String> {
+        Binding(get: { resultsSort.rawValue },
+                set: { resultsSortRaw = GubicResultsSort.stored($0).rawValue })
+    }
 
     init(client: GreenfieldClient) { _store = State(initialValue: GubicStore(client: client)) }
 
@@ -248,8 +262,55 @@ struct GubicHubView: View {
                     Button("Clear search and filter") { query = ""; category = nil }
                 }
             } else {
-                GubicShelf(title: category.map { $0.capitalized } ?? "Results", games: filtered, store: store, vertical: true)
+                // Sort lives only here, with the filtered results it
+                // reorders. The unfiltered shelves keep the server order.
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    resultsSortRow
+                    GubicShelf(title: category.map { $0.capitalized } ?? "Results",
+                               games: resultsSort.apply(filtered), store: store, vertical: true)
+                }
+                .animation(reduceMotion ? nil : .snappy, value: resultsSort.rawValue)
             }
+        }
+    }
+
+    private var resultsSortRow: some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Menu {
+                Picker("Sort results", selection: resultsSortSelection) {
+                    ForEach(GubicResultsSort.allCases) { sort in
+                        Text(sort.label).tag(sort.rawValue)
+                    }
+                }
+            } label: {
+                Label("Sort: \(resultsSort.label)", systemImage: "arrow.up.arrow.down")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Capsule())
+            }
+            .modulaGlass(in: Capsule(), interactive: true)
+            .accessibilityLabel("Sort results, \(resultsSort.label)")
+            .accessibilityIdentifier("gubic.results.sort")
+            if resultsSort != .catalogue {
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    resultsSortRaw = GubicResultsSort.catalogue.rawValue
+                } label: {
+                    // Minimums, not fixed sizes: the target is at
+                    // least minimumTouch in both dimensions and the
+                    // text still grows with Dynamic Type.
+                    Text("Reset")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: ModulaLayout.minimumTouch,
+                               minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Reset sort to catalogue order")
+                .accessibilityIdentifier("gubic.results.sort.reset")
+            }
+            Spacer(minLength: 0)
         }
     }
 

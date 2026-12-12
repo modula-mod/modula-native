@@ -133,6 +133,58 @@ enum GubicPresentation {
     }
 }
 
+/// Sort for filtered GUBIC results only — a search or a category the
+/// person picked. The server shelves (Featured, New releases, the rest)
+/// are never reordered, and there is no popularity sort, because the
+/// server did not rank these games that way. Only this raw value is
+/// remembered, on the device: no game, query or category is stored, so
+/// nothing account-shaped survives an identity change.
+enum GubicResultsSort: String, CaseIterable, Identifiable, Sendable {
+    case catalogue, title, genre
+    var id: String { rawValue }
+    static let storageKey = "gubic.results.sort"
+
+    var label: String {
+        switch self {
+        case .catalogue: "Catalogue order"
+        case .title: "Title"
+        case .genre: "Genre"
+        }
+    }
+
+    /// An unknown stored value (an older or newer build) falls back to
+    /// the unchanged default rather than inventing an order.
+    static func stored(_ raw: String) -> GubicResultsSort {
+        GubicResultsSort(rawValue: raw) ?? .catalogue
+    }
+
+    /// Pure and stable: equal games keep the order the catalogue sent
+    /// them in, so re-sorting never shuffles ties between renders.
+    func apply(_ games: [GubicGame]) -> [GubicGame] {
+        switch self {
+        case .catalogue:
+            return games
+        case .title:
+            return games.enumerated().sorted { a, b in
+                let order = a.element.title.localizedStandardCompare(b.element.title)
+                return order == .orderedSame ? a.offset < b.offset : order == .orderedAscending
+            }.map(\.element)
+        case .genre:
+            return games.enumerated().sorted { a, b in
+                // A game the server sent no genre for goes last, not
+                // first under a blank heading nobody chose.
+                let aGenre = a.element.genre.trimmingCharacters(in: .whitespacesAndNewlines)
+                let bGenre = b.element.genre.trimmingCharacters(in: .whitespacesAndNewlines)
+                if aGenre.isEmpty != bGenre.isEmpty { return bGenre.isEmpty }
+                let genre = aGenre.localizedStandardCompare(bGenre)
+                if genre != .orderedSame { return genre == .orderedAscending }
+                let title = a.element.title.localizedStandardCompare(b.element.title)
+                return title == .orderedSame ? a.offset < b.offset : title == .orderedAscending
+            }.map(\.element)
+        }
+    }
+}
+
 /// Distinguishes "the server has no such route yet" from real failures so screens can say so.
 enum GubicLoadState: Equatable {
     case idle, loading, loaded, notDeployed, signedOut, failed(String)
