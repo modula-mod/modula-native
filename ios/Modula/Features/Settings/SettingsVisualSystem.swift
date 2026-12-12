@@ -39,7 +39,7 @@ extension SettingsRegistry {
 /// matrix is unit-tested without a device.
 enum SettingsAnchorResolver {
     static func anchor(for route: SettingsRoute, registered: String?, query: String) -> String? {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = SettingsRegistry.fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
         switch route {
         case .battery(_):
             if q.contains("data saver") { return "battery.dataSaver" }
@@ -52,6 +52,40 @@ enum SettingsAnchorResolver {
             if q.contains("cellular") || q.contains("autoplay") { return "network.autoplayCellular" }
             if q.contains("preload") { return "settings.network.preloadMedia" }
             if q.contains("wi-fi") || q.contains("wifi") || q.contains("upload") { return "settings.network.preferWiFiUploads" }
+            return registered
+        case .gestures(_):
+            // Only anchors that exist on the shared behaviour page today.
+            // Pull-to-Search, chat effects, keep-awake, the edge reel and the
+            // chat swipe pickers carry accessibility identifiers but no
+            // settingsAnchor (SettingsChrome, owned elsewhere), so those
+            // queries land on the Gestures group rather than a guessed id.
+            if q.contains("shake") { return "settings.gestures.shakeUndo" }
+            if q.contains("edge swipe") || q.contains("go back") { return "gestures.edgeBack" }
+            if q.contains("swipe posts") || q.contains("save or share") { return "gestures.postSwipeActions" }
+            if q.contains("swipe to reply") { return "settings.gestures.swipeReply" }
+            if q.contains("double") && q.contains("like") { return "settings.gestures.doubleTapLike" }
+            return registered
+        case .keyboard(_):
+            if q.contains("autocorrect") { return "settings.keyboard.periodShortcut" }
+            if q.contains("capital") { return "settings.keyboard.capsLock" }
+            return registered
+        case .finder(_):
+            if q.contains("modules") { return "settings.finder.includeModules" }
+            if q.contains("people first") { return "settings.finder.peopleFirst" }
+            return registered
+        case .sharing(_):
+            if q.contains("copy link") { return "settings.sharing.copyAsLink" }
+            if q.contains("handle") { return "settings.sharing.includeHandle" }
+            if q.contains("share sheet") || q.contains("system") { return "sharing.sheet" }
+            return registered
+        case .photos(_):
+            if q.contains("stories") { return "settings.photos.autoSaveStories" }
+            if q.contains("photo access") || q.contains("library") { return "settings.photos.limitedLibraryHint" }
+            return registered
+        case .focus(_):
+            if q.contains("badges") { return "settings.focus.hideBadges" }
+            if q.contains("dim") { return "focus.dimActivity" }
+            if q.contains("mentions") { return "settings.focus.allowMentions" }
             return registered
         default:
             return registered
