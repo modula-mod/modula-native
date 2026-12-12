@@ -38,10 +38,38 @@ struct SearchOverlayHeader: View {
     var onToggleSave: () -> Void
     var onSubmit: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Real on-device dictation, the same engine Moliboo uses. Partial
+    /// transcripts land in the field as they are heard, so the panel's own
+    /// debounced search shows real results for the words so far.
+    @StateObject private var dictation = NodusDictation()
 
     private var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            fieldRow
+            if let status = dictation.status {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("spatial.search.voice.status")
+                    if dictation.isListening {
+                        Button("Cancel") { dictation.cancel() }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Cancel voice search")
+                            .accessibilityHint("Discards what was heard and restores the search field")
+                            .accessibilityIdentifier("spatial.search.voice.cancel")
+                    }
+                }
+                .padding(.leading, 54)
+            }
+        }
+        .onDisappear { dictation.stop() }
+    }
+
+    private var fieldRow: some View {
         HStack(spacing: 10) {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
@@ -70,7 +98,15 @@ struct SearchOverlayHeader: View {
                     .onSubmit { onSubmit() }
                     .accessibilityLabel("Search Modula")
                     .accessibilityIdentifier("spatial.search.field")
-                if hasQuery {
+                ModulaVoiceInputControl(
+                    dictation: dictation,
+                    idleLabel: "Search by voice",
+                    listeningStatus: "Listening on this iPhone — audio is not uploaded. Only the words in the search field are sent to Modula to find results.",
+                    identifier: "spatial.search.voice",
+                    current: { query },
+                    apply: { query = $0 }
+                )
+                if hasQuery, !dictation.isListening {
                     Button {
                         query = ""
                     } label: {

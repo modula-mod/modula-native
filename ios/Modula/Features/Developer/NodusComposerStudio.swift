@@ -338,24 +338,86 @@ final class NodusDictation: ObservableObject {
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
+    /// Set while a tap or hold wants the microphone. Permission prompts are
+    /// asynchronous, so a hold released (or a cancel) before the answer
+    /// arrives must never start listening afterwards.
+    private var wantsListening = false
+    private var sessionStartingText: String?
+    private var sessionApply: ((String) -> Void)?
+    private var listeningStatusText: String?
 
-    func toggle(current: @escaping () -> String, apply: @escaping (String) -> Void) {
+    static let defaultListeningStatus = "Listening on this iPhone \u2014 audio is not uploaded"
+
+    func toggle(current: @escaping () -> String, apply: @escaping (String) -> Void,
+                listeningStatus: String = NodusDictation.defaultListeningStatus) {
         if isListening {
             stop()
             return
         }
+        startListening(current: current, apply: apply, listeningStatus: listeningStatus)
+    }
+
+    /// Tap and hold-to-talk share this one real path: Apple speech
+    /// recognition with `requiresOnDeviceRecognition`, never a server
+    /// fallback and never an invented transcript. Where on-device
+    /// recognition is unavailable, voice input stays off and says so.
+    func startListening(current: @escaping () -> String, apply: @escaping (String) -> Void,
+                        listeningStatus: String = NodusDictation.defaultListeningStatus) {
+        guard !isListening else { return }
+        wantsListening = true
         SFSpeechRecognizer.requestAuthorization { auth in
             DispatchQueue.main.async {
+                guard self.wantsListening else { return }
                 guard auth == .authorized else {
-                    self.status = "Dictation stays off until Speech Recognition is allowed"
+                    self.wantsListening = false
+                    self.status = "Voice input stays off until Speech Recognition is allowed in iOS Settings"
                     return
                 }
-                self.start(current: current, apply: apply)
+                self.requestMicrophone(current: current, apply: apply, listeningStatus: listeningStatus)
             }
         }
     }
 
+    private func requestMicrophone(current: @escaping () -> String, apply: @escaping (String) -> Void,
+                                   listeningStatus: String) {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted:
+            start(current: current, apply: apply, listeningStatus: listeningStatus)
+        case .undetermined:
+            AVAudioApplication.requestRecordPermission { granted in
+                DispatchQueue.main.async {
+                    guard self.wantsListening else { return }
+                    if granted {
+                        self.start(current: current, apply: apply, listeningStatus: listeningStatus)
+                    } else {
+                        self.wantsListening = false
+                        self.status = "Voice input stays off until the microphone is allowed in iOS Settings"
+                    }
+                }
+            }
+        default:
+            wantsListening = false
+            status = "Voice input stays off until the microphone is allowed in iOS Settings"
+        }
+    }
+
     func stop() {
+        wantsListening = false
+        teardown()
+        sessionStartingText = nil
+        sessionApply = nil
+    }
+
+    /// Cancel discards everything heard in this session and puts the text
+    /// back exactly as it was before listening started.
+    func cancel() {
+        let starting = sessionStartingText
+        let apply = sessionApply
+        stop()
+        if let starting, let apply { apply(starting) }
+    }
+
+    private func teardown() {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
@@ -363,20 +425,25 @@ final class NodusDictation: ObservableObject {
         request = nil
         task = nil
         isListening = false
-        if status == "Listening on this iPhone" { status = nil }
+        if status == listeningStatusText { status = nil }
+        listeningStatusText = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func start(current: @escaping () -> String, apply: @escaping (String) -> Void) {
+    private func start(current: @escaping () -> String, apply: @escaping (String) -> Void,
+                       listeningStatus: String) {
+        guard wantsListening else { return }
         guard let recognizer, recognizer.isAvailable else {
-            status = "Dictation isn't available right now"
+            wantsListening = false
+            status = "Speech recognition is not available right now"
             return
         }
         guard recognizer.supportsOnDeviceRecognition else {
-            status = "On-device dictation isn't available on this iPhone"
+            wantsListening = false
+            status = "On-device speech recognition is not available for this language on this iPhone, so voice input stays off rather than sending audio to a server"
             return
         }
-        stop()
+        teardown()
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
@@ -393,22 +460,107 @@ final class NodusDictation: ObservableObject {
             engine.prepare()
             try engine.start()
         } catch {
-            status = "The microphone couldn't start"
+            wantsListening = false
+            status = "The microphone could not start"
             return
         }
         let starting = current()
+        sessionStartingText = starting
+        sessionApply = apply
+        listeningStatusText = listeningStatus
         isListening = true
-        status = "Listening on this iPhone"
+        status = listeningStatus
         task = recognizer.recognitionTask(with: request) { result, error in
             let spoken = result?.bestTranscription.formattedString
             let finished = error != nil || result?.isFinal == true
             DispatchQueue.main.async {
+                // A cancelled session has already restored its text; a late
+                // partial result must not write the transcript back.
+                guard self.isListening else { return }
                 if let spoken {
                     apply(starting.isEmpty ? spoken : starting + " " + spoken)
                 }
                 if finished { self.stop() }
             }
         }
+    }
+}
+
+/// One voice-input control: tap to start/stop (the visible, accessible
+/// route), or hold to talk and release to finish (an accelerator only).
+/// The hold needs a deliberate 450 ms press, sliding away before it engages
+/// abandons the press, and sliding away while holding cancels the
+/// transcript \u2014 so a stray touch cannot quietly open the microphone.
+/// VoiceOver gets a plain button whose default action is the tap.
+struct ModulaVoiceInputControl: View {
+    @ObservedObject var dictation: NodusDictation
+    var idleLabel: String
+    var listeningStatus: String = NodusDictation.defaultListeningStatus
+    var identifier: String
+    var current: () -> String
+    var apply: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pressActive = false
+    @State private var pressInvalid = false
+    @State private var holdEngaged = false
+    @State private var holdTask: Task<Void, Never>?
+
+    var body: some View {
+        Image(systemName: dictation.isListening ? "mic.fill" : "mic")
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(dictation.isListening ? Color.red : Color.secondary)
+            .symbolEffect(.variableColor.iterative, isActive: dictation.isListening && !reduceMotion)
+            .frame(width: 36, height: 44)
+            .contentShape(Rectangle())
+            .gesture(pressGesture)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(dictation.isListening ? "Stop voice input" : idleLabel)
+            .accessibilityHint("Speech is recognised on this iPhone and audio is not uploaded. Tap to start or stop, or hold to talk and release to finish.")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { toggle() }
+            .accessibilityIdentifier(identifier)
+            .onDisappear { holdTask?.cancel() }
+    }
+
+    private func toggle() {
+        dictation.toggle(current: current, apply: apply, listeningStatus: listeningStatus)
+    }
+
+    private var pressGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if !pressActive {
+                    pressActive = true
+                    pressInvalid = false
+                    holdEngaged = false
+                    if !dictation.isListening {
+                        holdTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(450))
+                            guard !Task.isCancelled, pressActive, !pressInvalid else { return }
+                            holdEngaged = true
+                            HapticEngine.shared.play(.selection)
+                            dictation.startListening(current: current, apply: apply,
+                                                     listeningStatus: listeningStatus)
+                        }
+                    }
+                }
+                if hypot(value.translation.width, value.translation.height) > 56 {
+                    pressInvalid = true
+                    if !holdEngaged { holdTask?.cancel() }
+                }
+            }
+            .onEnded { _ in
+                holdTask?.cancel()
+                holdTask = nil
+                defer { pressActive = false; pressInvalid = false; holdEngaged = false }
+                if holdEngaged {
+                    // Released in place keeps the words; slid away cancels them.
+                    if pressInvalid { dictation.cancel() } else { dictation.stop() }
+                    return
+                }
+                guard !pressInvalid else { return }
+                toggle()
+            }
     }
 }
 
