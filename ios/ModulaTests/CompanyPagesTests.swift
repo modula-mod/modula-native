@@ -52,6 +52,54 @@ final class CompanyPagesTests: XCTestCase {
         XCTAssertEqual(rows.first?.pageInitials, "MS")
     }
 
+    // MARK: Byline badge model (I2)
+
+    func testAffiliationBadgeModelZeroOneAndThree() {
+        func row(_ id: String, _ handle: String, _ name: String) -> AffiliationByline {
+            AffiliationByline(pageActorId: id, pageHandle: handle,
+                              pageDisplayName: name, title: "")
+        }
+        let acme = row("a1", "acme", "Acme")
+        let beta = row("a2", "beta", "Beta Studio")
+        let gamma = row("a3", "gamma", "Gamma")
+
+        // No displayable rows, no badge — nothing is invented.
+        XCTAssertNil(AffiliationBadgeModel([]))
+
+        // One page: the mark alone, no overflow, the old wording.
+        let one = AffiliationBadgeModel([acme])
+        XCTAssertEqual(one?.primary, acme)
+        XCTAssertEqual(one?.overflowCount, 0)
+        XCTAssertNil(one?.overflowText)
+        XCTAssertEqual(one?.accessibilityLabel, "Affiliated with Acme")
+        XCTAssertEqual(one?.accessibilityHint, "Opens the page")
+
+        // Three pages: first row stays the mark and the destination
+        // (server order, no client ranking), "+2" for the eye and
+        // every page named for VoiceOver.
+        let three = AffiliationBadgeModel([acme, beta, gamma])
+        XCTAssertEqual(three?.primary, acme)
+        XCTAssertEqual(three?.primary.pageHandle, "acme")
+        XCTAssertEqual(three?.overflowCount, 2)
+        XCTAssertEqual(three?.overflowText, "+2")
+        XCTAssertEqual(three?.accessibilityLabel,
+                       "Affiliated with Acme, Beta Studio, Gamma")
+        XCTAssertEqual(three?.accessibilityHint, "Opens Acme, the first page")
+
+        // Order is the DTO's, not alphabetical: reversing the rows
+        // reverses the mark.
+        XCTAssertEqual(AffiliationBadgeModel([gamma, acme])?.primary, gamma)
+        XCTAssertEqual(AffiliationBadgeModel([gamma, acme])?.overflowText, "+1")
+
+        // A page sent twice counts once, in first-seen order, and a
+        // blank display name is read as its handle, never as silence.
+        let repeated = AffiliationBadgeModel([acme, acme, beta])
+        XCTAssertEqual(repeated?.overflowCount, 1)
+        XCTAssertEqual(repeated?.accessibilityLabel, "Affiliated with Acme, Beta Studio")
+        XCTAssertEqual(AffiliationBadgeModel([row("a9", "quiet", "  ")])?.accessibilityLabel,
+                       "Affiliated with quiet")
+    }
+
     func testMyPageDecodesOwnedAndRoleHeld() {
         let owned = MyPage.from(json([
             "actorId": "a1", "handle": "acme", "displayName": "Acme",

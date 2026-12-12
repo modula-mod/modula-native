@@ -15,25 +15,97 @@ import SwiftUI
 // page image URL, so the mark is the page's initials tile built from
 // the DTO's `pageDisplayName` — DTO data, not an invention.
 
-/// The first affiliation's badge alone, for bylines. Renders nothing
-/// when the author has no displayable affiliations.
+/// What a byline badge says, decided purely from the DTO rows so it
+/// can be tested without a view. The server sends the affiliations in
+/// its own order and there is no person-chosen primary yet, so the
+/// first row is the mark and the destination — never a client ranking.
+/// A row repeated by page id counts once, in first-seen order, so the
+/// overflow can never promise a page twice.
+struct AffiliationBadgeModel: Equatable, Sendable {
+    let primary: AffiliationByline
+    /// Every distinct page, primary first.
+    let pageNames: [String]
+
+    init?(_ affiliations: [AffiliationByline]) {
+        var seen: Set<String> = []
+        let distinct = affiliations.filter { seen.insert($0.pageActorId).inserted }
+        guard let primary = distinct.first else { return nil }
+        self.primary = primary
+        // The DTO falls back to the handle only when the name is
+        // absent; a blank name must not be read out as silence.
+        self.pageNames = distinct.map {
+            let name = $0.pageDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? $0.pageHandle : name
+        }
+    }
+
+    var overflowCount: Int { pageNames.count - 1 }
+
+    /// "+2" beside the mark when more pages follow, nothing for one.
+    var overflowText: String? {
+        overflowCount > 0 ? "+\(overflowCount)" : nil
+    }
+
+    /// VoiceOver hears every page by name, not the "+n" the eye gets.
+    var accessibilityLabel: String {
+        "Affiliated with \(pageNames.joined(separator: ", "))"
+    }
+
+    /// One destination, named: the badge carries no person handle, so
+    /// the identity's own "Affiliated with" section is not reachable
+    /// from a byline and a tap opens the first page, as it always did.
+    var accessibilityHint: String {
+        overflowCount > 0 ? "Opens \(pageNames[0]), the first page" : "Opens the page"
+    }
+}
+
+/// The affiliation badge for bylines: the first page's mark, plus
+/// "+n" when the DTO carried more, so a second affiliation is never
+/// silently dropped. Renders nothing when the author has no
+/// displayable affiliations.
+///
+/// The mark keeps its byline size; the button around it does not. The
+/// label is held to at least `ModulaLayout.minimumTouch` (44 pt) both
+/// ways with a rectangular content shape, because a 14–15 pt target
+/// inside another tappable row is not a target at all. Checked at all
+/// four call sites (post, comment, Discover/Search and message rows):
+/// each puts the badge in the name line of a row that is already
+/// avatar-tall, so the cost is a name line at least 44 pt tall on
+/// affiliated bylines only — the price of a real target, and the
+/// thing phone QA must look at before this merges.
 struct AffiliationBylineBadge: View {
     let affiliations: [AffiliationByline]
     var size: CGFloat = 16
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        if let affiliation = affiliations.first {
+        if let model = AffiliationBadgeModel(affiliations) {
             Button {
-                app.navigation.open(.profile(affiliation.pageHandle, .overview))
+                app.navigation.open(.profile(model.primary.pageHandle, .overview))
                 HapticEngine.shared.play(.navigation)
             } label: {
-                ModulaAvatar(initials: affiliation.pageInitials, size: size, name: affiliation.pageDisplayName)
-                    .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+                HStack(spacing: 3) {
+                    ModulaAvatar(initials: model.primary.pageInitials, size: size, name: model.primary.pageDisplayName)
+                        .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+                    if let overflowText = model.overflowText {
+                        Text(overflowText)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            // One line at every Dynamic Type size, and
+                            // never truncated to "+…": the count is the
+                            // whole point, so it keeps its width and
+                            // the name beside it gives way instead.
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .frame(minWidth: ModulaLayout.minimumTouch,
+                       minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Affiliated with \(affiliation.pageDisplayName)")
-            .accessibilityHint("Opens the page")
+            .accessibilityLabel(model.accessibilityLabel)
+            .accessibilityHint(model.accessibilityHint)
         }
     }
 }
