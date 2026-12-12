@@ -397,23 +397,44 @@ final class MolibooGreetingStore {
         defer { visits.recordArrival(now) }
         guard !suppressed else { line = nil; return }
 
-        let activeGoals: [GoalDto]?
-        do { activeGoals = try await client.listGoals(filter: .active, limit: 50).items }
-        catch { activeGoals = nil }
-        let completedGoals: [GoalDto]?
-        do { completedGoals = try await client.listGoals(filter: .completed, limit: 20).items }
-        catch { completedGoals = nil }
-        let celebratedGoalIDs: Set<String>?
+        // Doors (187): the server answers and audits; a failed ask falls
+        // back to the last known states, so a set door holds offline and
+        // an unset one keeps the status quo. A closed source is not even
+        // read -- policy before retrieval, not filtering after.
+        let doorAccess: [MolibooDoorDomain: MolibooDoorAccess]
         do {
+            doorAccess = try await MolibooDoorsAPI(client: client)
+                .evaluate(purpose: "greeting", domains: [.goals, .care])
+        } catch {
+            doorAccess = [
+                .goals: MolibooDoorsCache.state(.goals) == .open ? .allowed : .denied,
+                .care: MolibooDoorsCache.state(.care) == .open ? .allowed : .denied,
+            ]
+        }
+        let goalsOpen = doorAccess[.goals] == .allowed
+        let careOpen = doorAccess[.care] == .allowed
+
+        let activeGoals: [GoalDto]?
+        if goalsOpen {
+            do { activeGoals = try await client.listGoals(filter: .active, limit: 50).items }
+            catch { activeGoals = nil }
+        } else { activeGoals = nil }
+        let completedGoals: [GoalDto]?
+        if goalsOpen {
+            do { completedGoals = try await client.listGoals(filter: .completed, limit: 20).items }
+            catch { completedGoals = nil }
+        } else { completedGoals = nil }
+        let celebratedGoalIDs: Set<String>?
+        if goalsOpen { do {
             let keys = try await MolibooCelebrationEventsAPI(client: client).recordedKeys()
             celebratedGoalIDs = Set(keys.compactMap { key -> String? in
                 let prefix = "celebration:goal-completed:"
                 return key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil
             })
-        } catch { celebratedGoalIDs = nil }
+        } catch { celebratedGoalIDs = nil } } else { celebratedGoalIDs = nil }
 
         let input = MolibooGreetingInput(
-            bonding: bonding,
+            bonding: careOpen ? bonding : nil,
             activeGoals: activeGoals,
             completedGoals: completedGoals,
             celebratedGoalIDs: celebratedGoalIDs,

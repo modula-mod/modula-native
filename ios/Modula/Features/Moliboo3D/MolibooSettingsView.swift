@@ -315,6 +315,8 @@ struct MolibooSettingsView: View {
                 Color.clear.frame(height: 0).id("hub.show")
             }
 
+            MolibooDoorsSettingsSection()
+
             settingsGroup("Profile", footer: nil) {
                 toggleRow("person.crop.circle.fill", .indigo, "Show on Profile", "With its scene", $showOnProfile, "moliboo.hub.profile.show")
                 rowDivider

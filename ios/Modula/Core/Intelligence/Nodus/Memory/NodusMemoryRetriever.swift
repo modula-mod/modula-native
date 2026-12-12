@@ -13,20 +13,24 @@ struct NodusMemoryRetriever: Sendable {
         snapshot: NodusMemorySnapshot,
         conversationID: UUID?,
         topK: Int = 5,
-        partition: NodusMemoryPartition = .personal
+        partition: NodusMemoryPartition = .personal,
+        door: MolibooDoorAccess = .allowed
     ) -> [NodusMemoryMatch] {
-        guard topK > 0, partition.isValid else { return [] }
+        // Doors (187): never retrieves nothing; ask-first is prompted-only,
+        // so pinned memories are not injected unprompted and only what the
+        // person's own words matched can surface.
+        guard topK > 0, partition.isValid, door != .denied else { return [] }
         let queryTerms = terms(query)
         let eligible = snapshot.items.filter { item in
             guard item.active, item.partition == partition else { return false }
             if item.scope == .conversation, item.conversationID != conversationID { return false }
             return true
         }
-        let pinned = eligible.filter(\.isPinned)
+        let pinned = (door == .allowed ? eligible.filter(\.isPinned) : [])
             .sorted { $0.updatedAt > $1.updatedAt }
             .map { NodusMemoryMatch(item: $0, relevance: 1) }
         guard !queryTerms.isEmpty else { return Array(pinned.prefix(topK)) }
-        let matched = eligible.filter { !$0.isPinned }.compactMap { item -> NodusMemoryMatch? in
+        let matched = eligible.filter { door == .promptedOnly || !$0.isPinned }.compactMap { item -> NodusMemoryMatch? in
             let memoryTerms = terms(item.text)
             let overlap = Set(queryTerms).intersection(memoryTerms)
             guard !overlap.isEmpty else { return nil }

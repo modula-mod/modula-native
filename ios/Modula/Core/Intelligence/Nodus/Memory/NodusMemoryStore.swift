@@ -507,6 +507,7 @@ actor NodusMemoryStore {
     /// Clear the in-memory state and delete the persisted file outright
     /// (unlike the manual clear(), which keeps an empty file on disk).
     func purgeForAccountChange() {
+        MolibooDoorsCache.purgeForAccountChange()
         state = NodusMemorySnapshot()
         try? files.remove(filename: filename)
     }
@@ -521,7 +522,9 @@ actor NodusMemoryStore {
     ) -> [NodusMemoryMatch] {
         NodusMemoryRetriever().retrieve(
             query: query, snapshot: state, conversationID: conversationID,
-            topK: topK, partition: partition)
+            topK: topK, partition: partition,
+            door: partition == .personal
+                ? MolibooDoorsCache.retrievalAccess(.personalMemory) : .allowed)
     }
 
     /// The transparency log: exactly the memories included in the prompt
