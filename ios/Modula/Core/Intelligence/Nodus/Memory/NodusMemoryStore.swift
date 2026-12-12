@@ -1,7 +1,14 @@
 import Foundation
 
 struct NodusMemorySnapshot: Sendable, Codable, Equatable {
-    var schemaVersion = 1
+    // 2 = the memory-centre fields (pin, partition, provenance, mode,
+    // recall log). Deliberate note on the version doctrine: a pre-centre
+    // build does not check this number, so if one ever read a v2 file it
+    // would ignore the new fields and strip them on its next persist.
+    // That is why specialist partitions must not hold real data until a
+    // downgrade path is decided; today no specialist caller exists and
+    // the app only moves forward on device.
+    var schemaVersion = 2
     var items: [NodusMemoryItem] = []
     var suggestions: [NodusMemorySuggestion] = []
     // Optional so pre-memory-centre files decode: nil mode = suggested
@@ -11,6 +18,18 @@ struct NodusMemorySnapshot: Sendable, Codable, Equatable {
 
     var mode: NodusMemoryLearningMode { learningMode ?? .suggested }
     var recalls: [NodusMemoryRecallEvent] { recallLog ?? [] }
+
+    // "This chat" (find 23). Legacy entries may carry only their scoped
+    // conversationID, so both identifiers count, for pending items too.
+    func items(inChat id: UUID) -> [NodusMemoryItem] {
+        items.filter { $0.originConversationID == id || $0.conversationID == id }
+    }
+    func pendingSuggestions(inChat id: UUID) -> [NodusMemorySuggestion] {
+        suggestions.filter { $0.originConversationID == id || $0.conversationID == id }
+    }
+    func recalls(inChat id: UUID) -> [NodusMemoryRecallEvent] {
+        recalls.filter { $0.conversationID == id }
+    }
 }
 
 actor NodusMemoryStore {
@@ -22,7 +41,8 @@ actor NodusMemoryStore {
         self.files = files
         self.filename = filename
         if let data = try? files.loadData(filename: filename),
-           let decoded = try? Self.decoder.decode(NodusMemorySnapshot.self, from: data) {
+           var decoded = try? Self.decoder.decode(NodusMemorySnapshot.self, from: data) {
+            decoded.schemaVersion = 2
             state = decoded
         } else {
             state = NodusMemorySnapshot()
@@ -53,6 +73,7 @@ actor NodusMemoryStore {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw NodusMemoryError.empty }
         guard scope == .global || conversationID != nil else { throw NodusMemoryError.invalidScope }
+        guard partition.isValid else { throw NodusMemoryError.invalidPartition }
         let classification = sensitivity ?? NodusSensitiveMemoryClassifier.classify(clean)
         let item = NodusMemoryItem(
             id: UUID(), scope: scope,
@@ -81,6 +102,7 @@ actor NodusMemoryStore {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw NodusMemoryError.empty }
         guard scope == .global || conversationID != nil else { throw NodusMemoryError.invalidScope }
+        guard partition.isValid else { throw NodusMemoryError.invalidPartition }
         let classification = NodusSensitiveMemoryClassifier.classify(clean)
         guard classification == .normal else { return nil }
         let suggestion = NodusMemorySuggestion(
@@ -96,13 +118,15 @@ actor NodusMemoryStore {
     @discardableResult
     func approveSuggestion(id: UUID, editedText: String? = nil, now: Date = Date()) throws -> NodusMemoryItem? {
         guard let suggestion = state.suggestions.first(where: { $0.id == id }) else { return nil }
+        // A quarantined suggestion is never approved into Personal.
+        guard let partition = suggestion.partition else { throw NodusMemoryError.invalidPartition }
         let text = editedText ?? suggestion.text
         let item = try add(
             text: text, kind: suggestion.kind, scope: suggestion.scope,
             conversationID: suggestion.conversationID, source: .suggestion,
             sensitivity: NodusSensitiveMemoryClassifier.classify(text), now: now,
-            partition: suggestion.partition,
-            originConversationID: suggestion.originConversationID,
+            partition: partition,
+            originConversationID: suggestion.originConversationID ?? suggestion.conversationID,
             learnedVia: "approved_suggestion"
         )
         state.suggestions.removeAll { $0.id == id }
@@ -159,11 +183,17 @@ actor NodusMemoryStore {
     }
 
     /// One extracted candidate through the person's learning mode.
-    /// Manual only learns nothing; suggested queues; automatic saves.
-    /// Sensitive candidates are never saved or queued in any mode, and a
-    /// fact already stored or pending in the same partition is never
-    /// learned twice. Partition-scoped: a specialist thread learning
-    /// into its casebook cannot write Personal memory, or the reverse.
+    /// Manual only learns nothing; suggested queues. Automatic is
+    /// fail-closed: only a clear preference or standing instruction that
+    /// passes NodusAutomaticMemoryGate is saved straight away, and
+    /// everything else that is not recognised as sensitive waits in the
+    /// approval queue exactly as in suggested mode. Recognised sensitive
+    /// candidates (credentials/PINs, financial, health, address,
+    /// identifiers, dates of birth) are never saved or queued in any
+    /// mode, and a fact already stored or pending in the same partition
+    /// is never learned twice. Partition-scoped: a specialist thread
+    /// learning into its casebook cannot write Personal memory, or the
+    /// reverse.
     @discardableResult
     func learn(
         text: String,
@@ -174,6 +204,7 @@ actor NodusMemoryStore {
         partition: NodusMemoryPartition = .personal,
         now: Date = Date()
     ) throws -> NodusMemoryLearnOutcome {
+        guard partition.isValid else { throw NodusMemoryError.invalidPartition }
         guard state.mode != .manualOnly else { return .skippedManualOnly }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw NodusMemoryError.empty }
@@ -183,12 +214,12 @@ actor NodusMemoryStore {
             + state.suggestions.filter { $0.partition == partition }.map { Self.normalised($0.text) }
         guard !known.contains(where: { $0.contains(key) || key.contains($0) }) else { return .duplicate }
         switch state.mode {
-        case .automatic:
+        case .automatic where NodusAutomaticMemoryGate.isClearlySafe(text: clean, kind: kind):
             _ = try add(text: clean, kind: kind, scope: scope, conversationID: conversationID,
                         source: .suggestion, now: now, partition: partition,
                         originConversationID: originConversationID, learnedVia: "automatic")
             return .saved
-        case .suggested:
+        case .automatic, .suggested:
             _ = try suggest(text: clean, kind: kind, scope: scope, conversationID: conversationID,
                             now: now, partition: partition, originConversationID: originConversationID)
             return .queuedForApproval
@@ -203,27 +234,37 @@ actor NodusMemoryStore {
         duplicateGroups().reduce(0) { $0 + $1.count - 1 }
     }
 
-    /// Keeps one of each duplicate set — pinned first, then the oldest,
-    /// so provenance survives — and deletes the rest for real.
+    /// Keeps one of each duplicate set — active before disabled (one tap
+    /// must never silently stop a memory being recalled), then pinned,
+    /// then the oldest so provenance survives — carries a pin from any
+    /// copy onto the survivor, and deletes the rest for real.
     @discardableResult
     func deduplicate() throws -> Int {
         var removed = 0
         for group in duplicateGroups() {
             let ordered = group.sorted {
+                if $0.active != $1.active { return $0.active }
                 if $0.isPinned != $1.isPinned { return $0.isPinned }
                 return $0.createdAt < $1.createdAt
+            }
+            if group.contains(where: \.isPinned),
+               let survivor = ordered.first,
+               let index = state.items.firstIndex(where: { $0.id == survivor.id }) {
+                state.items[index].pinned = true
             }
             for extra in ordered.dropFirst() {
                 try delete(id: extra.id)
                 removed += 1
             }
         }
+        if removed > 0 { try persist() }
         return removed
     }
 
     private func duplicateGroups() -> [[NodusMemoryItem]] {
-        Dictionary(grouping: state.items) {
-            "\($0.partition.key)|\($0.scope.rawValue)|\($0.conversationID?.uuidString ?? "-")|\(Self.normalised($0.text))"
+        // Quarantined items are left alone: only the person deletes them.
+        Dictionary(grouping: state.items.filter { $0.partition != nil }) {
+            "\($0.partition?.key ?? "-")|\($0.scope.rawValue)|\($0.conversationID?.uuidString ?? "-")|\(Self.normalised($0.text))"
         }.values.filter { $0.count > 1 }
     }
 
@@ -268,27 +309,42 @@ actor NodusMemoryStore {
         try? files.remove(filename: filename)
     }
 
-    /// Retrieval is the recall: what this returns is what the model is
-    /// handed, so the log is written here rather than trusted to callers.
-    /// Capped, on-device, and purged with the entries it names.
+    /// Retrieval alone logs nothing: a retrieved memory may be truncated
+    /// out of the prompt, or the turn may be cancelled, fail, or find no
+    /// on-device model. Callers record the recall only once a reply has
+    /// actually been generated, with the ids the built prompt included.
     func retrieve(
         query: String, conversationID: UUID?, topK: Int = 5,
+        partition: NodusMemoryPartition = .personal
+    ) -> [NodusMemoryMatch] {
+        NodusMemoryRetriever().retrieve(
+            query: query, snapshot: state, conversationID: conversationID,
+            topK: topK, partition: partition)
+    }
+
+    /// The transparency log: exactly the memories included in the prompt
+    /// for one successfully generated reply. Ids that no longer exist or
+    /// belong to another partition are dropped rather than resurrected.
+    /// Capped, on-device, and purged with the entries it names.
+    func recordRecall(
+        itemIDs: [UUID], conversationID: UUID?,
         partition: NodusMemoryPartition = .personal,
         surface: NodusMemoryRecallSurface = .nodusChat,
         now: Date = Date()
-    ) -> [NodusMemoryMatch] {
-        let matches = NodusMemoryRetriever().retrieve(
-            query: query, snapshot: state, conversationID: conversationID,
-            topK: topK, partition: partition)
-        if !matches.isEmpty {
-            var log = state.recalls
-            log.append(NodusMemoryRecallEvent(
-                id: UUID(), at: now, surface: surface, conversationID: conversationID,
-                partitionKey: partition.key, itemIDs: matches.map(\.item.id)))
-            state.recallLog = Array(log.suffix(200))
-            try? persist()
+    ) {
+        guard partition.isValid else { return }
+        var seen = Set<UUID>()
+        let valid = itemIDs.filter { id in
+            seen.insert(id).inserted
+                && state.items.contains { $0.id == id && $0.partition == partition }
         }
-        return matches
+        guard !valid.isEmpty else { return }
+        var log = state.recalls
+        log.append(NodusMemoryRecallEvent(
+            id: UUID(), at: now, surface: surface, conversationID: conversationID,
+            partitionKey: partition.key, itemIDs: valid))
+        state.recallLog = Array(log.suffix(200))
+        try? persist()
     }
 
     private func persist() throws {
@@ -310,23 +366,98 @@ actor NodusMemoryStore {
     }
 }
 
+/// Recognised sensitive content, dropped by learning in every mode.
+/// Pattern-based and deliberately broad: a false positive only means a
+/// statement is not learned, and the person can always add it by hand.
+/// Automatic saving has a second, stricter gate below, because no keyword
+/// list can recognise everything sensitive.
 enum NodusSensitiveMemoryClassifier {
     static func classify(_ value: String) -> NodusMemorySensitivity {
-        let text = value.lowercased()
-        let prohibited = [
-            "password", "passcode", "api key", "secret key", "access token", "refresh token",
-            "authentication token", "private key", "seed phrase", "credit card", "cvv",
+        let text = value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .lowercased()
+        let tokens = Set(text.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        let prohibitedPhrases = [
+            "password", "passcode", "passphrase", "api key", "secret key", "access token",
+            "refresh token", "authentication token", "private key", "seed phrase",
+            "recovery phrase", "recovery code", "one-time code", "one time code",
+            "verification code", "security code", "login credential", "credit card",
+            "debit card", "card number", "sort code", "account number", "ssh key",
+            "two-factor", "two factor", "authenticator code", "backup code",
         ]
-        if prohibited.contains(where: text.contains) { return .prohibited }
-        let sensitive = [
-            "bank account", "social security", "national insurance", "medical diagnosis",
-            "precise location", "home address", "passport number",
+        let prohibitedTokens: Set<String> = ["pin", "otp", "cvv", "cvc", "iban", "2fa", "credentials"]
+        if prohibitedPhrases.contains(where: text.contains) || !tokens.isDisjoint(with: prohibitedTokens) {
+            return .prohibited
+        }
+        let sensitivePhrases = [
+            // Financial
+            "bank account", "bank details", "tax id", "tax code", "credit score",
+            "how much i earn", "i earn", "my pay", "per month", "per year", "per annum",
+            // Identifiers and documents
+            "social security", "national insurance", "passport number", "nhs number",
+            "driving licence", "driving license", "licence number", "license number",
+            "identity card", "id number", "phone number", "mobile number", "email address",
+            "date of birth", "born on", "born in 1", "born in 2", "birthday is",
+            // Health
+            "medical diagnosis", "medical condition", "health condition", "diagnosed with",
+            "i was diagnosed", "mental health", "blood type", "blood pressure",
+            "i take medication", "my medication", "my prescription", "in therapy",
+            "my therapist", "my illness", "my disease", "my disability",
+            // Address and location
+            "home address", "my address", "precise location", "i live at", "i live in",
+            "lives at", "my postcode", "zip code", "my street",
         ]
-        if sensitive.contains(where: text.contains) { return .sensitive }
+        let sensitiveTokens: Set<String> = [
+            "salary", "wage", "wages", "income", "mortgage", "debt", "savings", "loan",
+            "passport", "postcode", "ssn", "dob", "birthday", "birthdate", "address",
+            "diagnosed", "diagnosis", "medication", "prescription", "pregnant", "cancer",
+            "diabetes", "diabetic", "asthma", "depression", "anxiety", "adhd", "autism",
+            "autistic", "epilepsy", "hiv", "illness", "disease", "disability", "disabled",
+            "therapy", "therapist", "antidepressant", "insulin", "chemotherapy", "surgery",
+            "hospitalised", "hospitalized", "allergic", "allergy", "allergies",
+            "street", "avenue", "boulevard",
+        ]
+        if sensitivePhrases.contains(where: text.contains) || !tokens.isDisjoint(with: sensitiveTokens) {
+            return .sensitive
+        }
+        // Shapes, whatever the words around them: an email address, a money
+        // amount, a date, or a long run of digits (phone, card, account,
+        // document numbers, with or without spaces and hyphens).
+        if text.contains("@") || text.contains("\u{00A3}") || text.contains("$") || text.contains("\u{20AC}") {
+            return .sensitive
+        }
+        if text.range(of: "[0-9]{1,2}[/.-][0-9]{1,2}[/.-][0-9]{2,4}", options: .regularExpression) != nil {
+            return .sensitive
+        }
+        var runDigits = 0
+        for character in text {
+            if character.isNumber { runDigits += 1 }
+            else if character == " " || character == "-" { continue }
+            else { runDigits = 0 }
+            if runDigits >= 7 { return .sensitive }
+        }
         return .normal
     }
 }
 
+/// The fail-closed gate for saving without approval. A keyword list cannot
+/// prove a statement is safe, so automatic mode saves only what is clearly
+/// a preference or a standing instruction and carries nothing that could
+/// be a value: no digits at all (PINs, dates, amounts, house numbers,
+/// phone numbers), no address or link shape, no long token that could be a
+/// key, and nothing the classifier recognises. Everything else waits for
+/// the person in the approval queue.
+enum NodusAutomaticMemoryGate {
+    static func isClearlySafe(text: String, kind: NodusMemoryKind) -> Bool {
+        guard kind == .preference || kind == .instruction else { return false }
+        guard NodusSensitiveMemoryClassifier.classify(text) == .normal else { return false }
+        guard !text.contains(where: \.isNumber) else { return false }
+        let lower = text.lowercased()
+        guard !lower.contains("@"), !lower.contains("http"), !lower.contains("www.") else { return false }
+        let words = text.split { $0.isWhitespace }
+        guard words.allSatisfy({ $0.count <= 24 }) else { return false }
+        return true
+    }
+}
 
 // MARK: - Automatic memory extraction (feature 3)
 //
@@ -335,7 +466,9 @@ enum NodusSensitiveMemoryClassifier {
 // a source. Candidates go through `learn()`, which drops anything
 // classified above `.normal` in every mode and then follows the person's
 // learning mode: manual only saves nothing, suggested waits for approval
-// in the queue, automatic saves. At most two candidates per
+// in the queue, and automatic saves only a clear preference or standing
+// instruction that passes the fail-closed gate (the rest queue). At most
+// two candidates per
 // turn, and only from clear statement patterns ("my birthday is…",
 // "I like…", "remember that…") so questions and small talk never become
 // memories. No model call, no new dependency: pure string matching.

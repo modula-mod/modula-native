@@ -89,7 +89,7 @@ struct IntelligenceSettingsRootView: View {
                 VStack(spacing: 0) {
                     labeled("Active", value: "\(memory.items.filter(\.active).count)")
                     SettingsDivider()
-                    labeled("Archived", value: "\(memory.items.filter { !$0.active }.count)")
+                    labeled("Disabled", value: "\(memory.items.filter { !$0.active }.count)")
                     if memory.items.isEmpty {
                         Text("No stored memory.").font(.subheadline).foregroundStyle(.secondary).padding(ModulaSpacing.sm)
                     } else {
@@ -97,7 +97,7 @@ struct IntelligenceSettingsRootView: View {
                             SettingsDivider()
                             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(item.text).font(.subheadline).lineLimit(2)
-                                Text(item.active ? item.kind.displayName : "Archived").font(.caption).foregroundStyle(.secondary)
+                                Text(item.active ? item.kind.displayName : "Disabled").font(.caption).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, ModulaSpacing.sm)

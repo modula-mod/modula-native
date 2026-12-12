@@ -783,7 +783,9 @@ final class NodusChatViewModel {
             _ = try await store.add(
                 text: message.text, kind: .generalFact, scope: scope,
                 conversationID: scope == .conversation ? activeConversation?.id : nil,
-                source: .message
+                source: .message,
+                originConversationID: activeConversation?.id,
+                learnedVia: "message"
             )
             evaluationStatus = "Remembered after confirmation"
         } catch {

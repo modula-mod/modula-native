@@ -1,5 +1,7 @@
+import CoreTransferable
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // Ships in Release behind NodusChatFeature; developer-only affordances stay behind
 // NodusChatPresentation.developerWorkspace and the DEBUG-only Developer settings routes.
@@ -63,13 +65,17 @@ struct NodusMemoryView: View {
                     Text("Swipe right to add, left to reject. Nothing is saved until you confirm.")
                 }
             }
-            Section("Memory") {
+            Section {
                 if activeItems.isEmpty {
                     Text("No stored Memory").foregroundStyle(.secondary)
                 }
                 ForEach(activeItems) { item in
                     memoryRow(item)
                 }
+            } header: {
+                Text("Memory")
+            } footer: {
+                Text("Pinned memories go first, within a bound: up to five memories are handed to the model for a chat reply and up to three in Moliboo chat, so with more pins than that the most recently updated pins go first and the rest stay saved here.")
             }
             if !archivedItems.isEmpty {
                 Section("Disabled") {
@@ -94,7 +100,7 @@ struct NodusMemoryView: View {
                     }
                 }
                 if !exportText.isEmpty {
-                    ShareLink(item: exportText) { Label("Export memory", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: NodusMemoryExportFile(json: exportText), preview: SwiftUI.SharePreview("modula-memory.json")) { Label("Export memory", systemImage: "square.and.arrow.up") }
                 }
                 Button("Clear All Memory", role: .destructive) { confirmingClear = true }
             } footer: {
@@ -208,16 +214,10 @@ struct NodusMemoryView: View {
     }
 
     private func provenance(_ item: NodusMemoryItem) -> String {
-        let via: String
-        switch item.learnedVia {
-        case "automatic": via = "Learned automatically"
-        case "approved_suggestion": via = "Approved by you"
-        case "message": via = "Saved from a message"
-        case "suggestion": via = "Approved by you"
-        default: via = "Added by you"
-        }
+        let via = item.learnedViaLabel
         let date = item.createdAt.formatted(date: .abbreviated, time: .omitted)
-        return item.originConversationID == nil ? "\(via) · \(date)" : "\(via) in a chat · \(date)"
+        let inChat = item.originConversationID != nil || item.conversationID != nil
+        return inChat ? "\(via) in a chat · \(date)" : "\(via) · \(date)"
     }
 
     private func recallRow(_ event: NodusMemoryRecallEvent) -> some View {
@@ -234,11 +234,10 @@ struct NodusMemoryView: View {
 
     @ViewBuilder
     private var thisChatSection: some View {
-        let learned = snapshot.items.filter {
-            $0.originConversationID == conversationID || $0.conversationID == conversationID
-        }
-        let pending = snapshot.suggestions.filter { $0.originConversationID == conversationID }
-        let recalled = snapshot.recalls.filter { $0.conversationID == conversationID }
+        let chatID = conversationID ?? UUID()
+        let learned = snapshot.items(inChat: chatID)
+        let pending = snapshot.pendingSuggestions(inChat: chatID)
+        let recalled = snapshot.recalls(inChat: chatID)
         Section {
             if learned.isEmpty, pending.isEmpty, recalled.isEmpty {
                 Text("Nothing has been learned or recalled in this chat yet.").foregroundStyle(.secondary)
@@ -253,7 +252,7 @@ struct NodusMemoryView: View {
         } header: {
             Text("This chat")
         } footer: {
-            Text("What this chat learned, what is waiting for approval, and the memories handed to the model for its replies.")
+            Text("What this chat learned, what is waiting for approval, and the memories actually included in the prompt for each reply that was generated.")
         }
     }
 
@@ -261,6 +260,16 @@ struct NodusMemoryView: View {
         snapshot = await app.nodusMemoryStore.snapshot()
         duplicates = await app.nodusMemoryStore.duplicateCount()
         exportText = (try? await app.nodusMemoryStore.exportJSON()) ?? ""
+    }
+}
+
+/// The export as a named .json file rather than a shared text string.
+private struct NodusMemoryExportFile: Transferable {
+    let json: String
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .json, suggestedFileName: "modula-memory.json") { file in
+            Data(file.json.utf8)
+        }
     }
 }
 
@@ -283,7 +292,7 @@ private struct NodusMemoryEditor: View {
                     Text("Global").tag(NodusMemoryScope.global)
                     if item?.conversationID != nil { Text("Conversation").tag(NodusMemoryScope.conversation) }
                 }
-                Text("Credentials, tokens, precise location, financial secrets, and highly sensitive personal data are never suggested automatically.")
+                Text("Recognised credentials, financial, health, address, identifier and date-of-birth details are not learned from chats; the on-device check is pattern-based. What you type here yourself is saved as you wrote it.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .navigationTitle(item == nil ? "Add Memory" : "Edit Memory")

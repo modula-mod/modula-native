@@ -3,8 +3,11 @@ import Foundation
 struct NodusMemoryRetriever: Sendable {
     /// Partition-scoped by construction: a specialist casebook retrieval
     /// can never see Personal memory, and the Personal can never see a
-    /// casebook. Pinned entries the person chose are always recalled
-    /// (while active and in scope); the rest need keyword overlap.
+    /// casebook; quarantined (unknown-partition) items match nothing.
+    /// Pinned active in-scope entries come first, most recently updated
+    /// first, within the topK bound the caller sets (5 in chat, 3 in
+    /// Moliboo chat — stated in the memory centre); the rest need keyword
+    /// overlap.
     func retrieve(
         query: String,
         snapshot: NodusMemorySnapshot,
@@ -12,7 +15,7 @@ struct NodusMemoryRetriever: Sendable {
         topK: Int = 5,
         partition: NodusMemoryPartition = .personal
     ) -> [NodusMemoryMatch] {
-        guard topK > 0 else { return [] }
+        guard topK > 0, partition.isValid else { return [] }
         let queryTerms = terms(query)
         let eligible = snapshot.items.filter { item in
             guard item.active, item.partition == partition else { return false }

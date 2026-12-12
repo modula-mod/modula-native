@@ -480,9 +480,13 @@ struct MolibooIntelligenceChatBackend: MolibooChatBackend {
 
     func reply(to text: String, as character: String) async throws -> (text: String, provider: String) {
         var memoryBlock = ""
+        var includedMemoryIDs: [UUID] = []
         if let memory {
-            let matches = await memory.retrieve(query: text, conversationID: nil, topK: 3, partition: .personal, surface: .molibooChat)
+            // No truncation here: every retrieved line goes into the prompt
+            // below, so these are exactly the memories handed to the model.
+            let matches = await memory.retrieve(query: text, conversationID: nil, topK: 3, partition: .personal)
             if !matches.isEmpty {
+                includedMemoryIDs = matches.map(\.item.id)
                 let lines = matches.enumerated().map { "[MEMORY \($0.offset + 1)] \($0.element.item.kind.rawValue): \($0.element.item.text)" }
                 memoryBlock = "\nWhat you remember about the user:\n" + lines.joined(separator: "\n")
             }
@@ -503,6 +507,11 @@ struct MolibooIntelligenceChatBackend: MolibooChatBackend {
         guard case .string(let s) = res.output, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw MolibooChatUnavailable(reason: "The model returned no text.")
         }
+        // Only a real reply logs a recall: no-model, deterministic-provider
+        // and empty-output turns above log nothing.
+        await memory?.recordRecall(
+            itemIDs: includedMemoryIDs, conversationID: nil,
+            partition: .personal, surface: .molibooChat)
         return (s, res.providerID)
     }
 }
