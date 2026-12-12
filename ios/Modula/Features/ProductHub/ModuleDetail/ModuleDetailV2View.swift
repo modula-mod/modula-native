@@ -45,6 +45,13 @@ struct ModuleDetailV2View: View {
     /// carry failure separately, so nil here never means "empty" or "none".
     private var installationGrants: [String]? { grantFetch.lastVerified(for: moduleID) }
     private var dependencyResolution: ModuleDependencyResolution? { dependencyFetch.lastVerified(for: moduleID) }
+    /// Versions and reviews exist only for a real published registry
+    /// record: a placeholder or a local-development module has neither,
+    /// and asking would render a failure where absence is the truth.
+    private var hasRegistryHistory: Bool {
+        guard let product else { return false }
+        return product.latestVersion != nil && product.betaClassification != "local-development"
+    }
 
     var body: some View {
         Group {
@@ -72,14 +79,14 @@ struct ModuleDetailV2View: View {
                 await app.catalogue.loadListing(moduleID)
             }
         }
-        .task(id: installedVersion) {
+        .task(id: "\(moduleID).\(installedVersion ?? "").\(hasRegistryHistory)") {
             // Versions and permission grants are independent: fetch them together.
             async let versions: Void = loadVersionsForDetail()
             async let grants: Void = loadPermissionGrants()
             await versions
             await grants
         }
-        .task(id: moduleID) {
+        .task(id: "\(moduleID).reviews.\(hasRegistryHistory)") {
             reviews = nil
             reviewCursor = nil
             reviewsFailed = false
@@ -267,13 +274,13 @@ struct ModuleDetailV2View: View {
                     if product.latestVersion != nil {
                         whatsNew(product, scroll: proxy).id(ModuleDetailSection.whatsNew)
                     }
-                    if app.auth.account != nil {
+                    if app.auth.account != nil, hasRegistryHistory {
                         versions(state).id(ModuleDetailSection.versionHistory)
                     }
                     if let listing, ProductHubHonesty.showsRating(count: listing.ratingCount, average: listing.ratingAverage) {
                         ratings.id("module.ratings")
                     }
-                    reviewsSection
+                    if hasRegistryHistory { reviewsSection }
                     privacy.id(ModuleDetailSection.privacy)
                     permissions.id(ModuleDetailSection.permissions)
                     if let listing, !listing.dependencies.isEmpty {
@@ -333,7 +340,7 @@ struct ModuleDetailV2View: View {
         case .overview: nil
         case .whatsNew: product.latestVersion != nil ? .whatsNew : nil
         case .versionHistory:
-            app.auth.account != nil ? .versionHistory : (product.latestVersion != nil ? .whatsNew : nil)
+            app.auth.account != nil && hasRegistryHistory ? .versionHistory : (product.latestVersion != nil ? .whatsNew : nil)
         case .screenshots: art.screenshots.isEmpty ? nil : .screenshots
         case .permissions: .permissions
         case .dependencies: (listing?.dependencies.isEmpty == false) ? .dependencies : nil
@@ -599,7 +606,7 @@ struct ModuleDetailV2View: View {
                 Spacer()
                 // Scrolls to the Versions section in place instead of
                 // pushing a second copy of this page (open() would stack it).
-                if app.auth.account != nil {
+                if app.auth.account != nil, hasRegistryHistory {
                     Button("Version History") {
                         // A scroll is not a selection (P3): silent.
                         withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo(ModuleDetailSection.versionHistory, anchor: .top) }
@@ -1399,11 +1406,11 @@ struct ModuleDetailV2View: View {
     /// the server lists published/superseded releases relative to an
     /// installation when there is one, and read-only when there is not.
     private func loadVersionsForDetail() async {
-        if app.auth.account != nil { await app.catalogue.loadVersions(moduleID) }
+        if app.auth.account != nil, hasRegistryHistory { await app.catalogue.loadVersions(moduleID) }
     }
 
     private func loadReviews(more: Bool = false) async {
-        guard app.auth.account != nil, !reviewsLoading else { return }
+        guard app.auth.account != nil, hasRegistryHistory, !reviewsLoading else { return }
         if more, reviewCursor == nil { return }
         reviewsLoading = true
         defer { reviewsLoading = false }
