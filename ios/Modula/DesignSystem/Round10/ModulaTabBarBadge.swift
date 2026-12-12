@@ -31,7 +31,7 @@ struct ModulaTabBarCounts: Equatable, Sendable {
         return ModulaTabBarCounts(
             activity: ModulaFocusState.activityBadge(unread: unread, unreadMentions: mentions),
             drafts: app.drafts.posts.count + app.drafts.stories.count,
-            chats: app.messaging.accountUnreadCount ?? 0
+            chats: ModulaFocusState.chatsBadge(unread: app.messaging.accountUnreadCount ?? 0)
         )
     }
 }

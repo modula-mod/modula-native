@@ -48,4 +48,21 @@ enum ModulaFocusState {
         }
         return unread
     }
+
+    /// Badge for the Chats tab (find 49). "Hide Badges in Focus" used to
+    /// quieten Activity only, so the unread-chats count kept interrupting
+    /// through a Focus the user had asked to hide badges in. Mentions do
+    /// not reopen it: a chat count is not a mention count, and inventing
+    /// one from it would be a false number. Quiet Hours deliberately does
+    /// not reach here — its Settings copy promises the Activity badge
+    /// only — and Drafts is the user's own unsent work, not an
+    /// interruption, so it stays. Nothing is hidden inside Chats itself:
+    /// opening it shows every conversation, Focus or not.
+    static func chatsBadge(unread: Int, hideBadgesNow: Bool) -> Int {
+        hideBadgesNow ? 0 : unread
+    }
+
+    static func chatsBadge(unread: Int) -> Int {
+        chatsBadge(unread: unread, hideBadgesNow: ModulaPreferences.hidesBadgesNow)
+    }
 }

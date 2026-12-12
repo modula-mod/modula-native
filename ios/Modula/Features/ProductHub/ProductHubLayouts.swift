@@ -676,6 +676,37 @@ enum ProductHubSections {
                 let recentIDs = Set(recent.map(\.id))
                 rest = mine.filter { !recentIDs.contains($0.id) }
             }
+            // Dynamic shelves (find 54), from state the Hub really holds
+            // and nothing else: an offered update is a verified version
+            // comparison, a kind is the catalogue's own. No "unplayed",
+            // "multiplayer" or "recently updated" shelf — play counts,
+            // player counts and release dates do not reach this list, and
+            // absence from this iPhone's recents does not mean never
+            // opened. Continue wins over Updates: a product you just used
+            // resumes where you left it, on the version you kept. Empty
+            // shelves are omitted and every product appears exactly once.
+            let offered = rest.filter { $0.state == .updateOffered }
+            if !offered.isEmpty {
+                sections.append(ProductHubSection(
+                    id: "yours.updates", title: "Updates offered",
+                    subtitle: "Your version stays yours. Update when you want, or stay.",
+                    items: offered))
+                let offeredIDs = Set(offered.map(\.id))
+                rest = rest.filter { !offeredIDs.contains($0.id) }
+            }
+            // A large library shelves by kind, like Discover; a small one
+            // stays one honest list rather than shelves of one.
+            let present = Set(rest.map(\.kind))
+            if rest.count >= shelfThreshold, present.count > 1 {
+                for shelfKind in ProductHubKinds.rail(present: present) {
+                    let shelf = rest.filter { $0.kind == shelfKind }
+                    guard !shelf.isEmpty else { continue }
+                    sections.append(ProductHubSection(
+                        id: "yours.kind.\(shelfKind)",
+                        title: ProductHubKinds.plural(shelfKind), items: shelf))
+                }
+                rest = []
+            }
         }
         if !rest.isEmpty {
             sections.append(ProductHubSection(id: "yours", title: sections.isEmpty ? "Yours" : "Everything else of yours", items: rest))

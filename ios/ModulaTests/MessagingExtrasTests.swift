@@ -109,9 +109,11 @@ final class MessagingExtrasTests: XCTestCase {
     func testDispatchFailureRetriesThenMarksFailed() async {
         let extras = MessagingExtras(defaults: defaults)
         extras.schedule(text: "hello", at: now.addingTimeInterval(120), in: "c1", now: now)
-        for _ in 0..<MessageScheduleStore.maxAttempts {
-            _ = await extras.dispatchDue(now: now.addingTimeInterval(600)) { _, _ in false }
-        }
+        // Attempts rest between failures (find 57 backoff), so each one
+        // here is past the previous delay.
+        _ = await extras.dispatchDue(now: now.addingTimeInterval(600)) { _, _ in false }
+        _ = await extras.dispatchDue(now: now.addingTimeInterval(700)) { _, _ in false }
+        _ = await extras.dispatchDue(now: now.addingTimeInterval(1100)) { _, _ in false }
         XCTAssertEqual(extras.scheduled.count, 1)
         XCTAssertTrue(extras.scheduled[0].failed)
         var calls = 0
@@ -119,6 +121,47 @@ final class MessagingExtrasTests: XCTestCase {
         XCTAssertEqual(calls, 0, "Failed items wait for a manual retry")
         extras.retryScheduled(extras.scheduled[0].id)
         XCTAssertFalse(extras.scheduled[0].failed)
+    }
+
+    func testBriefOutageDoesNotBurnEveryAttempt() async {
+        let extras = MessagingExtras(defaults: defaults)
+        extras.schedule(text: "hello", at: now.addingTimeInterval(120), in: "c1", now: now)
+        var calls = 0
+        // The dispatcher ticks every 15 seconds; a minute offline is one
+        // attempt, not three and a permanent failure.
+        for tick in stride(from: 600, through: 645, by: 15) {
+            _ = await extras.dispatchDue(now: now.addingTimeInterval(TimeInterval(tick))) { _, _ in calls += 1; return false }
+        }
+        XCTAssertEqual(calls, 1)
+        XCTAssertFalse(extras.scheduled[0].failed)
+        _ = await extras.dispatchDue(now: now.addingTimeInterval(661)) { _, _ in calls += 1; return true }
+        XCTAssertEqual(calls, 2, "due again once the backoff elapses")
+        XCTAssertTrue(extras.scheduled.isEmpty)
+    }
+
+    func testRescheduleMovesResetsAndKeepsTimeRules() async {
+        let extras = MessagingExtras(defaults: defaults)
+        extras.schedule(text: "later", at: now.addingTimeInterval(7200), in: "c1", now: now)
+        extras.schedule(text: "sooner", at: now.addingTimeInterval(3600), in: "c1", now: now)
+        let id = extras.scheduled(for: "c1")[0].id
+        XCTAssertEqual(extras.reschedule(id, at: now.addingTimeInterval(10), now: now), .tooSoon)
+        XCTAssertEqual(extras.reschedule(id, at: now.addingTimeInterval(31 * 86_400), now: now), .tooFar)
+        XCTAssertNil(extras.reschedule("gone", at: now.addingTimeInterval(3600), now: now))
+        XCTAssertEqual(extras.reschedule(id, at: now.addingTimeInterval(10_800), now: now), .ok)
+        XCTAssertEqual(MessagingExtras(defaults: defaults).scheduled(for: "c1").map(\.text),
+                       ["later", "sooner"], "re-sorted and persisted, text kept")
+        // A failed item rescheduled is pending again with a clean slate.
+        _ = await extras.dispatchDue(now: now.addingTimeInterval(8000)) { _, _ in false }
+        let attempted = extras.scheduled.first { $0.attempts > 0 }
+        XCTAssertNotNil(attempted)
+        if let attempted {
+            XCTAssertEqual(extras.reschedule(attempted.id, at: now.addingTimeInterval(20_000),
+                                             now: now.addingTimeInterval(8000)), .ok)
+            let moved = extras.scheduled.first { $0.id == attempted.id }
+            XCTAssertEqual(moved?.attempts, 0)
+            XCTAssertEqual(moved?.failed, false)
+            XCTAssertNil(moved?.lastAttemptAt)
+        }
     }
 
     func testCancelScheduled() {

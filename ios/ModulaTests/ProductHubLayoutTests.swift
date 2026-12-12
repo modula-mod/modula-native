@@ -556,6 +556,38 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         XCTAssertNil(ProductHubDistricts.index(of: districts, place: .yours, kind: "module"))
     }
 
+    func testYoursDynamicShelvesAreRealStateOnly() {
+        // Find 54: offered updates shelf themselves; a small library
+        // stays one list, and nothing appears twice.
+        let small = [item("a", kind: "module", state: .updateOffered),
+                     item("b", kind: "module", state: .yours),
+                     item("c", kind: "game", state: .available)]
+        let sections = ProductHubSections.make(items: small, place: .yours, kind: nil, query: "",
+                                               sort: .name, recents: [], saved: [])
+        XCTAssertEqual(sections.map(\.id), ["yours.updates", "yours"])
+        XCTAssertEqual(sections[0].items.map(\.id), ["a"])
+        // No offered update, no shelf — never an empty one.
+        let plain = ProductHubSections.make(items: [item("b", kind: "module", state: .yours)],
+                                            place: .yours, kind: nil, query: "",
+                                            sort: .name, recents: [], saved: [])
+        XCTAssertEqual(plain.map(\.id), ["yours"])
+        // A large mixed library shelves by kind; searching or a kind
+        // scope stays one list.
+        let large = (0..<5).map { item("m\($0)", kind: "module", state: .yours) }
+            + (0..<4).map { item("g\($0)", kind: "game", state: .yours) }
+        let shelved = ProductHubSections.make(items: large, place: .yours, kind: nil, query: "",
+                                              sort: .name, recents: [], saved: [])
+        XCTAssertEqual(Set(shelved.map(\.id)), ["yours.kind.module", "yours.kind.game"])
+        XCTAssertEqual(shelved.flatMap { $0.items.map(\.id) }.count, 9)
+        let scoped = ProductHubSections.make(items: large, place: .yours, kind: "module", query: "",
+                                             sort: .name, recents: [], saved: [])
+        XCTAssertEqual(scoped.map(\.id), ["yours"])
+        // One kind, however many, is one list.
+        let oneKind = (0..<10).map { item("m\($0)", kind: "module", state: .yours) }
+        XCTAssertEqual(ProductHubSections.make(items: oneKind, place: .yours, kind: nil, query: "",
+                                               sort: .name, recents: [], saved: []).map(\.id), ["yours"])
+    }
+
     /// A looping reel through a fixed notch: content follows the
     /// finger, the position is continuous and unwrapped, and either
     /// end comes round again with no seam.
