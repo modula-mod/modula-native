@@ -9,7 +9,46 @@ enum SearchPresentation {
     case pushed, overlay
 }
 
+/// The account scope Search state belongs to: the signed-in account id,
+/// or nil while signed out. This is the same scope the central
+/// account-change funnel in AppEnvironment purges on, so a same-account
+/// revalidation (same id) keeps Search exactly as it was, while a
+/// sign-out, a direct switch, or signing in afterwards is a different
+/// scope.
+struct SearchScreenAccountScope: Hashable {
+    let accountID: String?
+}
+
+/// Search, keyed to the account scope (find 262B review B1).
+///
+/// The custom Search tab stays mounted once visited, its root is
+/// re-assigned the same empty route on sign-out, and the tab bar itself
+/// is a device preference, so the content's @State used to survive a
+/// sign-out or switch in the same launch: the next identity saw the
+/// departing identity's typed query in the field (and submitting or
+/// opening a result recorded it straight back into the purged recents),
+/// plus the recent people loaded once at first appearance. Keying the
+/// content to the account scope gives every scope a fresh screen: query,
+/// scope chips, in-flight search, dismissed error, chip counts, recent
+/// people and field focus all start again, and recent people are
+/// re-read from defaults the funnel has already purged synchronously
+/// (the purge runs in the account write, before SwiftUI re-renders).
+/// Within one scope nothing changes: the tab keeps its query and
+/// navigation as before, and the pushed and overlay presentations get
+/// the same guarantee without RootView knowing about Search.
 struct SearchScreen: View {
+    let route: SearchRoute
+    var presentation: SearchPresentation = .pushed
+    var overlay: SearchOverlayContext? = nil
+    @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        SearchScreenContent(route: route, presentation: presentation, overlay: overlay)
+            .id(SearchScreenAccountScope(accountID: app.auth.account?.accountId))
+    }
+}
+
+private struct SearchScreenContent: View {
     let route: SearchRoute
     var presentation: SearchPresentation = .pushed
     /// Overlay mode only: the panel's close/open-destination context, handed in

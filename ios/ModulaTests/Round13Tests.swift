@@ -104,4 +104,66 @@ final class Round13Tests: XCTestCase {
         XCTAssertEqual(DiscoverSearchRecents.load(defaults: defaults), [])
         XCTAssertNil(defaults.object(forKey: DiscoverSearchRecents.key))
     }
+
+    /// Find 262B review B1: the mounted custom Search tab kept its typed
+    /// query and its once-loaded recent people across a sign-out or
+    /// switch, because the tab stays mounted and its root is re-assigned
+    /// the same empty route. Search content is now keyed to this scope,
+    /// so SwiftUI builds a fresh screen per scope. The scope contract is
+    /// what a unit test can pin: a same-account revalidation must not
+    /// reset Search, while signed out, the departing identity and the
+    /// next identity are three different scopes. The view lifecycle
+    /// itself (a mounted tab actually rebuilding) is device QA.
+    func testSearchAccountScopeResetsOnlyWhenTheIdentityChanges() {
+        let departing = SearchScreenAccountScope(accountID: "account-a")
+        XCTAssertEqual(departing, SearchScreenAccountScope(accountID: "account-a"),
+                       "a same-account revalidation keeps the mounted Search as it was")
+        XCTAssertNotEqual(departing, SearchScreenAccountScope(accountID: nil),
+                          "signing out is a new scope, so the typed query goes with the identity")
+        XCTAssertNotEqual(SearchScreenAccountScope(accountID: nil),
+                          SearchScreenAccountScope(accountID: "account-b"),
+                          "signing in afterwards starts fresh again")
+        XCTAssertNotEqual(departing, SearchScreenAccountScope(accountID: "account-b"),
+                          "a direct switch never hands the previous screen to the next identity")
+    }
+
+    /// The other half of B1: the fresh screen re-reads recent people from
+    /// defaults, and the real purge has already removed them (and the
+    /// saved searches beside them), so the reload cannot show the
+    /// departing identity's people and the next identity's first opened
+    /// person is stored alone.
+    func testAccountPurgeLeavesNoSearchPeopleOrSavedSearchesToReload() throws {
+        let (defaults, _) = try recentsDefaults()
+        XCTAssertEqual(SearchRecentPeople.key, "search.recentPeople.v1")
+        for key in [SearchRecentPeople.key, "search.saved.v1"] {
+            XCTAssertEqual(AccountScopedDefaultsPurge.accountKeys.filter { $0 == key }.count, 1,
+                           "each Search identity key must be in the purge exactly once")
+        }
+        SearchRecentPeople.record(
+            SearchRecentPerson(id: "departing", routeID: "departing", displayName: "Departing Person",
+                               handle: "departing", avatarURL: nil),
+            defaults: defaults)
+        defaults.set("departing saved", forKey: "search.saved.v1")
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("find262b-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: tempRoot) }
+
+        AccountScopedDefaultsPurge.purge(
+            defaults: defaults,
+            widgetDefaults: nil,
+            diskDirectories: [],
+            temporaryDirectory: tempRoot
+        )
+
+        XCTAssertEqual(SearchRecentPeople.load(defaults: defaults), [],
+                       "the re-keyed screen reloads no previous people")
+        XCTAssertNil(defaults.object(forKey: "search.saved.v1"))
+        SearchRecentPeople.record(
+            SearchRecentPerson(id: "next", routeID: "next", displayName: "Next Person",
+                               handle: "next", avatarURL: nil),
+            defaults: defaults)
+        XCTAssertEqual(SearchRecentPeople.load(defaults: defaults).map(\.id), ["next"],
+                       "only the next identity's own person is stored")
+    }
 }
