@@ -5075,12 +5075,10 @@ final class ModuleStoreTests: XCTestCase {
         platforms: ["ios"], betaClassification: nil, installability: .init(status: "available", reasonCode: nil, reason: nil))
 
     private func state(_ status: String?, version: String? = "1.7.0", op: ModuleOperation? = nil, bundled: Bool = true,
-                       bundledVersion: String? = "1.7.0", signedIn: Bool = true, product: CatalogueProduct = vault,
-                       declarativeHost: Bool = false) -> ModulePrimaryAction {
+                       bundledVersion: String? = "1.7.0", signedIn: Bool = true, product: CatalogueProduct = vault) -> ModulePrimaryAction {
         ModuleDetailPresentation(product: product,
                                  installation: status.map { ModuleInstallation(moduleId: product.moduleId, status: $0, version: version) },
-                                 operation: op, bundled: bundled, bundledVersion: bundledVersion, signedIn: signedIn,
-                                 declarativeHost: declarativeHost).primaryAction
+                                 operation: op, bundled: bundled, bundledVersion: bundledVersion, signedIn: signedIn).primaryAction
     }
 
     func testPrimaryActionFollowsServerInstallState() {
@@ -5096,22 +5094,59 @@ final class ModuleStoreTests: XCTestCase {
                        "A newer registry release is offered even when the bundled module code is labelled older")
         XCTAssertEqual(state("enabled", version: "1.7.0", bundledVersion: "1.6.0"), .open, "Up to date with the registry's latest")
         XCTAssertEqual(state(nil, op: .installing), .installing)
-        XCTAssertEqual(state(nil, bundled: false), .unavailable)
+        XCTAssertEqual(state(nil, bundled: false), .install,
+                       "A published iOS module installs on runtime capability, not a bundled id")
+        XCTAssertEqual(state("enabled", bundled: false), .open)
         let local = CatalogueProduct(
             moduleId: "digital.modula.basic-echo", productKind: "module", name: "Basic Echo", description: "Local",
             publisherId: "modula", publisherName: "Modula", latestVersion: "0.1.0", status: "published", installable: true,
             platforms: ["ios"], betaClassification: "local-development", installability: .init(status: "installable", reasonCode: nil, reason: nil))
-        XCTAssertEqual(state(nil, bundled: false, product: local, declarativeHost: true), .install,
+        XCTAssertEqual(state(nil, bundled: false, product: local ), .install,
                        "A declarative local package can install without bundled React Native code")
-        XCTAssertEqual(state(nil, bundled: false, signedIn: false, product: local, declarativeHost: true), .signIn)
-        XCTAssertEqual(state("enabled", version: "0.1.0", bundled: false, product: local, declarativeHost: true), .open)
+        XCTAssertEqual(state(nil, bundled: false, signedIn: false, product: local ), .signIn)
+        XCTAssertEqual(state("enabled", version: "0.1.0", bundled: false, product: local ), .open)
         XCTAssertEqual(state("enabled", version: "0.1.0", bundled: false, bundledVersion: nil, product: CatalogueProduct(
             moduleId: local.moduleId, productKind: local.productKind, name: local.name, description: local.description,
             publisherId: local.publisherId, publisherName: local.publisherName, latestVersion: "0.1.1", status: local.status,
             installable: true, platforms: local.platforms, betaClassification: "local-development",
-            installability: local.installability), declarativeHost: true), .update)
+            installability: local.installability) ), .update)
         XCTAssertTrue(ModuleVersion.isOlder("1.9.2", than: "1.10.0"))
         XCTAssertFalse(ModuleVersion.isOlder("1.7.0", than: "1.7"))
+    }
+
+    func testRuntimeCapabilityGate() {
+        func product(kind: String, platforms: [String]) -> CatalogueProduct {
+            CatalogueProduct(moduleId: "example.thing", productKind: kind, name: "Thing", description: "",
+                             publisherId: "example", publisherName: "Example", latestVersion: "1.0.0",
+                             status: "published", installable: true, platforms: platforms,
+                             betaClassification: nil,
+                             installability: .init(status: "available", reasonCode: nil, reason: nil))
+        }
+        // Packaged kinds this host dispatches, bundled or not.
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "module", platforms: ["ios"]), hasBundledCode: false))
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "game", platforms: ["iOS"]), hasBundledCode: false))
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "modules", platforms: []), hasBundledCode: false),
+                      "No declared platforms is not a declaration against iOS")
+        // Declared for other platforms only: never offered here.
+        XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "module", platforms: ["android"]), hasBundledCode: false))
+        XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "module", platforms: ["web"]), hasBundledCode: true))
+        // Kinds with no native package verifier stay fail-closed unless
+        // code for them genuinely ships in the app.
+        XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "panel", platforms: ["ios"]), hasBundledCode: false))
+        XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "plugin", platforms: ["ios"]), hasBundledCode: false))
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "panel", platforms: ["ios"]), hasBundledCode: true))
+        XCTAssertEqual(state(nil, bundled: false, product: product(kind: "module", platforms: ["android"])), .unavailable)
+        XCTAssertEqual(state(nil, bundled: false, product: product(kind: "panel", platforms: ["ios"])), .unavailable)
+    }
+
+    func testEligibilityFreshnessExpires() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(ModuleEligibilityFreshness.isFresh(checkedAt: now, now: now))
+        XCTAssertTrue(ModuleEligibilityFreshness.isFresh(checkedAt: now.addingTimeInterval(-14 * 60), now: now))
+        XCTAssertFalse(ModuleEligibilityFreshness.isFresh(checkedAt: now.addingTimeInterval(-15 * 60), now: now),
+                       "A revocation must be noticed, not cached for the session")
+        XCTAssertFalse(ModuleEligibilityFreshness.isFresh(checkedAt: now.addingTimeInterval(60), now: now),
+                       "A future stamp is not fresh evidence")
     }
 
     func testListingDecodesMarketplaceAndToleratesMissingFields() throws {
