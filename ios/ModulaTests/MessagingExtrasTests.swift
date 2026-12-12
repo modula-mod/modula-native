@@ -629,6 +629,44 @@ final class Find181EncryptedSearchTests: XCTestCase {
         XCTAssertTrue(MessagingStore.searchHitsExcludingEncrypted(hits) { _ in true }.isEmpty)
     }
 
+    /// B1: a page filtered to empty while the server has more must keep
+    /// searching older pages, within a bound, and the explicit
+    /// continuation must still be available when the bound is reached.
+    /// Pure decision only — no network stub, so no wire claim.
+    func testEmptyFilteredGlobalPageKeepsSearchingWithinBound() {
+        // First page all encrypted here: no allowed hits, hasMore, a
+        // fresh cursor. This is the case that used to strand everything.
+        XCTAssertTrue(MessagingStore.historySearchShouldFetchNextPage(
+            newAllowedHitCount: 0, pagesFetched: 1,
+            hasMore: true, nextCursor: "c2", previousCursor: nil))
+        // Same for a later empty page, right up to the cap.
+        XCTAssertTrue(MessagingStore.historySearchShouldFetchNextPage(
+            newAllowedHitCount: 0, pagesFetched: MessagingStore.historySearchPagesPerBatch - 1,
+            hasMore: true, nextCursor: "c9", previousCursor: "c8"))
+        // At the cap the batch stops — never an unbounded loop — but the
+        // continuation is real, so the older-messages control remains.
+        XCTAssertFalse(MessagingStore.historySearchShouldFetchNextPage(
+            newAllowedHitCount: 0, pagesFetched: MessagingStore.historySearchPagesPerBatch,
+            hasMore: true, nextCursor: "c10", previousCursor: "c9"))
+        XCTAssertTrue(MessagingStore.historySearchHasContinuation(
+            hasMore: true, nextCursor: "c10", previousCursor: "c9"))
+        XCTAssertEqual(MessagingStore.historySearchPagesPerBatch, 10)
+        // A page that contributed allowed hits ends the batch as before;
+        // normal last-hit paging takes it from there.
+        XCTAssertFalse(MessagingStore.historySearchShouldFetchNextPage(
+            newAllowedHitCount: 1, pagesFetched: 1,
+            hasMore: true, nextCursor: "c2", previousCursor: nil))
+        // Nothing older, or a cursor that cannot advance, never pages.
+        let deadEnds: [(Bool, String?, String?)] = [(false, "c2", nil), (true, nil, "c1"), (true, "c1", "c1")]
+        for (hasMore, next, previous) in deadEnds {
+            XCTAssertFalse(MessagingStore.historySearchHasContinuation(
+                hasMore: hasMore, nextCursor: next, previousCursor: previous))
+            XCTAssertFalse(MessagingStore.historySearchShouldFetchNextPage(
+                newAllowedHitCount: 0, pagesFetched: 1,
+                hasMore: hasMore, nextCursor: next, previousCursor: previous))
+        }
+    }
+
     /// Either signal alone refuses: the local enablement record, and
     /// the persisted server state. The query is not even retained.
     func testSearchThreadRefusesEncryptedChatOnEitherSignal() async {

@@ -366,6 +366,9 @@ struct ConversationListView: View {
                 Text("You'll stop getting messages from this group.")
             }
             .task {
+                // Find 181a: a chat encrypted since its global hits loaded
+                // loses them on return to the inbox, not only on re-search.
+                app.messaging.pruneEncryptedHistoryHits()
                 #if DEBUG
                 if MessagingDebugFixture.isEnabled {
                     if app.messaging.conversations.isEmpty {
@@ -805,7 +808,8 @@ struct ConversationListView: View {
         }
         let searching = !app.messaging.conversationQuery.trimmingCharacters(in: .whitespaces).isEmpty
         let showHistoryBlock = searching && app.messaging.capabilities.historySearch
-            && (app.messaging.historyState == .loading || !app.messaging.historyHits.isEmpty || {
+            && (app.messaging.historyState == .loading || !app.messaging.historyHits.isEmpty
+                || app.messaging.historySearchCanSearchOlder || {
                 if case .failed = app.messaging.historyState { return true }
                 return false
             }())
@@ -993,6 +997,23 @@ struct ConversationListView: View {
                         Task { await app.messaging.loadMoreHistory() }
                     }
                 }
+            }
+            if app.messaging.historySearchCanSearchOlder {
+                // Find 181a B1: the bounded batch stopped with older pages
+                // left (or normal paging has more). Say so and offer the
+                // next batch explicitly — an empty filtered page has no
+                // last hit whose appearance could trigger paging.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Older messages have not been searched yet.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Search older messages") {
+                        Task { await app.messaging.loadMoreHistory() }
+                    }
+                }
+                .padding(.vertical, 4)
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("messages.inbox.history.older")
             }
         } header: {
             Text("From your history")
