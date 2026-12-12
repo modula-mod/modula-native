@@ -759,3 +759,48 @@ final class AudioRoomHonestyTests: XCTestCase {
         XCTAssertNotEqual(AudioRoomClipsState.loaded(roomID: "b", request: 2, clips: []), loading)
     }
 }
+
+
+/// Finds 376 / 379 / 387: layered theatre chrome, the keyboard popover
+/// decision, and the graded inbox pull. Policies only; no simulator run.
+final class Finds376379387Tests: XCTestCase {
+    func testTheatreLayersAreIndependent() {
+        var layout = LiveTheatreLayout()
+        XCTAssertTrue(layout.isFull)
+        layout.hideControls()
+        XCTAssertFalse(layout.showsControls)
+        XCTAssertTrue(layout.showsSocialPanel, "hiding controls never takes the comments")
+        layout.setSocialPanel(false)
+        layout.showControls()
+        XCTAssertTrue(layout.showsControls)
+        XCTAssertFalse(layout.showsSocialPanel, "restoring controls never forces comments back")
+        XCTAssertFalse(layout.isFull)
+        layout.showEverything()
+        XCTAssertEqual(layout, LiveTheatreLayout())
+    }
+
+    func testAttachTrayFloatsOnlyOverALiveKeyboard() {
+        XCTAssertEqual(ComposerAttachPresentation.resolve(keyboardUp: true), .keyboardPopover)
+        XCTAssertEqual(ComposerAttachPresentation.resolve(keyboardUp: false), .docked)
+        // In-field options keep the keyboard; leaving the field resigns it.
+        XCTAssertTrue(ComposerAttachPresentation.optionKeepsKeyboard(id: "link", showsFormatting: true))
+        XCTAssertTrue(ComposerAttachPresentation.optionKeepsKeyboard(id: "code", showsFormatting: true))
+        XCTAssertFalse(ComposerAttachPresentation.optionKeepsKeyboard(id: "link", showsFormatting: false))
+        XCTAssertFalse(ComposerAttachPresentation.optionKeepsKeyboard(id: "camera", showsFormatting: true))
+        XCTAssertFalse(ComposerAttachPresentation.optionKeepsKeyboard(id: "voice", showsFormatting: true))
+    }
+
+    func testInboxPullDepthGradesOneStage() {
+        XCTAssertEqual(InboxPullStage.resolve(pull: 0, pullToSearch: true), .none)
+        XCTAssertEqual(InboxPullStage.resolve(pull: 69, pullToSearch: true), .none)
+        XCTAssertEqual(InboxPullStage.resolve(pull: 70, pullToSearch: true), .refresh)
+        XCTAssertEqual(InboxPullStage.resolve(pull: 149, pullToSearch: true), .refresh)
+        XCTAssertEqual(InboxPullStage.resolve(pull: 150, pullToSearch: true), .search)
+        XCTAssertEqual(InboxPullStage.resolve(pull: 400, pullToSearch: true), .search)
+        // Gestures setting off: no deep stage, a long pull still refreshes.
+        XCTAssertEqual(InboxPullStage.resolve(pull: 400, pullToSearch: false), .refresh)
+        XCTAssertNil(InboxPullStage.none.releaseTitle)
+        XCTAssertNotNil(InboxPullStage.refresh.releaseTitle)
+        XCTAssertNotNil(InboxPullStage.search.releaseTitle)
+    }
+}

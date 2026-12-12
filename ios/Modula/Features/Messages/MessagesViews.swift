@@ -4,6 +4,49 @@ import SwiftUI
 import Translation
 import UIKit
 
+/// Find 387: pull depth grades the reveal in the Chats inbox, the one
+/// list with no system pull-to-refresh to conflict with (a spinner and
+/// pull-to-search used to fight over the same pull). A shallow pull
+/// refreshes, a deep one focuses search, and the stage is named on
+/// screen before release, so depth is never a guess. Both actions are
+/// also visible taps in the title menu, and the search field itself is
+/// always on screen; the pull is an accelerator only. The shared pull
+/// chooser (ModulaPullActions) is deliberately untouched: it grades by
+/// sideways slide, this grades by depth, and they never share a list.
+enum InboxPullStage: Equatable, Sendable {
+    case none
+    case refresh
+    case search
+
+    static let refreshDistance: CGFloat = 70
+    /// The inbox's long-standing pull-to-search distance.
+    static let searchDistance: CGFloat = 150
+
+    /// With pull-to-search off in Settings > Gestures there is no deep
+    /// stage at all: any committed pull simply refreshes.
+    static func resolve(pull: CGFloat, pullToSearch: Bool) -> Self {
+        if pullToSearch, pull >= searchDistance { return .search }
+        if pull >= refreshDistance { return .refresh }
+        return .none
+    }
+
+    var releaseTitle: String? {
+        switch self {
+        case .none: nil
+        case .refresh: "Release to refresh"
+        case .search: "Release to search"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .none: "arrow.down"
+        case .refresh: "arrow.clockwise"
+        case .search: "magnifyingglass"
+        }
+    }
+}
+
 struct MessagesRootView: View {
     let route: MessagesRoute
     @Environment(AppEnvironment.self) private var app
@@ -125,7 +168,12 @@ struct ConversationListView: View {
     @State private var leaveConfirm: Conversation?
     /// Round 61: bumps focus the search field (pull further down, the create menu, the hub).
     @State private var searchFocusTick = 0
-    @State private var pullArmed = false
+    @State private var pullStage: InboxPullStage = .none
+    @State private var pullInteracting = false
+    @State private var pullRefreshing = false
+    /// Settings > Gestures. Off removes the deep search stage; the
+    /// visible search field and title menu are untouched.
+    @AppStorage("settings.gestures.pullToSearch") private var pullToSearch = true
 
     private enum InboxDestination: Hashable, Identifiable {
         case archived, hidden, folder(String)
@@ -419,10 +467,10 @@ struct ConversationListView: View {
 
     private func inboxPresentations<Content: View>(_ content: Content) -> some View {
         content
-            // No .refreshable here: the pull-to-search gesture (150 pt) also
-            // passes the refresh threshold, so one pull focused search AND
-            // showed the refresh spinner in the overscroll gap. The inbox
-            // re-polls every 20-30 s and has an inline retry banner instead.
+            // No .refreshable here: the system spinner and pull-to-search
+            // fought over the same pull. Find 387 grades that pull by
+            // depth instead (shallow refresh, deep search, one action on
+            // release); the inbox also re-polls every 20-30 s.
             .sheet(isPresented: $showCompose) {
                 Group {
                     // Shared-sheet step 5.
@@ -553,6 +601,17 @@ struct ConversationListView: View {
                                 Label(name, systemImage: "folder")
                             }
                         }
+                    }
+                }
+                // Find 387: the graded pull's two actions as plain taps,
+                // so the gesture is never the only route to either.
+                Section {
+                    Button { refreshInbox() } label: {
+                        Label("Refresh chats", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(pullRefreshing)
+                    Button { searchFocusTick &+= 1 } label: {
+                        Label("Search chats", systemImage: "magnifyingglass")
                     }
                 }
             } label: {
@@ -885,16 +944,27 @@ struct ConversationListView: View {
             } action: { _, collapsed in
                 titleCollapsed = collapsed
             }
-            // Round 61: pull down past the refresh point to focus search (one tick when armed).
-            .onScrollGeometryChange(for: Bool.self) { geo in
-                geo.contentOffset.y + geo.contentInsets.top < -Self.pullToSearchDistance
-            } action: { _, armed in
-                if armed, !pullArmed {
-                    HapticEngine.shared.play(.selection)
-                    searchFocusTick &+= 1
-                }
-                pullArmed = armed
+            // Find 387: depth grades the stage, release commits exactly
+            // one action. Stage, not pixels, so state flips twice a pull
+            // at most; a tick marks each stage the finger reaches.
+            .onScrollGeometryChange(for: InboxPullStage.self) { geo in
+                InboxPullStage.resolve(pull: -(geo.contentOffset.y + geo.contentInsets.top),
+                                       pullToSearch: pullToSearch)
+            } action: { _, stage in
+                guard pullInteracting, !pullRefreshing, stage != pullStage else { return }
+                pullStage = stage
+                if stage != .none { HapticEngine.shared.play(.selection) }
             }
+            .onScrollPhaseChange { _, phase in
+                let touching = phase == .interacting || phase == .tracking
+                if touching {
+                    pullInteracting = true
+                } else if pullInteracting {
+                    pullInteracting = false
+                    commitInboxPull()
+                }
+            }
+            .overlay(alignment: .top) { inboxPullIndicator }
             // Round 61: tapping Chats in the dock again scrolls to the top, or (already at the
             // top) jumps to the first unread chat.
             .onChange(of: hub?.inboxReselectTick ?? 0) { _, _ in
@@ -915,7 +985,55 @@ struct ConversationListView: View {
     }
 
     static let topRowID = "messages.inbox.top"
-    static let pullToSearchDistance: CGFloat = 150
+
+    /// Find 387: the stage named before release, then honest progress
+    /// while the real inbox poll runs. Never takes touches.
+    @ViewBuilder
+    private var inboxPullIndicator: some View {
+        Group {
+            if pullRefreshing {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Refreshing chats")
+                }
+            } else if let title = pullStage.releaseTitle {
+                Label(title, systemImage: pullStage.symbol)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 12)
+        .frame(minHeight: 36)
+        .modulaGlass(in: Capsule(), interactive: false)
+        .padding(.top, 8)
+        .opacity(pullRefreshing || pullStage != .none ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: pullStage)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func commitInboxPull() {
+        let stage = pullStage
+        pullStage = .none
+        switch stage {
+        case .none:
+            break
+        case .refresh:
+            refreshInbox()
+        case .search:
+            HapticEngine.shared.play(.navigation)
+            searchFocusTick &+= 1
+        }
+    }
+
+    private func refreshInbox() {
+        guard !pullRefreshing else { return }
+        pullRefreshing = true
+        Task {
+            await app.messaging.pollInbox()
+            pullRefreshing = false
+        }
+    }
 
     @ViewBuilder
     private func inboxRow(_ conversation: Conversation, lastID: ConversationID?) -> some View {
