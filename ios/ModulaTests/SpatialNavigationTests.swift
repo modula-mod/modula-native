@@ -764,4 +764,52 @@ final class SpatialSearchTests: XCTestCase {
         XCTAssertEqual(navigation.selectedTab, .discover, "Classic routing still lands Search on Discover")
         XCTAssertEqual(navigation.path(for: .discover).last, .search(.root(nil)))
     }
+
+    // MARK: Cluster 3 — Search arrives with its route
+
+    func testSpatialSearchKeepsQueryAndSection() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.open(.search(.section(.topics, "design")))
+        XCTAssertTrue(navigation.spatial.isSearchOpen)
+        XCTAssertEqual(navigation.spatialSearchRoute, .section(.topics, "design"))
+        let first = navigation.spatialSearchRequest
+        navigation.open(.search(.section(.topics, "design")))
+        XCTAssertGreaterThan(navigation.spatialSearchRequest, first, "Same request again still reseeds the screen")
+    }
+
+    func testSearchQueuedFromSheetOpensWhenSheetClears() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.presented = .commandCenter
+        navigation.openWhenPresentationClears(.search(.root("vault")))
+        XCTAssertFalse(navigation.spatial.isSearchOpen)
+        navigation.presented = nil
+        XCTAssertTrue(navigation.spatial.isSearchOpen)
+        XCTAssertEqual(navigation.spatialSearchRoute, .root("vault"))
+    }
+
+    func testNewerQueuedRouteReplacesOlderAndSignOutDropsIt() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.presented = .commandCenter
+        navigation.openWhenPresentationClears(.search(.root("old")))
+        navigation.openWhenPresentationClears(.search(.root("new")))
+        navigation.presented = nil
+        XCTAssertEqual(navigation.spatialSearchRoute, .root("new"))
+        navigation.presented = .commandCenter
+        navigation.openWhenPresentationClears(.search(.root("departing")))
+        navigation.resetAllForSignOut()
+        XCTAssertFalse(navigation.spatial.isSearchOpen)
+        XCTAssertEqual(navigation.spatialSearchRoute, .root(nil))
+    }
+
+    func testRecentCommandDoesNotMatchUnrelatedQuery() {
+        let recent = ModulaCommand(id: "open.saved", title: "Saved", icon: .init("bookmark"),
+                                   category: .open, action: .routeOpen(.saved(.root)))
+        let match = ModulaCommand(id: "search.modula", title: "Search Modula", icon: .init("magnifyingglass"),
+                                  category: .search, action: .searchStart(query: nil))
+        let results = CommandMatcher.match(query: "search", in: [recent, match], recentIDs: [recent.id])
+        XCTAssertEqual(results.map(\.command.id), [match.id])
+    }
 }

@@ -441,7 +441,7 @@ struct CommandCenterView: View {
     }
 
     private func openSearch() {
-        app.navigation.open(.search(.root(nil)))
+        app.navigation.openWhenPresentationClears(.search(.root(nil)))
         dismiss()
     }
 
