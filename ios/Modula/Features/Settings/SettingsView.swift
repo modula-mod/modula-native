@@ -423,9 +423,13 @@ struct SettingsView: View {
         // Liquid Glass search capsule pinned under the nav bar (replaces the system `.searchable`
         // field, which rendered as a flat grey rounded rect). Same query → same results.
         .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented, onSubmit: openTopResult))
-        .onChange(of: query) { _, _ in scheduleSearchDebounce() }
+        .onChange(of: query) { _, q in
+            if !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { ModulaTips.settingsSearched() }
+            scheduleSearchDebounce()
+        }
         .onChange(of: debouncedQuery) { _, q in searchGroups = groupedSearchItems(for: q) }
         .task {
+            ModulaTips.settingsOpened()
             await refreshIntelligenceStatus()
             guard app.auth.account != nil else { return }
             await app.profile.loadIfNeeded(
@@ -484,6 +488,7 @@ struct SettingsView: View {
                         }
                     } else {
                         let totalResults = groups.reduce(0) { $0 + $1.items.count }
+                        let values = searchValues // find 63: read once per render, not per row
                         Text("\(totalResults) result\(totalResults == 1 ? "" : "s")")
                             .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                             .contentTransition(.numericText())
@@ -491,7 +496,7 @@ struct SettingsView: View {
                         ForEach(Array(groups.enumerated()), id: \.element.category) { gi, group in
                             SettingsGroup(title: group.category) {
                                 ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category), symbol: item.symbol, highlight: query) {
+                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category, values: values), symbol: item.symbol, highlight: query) {
                                         SettingsRecentSearches.add(query)
                                         openSearchResult(item)
                                     }
@@ -518,6 +523,8 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.heading")
 
                     settingsHeader
+
+                    ModulaTipView(tip: SettingsSearchTip())
 
                     if identityAvatarURL == nil, app.auth.account != nil {
                         SettingsGroup(title: "") {
@@ -1165,10 +1172,49 @@ struct SettingsView: View {
             .map { ($0, buckets[$0] ?? []) }
     }
 
-    private func searchSubtitle(_ item: SettingsSearchItem, category: String) -> String {
+    private func searchSubtitle(_ item: SettingsSearchItem, category: String, values: SettingsSearchDetail.Values) -> String {
         let crumb = "Settings › \(category)"
+        // Unavailable destinations claim no scope and no value.
         if item.unavailable { return "\(crumb) · Not available yet" }
-        return item.subtitle.isEmpty ? crumb : "\(crumb) · \(item.subtitle)"
+        return SettingsSearchDetail.subtitle(
+            crumb: crumb, registrySubtitle: item.subtitle,
+            route: item.route, values: values)
+    }
+
+    /// Find 63: the live values a search result may state, read from the
+    /// stores that own them. Nothing server-held is read from a mirror.
+    private var searchValues: SettingsSearchDetail.Values {
+        let a = app.appearance
+        func label(_ raw: String) -> String { raw == "oled" ? "OLED" : raw.capitalized }
+        return SettingsSearchDetail.Values(
+            theme: label(a.theme.rawValue),
+            darkStyle: label(a.darkStyle.rawValue),
+            accent: a.accentTitle,
+            fontFamily: label(a.fontFamily.rawValue),
+            textSize: label(a.textSize.rawValue),
+            density: label(a.density.rawValue),
+            motion: label(a.motion.rawValue),
+            haptics: label(a.haptics.rawValue),
+            iconStyle: label(a.iconStyle.rawValue),
+            interfaceShape: label(a.interfaceShape.rawValue),
+            tabCount: a.tabBar.count,
+            dataSaver: ModulaPreferences.dataSaver,
+            feedMode: switch ModulaPreferences.feedDefaultMode {
+                case .following: "Following"
+                case .forYou: "For You"
+                case .modules: "Modules"
+            },
+            videoQuality: switch ModulaPreferences.videoQuality {
+                case .auto: "Auto"
+                case .saver: "Data saver"
+                case .high: "High"
+            },
+            autoplayPreviews: ModulaPreferences.audioAutoplayPreviews,
+            creatorAudience: switch ModulaPreferences.string(ModulaPreferences.Key.creatorDefaultAudience, "public") {
+                case "followers": "Followers"
+                case "private": "Only me"
+                default: "Everyone"
+            })
     }
 
     private func openAccountOrLogin() {

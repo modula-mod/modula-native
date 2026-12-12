@@ -9,6 +9,13 @@ struct ModulaApp: App {
     @UIApplicationDelegateAdaptor(ModulaAppDelegate.self) private var appDelegate
     @State private var environment = AppEnvironment()
 
+    init() {
+        // Find 60: TipKit configures once, before any tip can render;
+        // a reset requested by an account change or Replay tips is
+        // applied here, the only point resetDatastore() takes effect.
+        ModulaTips.configureAtLaunch()
+    }
+
     var body: some Scene {
         WindowGroup {
             AppGateHost()

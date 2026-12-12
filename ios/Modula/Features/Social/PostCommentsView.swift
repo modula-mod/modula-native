@@ -184,6 +184,39 @@ final class PostCommentsStore {
     private(set) var expandedReplies: Set<SocialCommentID> = []
     /// Top-level comments on the server's first page that this sheet hasn't shown yet.
     private(set) var newCommentCount = 0
+    /// Find 65: new replies to threads being read, fetched but withheld
+    /// per parent until the reader asks. A live update used to reload an
+    /// expanded thread in place, so the words under the reader moved;
+    /// edits and deletions of replies already shown still apply at once
+    /// (a deleted reply must not linger), arrivals wait behind a pill.
+    private(set) var pendingNewReplies: [SocialCommentID: [SocialComment]] = [:]
+
+    /// Pure merge for "N new comments": patch roots already shown, add
+    /// the new ones, keep every loaded reply and older page. The old
+    /// path reloaded page one whole, dropping expanded threads and
+    /// everything paged in. Display order is the view's sort, so no
+    /// position is invented here; the old cursor stays valid and
+    /// loadMore dedupes by id.
+    nonisolated static func mergingFirstPage(current: [SocialComment], fresh: [SocialComment]) -> [SocialComment] {
+        let roots = fresh.filter { $0.parentID == nil }
+        let byID = Dictionary(roots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let known = Set(current.map(\.id))
+        return current.map { $0.parentID == nil ? (byID[$0.id] ?? $0) : $0 }
+            + roots.filter { !known.contains($0.id) }
+    }
+
+    /// Pure thread refresh: shown replies patched, deleted ones dropped,
+    /// arrivals returned withheld instead of inserted.
+    nonisolated static func refreshingThread(
+        current: [SocialComment], parentID: SocialCommentID, fetched: [SocialComment]
+    ) -> (items: [SocialComment], pending: [SocialComment]) {
+        let byID = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let known = Set(current.map(\.id))
+        let items = current.compactMap { item in
+            item.parentID == parentID ? byID[item.id] : item
+        }
+        return (items, fetched.filter { !known.contains($0.id) })
+    }
 
     /// Test seam for the one network call send() makes, so delayed success
     /// and failure can be exercised against the real store. Nil in the app:
@@ -337,6 +370,8 @@ final class PostCommentsStore {
             async let authorHandle: String? = needsAuthor ? (try? await repository.post(id: postID))?.author?.handle : nil
             let page = try await repository.comments(postID: postID, cursor: nil)
             items = page.items
+            pendingNewReplies = [:]
+            newCommentCount = 0
             nextCursor = page.nextCursor
             hasMore = page.hasMore
             isLoading = false
@@ -345,9 +380,16 @@ final class PostCommentsStore {
             if Self.firstPageCache.count > 24, let drop = Self.firstPageCache.keys.first(where: { $0 != postID }) {
                 Self.firstPageCache[drop] = nil
             }
-            // Settings → Feed → "Expand reply threads": open the first few threads together.
+            // Settings → Feed → "Expand reply threads": open the first few
+            // threads together. Find 65: an explicit refresh also reopens
+            // the threads the reader already had open, instead of leaving
+            // them expanded and empty.
+            var threads = page.items.filter { expandedReplies.contains($0.id) }
             if ModulaPreferences.feedShowReplyThreads {
-                let threads = Self.threadsToExpand(page.items)
+                let open = Set(threads.map(\.id))
+                threads += Self.threadsToExpand(page.items).filter { !open.contains($0.id) }
+            }
+            if !threads.isEmpty {
                 await withTaskGroup(of: Void.self) { group in
                     for comment in threads {
                         group.addTask { await self.loadReplies(for: comment) }
@@ -930,6 +972,7 @@ final class PostCommentsStore {
             let replies = try await repository.replies(commentID: comment.id, postID: postID)
             items.removeAll { $0.parentID == comment.id }
             items.append(contentsOf: replies)
+            pendingNewReplies[comment.id] = nil
             expandedReplies.insert(comment.id)
             composerError = nil
         } catch {
@@ -947,11 +990,36 @@ final class PostCommentsStore {
         let known = Set(items.map(\.id))
         let fresh = page.items.filter { $0.parentID == nil && !known.contains($0.id) }.count
         if fresh != newCommentCount { newCommentCount = fresh }
+        // The poll is the no-socket path; expanded threads get the same
+        // withheld-arrivals treatment as a live update, not silence.
+        await refreshExpandedThreads()
     }
 
+    /// The reader asked: merge page one in, keeping threads and pages.
+    /// A failed fetch keeps the pill, so the count is never lost silently.
     func showNewComments() async {
+        guard let page = try? await repository.comments(postID: postID, cursor: nil) else { return }
+        items = Self.mergingFirstPage(current: items, fresh: page.items)
         newCommentCount = 0
-        await load()
+    }
+
+    /// Refetch each expanded thread, withholding arrivals (find 65).
+    /// A thread whose fetch fails keeps what is shown and what waits.
+    private func refreshExpandedThreads() async {
+        for parent in items where expandedReplies.contains(parent.id) && !loadingReplies.contains(parent.id) {
+            guard let replies = try? await repository.replies(commentID: parent.id, postID: postID) else { continue }
+            let result = Self.refreshingThread(current: items, parentID: parent.id, fetched: replies)
+            if result.items != items { items = result.items }
+            pendingNewReplies[parent.id] = result.pending.isEmpty ? nil : result.pending
+        }
+    }
+
+    /// The reader asked for one thread's new replies. Only that thread
+    /// changes; replies read chronologically, so they land at its end.
+    func showPendingReplies(for parentID: SocialCommentID) {
+        guard let pending = pendingNewReplies.removeValue(forKey: parentID) else { return }
+        let known = Set(items.map(\.id))
+        items.append(contentsOf: pending.filter { !known.contains($0.id) })
     }
 
     /// `post.engagement` (counts only): refetch the post so every surface showing it agrees.
@@ -975,10 +1043,9 @@ final class PostCommentsStore {
         let known = Set(items.map(\.id))
         let count = page.items.filter { $0.parentID == nil && !known.contains($0.id) }.count
         if count != newCommentCount { newCommentCount = count }
-        // Expanded threads may have a new / edited reply.
-        for parent in items where expandedReplies.contains(parent.id) && !loadingReplies.contains(parent.id) {
-            await loadReplies(for: parent)
-        }
+        // Expanded threads may have a new / edited reply: edits and
+        // deletions apply, arrivals wait behind the thread's pill.
+        await refreshExpandedThreads()
     }
 
     func collapseAllReplies() {
@@ -1634,6 +1701,27 @@ struct PostCommentsView: View {
                                 commentRow(reply, store: store, indented: true)
                                     // Replies unfold from their parent instead of popping in.
                                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
+                            }
+                            if searchText.isEmpty, let waiting = store.pendingNewReplies[comment.id], !waiting.isEmpty {
+                                Button {
+                                    withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.2)) {
+                                        store.showPendingReplies(for: comment.id)
+                                    }
+                                    HapticEngine.shared.play(.selection)
+                                } label: {
+                                    HStack(spacing: ModulaSpacing.xs) {
+                                        Image(systemName: "arrow.down").font(.caption2.weight(.bold))
+                                        Text(waiting.count == 1 ? "1 new reply" : "\(waiting.count) new replies")
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 36)
+                                    .modulaGlass(in: Capsule(), interactive: true)
+                                    .padding(.leading, 42)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("comments.newRepliesPill")
                             }
                             if !replies.isEmpty || comment.replyCount > 0 {
                                 Button {

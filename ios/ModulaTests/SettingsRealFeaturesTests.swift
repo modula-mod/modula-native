@@ -1168,3 +1168,67 @@ final class ModuleInstalledVersionTests: XCTestCase {
                                                       manifestVersion: ""))
     }
 }
+
+/// Finds 60 + 63: tip reset queue, settings scope and current value.
+final class Finds6063Tests: XCTestCase {
+    func testTipResetIsQueuedOnceAndConsumedOnce() throws {
+        let suite = "finds60.tips.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(ModulaTips.consumeResetPending(defaults: defaults))
+        ModulaTips.requestReset(defaults: defaults)
+        XCTAssertTrue(ModulaTips.suppressedThisLaunch, "nothing shows or records until the wipe")
+        XCTAssertTrue(ModulaTips.consumeResetPending(defaults: defaults))
+        XCTAssertFalse(ModulaTips.consumeResetPending(defaults: defaults), "one wipe, not one per launch")
+    }
+
+    func testScopeOnlyWhereVerified() {
+        XCTAssertEqual(SettingsSearchDetail.scope(for: .appearance(.theme)), .thisPhone)
+        XCTAssertEqual(SettingsSearchDetail.scope(for: .privacy(.appLock)), .thisPhone)
+        XCTAssertEqual(SettingsSearchDetail.scope(for: .account(.root)), .identity)
+        XCTAssertEqual(SettingsSearchDetail.scope(for: .notifications(.quietHours)), .identity)
+        XCTAssertEqual(SettingsSearchDetail.scope(for: .notifications(.push)), .thisPhone)
+        // Mixed roots and information pages claim nothing.
+        XCTAssertNil(SettingsSearchDetail.scope(for: .privacy(.root)))
+        XCTAssertNil(SettingsSearchDetail.scope(for: .notifications(.root)))
+        XCTAssertNil(SettingsSearchDetail.scope(for: .dataStorage(.root)))
+        XCTAssertNil(SettingsSearchDetail.scope(for: .about(.root)))
+        XCTAssertNil(SettingsSearchDetail.scope(for: .root))
+    }
+
+    func testCurrentValuesAreNamedAndServerStateIsNeverGuessed() {
+        var values = SettingsSearchDetail.Values()
+        values.theme = "Dark"
+        values.fontFamily = "Rounded"
+        values.textSize = "Large"
+        values.tabCount = 5
+        values.dataSaver = true
+        values.feedMode = "For You"
+        XCTAssertEqual(SettingsSearchDetail.value(for: .appearance(.theme), values: values), "Now: Dark")
+        XCTAssertEqual(SettingsSearchDetail.value(for: .appearance(.typography), values: values), "Now: Rounded · Large")
+        XCTAssertEqual(SettingsSearchDetail.value(for: .appearance(.tabBar), values: values), "Now: 5 tabs")
+        XCTAssertEqual(SettingsSearchDetail.value(for: .battery(.root), values: values), "Data Saver on")
+        XCTAssertEqual(SettingsSearchDetail.value(for: .feed(.root), values: values), "Opens on: For You")
+        XCTAssertNil(SettingsSearchDetail.value(for: .notifications(.quietHours), values: values),
+                     "server state is not read from a local mirror")
+        XCTAssertNil(SettingsSearchDetail.value(for: .appearance(.accent), values: values),
+                     "an empty value states nothing")
+    }
+
+    func testSubtitlePutsScopeAndValueAfterTheBreadcrumb() {
+        var values = SettingsSearchDetail.Values()
+        values.theme = "System"
+        XCTAssertEqual(
+            SettingsSearchDetail.subtitle(crumb: "Settings › Appearance", registrySubtitle: "Light, dark or system",
+                                          route: .appearance(.theme), values: values),
+            "Settings › Appearance · This phone · Now: System")
+        XCTAssertEqual(
+            SettingsSearchDetail.subtitle(crumb: "Settings › Privacy", registrySubtitle: "People you have blocked",
+                                          route: .privacy(.blocked), values: values),
+            "Settings › Privacy · Your identity · People you have blocked")
+        XCTAssertEqual(
+            SettingsSearchDetail.subtitle(crumb: "Settings › Content", registrySubtitle: "Posts you kept",
+                                          route: nil, values: values),
+            "Settings › Content · Posts you kept", "top-level results keep their old line")
+    }
+}

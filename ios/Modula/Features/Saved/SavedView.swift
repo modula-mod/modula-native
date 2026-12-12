@@ -52,7 +52,11 @@ struct SavedView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("saved.root")
-        .task { await app.saved.load() }
+        .task {
+            await app.saved.load()
+            // Find 60: real count and folder state, after the load.
+            ModulaTips.savedObserved(postCount: app.saved.posts.count, hasFolder: !folders.folders.isEmpty)
+        }
         .modulaRefreshable { await app.saved.load(force: true) }
     }
 
@@ -66,6 +70,8 @@ struct SavedView: View {
                 Text("Saved posts load from your account. Modules and links can’t be saved yet.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                // Inside this section, so an ineligible tip leaves no empty group.
+                if showsPosts, !app.saved.posts.isEmpty { ModulaTipView(tip: SavedFoldersTip()) }
             }
             if showsPosts, !app.saved.posts.isEmpty { folderRail }
             if showsPosts { postsSection }
@@ -107,6 +113,7 @@ struct SavedView: View {
                         if folder == old { folder = String(name.prefix(32)) }
                     } else {
                         folders.create(name)
+                        ModulaTips.savedFolderCreated()
                         if case .some(.some(let postID)) = newFolderFor { folders.assign(postID, to: name) }
                     }
                 }

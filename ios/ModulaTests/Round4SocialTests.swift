@@ -276,3 +276,46 @@ final class StoryAudienceFailClosedTests: XCTestCase {
         XCTAssertEqual(decoded.overlayCaption, "hi")
     }
 }
+
+/// Find 65: new comments and replies wait for the reader.
+final class Find65StableThreadTests: XCTestCase {
+    private func comment(_ id: String, parent: String? = nil, text: String = "x", at: Double = 0) -> SocialComment {
+        SocialComment(id: id, postID: "p", author: nil,
+                      createdAt: Date(timeIntervalSince1970: 1_700_000_000 + at), editedAt: nil,
+                      text: text, parentID: parent, replyCount: 0, liked: false, likeCount: 0, isPending: false)
+    }
+
+    func testShowingNewCommentsKeepsThreadsAndOlderPages() {
+        let current = [comment("a", text: "old"), comment("r1", parent: "a"), comment("older", at: -99)]
+        let fresh = [comment("new", at: 10), comment("a", text: "edited")]
+        let merged = PostCommentsStore.mergingFirstPage(current: current, fresh: fresh)
+        XCTAssertEqual(Set(merged.map(\.id)), ["a", "r1", "older", "new"])
+        XCTAssertEqual(merged.first { $0.id == "a" }?.text, "edited", "shown root patched in place")
+        XCTAssertEqual(merged.filter { $0.id == "a" }.count, 1)
+    }
+
+    func testFirstPageRepliesAreNotSmuggledIn() {
+        let merged = PostCommentsStore.mergingFirstPage(
+            current: [comment("a")], fresh: [comment("a"), comment("sneaky", parent: "a")])
+        XCTAssertEqual(merged.map(\.id), ["a"])
+    }
+
+    func testThreadRefreshWithholdsArrivalsAppliesEditsAndDeletions() {
+        let current = [comment("a"), comment("r1", parent: "a", text: "old"),
+                       comment("gone", parent: "a"), comment("other", parent: "b")]
+        let fetched = [comment("r1", parent: "a", text: "edited"), comment("r2", parent: "a", at: 5)]
+        let result = PostCommentsStore.refreshingThread(current: current, parentID: "a", fetched: fetched)
+        XCTAssertEqual(result.items.map(\.id), ["a", "r1", "other"],
+                       "deleted reply dropped, other threads untouched, arrival not inserted")
+        XCTAssertEqual(result.items.first { $0.id == "r1" }?.text, "edited")
+        XCTAssertEqual(result.pending.map(\.id), ["r2"])
+    }
+
+    func testThreadRefreshWithNothingNewWaitsForNothing() {
+        let current = [comment("a"), comment("r1", parent: "a")]
+        let result = PostCommentsStore.refreshingThread(current: current, parentID: "a",
+                                                         fetched: [comment("r1", parent: "a")])
+        XCTAssertEqual(result.items, current)
+        XCTAssertTrue(result.pending.isEmpty)
+    }
+}

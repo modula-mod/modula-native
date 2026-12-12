@@ -279,6 +279,11 @@ enum AccountScopedDefaultsPurge {
                 try? fileManager.removeItem(at: item)
             }
         }
+        // Find 60: TipKit's datastore is app-wide and can only be wiped
+        // before configure(), so the departing identity's tip visits,
+        // dismissals and parameters are queued for deletion at the next
+        // launch and tips are suppressed until then (ModulaTips).
+        ModulaTips.requestReset(defaults: defaults)
     }
 }
 
