@@ -536,6 +536,10 @@ final class MolibooChatModel {
     var draft = ""
     private(set) var phase: MolibooChatPhase = .composing
     private(set) var lastSent = ""
+    /// The one chat run actually in flight, identified so the alive
+    /// figure can say "Working" only while a real run exists (A3).
+    /// Nil the moment it finishes, fails or is cancelled.
+    private(set) var activeRunID: String?
     private var task: Task<Void, Never>?
     let backend: (any MolibooChatBackend)?
 
@@ -549,6 +553,7 @@ final class MolibooChatModel {
         guard !text.isEmpty, canSend else { return }
         guard let backend else { phase = .unavailable("Chat isn't available in this build."); return }
         lastSent = text; draft = ""; phase = .submitting
+        let runID = UUID().uuidString; activeRunID = runID
         onSent()
         task?.cancel()
         task = Task { [weak self] in
@@ -565,11 +570,12 @@ final class MolibooChatModel {
             } catch {
                 self?.phase = .failed("Couldn't reach your Moliboo. Try again.")
             }
+            if self?.activeRunID == runID { self?.activeRunID = nil }
         }
     }
 
-    func reset() { task?.cancel(); phase = .composing }
-    func cancel() { task?.cancel(); task = nil; if phase == .awaiting || phase == .submitting { phase = .composing } }
+    func reset() { task?.cancel(); activeRunID = nil; phase = .composing }
+    func cancel() { task?.cancel(); task = nil; activeRunID = nil; if phase == .awaiting || phase == .submitting { phase = .composing } }
 }
 
 // MARK: - Daily goals, week strip, mini-game rewards, feelings (2D, local only)

@@ -335,6 +335,14 @@
       "stiffness": 140,
       "damping": 9,
       "max": 0.14
+    },
+    {
+      "id": "faceLag",
+      "bone": "face",
+      "channel": "rotationDeg",
+      "stiffness": 120,
+      "damping": 9,
+      "max": 10
     }
   ],
   "gaze": {
@@ -501,6 +509,190 @@
             {
               "t": 1.1,
               "v": -0.12,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "glideFast",
+      "layer": "locomotion",
+      "blend": "additive",
+      "duration": 0.65,
+      "loop": true,
+      "tempoScaled": true,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "body",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.325,
+              "v": -0.09,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.65,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 13,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.65,
+              "v": 13,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "scaleY",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.325,
+              "v": 0.08,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.65,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "tailTip",
+          "channel": "x",
+          "keys": [
+            {
+              "t": 0,
+              "v": -0.18,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.325,
+              "v": -0.08,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.65,
+              "v": -0.18,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bounce",
+      "layer": "locomotion",
+      "blend": "additive",
+      "duration": 0.8,
+      "loop": false,
+      "tempoScaled": true,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "body",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.16,
+              "v": 0.035,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.42,
+              "v": -0.22,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.68,
+              "v": 0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "scaleY",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.16,
+              "v": -0.1,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.42,
+              "v": 0.08,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.68,
+              "v": -0.06,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "tailTip",
+          "channel": "x",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.42,
+              "v": 0.1,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
               "ease": "easeInOut"
             }
           ]
@@ -1006,7 +1198,7 @@
     ]
   },
   "provenance": {
-    "source": "A1 family skeleton; a wisp glides, it never grows legs",
-    "artStatus": "skeleton-example-not-final-art; native:eye/narrow and native:brow still to draw in A2"
+    "source": "A1 family skeleton; A3 resident wiring adds fast glide and bounce, a wisp never grows legs",
+    "artStatus": "first resident art, not final; charm judged on phone"
   }
 }

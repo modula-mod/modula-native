@@ -82,6 +82,13 @@ struct MolibooRigPersonality: Equatable, Sendable {
     static let neutral = MolibooRigPersonality(
         tempo: 1, amplitude: 1, bounce: 0.5, blinkInterval: 3.7, gazeLag: 0.14,
         curiosity: 0.5, shyness: 0.3, mischief: 0.3, recovery: 1)
+
+    var patch: MolibooRigPersonalityPatch {
+        MolibooRigPersonalityPatch(tempo: tempo, amplitude: amplitude, bounce: bounce,
+                                   blinkInterval: blinkInterval, gazeLag: gazeLag,
+                                   curiosity: curiosity, shyness: shyness,
+                                   mischief: mischief, recovery: recovery)
+    }
 }
 
 /// A personality as it may appear in JSON or as a caller override: any
@@ -257,7 +264,13 @@ struct MolibooRig: Codable, Equatable, Sendable {
     /// (`Tools/moliboo/rig/examples/grounded-blob.rig.json`) so the app
     /// can never drift from the golden frames. Nil, honestly, if missing.
     static func groundedBlobPrototype(bundle: Bundle = .main) -> MolibooRig? {
-        guard let url = bundle.url(forResource: "grounded-blob.rig", withExtension: "json"),
+        bundled("grounded-blob.rig", bundle: bundle)
+    }
+
+    /// One bundled family rig, from the single source in
+    /// `Tools/moliboo/rig/examples`. Nil, honestly, if missing or refused.
+    static func bundled(_ resource: String, bundle: Bundle = .main) -> MolibooRig? {
+        guard let url = bundle.url(forResource: resource, withExtension: "json"),
               let data = try? Data(contentsOf: url) else { return nil }
         return try? decode(data)
     }

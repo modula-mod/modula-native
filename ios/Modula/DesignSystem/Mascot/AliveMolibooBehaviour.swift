@@ -86,6 +86,18 @@ enum AliveMolibooExpression: String, Equatable, Sendable {
     case neutral, smile, laugh, tease, shy
 }
 
+/// How this body actually moves, in words. A wisp glides and a sprite
+/// flutters; the plan must never label them walking or running.
+struct AliveMolibooLocomotionWords: Equatable, Sendable {
+    var slowVerb = "Walk"
+    var fastVerb = "Run"
+    var hopVerb = "Jump"
+    var slow = "Walking"
+    var fast = "Running"
+    var hop = "Jumping"
+    static let grounded = AliveMolibooLocomotionWords()
+}
+
 struct AliveMolibooContext: Equatable, Sendable {
     var movement: AliveMolibooMovement = .rest
     var expression: AliveMolibooExpression = .neutral
@@ -97,6 +109,7 @@ struct AliveMolibooContext: Equatable, Sendable {
     var focusOrDND: Bool = false
     var reduceMotion: Bool = false
     var lowPower: Bool = false
+    var words: AliveMolibooLocomotionWords = .grounded
 }
 
 struct AliveMolibooPlan: Equatable, Sendable {
@@ -162,14 +175,14 @@ enum AliveMolibooBehaviour {
             let expression = context.expression == .tease ? .neutral : context.expression
             return AliveMolibooPlan(clipIDs: ["idle"] + clip(for: expression),
                                     allowsRoaming: false, isStill: true,
-                                    statusLabel: label(movement: .rest, expression: expression))
+                                    statusLabel: label(movement: .rest, expression: expression, words: context.words))
         }
         if context.lowPower {
             // Battery first: no roaming, no running, life stays in the face.
             let expression = permitted(context.expression, in: context)
             return AliveMolibooPlan(clipIDs: ["idle"] + clip(for: expression),
                                     allowsRoaming: false, isStill: false,
-                                    statusLabel: label(movement: .rest, expression: expression))
+                                    statusLabel: label(movement: .rest, expression: expression, words: context.words))
         }
 
         let expression = permitted(context.expression, in: context)
@@ -184,7 +197,7 @@ enum AliveMolibooBehaviour {
             clipIDs: [locomotion] + clip(for: expression),
             allowsRoaming: context.movement == .walk || context.movement == .run,
             isStill: false,
-            statusLabel: label(movement: context.movement, expression: expression))
+            statusLabel: label(movement: context.movement, expression: expression, words: context.words))
     }
 
     /// Teasing, fenced. Everything else the person asked for stands.
@@ -203,7 +216,8 @@ enum AliveMolibooBehaviour {
     }
 
     private static func label(movement: AliveMolibooMovement,
-                              expression: AliveMolibooExpression) -> String {
+                              expression: AliveMolibooExpression,
+                              words: AliveMolibooLocomotionWords) -> String {
         switch expression {
         case .laugh: return "Laughing"
         case .tease: return "Teasing you, gently"
@@ -212,9 +226,9 @@ enum AliveMolibooBehaviour {
         }
         switch movement {
         case .rest: return expression == .smile ? "Smiling" : "Here with you"
-        case .walk: return "Walking"
-        case .run: return "Running"
-        case .jump: return "Jumping"
+        case .walk: return words.slow
+        case .run: return words.fast
+        case .jump: return words.hop
         }
     }
 

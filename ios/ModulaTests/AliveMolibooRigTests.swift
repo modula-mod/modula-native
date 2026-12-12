@@ -215,4 +215,63 @@ final class AliveMolibooRigTests: XCTestCase {
             .isSubset(of: Set((rig.clips ?? []).map(\.id))))
         XCTAssertEqual(rig.expressions?.contains("sad"), false, "no sad-face punishment")
     }
+    // MARK: - A3 resident wiring
+
+    func testEveryDNABodyGetsItsOwnFamilyAndUnknownGetsNothing() throws {
+        func dna(_ body: String?, silhouette: String? = nil, eyes: String? = nil) -> MolibooGenesisDNA {
+            MolibooGenesisDNA(body: body, silhouette: silhouette, eyes: eyes, aptitudes: [])
+        }
+        let expected = ["puff": "floatingBlob", "orb": "floatingBlob", "wisp": "wispDrop",
+                        "sprite": "spriteWinged", "cub": "cub"]
+        for (body, family) in expected {
+            let figure = try XCTUnwrap(AliveMolibooResidentFigure.resolve(dna: dna(body)), body)
+            XCTAssertEqual(figure.rig.family, family, body)
+            XCTAssertNotEqual(figure.rig.family, "groundedBlob",
+                              "no DNA body is the grounded prototype")
+            // Every clip the plan can ask for exists in this family.
+            let carried = Set((figure.rig.clips ?? []).map(\.id))
+            for plan in ["idle", "walk", "run", "jump", "smile", "laugh", "tease", "shy", "sleepy"] {
+                XCTAssertTrue(carried.contains(figure.clipNames[plan] ?? plan), "\(body).\(plan)")
+            }
+            XCTAssertEqual(figure.rig.expressions?.contains("sad"), false, body)
+        }
+        XCTAssertNil(AliveMolibooResidentFigure.resolve(dna: dna("dragon")),
+                     "an unknown body keeps the static figure, never a substitute")
+        XCTAssertNil(AliveMolibooResidentFigure.resolve(dna: dna(nil)))
+        XCTAssertNil(AliveMolibooResidentFigure.resolve(dna: nil))
+
+        // Bodies stay themselves: a wisp has no feet, a sprite has wings,
+        // a cub has ears and a tail, and the words never lie about it.
+        let wisp = try XCTUnwrap(AliveMolibooResidentFigure.resolve(dna: dna("wisp")))
+        XCTAssertFalse(wisp.rig.bones.contains { $0.id.hasPrefix("foot") })
+        XCTAssertEqual(AliveMolibooBehaviour.plan(AliveMolibooContext(
+            movement: .run, words: wisp.words)).statusLabel, "Gliding fast")
+        let sprite = try XCTUnwrap(AliveMolibooResidentFigure.resolve(dna: dna("sprite")))
+        XCTAssertTrue(Set(["wingL", "wingR"]).isSubset(of: Set(sprite.rig.bones.map(\.id))))
+        let cub = try XCTUnwrap(AliveMolibooResidentFigure.resolve(dna: dna("cub", silhouette: "wide", eyes: "sleepy")))
+        XCTAssertTrue(Set(["earL", "earR", "tail", "footL"]).isSubset(of: Set(cub.rig.bones.map(\.id))))
+        XCTAssertEqual(cub.style.scaleX, 1.14, "A1 silhouette proportions")
+        XCTAssertEqual(cub.style.eyeSet, "sleepy")
+        XCTAssertEqual(AliveMolibooResidentFigure.resolve(dna: dna("orb", eyes: "???"))?.style.eyeSet,
+                       "round", "unknown eyes stay round, never invented")
+    }
+
+    func testResidentSignalsKeepTheA2Fences() throws {
+        // The World hands in quiet / milestone(id) / working(runID) /
+        // blocked / none; whatever the family, roaming and teasing obey.
+        let wisp = try XCTUnwrap(AliveMolibooResidentFigure.resolve(
+            dna: MolibooGenesisDNA(body: "wisp", aptitudes: [])))
+        for signal in [AliveMolibooSignal.quietHours, .working(runID: "chat-1"),
+                       .milestone(id: "celebration:goal-completed:g1"), .blocked] {
+            let plan = AliveMolibooBehaviour.plan(AliveMolibooContext(
+                movement: .run, expression: .tease, signal: signal,
+                teasing: .playful, words: wisp.words))
+            XCTAssertFalse(plan.allowsRoaming, "\(signal)")
+            XCTAssertFalse(plan.clipIDs.contains("tease"), "\(signal)")
+        }
+        XCTAssertTrue(AliveMolibooBehaviour.plan(AliveMolibooContext(
+            movement: .run, reduceMotion: true, words: wisp.words)).isStill)
+        XCTAssertFalse(AliveMolibooBehaviour.plan(AliveMolibooContext(
+            movement: .run, lowPower: true, words: wisp.words)).allowsRoaming)
+    }
 }
