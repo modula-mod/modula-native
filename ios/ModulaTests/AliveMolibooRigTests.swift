@@ -36,7 +36,7 @@ final class AliveMolibooRigTests: XCTestCase {
         let golden = try JSONDecoder().decode(
             Golden.self, from: repoFile("Tools/moliboo/rig/tests/golden-frames.json"))
         let rigs = try rigs()
-        XCTAssertEqual(golden.cases.count, 6, "a golden case appeared or vanished; review it, do not skip it")
+        XCTAssertEqual(golden.cases.count, 7, "a golden case appeared or vanished; review it, do not skip it")
         for (name, testCase) in golden.cases {
             let rig = try XCTUnwrap(rigs[testCase.rig], name)
             XCTAssertEqual(rig.id, testCase.frame.rig, name)

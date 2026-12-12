@@ -363,10 +363,13 @@ enum MolibooRigEvaluator {
         let rest = restPose(rig)
         var pose = rest
         var slots: [String: String?] = [:]
-        for slot in rig.slots ?? [] { slots[slot.id] = slot.defaultPart }
+        for slot in rig.slots ?? [] { slots[slot.id] = .some(slot.defaultPart) }
         let clips = Dictionary((rig.clips ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
 
         for layer in layers {
+            // Slot swaps are discrete, so they are not blended and not decided
+            // by caller order (A1 fix): strongest clip in the layer wins.
+            var slotCandidates: [String: (weight: Double, clip: String, part: String?)] = [:]
             for item in input.playing {
                 guard let clip = clips[item.clip], clip.layer == layer else { continue }
                 let weight = clamp(item.weight, 0, 1)
@@ -390,15 +393,22 @@ enum MolibooRigEvaluator {
                     }
                     pose[track.bone] = bone
                 }
-                // Slot swaps are discrete: a half-faded wink is a wink, not a blur.
+                // A half-faded wink is a wink, not a blur. Tie break, pinned
+                // with the reference: at equal weight the lexicographically
+                // smallest clip id wins, in either playing order.
                 if weight >= 0.5 {
                     for track in clip.slotTracks ?? [] {
-                        if let key = track.keys.filter({ $0.t <= t }).last {
-                            slots[track.slot] = key.part
+                        guard let key = track.keys.filter({ $0.t <= t }).last else { continue }
+                        let held = slotCandidates[track.slot]
+                        if held == nil || weight > held!.weight
+                            || (weight == held!.weight && clip.id < held!.clip) {
+                            slotCandidates[track.slot] = (weight, clip.id, key.part)
                         }
                     }
                 }
             }
+            // Later layers still override earlier ones: the contest is inside a layer.
+            for (slot, winner) in slotCandidates { slots[slot] = .some(winner.part) }
             if layer == "gaze", let gaze = input.gaze, let rigGaze = rig.gaze {
                 let gx = clamp(gaze.x, -1, 1), gy = clamp(gaze.y, -1, 1)
                 // A shy being looks less directly; pupils travel further than the face.
