@@ -1996,7 +1996,8 @@ struct ConversationView: View {
                                 app.messaging.clearThreadSearch()
                             },
                             historyCaption: threadHistoryCaption,
-                            historyLoading: app.messaging.threadSearchState == .loading
+                            historyLoading: !app.messaging.isTreatedAsEncrypted(conversationID)
+                                && app.messaging.threadSearchState == .loading
                         )
                         if showThreadHistoryList { threadHistoryHits }
                     }
@@ -2314,7 +2315,11 @@ struct ConversationView: View {
         // Server-side in-chat search (debounced like the inbox): the same
         // GET /v1/messages/search the inbox uses, scoped to this conversation.
         .task(id: searchQuery) {
-            guard searching, app.messaging.capabilities.historySearch else { return }
+            // Find 181a: an encrypted chat's typed query never leaves
+            // this iPhone. searchThread refuses it too; this keeps the
+            // debounced task from even starting.
+            guard searching, app.messaging.capabilities.historySearch,
+                  !app.messaging.isTreatedAsEncrypted(conversationID) else { return }
             try? await Task.sleep(for: .milliseconds(280))
             guard !Task.isCancelled else { return }
             await app.messaging.searchThread(searchQuery, conversationID: conversationID)
@@ -3184,12 +3189,18 @@ struct ConversationView: View {
     /// the hits the server returned for this conversation (never another chat's).
     private var showThreadHistory: Bool {
         searching && app.messaging.capabilities.historySearch
+            && !app.messaging.isTreatedAsEncrypted(conversationID)
             && app.messaging.threadSearchConversationID == conversationID
             && app.messaging.threadSearchState != .idle
     }
 
     /// One-line caption in the compact search bar. An empty glass card is never shown for "no hits yet".
     private var threadHistoryCaption: String? {
+        // Find 181a: the truth for a chat the server cannot read, in
+        // place of "Also searches your full history on the server".
+        if app.messaging.isTreatedAsEncrypted(conversationID) {
+            return MessagingStore.encryptedSearchCaption
+        }
         guard app.messaging.capabilities.historySearch else {
             return "Search covers the messages loaded on this device."
         }
