@@ -1,5 +1,4 @@
 import SwiftUI
-import Translation
 import UIKit
 
 // MARK: - Help
@@ -259,9 +258,10 @@ struct TranslateSettingsHost: View {
             .navigationTitle("Translate")
             .navigationBarTitleDisplayMode(.inline)
             .task {
-                let languages = await LanguageAvailability().supportedLanguages
-                supported = languages
-                    .map(\.minimalIdentifier)
+                // Nonisolated helper: LanguageAvailability is not Sendable
+                // and must not be created in this main-actor closure.
+                let identifiers = await PostTranslationPolicy.supportedLanguageIdentifiers()
+                supported = identifiers
                     .sorted { TranslateSettingsHost.targetName($0).localizedCaseInsensitiveCompare(TranslateSettingsHost.targetName($1)) == .orderedAscending }
             }
         }

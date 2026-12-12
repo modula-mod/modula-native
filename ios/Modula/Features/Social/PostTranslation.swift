@@ -114,15 +114,13 @@ private struct PostTranslationContent: View {
         defer { checking = false }
         failure = nil
         if let source = decision.source {
-            switch await LanguageAvailability().status(from: source, to: decision.effectiveTarget) {
+            switch await PostTranslationPolicy.availability(from: source, to: decision.effectiveTarget) {
             case .unsupported:
                 failure = .unsupported
                 return
             case .supported:
                 needsDownload = true
-            case .installed:
-                needsDownload = false
-            @unknown default:
+            case .installed, .unknown:
                 needsDownload = false
             }
         }
@@ -174,6 +172,37 @@ enum PostTranslationPolicy {
                 "Couldn’t translate this post."
             }
         }
+    }
+
+    /// What Apple can do with one pair, in our own Sendable terms.
+    enum Availability: Sendable {
+        case unsupported
+        case supported
+        case installed
+        case unknown
+    }
+
+    // LanguageAvailability is not Sendable, so it must never be created in
+    // a main-actor context and then used through its nonisolated async API
+    // (that is exactly what failed to compile in the Settings .task, and
+    // start() on the View had the same shape). These helpers are
+    // nonisolated, create it inside themselves, and return only Sendable
+    // values, so nothing non-Sendable crosses an actor boundary.
+    nonisolated static func availability(from source: Locale.Language, to target: Locale.Language) async -> Availability {
+        switch await LanguageAvailability().status(from: source, to: target) {
+        case .unsupported:
+            return .unsupported
+        case .supported:
+            return .supported
+        case .installed:
+            return .installed
+        @unknown default:
+            return .unknown
+        }
+    }
+
+    nonisolated static func supportedLanguageIdentifiers() async -> [String] {
+        await LanguageAvailability().supportedLanguages.map(\.minimalIdentifier)
     }
 
     /// Below this, a dominant language is a guess: never name it, and inline
