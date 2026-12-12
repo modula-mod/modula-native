@@ -1,0 +1,116 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Moliboo Rig v1 — preview &amp; tuning</title>
+<!-- A1 tuning tool. Schematic parts only: this judges skeleton, timing, gaze,
+     poke springs and personality, never final art (that is the A2 charm test
+     on a phone). Serve the repo root, e.g. python3 -m http.server, then open
+     /Tools/moliboo/rig/preview.html . No dependencies; imports rig.mjs, the
+     same evaluator the tests and golden frames pin. -->
+<style>
+  body{font:14px system-ui;margin:20px;max-width:980px} main{display:flex;gap:20px;flex-wrap:wrap}
+  canvas{background:#eef3f4;border:1px solid #cbd5d8;border-radius:16px;touch-action:none}
+  label{display:block;margin:7px 0} output{float:right;font-variant-numeric:tabular-nums}
+  section{min-width:250px} pre{white-space:pre-wrap;background:#f6f6f6;padding:10px;border-radius:10px}
+</style>
+<h1>Moliboo Rig v1 — preview &amp; tuning</h1>
+<p>Schematic skeleton, not final art. Move the pointer for gaze, click the being to poke it.</p>
+<main>
+  <canvas id="stage" width="520" height="494" aria-label="Rig preview stage"></canvas>
+  <section>
+    <label>Rig <select id="rig"><option value="examples/grounded-blob.rig.json">grounded blob</option>
+      <option value="examples/wisp-drop.rig.json">wisp drop</option></select></label>
+    <label>Or load a rig file <input id="file" type="file" accept=".json"></label>
+    <label>Locomotion <select id="loco"></select></label>
+    <label>Expression <select id="expr"><option value="">none</option></select></label>
+    <label><input id="play" type="checkbox" checked> Play (uncheck to scrub)</label>
+    <label>Scrub <input id="scrub" type="range" min="0" max="3" step="0.005" value="0"></label>
+    <label><input id="bones" type="checkbox" checked> Show bones, anchors, hit regions</label>
+    <label><input id="calm" type="checkbox"> Calm / Reduce Motion (still pose)</label>
+    <div id="sliders"></div>
+    <button id="copy">Copy personality JSON</button>
+    <pre id="status" aria-live="polite"></pre>
+  </section>
+</main>
+<script type="module">
+import {validateRig, evaluateRig, stepSprings, hitTest, PERSONALITY_BOUNDS, NEUTRAL_PERSONALITY} from './rig.mjs'
+const $ = id => document.getElementById(id)
+const ctx = $('stage').getContext('2d')
+let rig, springs = {}, gaze = {x: 0, y: 0}, started = performance.now(), last = performance.now(), note = ''
+const personality = {...NEUTRAL_PERSONALITY}
+for (const [k, [lo, hi]] of Object.entries(PERSONALITY_BOUNDS)) {
+  const l = document.createElement('label')
+  l.innerHTML = `${k} <output>${personality[k]}</output><br><input type="range" min="${lo}" max="${hi}" step="0.01" value="${personality[k]}" style="width:100%">`
+  l.querySelector('input').oninput = e => { personality[k] = +e.target.value; l.querySelector('output').textContent = e.target.value }
+  $('sliders').append(l)
+}
+async function load(source) {
+  rig = typeof source === 'string' ? await (await fetch(source)).json() : JSON.parse(await source.text())
+  const r = validateRig(rig)
+  note = r.ok ? `valid · ${rig.family} · ${rig.bones.length} bones` : 'INVALID\n' + r.errors.map(e => `${e.path}: ${e.message}`).join('\n')
+  note += r.warnings.map(w => `\nwarning: ${w.message}`).join('')
+  const fill = (el, clips, keep) => { el.innerHTML = keep ? '<option value="">none</option>' : ''
+    clips.forEach(c => el.add(new Option(c.id, c.id))) }
+  fill($('loco'), rig.clips.filter(c => c.layer === 'locomotion'))
+  fill($('expr'), rig.clips.filter(c => c.layer === 'expression'), true)
+  springs = {}; started = performance.now()
+}
+$('rig').onchange = e => load(e.target.value)
+$('file').onchange = e => e.target.files[0] && load(e.target.files[0])
+$('copy').onclick = () => navigator.clipboard.writeText(JSON.stringify(personality, null, 2))
+const toFigure = e => { const r = $('stage').getBoundingClientRect()
+  return {x: ((e.clientX - r.left) / r.width - .5) * 2, y: ((e.clientY - r.top) / r.height - .5) * 1.9} }
+$('stage').onpointermove = e => { const p = toFigure(e); gaze = {x: Math.max(-1, Math.min(1, p.x)), y: Math.max(-1, Math.min(1, p.y))} }
+let current
+$('stage').onpointerdown = e => {
+  const hit = current && hitTest(rig, current.world, toFigure(e))
+  if (!hit) return
+  const impulses = Object.fromEntries((rig.springs ?? []).map(s => [s.id, s.channel === 'rotationDeg' ? 60 : s.channel === 'x' ? .8 : 2.4]))
+  springs = stepSprings(rig, springs, 0, impulses, personality).state
+  note = `poked: ${hit}`
+}
+function frame(now) {
+  requestAnimationFrame(frame)
+  if (!rig) return
+  const dt = Math.min(.05, (now - last) / 1000); last = now
+  const t = $('play').checked ? (now - started) / 1000 : +$('scrub').value
+  const stepped = stepSprings(rig, springs, $('calm').checked ? 0 : dt, {}, personality)
+  springs = stepped.state
+  const playing = $('calm').checked ? [] : [
+    {clip: $('loco').value, time: t},
+    ...($('expr').value ? [{clip: $('expr').value, time: t % 1.2}] : [])]
+  const blinkPhase = t % personality.blinkInterval
+  current = evaluateRig(rig, {playing, personality, gaze: $('calm').checked ? null : gaze,
+    blink: blinkPhase < .14 ? Math.sin(Math.PI * blinkPhase / .14) : 0, springOffsets: stepped.offsets})
+  const S = 260, cx = 260, cy = 247, X = v => cx + v * S, Y = v => cy + v * S
+  ctx.clearRect(0, 0, 520, 494)
+  ctx.strokeStyle = '#9db4b8'; ctx.beginPath(); ctx.moveTo(30, Y(.55)); ctx.lineTo(490, Y(.55)); ctx.stroke()
+  const colours = {mid: '#8a6be8', dark: '#5a439e', light: '#cfc2ff', accent: '#ff8ac2', iris: '#241b3a', outline: '#241b3a'}
+  const parts = Object.fromEntries(rig.parts.map(p => [p.id, p]))
+  for (const slot of [...rig.slots].sort((a, b) => a.drawOrder - b.drawOrder)) {
+    const part = parts[current.slots[slot.id]], w = current.world[slot.bone]
+    if (!part || !w) continue
+    ctx.save(); ctx.translate(X(w.x), Y(w.y)); ctx.rotate(w.rotationDeg * Math.PI / 180)
+    ctx.globalAlpha = w.opacity; ctx.fillStyle = colours[part.paletteRole] ?? '#888'
+    ctx.beginPath(); ctx.ellipse(0, 0, part.size[0] * S / 2 * w.scaleX, part.size[1] * S / 2 * w.scaleY, 0, 0, 7); ctx.fill()
+    ctx.restore()
+  }
+  if ($('bones').checked) {
+    ctx.font = '10px system-ui'
+    for (const h of rig.hitRegions ?? []) { const w = current.world[h.bone]
+      ctx.strokeStyle = '#e07840'; ctx.beginPath()
+      ctx.ellipse(X(w.x + (h.shape.x ?? 0)), Y(w.y + (h.shape.y ?? 0)), h.shape.w * S / 2, h.shape.h * S / 2, 0, 0, 7); ctx.stroke()
+      ctx.fillStyle = '#a34d17'; ctx.fillText(h.id, X(w.x) + 4, Y(w.y + (h.shape.y ?? 0))) }
+    for (const b of rig.bones) { const w = current.world[b.id]
+      if (b.parent) { const p = current.world[b.parent]; ctx.strokeStyle = '#369caa'
+        ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y)); ctx.lineTo(X(w.x), Y(w.y)); ctx.stroke() }
+      ctx.fillStyle = '#17616d'; ctx.beginPath(); ctx.arc(X(w.x), Y(w.y), 3, 0, 7); ctx.fill()
+      ctx.fillText(b.id, X(w.x) + 5, Y(w.y) - 4) }
+    ctx.fillStyle = '#c22'
+    for (const a of rig.anchors) { const w = current.world[a.bone]
+      ctx.fillRect(X(w.x + (a.x ?? 0)) - 2, Y(w.y + (a.y ?? 0)) - 2, 4, 4) }
+  }
+  $('status').textContent = note
+}
+await load($('rig').value)
+requestAnimationFrame(frame)
+</script>

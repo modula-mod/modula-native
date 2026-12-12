@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Server-defined gear set v1 (E3), defined once per setId. Normative validator equipment.mjs (game required, accepted stats, synergy at most 2, aggregate loadout caps). Membership is the item setId; profiles carry no set stats.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "setId",
+    "piecesRequired",
+    "stats",
+    "authority"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "modula.moliboo.gear-set.1"
+    },
+    "setId": {
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"
+    },
+    "piecesRequired": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 8
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "might": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "guard": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "agility": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "heart": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "spark": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        }
+      }
+    },
+    "authority": {
+      "const": "server"
+    }
+  }
+}

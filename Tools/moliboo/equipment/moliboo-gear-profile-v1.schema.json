@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Server-defined gear profile v1 (E3). Provisional ceilings; normative validator equipment.mjs, which REQUIRES the game and the item (id/slot/ladder match, accepted stats, enhancement inside the tier budget and game caps). Set synergy is not here: a set is defined once in moliboo-gear-set-v1. Never client-declared, never shown without a live consuming game.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "itemId",
+    "slot",
+    "tier",
+    "stats",
+    "authority",
+    "source"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "modula.moliboo.gear-profile.1"
+    },
+    "itemId": {
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"
+    },
+    "slot": {
+      "enum": [
+        "mainHand",
+        "offHand",
+        "head",
+        "body",
+        "back",
+        "feet",
+        "amulet",
+        "charm"
+      ]
+    },
+    "tier": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "might": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "guard": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "agility": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "heart": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "spark": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        }
+      }
+    },
+    "enhancementAtPlus5": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "might": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "guard": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "agility": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "heart": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "spark": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "authority": {
+      "const": "server"
+    },
+    "source": {
+      "enum": [
+        "earned",
+        "crafted",
+        "seasonal"
+      ]
+    }
+  }
+}

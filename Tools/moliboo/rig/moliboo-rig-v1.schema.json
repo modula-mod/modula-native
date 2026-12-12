@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "modula.moliboo.rig.1",
+  "title": "Moliboo Rig v1 (Modula-owned skeletal JSON)",
+  "description": "Cut-out bones, slots, clips, anchors, hit regions, springs, personality. No mesh skinning, no editor, no code, no price or certificate at any level. Coordinates: fractions of figure size from the centre of the 2.0s x 1.9s canvas, x right, y down, rotation degrees clockwise. rig.mjs validateRig is the normative validator (cross-references, cycles, budgets, channel-dependent clip/spring bounds, strictly ascending keys, one parentless root, and a declared non-neutral expression resolving to an expression-layer clip with its own id); this schema carries the same shape, enums, safe refs and finite ranges for editors and other shells.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "rigVersion", "id", "family", "bones", "slots", "parts", "anchors", "clips"],
+  "properties": {
+    "schemaVersion": {"const": "modula.moliboo.rig.1"},
+    "rigVersion": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+    "id": {"$ref": "#/$defs/id"},
+    "family": {"enum": ["groundedBlob", "floatingBlob", "wispDrop", "cub", "spriteWinged", "objectRigid", "longBody"]},
+    "modules": {"type": "array", "uniqueItems": true, "items": {"enum": ["ears", "wings", "tail", "antennae", "crest", "fins", "tentacles", "wheels"]}},
+    "bones": {"type": "array", "minItems": 1, "maxItems": 64, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "parent": {"$ref": "#/$defs/id"},
+        "rest": {"$ref": "#/$defs/channels"},
+        "limits": {"type": "object", "additionalProperties": false, "properties": {
+          "x": {"$ref": "#/$defs/coordinateRange"}, "y": {"$ref": "#/$defs/coordinateRange"},
+          "rotationDeg": {"$ref": "#/$defs/rotationRange"},
+          "scaleX": {"$ref": "#/$defs/scaleRange"}, "scaleY": {"$ref": "#/$defs/scaleRange"},
+          "opacity": {"$ref": "#/$defs/opacityRange"}}}}}},
+    "parts": {"type": "array", "minItems": 1, "maxItems": 128, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kind", "ref", "size"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "kind": {"enum": ["nativeShape", "vectorPath", "raster"]},
+        "ref": {"$ref": "#/$defs/safeRef"},
+        "size": {"type": "array", "prefixItems": [{"$ref": "#/$defs/partSize"}, {"$ref": "#/$defs/partSize"}], "minItems": 2, "maxItems": 2},
+        "pivot": {"type": "array", "items": {"$ref": "#/$defs/coordinate"}, "minItems": 2, "maxItems": 2},
+        "paletteRole": {"enum": ["light", "mid", "dark", "accent", "iris", "outline"]}}}},
+    "slots": {"type": "array", "minItems": 1, "maxItems": 128, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "bone", "drawOrder"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "bone": {"$ref": "#/$defs/id"}, "drawOrder": {"$ref": "#/$defs/drawOrder"}, "defaultPart": {"$ref": "#/$defs/id"}}}},
+    "anchors": {"type": "array", "minItems": 1, "maxItems": 64, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "bone"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "bone": {"$ref": "#/$defs/id"}, "x": {"$ref": "#/$defs/coordinate"}, "y": {"$ref": "#/$defs/coordinate"},
+        "rotationDeg": {"$ref": "#/$defs/rotation"}, "drawOrder": {"$ref": "#/$defs/drawOrder"}, "inheritSpring": {"type": "boolean"}}}},
+    "hitRegions": {"type": "array", "maxItems": 64, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "bone", "shape"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "bone": {"$ref": "#/$defs/id"}, "priority": {"$ref": "#/$defs/drawOrder"},
+        "shape": {"type": "object", "additionalProperties": false, "required": ["type", "w", "h"],
+          "properties": {"type": {"enum": ["ellipse", "rect"]}, "x": {"$ref": "#/$defs/coordinate"}, "y": {"$ref": "#/$defs/coordinate"},
+            "w": {"$ref": "#/$defs/partSize"}, "h": {"$ref": "#/$defs/partSize"}}}}}},
+    "springs": {"type": "array", "maxItems": 64, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "bone", "channel", "stiffness", "damping", "max"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "bone": {"$ref": "#/$defs/id"}, "channel": {"$ref": "#/$defs/channel"},
+        "stiffness": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000},
+        "damping": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+        "max": {"type": "number", "exclusiveMinimum": 0, "maximum": 180, "description": "Channel-dependent in validateRig: 1 for x/y/scale/opacity, 180 for rotationDeg."}}}},
+    "clips": {"type": "array", "minItems": 1, "maxItems": 96, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "layer", "blend", "duration"],
+      "properties": {"id": {"$ref": "#/$defs/id"},
+        "layer": {"enum": ["locomotion", "expression", "gaze", "blink", "springs", "wardrobe", "effects"]},
+        "blend": {"enum": ["additive", "override"]}, "duration": {"type": "number", "exclusiveMinimum": 0, "maximum": 30},
+        "loop": {"type": "boolean"}, "tempoScaled": {"type": "boolean"}, "personalityScaled": {"type": "boolean"},
+        "tracks": {"type": "array", "maxItems": 256, "items": {"type": "object", "additionalProperties": false, "required": ["bone", "channel", "keys"],
+          "properties": {"bone": {"$ref": "#/$defs/id"}, "channel": {"$ref": "#/$defs/channel"},
+            "keys": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "object", "additionalProperties": false, "required": ["t", "v"],
+              "properties": {"t": {"type": "number", "minimum": 0, "maximum": 30},
+                "v": {"type": "number", "minimum": -360, "maximum": 360, "description": "Tighter per channel and blend in validateRig."},
+                "ease": {"enum": ["linear", "easeIn", "easeOut", "easeInOut", "step"]}}}}}}},
+        "slotTracks": {"type": "array", "maxItems": 256, "items": {"type": "object", "additionalProperties": false, "required": ["slot", "keys"],
+          "properties": {"slot": {"$ref": "#/$defs/id"},
+            "keys": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "object", "additionalProperties": false, "required": ["t"],
+              "properties": {"t": {"type": "number", "minimum": 0, "maximum": 30}, "part": {"type": ["string", "null"], "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"}}}}}}}}}},
+    "stateGraph": {"type": "object", "additionalProperties": false, "properties": {
+      "states": {"type": "array", "minItems": 1, "maxItems": 96, "items": {"type": "object", "additionalProperties": false, "required": ["id", "clip"],
+        "properties": {"id": {"$ref": "#/$defs/id"}, "clip": {"$ref": "#/$defs/id"}}}},
+      "transitions": {"type": "array", "maxItems": 384, "items": {"type": "object", "additionalProperties": false, "required": ["from", "to", "crossFade"],
+        "properties": {"from": {"$ref": "#/$defs/id"}, "to": {"$ref": "#/$defs/id"},
+          "crossFade": {"type": "number", "minimum": 0, "maximum": 2}, "condition": {"$ref": "#/$defs/id"}}}}}},
+    "gaze": {"type": "object", "additionalProperties": false, "properties": {
+      "pupilBones": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}, "faceBone": {"$ref": "#/$defs/id"},
+      "maxPupil": {"type": "number", "minimum": 0, "maximum": 0.2}, "maxFace": {"type": "number", "minimum": 0, "maximum": 0.2},
+      "maxFaceDeg": {"type": "number", "minimum": 0, "maximum": 45}}},
+    "blink": {"type": "object", "additionalProperties": false, "properties": {
+      "bones": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}, "closedScaleY": {"type": "number", "minimum": 0, "maximum": 1}}},
+    "expressions": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/expression"}},
+    "personality": {"type": "object", "additionalProperties": false, "properties": {
+      "tempo": {"type": "number", "minimum": 0.7, "maximum": 1.4}, "amplitude": {"type": "number", "minimum": 0.5, "maximum": 1.3},
+      "bounce": {"type": "number", "minimum": 0, "maximum": 1}, "blinkInterval": {"type": "number", "minimum": 2.2, "maximum": 6.5},
+      "gazeLag": {"type": "number", "minimum": 0.04, "maximum": 0.35}, "curiosity": {"type": "number", "minimum": 0, "maximum": 1},
+      "shyness": {"type": "number", "minimum": 0, "maximum": 1}, "mischief": {"type": "number", "minimum": 0, "maximum": 1},
+      "recovery": {"type": "number", "minimum": 0.5, "maximum": 1.5}}},
+    "skin": {"type": "object", "additionalProperties": false, "properties": {
+      "id": {"$ref": "#/$defs/id"},
+      "palette": {"type": "object", "propertyNames": {"enum": ["light", "mid", "dark", "accent", "iris", "outline"]},
+        "additionalProperties": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}},
+      "proportions": {"type": "object", "additionalProperties": false, "properties": {
+        "scaleX": {"type": "number", "minimum": 0.5, "maximum": 1.5}, "scaleY": {"type": "number", "minimum": 0.5, "maximum": 1.5}}},
+      "partRefs": {"type": "object", "propertyNames": {"pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"},
+        "additionalProperties": {"$ref": "#/$defs/safeRef"}},
+      "expressions": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/expression"}}}},
+    "provenance": {"type": "object", "additionalProperties": false, "properties": {
+      "source": {"type": "string", "maxLength": 500}, "artStatus": {"type": "string", "maxLength": 500}}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"},
+    "channel": {"enum": ["x", "y", "rotationDeg", "scaleX", "scaleY", "opacity"]},
+    "expression": {"enum": ["neutral", "smile", "grin", "laugh", "wink", "tease", "shy", "proud", "curious", "surprised", "thinking", "focused", "sleepy"]},
+    "safeRef": {"type": "string", "maxLength": 256,
+      "pattern": "^(native:[a-z][a-zA-Z0-9_-]*(/[a-z][a-zA-Z0-9_-]*)*|[a-z0-9][a-z0-9_-]*(\\.[a-z0-9_-]+)*(/[a-z0-9][a-z0-9_-]*(\\.[a-z0-9_-]+)*)*)$",
+      "description": "native: shape id or package-relative path, segment-wise: never a URL, absolute path, dot segment or escape."},
+    "coordinate": {"type": "number", "minimum": -2, "maximum": 2},
+    "rotation": {"type": "number", "minimum": -360, "maximum": 360},
+    "scale": {"type": "number", "minimum": 0.1, "maximum": 3},
+    "opacity": {"type": "number", "minimum": 0, "maximum": 1},
+    "drawOrder": {"type": "number", "minimum": -1000, "maximum": 1000},
+    "partSize": {"type": "number", "exclusiveMinimum": 0, "maximum": 4},
+    "coordinateRange": {"type": "array", "prefixItems": [{"$ref": "#/$defs/coordinate"}, {"$ref": "#/$defs/coordinate"}], "minItems": 2, "maxItems": 2},
+    "rotationRange": {"type": "array", "prefixItems": [{"$ref": "#/$defs/rotation"}, {"$ref": "#/$defs/rotation"}], "minItems": 2, "maxItems": 2},
+    "scaleRange": {"type": "array", "prefixItems": [{"$ref": "#/$defs/scale"}, {"$ref": "#/$defs/scale"}], "minItems": 2, "maxItems": 2},
+    "opacityRange": {"type": "array", "prefixItems": [{"$ref": "#/$defs/opacity"}, {"$ref": "#/$defs/opacity"}], "minItems": 2, "maxItems": 2},
+    "channels": {"type": "object", "additionalProperties": false, "properties": {
+      "x": {"$ref": "#/$defs/coordinate"}, "y": {"$ref": "#/$defs/coordinate"}, "rotationDeg": {"$ref": "#/$defs/rotation"},
+      "scaleX": {"$ref": "#/$defs/scale"}, "scaleY": {"$ref": "#/$defs/scale"}, "opacity": {"$ref": "#/$defs/opacity"}}}
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "modula.moliboo.equipment.1",
+  "id": "umbrella-shield",
+  "name": "Umbrella Shield",
+  "plainSentence": "A little umbrella held like a shield.",
+  "slot": "offHand",
+  "kind": "umbrellaShield",
+  "rarity": "common",
+  "fits": [
+    "groundedBlob",
+    "cub"
+  ],
+  "art": {
+    "ref": "equipment/umbrella-shield",
+    "size": 0.7,
+    "pivot": {
+      "x": 0.5,
+      "y": 0.9
+    }
+  },
+  "expression": {
+    "material": "cloth"
+  },
+  "setId": "rainy-day",
+  "enhancementLadder": [
+    {
+      "level": 1,
+      "effect": "sheen",
+      "plainSentence": "A soft sheen on the canopy."
+    },
+    {
+      "level": 2,
+      "effect": "richerMaterial",
+      "plainSentence": "Richer cloth and stitching."
+    },
+    {
+      "level": 3,
+      "effect": "softGlow",
+      "plainSentence": "A gentle glow along the ribs."
+    },
+    {
+      "level": 4,
+      "effect": "trail",
+      "plainSentence": "Tiny droplets drift behind."
+    },
+    {
+      "level": 5,
+      "effect": "signatureFlourish",
+      "plainSentence": "The umbrella twirls itself when your Moliboo laughs."
+    }
+  ],
+  "boundDefault": "bound"
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "modula.moliboo.equipment.1",
+  "id": "starlight-cape",
+  "name": "Starlight Cape",
+  "plainSentence": "A cape with quiet stars along the hem.",
+  "slot": "back",
+  "kind": "cape",
+  "rarity": "rare",
+  "fits": [
+    "groundedBlob",
+    "cub",
+    "longBody"
+  ],
+  "art": {
+    "ref": "equipment/starlight-cape",
+    "size": 0.9,
+    "pivot": {
+      "x": 0.5,
+      "y": 0.1
+    },
+    "drawOrder": -40
+  },
+  "expression": {
+    "material": "starlight",
+    "glow": "sparkle",
+    "trail": "stars"
+  },
+  "boundDefault": "bound"
+}
