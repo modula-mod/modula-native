@@ -77,6 +77,9 @@ struct ScheduledChatMessage: Codable, Hashable, Sendable, Identifiable {
     var createdAt: Date
     var attempts: Int = 0
     var failed = false
+    /// When the last send attempt failed, for the retry backoff. Optional
+    /// so queues written by earlier builds decode unchanged.
+    var lastAttemptAt: Date?
 }
 
 enum ScheduleValidation: Equatable, Sendable {
@@ -123,9 +126,28 @@ enum MessageScheduleStore {
         return .ok
     }
 
-    /// Messages whose time has come and that have not given up after repeated failures.
+    /// How long a failed attempt rests before the next one, by attempts
+    /// already made. The dispatcher ticks every 15 seconds, so without
+    /// this a 45-second tunnel or lift burned all three attempts and
+    /// marked the message failed for good (find 57).
+    static func retryDelay(afterAttempts attempts: Int) -> TimeInterval {
+        switch attempts {
+        case ..<1: 0
+        case 1: 60
+        default: 300
+        }
+    }
+
+    static func isDue(_ item: ScheduledChatMessage, now: Date) -> Bool {
+        guard !item.failed, item.sendAt <= now else { return false }
+        guard let last = item.lastAttemptAt else { return true }
+        return now >= last.addingTimeInterval(retryDelay(afterAttempts: item.attempts))
+    }
+
+    /// Messages whose time has come, that have not given up after repeated
+    /// failures, and whose retry backoff has elapsed.
     static func due(_ items: [ScheduledChatMessage], now: Date) -> [ScheduledChatMessage] {
-        items.filter { !$0.failed && $0.sendAt <= now }.sorted { $0.sendAt < $1.sendAt }
+        items.filter { isDue($0, now: now) }.sorted { $0.sendAt < $1.sendAt }
     }
 }
 
@@ -317,6 +339,26 @@ final class MessagingExtras {
         return .ok
     }
 
+    /// Moves one queued message to a new time (find 57: the queue could be
+    /// cancelled or sent now, but not rescheduled without retyping it).
+    /// The same time rules as scheduling; the queue does not grow, so its
+    /// size is not re-judged. A fresh time is a fresh start: attempts, the
+    /// failed flag and the backoff all reset. Nil when the item is gone.
+    @discardableResult
+    func reschedule(_ itemID: String, at date: Date, now: Date = Date()) -> ScheduleValidation? {
+        guard let index = scheduled.firstIndex(where: { $0.id == itemID }) else { return nil }
+        let result = MessageScheduleStore.validate(
+            text: scheduled[index].text, sendAt: date, now: now, pendingCount: 0)
+        guard result == .ok else { return result }
+        scheduled[index].sendAt = date
+        scheduled[index].attempts = 0
+        scheduled[index].failed = false
+        scheduled[index].lastAttemptAt = nil
+        scheduled.sort { $0.sendAt < $1.sendAt }
+        MessageScheduleStore.save(scheduled, defaults)
+        return .ok
+    }
+
     func cancelScheduled(_ itemID: String) {
         scheduled.removeAll { $0.id == itemID }
         MessageScheduleStore.save(scheduled, defaults)
@@ -343,6 +385,7 @@ final class MessagingExtras {
         guard let index = scheduled.firstIndex(where: { $0.id == itemID }) else { return }
         scheduled[index].failed = false
         scheduled[index].attempts = 0
+        scheduled[index].lastAttemptAt = nil
         if scheduled[index].sendAt > Date() { scheduled[index].sendAt = Date() }
         MessageScheduleStore.save(scheduled, defaults)
     }
@@ -362,6 +405,7 @@ final class MessagingExtras {
                 sent += 1
             } else {
                 scheduled[index].attempts += 1
+                scheduled[index].lastAttemptAt = now
                 if scheduled[index].attempts >= MessageScheduleStore.maxAttempts { scheduled[index].failed = true }
             }
         }

@@ -539,6 +539,14 @@ final class ExpandableTabBarTests: XCTestCase {
                        ["Focus", "Identity panel", "Off"])
     }
 
+    func testFocusHideBadgesReachesChats() {
+        // Find 49: Hide Badges quietened Activity only; the chats count
+        // kept interrupting through the Focus.
+        XCTAssertEqual(ModulaFocusState.chatsBadge(unread: 7, hideBadgesNow: true), 0)
+        XCTAssertEqual(ModulaFocusState.chatsBadge(unread: 7, hideBadgesNow: false), 7)
+        XCTAssertEqual(ModulaFocusState.chatsBadge(unread: 0, hideBadgesNow: false), 0)
+    }
+
     func testSpacesPanelMetric() {
         XCTAssertEqual(ShellTabBarMetrics.spacesPanelMaximumWidth, 320)
         XCTAssertLessThan(ShellTabBarMetrics.spacesPanelMaximumWidth, 375 - 24,

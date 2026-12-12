@@ -165,6 +165,8 @@ struct ChatScheduleSheet: View {
     @State private var text = ""
     @State private var sendAt = Date().addingTimeInterval(60 * 60)
     @State private var error: String?
+    @State private var reschedulingID: String?
+    @State private var rescheduleAt = Date().addingTimeInterval(60 * 60)
     private var extras: MessagingExtras { .shared }
 
     var body: some View {
@@ -187,7 +189,7 @@ struct ChatScheduleSheet: View {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
                 } footer: {
-                    Text("Scheduled messages are kept on this iPhone and sent when the time comes while Modula is open. If Modula is closed, they go out the next time you open it.")
+                    Text("Scheduled messages are kept on this iPhone and sent when the time comes while you are in Chats. If Modula is closed, or you are elsewhere in it, they go out the next time you open Chats — iOS does not let Modula promise an exact time in the background.")
                 }
                 let items = extras.scheduled(for: conversationID)
                 if !items.isEmpty {
@@ -209,6 +211,10 @@ struct ChatScheduleSheet: View {
                             .accessibilityElement(children: .combine)
                             .swipeActions {
                                 Button("Cancel", systemImage: "trash", role: .destructive) { extras.cancelScheduled(item.id) }
+                                Button("Reschedule", systemImage: "clock.arrow.circlepath") {
+                                    reschedulingID = item.id
+                                    rescheduleAt = max(item.sendAt, Date().addingTimeInterval(60 * 60))
+                                }
                                 if item.failed {
                                     Button("Retry", systemImage: "arrow.clockwise") {
                                         extras.retryScheduled(item.id)
@@ -234,6 +240,21 @@ struct ChatScheduleSheet: View {
                         }
                     }
                 }
+                if let reschedulingID,
+                   let item = extras.scheduled(for: conversationID).first(where: { $0.id == reschedulingID }) {
+                    Section("Reschedule") {
+                        Text(item.text).lineLimit(3)
+                        DatePicker("Send at", selection: $rescheduleAt,
+                                   in: Date().addingTimeInterval(MessageScheduleStore.minLead)...Date().addingTimeInterval(MessageScheduleStore.maxLead))
+                        Button {
+                            saveReschedule(item.id)
+                        } label: {
+                            Label("Move to this time", systemImage: "clock.badge.checkmark")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        Button("Keep the original time", role: .cancel) { self.reschedulingID = nil }
+                    }
+                }
             }
             .navigationTitle("Schedule message")
             .navigationBarTitleDisplayMode(.inline)
@@ -243,6 +264,25 @@ struct ChatScheduleSheet: View {
         }
         .onAppear {
             if text.isEmpty { text = app.messaging.drafts[conversationID] ?? "" }
+        }
+    }
+
+    private func saveReschedule(_ itemID: String) {
+        // Same refusal as scheduling and send-now: an item predating
+        // encryption is not quietly kept alive for a plaintext send.
+        guard !app.messaging.isTreatedAsEncrypted(conversationID) else {
+            error = MessagingStore.schedulingUnavailableInEncryptedChat
+            return
+        }
+        switch extras.reschedule(itemID, at: rescheduleAt) {
+        case .ok:
+            reschedulingID = nil
+            error = nil
+            extras.show("Message rescheduled")
+        case let result?:
+            error = result.message
+        case nil:
+            reschedulingID = nil
         }
     }
 
