@@ -705,6 +705,11 @@ extension AppPresentation {
         // Measured: a short prompt (~180 pt) that hugs its content.
         case .draftRestore: .card
         // Scrollable lists and option sheets: open at half, pull to full.
+        // Named v1 panel exemptions (Andrei, 2026-12-12): Command Centre
+        // (.commandCenter) and Feeds (.homeFeeds) stay .form task sheets
+        // for v1, by decision — not oversights. Modules, Search and
+        // identity are the full-body panels; these two join them only if
+        // Andrei names them panels later.
         // (`.installedModules` is the step-2 panel: a greedy ScrollView, so
         // `.content()` would fall back to half with no large option — `.form`
         // is the honest sizing for a launcher whose content runs 200–2000 pt.)

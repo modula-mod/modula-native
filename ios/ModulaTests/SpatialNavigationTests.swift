@@ -116,16 +116,12 @@ final class SpatialNavigationTests: XCTestCase {
         XCTAssertEqual(SpatialNavigationCoordinator.progress(translation: 50, width: 0, startOpen: false, fromTrailing: false), 0)
     }
 
-    func testSheetGeometryLeavesANarrowHomeStrip() {
-        // Profile sheet and sidebar deliberately cover 95% of the width (Andy, Nov 2026),
-        // leaving a ~20 pt strip of Home visible on a 402 pt iPhone.
-        let width = SpatialSheetMetrics.sheetWidth(for: 402)
-        let gutter = 402 - width
-        XCTAssertEqual(width / 402, 0.95, accuracy: 0.001)
-        XCTAssertGreaterThanOrEqual(gutter, 16)
-        XCTAssertLessThanOrEqual(gutter, 24)
-        XCTAssertGreaterThanOrEqual(SpatialSheetMetrics.cornerRadius, 28)
-        XCTAssertLessThanOrEqual(SpatialSheetMetrics.cornerRadius, 36)
+    func testIdentityPanelIsFullBody() {
+        // Andrei, 2026-12-12: identity is a full-body panel like Modules
+        // and Search — the whole safe width, no Home strip.
+        XCTAssertEqual(SpatialSheetMetrics.sheetWidth(for: 402), 402)
+        XCTAssertEqual(SpatialSheetMetrics.sheetWidth(for: 0), 0)
+        XCTAssertEqual(SpatialSheetMetrics.sheetWidth(for: -10), 0)
     }
 
     // MARK: Gesture arbitration
@@ -371,15 +367,13 @@ final class SpatialDockTests: XCTestCase {
 
 @MainActor
 final class SpatialFeatureFlagTests: XCTestCase {
-    func testDefaultsOnInDebugAndFollowsTheLabsSwitch() {
+    func testDefaultsOnInEveryBuildAndFollowsTheSwitch() {
+        // Andrei, 2026-12-12: the panel doctrine ships in Release too.
+        // No DEBUG split here on purpose — this test must hold in both.
         let defaults = UserDefaults(suiteName: "SpatialFeatureFlagTests")!
         defaults.removePersistentDomain(forName: "SpatialFeatureFlagTests")
-        #if DEBUG
         XCTAssertTrue(SpatialNavigationFeature.defaultValue)
         XCTAssertTrue(SpatialNavigationFeature.enabled(defaults: defaults))
-        #else
-        XCTAssertFalse(SpatialNavigationFeature.defaultValue)
-        #endif
         defaults.set(false, forKey: SpatialNavigationFeature.enabledKey)
         XCTAssertFalse(SpatialNavigationFeature.enabled(defaults: defaults))
         defaults.set(true, forKey: SpatialNavigationFeature.enabledKey)
