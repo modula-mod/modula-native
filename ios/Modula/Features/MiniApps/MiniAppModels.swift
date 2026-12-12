@@ -368,6 +368,11 @@ struct MiniAppDeepLink: Hashable, Sendable {
     static func parse(_ body: String) -> MiniAppDeepLink? {
         let prefix = "modula://miniapp/"
         guard body.hasPrefix(prefix) else { return nil }
+        // Find 253a B2 neighbour: the prefix test already keeps a hidden
+        // link from becoming a card; a hidden context or payload in an
+        // otherwise visible link must not ride into the card either, so
+        // such a body stays ordinary (redacted) text.
+        guard ModulaMarkup.hiddenContentRanges(in: body).isEmpty else { return nil }
         let rest = String(body.dropFirst(prefix.count))
         let parts = rest.split(separator: "?", maxSplits: 1)
         guard let idPart = parts.first, !idPart.isEmpty else { return nil }

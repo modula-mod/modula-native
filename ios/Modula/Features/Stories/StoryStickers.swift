@@ -1161,6 +1161,7 @@ struct StoryEditSheet: View {
                     .frame(minHeight: 46)
                     .modulaGlass(in: Capsule(), interactive: true)
             }
+            if app.stories.capabilities.music {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Music").font(.subheadline.weight(.semibold))
                 Picker("Music", selection: $musicSelection) {
@@ -1177,6 +1178,7 @@ struct StoryEditSheet: View {
                         music = .houseTrack(title: track.title, artist: track.artist)
                     }
                 }
+            }
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Stickers").font(.subheadline.weight(.semibold))
@@ -1195,15 +1197,18 @@ struct StoryEditSheet: View {
                             Spacer(minLength: 8)
                             if removingStickerIDs.contains(sticker.id) {
                                 ProgressView().controlSize(.small)
-                            } else {
+                            } else if app.stories.capabilities.stickers {
                                 Button("Remove", role: .destructive) { remove(sticker) }
                                     .font(.subheadline.weight(.semibold))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                         }
                         .padding(.vertical, 4)
                     }
                 }
             }
+            if app.stories.capabilities.stickers {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Add a sticker").font(.subheadline.weight(.semibold))
                 ModulaSegmentedControl(
@@ -1249,6 +1254,7 @@ struct StoryEditSheet: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            }
             }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(.red)
@@ -1357,7 +1363,12 @@ struct StoryEditSheet: View {
         saving = true
         error = nil
         Task {
-            let ok = await app.stories.editStory(itemID: item.id, caption: caption, music: music, clearMusic: music == nil && item.music != nil)
+            // With music off the picker is hidden and the track is left
+            // untouched on the server, not resent or cleared by a caption edit.
+            let sendsMusic = app.stories.capabilities.music
+            let ok = await app.stories.editStory(itemID: item.id, caption: caption,
+                                                 music: sendsMusic ? music : nil,
+                                                 clearMusic: sendsMusic && music == nil && item.music != nil)
             saving = false
             if ok {
                 HapticEngine.shared.play(.success)

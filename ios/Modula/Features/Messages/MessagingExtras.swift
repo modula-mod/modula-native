@@ -230,7 +230,53 @@ enum MessageReminderOption: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum MessageReminderPlanner {
-    static func identifier(for messageID: MessageID) -> String { "messages.reminder.\(messageID)" }
+    static let identifierPrefix = "messages.reminder."
+    /// The inbox-tools reminder path used this family before both paths
+    /// shared this planner; the account-change purge still sweeps it, so a
+    /// reminder scheduled by an older build cannot outlive its account.
+    static let legacyIdentifierPrefix = "reminder."
+    static func identifier(for messageID: MessageID) -> String { identifierPrefix + messageID }
+
+    static func isReminderIdentifier(_ identifier: String) -> Bool {
+        identifier.hasPrefix(identifierPrefix) || identifier.hasPrefix(legacyIdentifierPrefix)
+    }
+
+    /// The server-backed notification-preview choice, fail-closed. The
+    /// server push plan already honours full / name-only / none, but a
+    /// local reminder is a second copy of the message held by iOS, so it
+    /// must apply the same choice. Until this account's privacy has
+    /// actually loaded, "none" -- the in-memory default is "full", which
+    /// would leak a preview the person may have switched off. A server
+    /// with no privacy controls offers no such choice, so reminders keep
+    /// their context there.
+    static func effectivePreview(controlsAvailable: Bool, loaded: Bool,
+                                 setting: NotificationPreviewSetting) -> NotificationPreviewSetting {
+        guard controlsAvailable else { return .full }
+        return loaded ? setting : .none
+    }
+
+    /// Whether a reminder must carry no names or words at all: an
+    /// encrypted message, or any message in a conversation treated as
+    /// encrypted under the same audit-R1 rule the send path applies.
+    static func isEncrypted(messageID: MessageID, conversationID: ConversationID) -> Bool {
+        messageID.hasPrefix("e2ee-") || E2EERoutingRule.isTreatedAsEncrypted(
+            serverEncryption: E2EEServerEncryptionStore.encryption(for: conversationID),
+            localEnabled: E2EEEnabledStore.isEnabled(conversationID: conversationID))
+    }
+
+    /// Account change: iOS, not Modula, holds pending reminder requests
+    /// and delivered notifications, so purging UserDefaults and memory
+    /// left the previous account's chat titles, excerpts and deep links
+    /// in Notification Centre -- and a pending reminder would have fired
+    /// under the next account. Pending requests are swept by family
+    /// (never another feature's requests); every delivered
+    /// Modula notification goes, push previews included.
+    static func purgeForAccountChange(center: UNUserNotificationCenter = .current()) async {
+        let pending = await center.pendingNotificationRequests()
+            .map(\.identifier).filter(isReminderIdentifier)
+        if !pending.isEmpty { center.removePendingNotificationRequests(withIdentifiers: pending) }
+        center.removeAllDeliveredNotifications()
+    }
 
     /// Opening the reminder goes back to the chat through the normal deep link handling.
     static func deepLink(for conversationID: ConversationID) -> String {
@@ -238,11 +284,24 @@ enum MessageReminderPlanner {
         return "modula://" + (path.hasPrefix("/") ? String(path.dropFirst()) : path)
     }
 
-    static func content(messageText: String, senderName: String, chatTitle: String, conversationID: ConversationID) -> UNMutableNotificationContent {
+    static func content(messageText: String, senderName: String, chatTitle: String,
+                        conversationID: ConversationID,
+                        preview: NotificationPreviewSetting = .full,
+                        encrypted: Bool = false) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
-        content.title = "Reminder: \(chatTitle)"
-        let excerpt = MessagePinnedStore.excerpt(messageText)
-        content.body = excerpt.isEmpty ? "A message from \(senderName)" : "\(senderName): \(excerpt)"
+        if encrypted || preview == .none {
+            // No title, sender or words: the deep link below still opens
+            // the chat for the signed-in account that set the reminder.
+            content.title = "Reminder"
+            content.body = "A message you wanted to come back to."
+        } else if preview == .nameOnly {
+            content.title = "Reminder: \(chatTitle)"
+            content.body = "A message from \(senderName)"
+        } else {
+            content.title = "Reminder: \(chatTitle)"
+            let excerpt = MessagePinnedStore.excerpt(messageText)
+            content.body = excerpt.isEmpty ? "A message from \(senderName)" : "\(senderName): \(excerpt)"
+        }
         content.sound = .default
         content.userInfo = ["modula": ["deepLink": deepLink(for: conversationID), "conversationId": conversationID]]
         return content
@@ -289,6 +348,10 @@ final class MessagingExtras {
     /// departed account's queue back over the next account's.
     private var generation = 0
     private var toastTask: Task<Void, Never>?
+    /// This account's effective notification-preview choice, learned from
+    /// the messaging store on every dispatcher pass (see
+    /// `dispatchDue(using:)`). Fail-closed until then.
+    private(set) var notificationPreview: NotificationPreviewSetting = .none
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -311,6 +374,21 @@ final class MessagingExtras {
         quickReplies = MessageQuickReplyStore.defaults
         toastTask?.cancel()
         toast = nil
+        notificationPreview = .none
+        // The other communication singletons whose keys the central purge
+        // removes kept their in-memory copies, so a later save resurrected
+        // the previous account's chat locks, played voice notes, call
+        // favourites and hidden recents (and Recents itself was still on
+        // screen). This is the shared-singleton communication call in
+        // the account-change purge, so they are dropped here; pending and
+        // delivered notifications go with them. Only for the shared
+        // instance -- a test's own extras must not clear the app's.
+        if self === Self.shared {
+            ChatLockStore.shared.resetForAccountChange()
+            MessageVoicePlayedStore.shared.resetForAccountChange()
+            CallManager.shared.resetForAccountChange()
+            Task { await MessageReminderPlanner.purgeForAccountChange() }
+        }
     }
 
     // Pins
@@ -451,6 +529,12 @@ final class MessagingExtras {
     }
 
     func dispatchDue(using messaging: MessagingStore) async {
+        // Before the empty-queue guard: the dispatcher is also how this
+        // singleton learns the account's preview choice for reminders.
+        notificationPreview = MessageReminderPlanner.effectivePreview(
+            controlsAvailable: messaging.capabilities.privacyControls,
+            loaded: messaging.privacyState == .loaded,
+            setting: messaging.privacy.notificationPreview)
         guard messaging.capabilities.send, !scheduled.isEmpty else { return }
         // Audit R1 (fix round, blocker B2): an item scheduled before its
         // conversation became treated as encrypted must not be delivered
@@ -501,7 +585,10 @@ final class MessagingExtras {
             messageText: message.kind == .voice ? "Voice note" : message.body.text,
             senderName: message.isOwn ? "You" : message.sender.displayName,
             chatTitle: chatTitle,
-            conversationID: message.conversationID
+            conversationID: message.conversationID,
+            preview: notificationPreview,
+            encrypted: MessageReminderPlanner.isEncrypted(
+                messageID: message.id, conversationID: message.conversationID)
         )
         let trigger = UNTimeIntervalNotificationTrigger(
             timeInterval: MessageReminderPlanner.seconds(until: option.fireDate(from: now), now: now), repeats: false

@@ -29,6 +29,11 @@ struct PostBackendCapabilities: Sendable, Equatable {
     var reportPost = false
     var reportComment = false
     var muteAuthor = true
+    /// Find 164: no server feed-feedback exists (Home For You is the same
+    /// public ranking for everyone bar blocks/mutes), so this stays off
+    /// until a durable, honoured feedback contract lands. Every menu
+    /// gates its row on it through `PostFeedbackTruth` — a local hide
+    /// must never be dressed up as the feed learning anything.
     var notInterested = false
     var hideLocally = true
     /// P6: POST /v1/posts/:id/poll/vote. Live in Greenfield since migration 137 (PR #338);
@@ -99,5 +104,32 @@ struct PostBackendCapabilities: Sendable, Equatable {
         private static func escape(_ value: String) -> String {
             value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
         }
+    }
+}
+
+/// Find 164A: the one place that decides which feed-feedback rows any
+/// post menu may show, and the only copy a local hide may use.
+///
+/// The hide behind these rows is an in-memory set
+/// (`PostStateStore.locallyHiddenIDs`): gone on relaunch or account
+/// change, never sent to the server, and it teaches ranking nothing.
+/// So "Not interested" appears only when the backend capability is
+/// really on, and until a server contract honours feedback the
+/// handler for either id is the same honest local hide — "hidden for
+/// now", never a claim about seeing fewer posts like it.
+enum PostFeedbackTruth {
+    static let postHiddenForNow = "Post hidden for now"
+    static let reelHiddenForNow = "Reel hidden for now"
+
+    /// Feedback action ids, in menu order, for a post. Own posts get
+    /// none. The data menu, the native Options menu and the glass
+    /// overlay all read this, so they cannot drift apart again (the
+    /// bug was two of the three showing "Not interested" ungated).
+    static func actionIDs(isOwn: Bool, capabilities: PostBackendCapabilities) -> [String] {
+        guard !isOwn else { return [] }
+        var ids: [String] = []
+        if capabilities.notInterested { ids.append("not-interested") }
+        if capabilities.hideLocally { ids.append("hide") }
+        return ids
     }
 }
