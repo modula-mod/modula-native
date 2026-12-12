@@ -97,10 +97,15 @@ struct BoardMoodFace: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var popped: BoardMood?
 
-    private var today: BoardMood? { BoardMoodLog.decode(raw)[BoardMoodLog.dayKey(Date())] }
-
     var body: some View {
-        let today = self.today
+        // The day is an input, not a render-time accident: without a
+        // timeline a Board left open over midnight kept yesterday's
+        // mood labelled "Today" until some unrelated state changed.
+        TimelineView(.everyMinute) { context in content(now: context.date) }
+    }
+
+    private func content(now: Date) -> some View {
+        let today = BoardMoodLog.decode(raw)[BoardMoodLog.dayKey(now)]
         Group {
             switch BoardFamily(size) {
             case .inline, .round:
@@ -123,15 +128,15 @@ struct BoardMoodFace: View {
                     Text(today?.emoji ?? "🫥")
                         .font(.system(size: 44))
                         .scaleEffect(popped != nil && popped == today && !reduceMotion ? 1.18 : 1)
-                    picker(compact: true)
+                    picker(today: today, compact: true)
                 }
                 .padding(BoardMetrics.padding)
             default:
                 VStack(alignment: .leading, spacing: 8) {
                     BoardFaceHeader(title: "Mood", symbol: "face.smiling", trailing: today.map { "Today: \($0.title)" })
-                    picker(compact: false)
+                    picker(today: today, compact: false)
                     HStack(alignment: .bottom, spacing: 8) {
-                        weekStrip
+                        weekStrip(now: now)
                         companion(today)
                     }
                     Spacer(minLength: 0)
@@ -143,13 +148,16 @@ struct BoardMoodFace: View {
         .accessibilityLabel(today.map { "Mood today: \($0.title)" } ?? "Mood, not logged today")
     }
 
-    private func picker(compact: Bool) -> some View {
+    private func picker(today: BoardMood?, compact: Bool) -> some View {
         HStack(spacing: compact ? 0 : 4) {
-            ForEach(compact ? [BoardMood.great, .okay, .rough] : BoardMood.allCases) { mood in
+            // Every size offers every mood. The small tile used to show
+            // three, so Good/Low could neither be chosen nor cleared
+            // from it, and a Good logged elsewhere showed no selection.
+            ForEach(BoardMood.allCases) { mood in
                 Button { log(mood) } label: {
                     Text(mood.emoji)
-                        .font(.system(size: compact ? 20 : 26))
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .font(.system(size: compact ? 19 : 26))
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background {
                             if today == mood {
                                 Circle().fill(Color.primary.opacity(0.12))
@@ -186,8 +194,8 @@ struct BoardMoodFace: View {
         }
     }
 
-    private var weekStrip: some View {
-        let days = BoardMoodLog.week(raw, endingOn: Date())
+    private func weekStrip(now: Date) -> some View {
+        let days = BoardMoodLog.week(raw, endingOn: now)
         return HStack(spacing: 4) {
             ForEach(Array(days.enumerated()), id: \.offset) { _, entry in
                 VStack(spacing: 2) {
@@ -201,7 +209,10 @@ struct BoardMoodFace: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Last 7 days: " + days.map { entry in
+            entry.day.formatted(.dateTime.weekday(.wide)) + ", " + (entry.mood?.title ?? "not logged")
+        }.joined(separator: "; "))
     }
 
     private func log(_ mood: BoardMood) {
@@ -274,6 +285,8 @@ struct BoardTallyFace: View {
                                 Image(systemName: "minus").font(.system(size: 15, weight: .bold))
                                     .frame(width: 36, height: 36)
                                     .modulaGlass(in: Circle(), interactive: true)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(ModulaPressStyle(scale: 0.88, haptic: nil))
                             .disabled(n == 0)
@@ -312,6 +325,8 @@ struct BoardTallyFace: View {
                 .foregroundStyle(Color(uiColor: .systemBackground))
                 .frame(width: side, height: side)
                 .background(Color.primary, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.88, haptic: nil))
         .accessibilityLabel("Add one")
