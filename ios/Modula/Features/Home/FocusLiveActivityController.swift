@@ -63,7 +63,7 @@ enum FocusLiveActivityController {
                 staleDate: endsAt)
             if let activity = existing.first {
                 end(Array(existing.dropFirst()))
-                Task { await activity.update(content) }
+                update(id: activity.id, content: content)
             } else if createIfMissing, ActivityAuthorizationInfo().areActivitiesEnabled {
                 // Foreground-only by construction (a tap in the Board), no
                 // push type: the end date is known, so no server update
@@ -81,7 +81,7 @@ enum FocusLiveActivityController {
             let content = ActivityContent(
                 state: FocusLiveActivityAttributes.ContentState(totalSeconds: total, endsAt: nil, pausedRemaining: remaining),
                 staleDate: nil)
-            Task { await activity.update(content) }
+            update(id: activity.id, content: content)
         }
     }
 
@@ -96,10 +96,21 @@ enum FocusLiveActivityController {
         end(Activity<FocusLiveActivityAttributes>.activities)
     }
 
+    // Activity is not Sendable, so only its identifier crosses into the
+    // detached task and the activity is looked up again there.
+    private static func update(id: String, content: ActivityContent<FocusLiveActivityAttributes.ContentState>) {
+        Task.detached {
+            for activity in Activity<FocusLiveActivityAttributes>.activities where activity.id == id {
+                await activity.update(content)
+            }
+        }
+    }
+
     private static func end(_ activities: [Activity<FocusLiveActivityAttributes>]) {
-        guard !activities.isEmpty else { return }
-        Task {
-            for activity in activities {
+        let ids = Set(activities.map(\.id))
+        guard !ids.isEmpty else { return }
+        Task.detached {
+            for activity in Activity<FocusLiveActivityAttributes>.activities where ids.contains(activity.id) {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
         }
