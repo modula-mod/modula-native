@@ -24,7 +24,13 @@ final class AudioRoomStore {
     /// A room being previewed (scheduled, or before joining). Separate from
     /// `currentRoom`, which is only set once I have joined.
     private(set) var previewRoom: AudioRoom?
-    private(set) var clips: [AudioRoomClip] = []
+    private(set) var clipsState: AudioRoomClipsState = .idle
+    /// A capabilities/list load that failed, as opposed to a server
+    /// that answered "not enabled": the list must not call a network
+    /// failure unavailability.
+    private(set) var loadFailed = false
+    private var previewRequest = 0
+    private var clipsRequest = 0
     private(set) var isLoading = false
     private(set) var isJoining = false
     private(set) var isWorking = false
@@ -48,8 +54,8 @@ final class AudioRoomStore {
     }
 
     var isInRoom: Bool { currentRoom != nil && currentRoom?.state == .live }
-    var myRole: AudioRoomRole { currentRoom?.myRole ?? .listener }
-    var canManage: Bool { myRole.canManage }
+    var myRole: AudioRoomRole? { currentRoom?.myRole }
+    var canManage: Bool { myRole?.canManage == true }
     /// Own hand-raise state. The server reports no hand state for me on the
     /// room DTO, so this is a local bridge: set on a successful raise, cleared
     /// on lower / leave / end. It is deliberately NOT cleared by snapshots —
@@ -63,6 +69,7 @@ final class AudioRoomStore {
     func load() async {
         isLoading = true
         errorMessage = nil
+        loadFailed = false
         do {
             capabilities = try await repository.capabilities()
             guard capabilities.canBrowse else {
@@ -76,6 +83,7 @@ final class AudioRoomStore {
             liveRooms = try await live
             scheduledRooms = try await scheduled
         } catch {
+            loadFailed = true
             errorMessage = error.localizedDescription
         }
         isLoading = false
@@ -103,21 +111,40 @@ final class AudioRoomStore {
     /// is gated exactly like one opened from the list — a disabled service
     /// shows no room, and a build without media stays preview only.
     func loadPreview(roomID: AudioRoomID) async {
+        // Tokenised, with stale state cleared first: a slow room A can
+        // neither overwrite room B nor keep A's room or error on B's
+        // route, and a failed load never leaves the previous room up.
+        previewRequest += 1
+        let request = previewRequest
+        previewRoom = nil
+        errorMessage = nil
         isLoading = true
-        defer { isLoading = false }
+        defer { if request == previewRequest { isLoading = false } }
         do {
-            capabilities = try await repository.capabilities()
-            guard capabilities.canBrowse else {
+            let caps = try await repository.capabilities()
+            guard request == previewRequest else { return }
+            capabilities = caps
+            loadFailed = false
+            guard caps.canBrowse else {
                 previewRoom = nil
+                // A room I am in does not bypass capabilities: if the
+                // server says rooms are off, local in-room state goes.
+                if currentRoom?.id == roomID { clearLocalRoomState() }
                 return
             }
-            previewRoom = try await repository.room(roomID)
+            let room = try await repository.room(roomID)
+            guard request == previewRequest else { return }
+            previewRoom = room
         } catch {
+            guard request == previewRequest else { return }
+            previewRoom = nil
+            loadFailed = true
             errorMessage = error.localizedDescription
         }
     }
 
     func clearPreview() {
+        previewRequest += 1
         previewRoom = nil
     }
 
@@ -175,15 +202,21 @@ final class AudioRoomStore {
     }
 
     /// Cancels a scheduled room (host only) and drops it from the list.
-    func cancelScheduledRoom(roomID: AudioRoomID) async {
+    /// True only when the server cancelled it; the caller navigates
+    /// only then, so a failure stays on screen with its error.
+    @discardableResult
+    func cancelScheduledRoom(roomID: AudioRoomID) async -> Bool {
         isWorking = true
         defer { isWorking = false }
         do {
             _ = try await repository.cancel(roomID)
             scheduledRooms.removeAll { $0.id == roomID }
             if previewRoom?.id == roomID { previewRoom = nil }
+            errorMessage = nil
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -191,38 +224,58 @@ final class AudioRoomStore {
     /// cleared once the server has processed the leave, so a failed leave
     /// leaves the user in the room (where they still are, server-side)
     /// with the error, instead of silently dropping them from the UI.
-    func leave() async {
-        guard let room = currentRoom else { return }
-        let id = room.id
+    /// Leaves a room I am a joined participant in — the room I am in,
+    /// or one only previewed (joined from another client; the server's
+    /// `viewerRole` is what says so). True only on server success.
+    @discardableResult
+    func leave(roomID: AudioRoomID? = nil) async -> Bool {
+        guard let id = roomID ?? currentRoom?.id else { return false }
         isWorking = true
         defer { isWorking = false }
         do {
             try await repository.leave(id)
         } catch {
             errorMessage = error.localizedDescription
-            return
+            return false
         }
-        clearLocalRoomState()
-        await load()
+        errorMessage = nil
+        if currentRoom?.id == id {
+            clearLocalRoomState()
+            await load()
+        } else if previewRoom?.id == id {
+            previewRoom?.myRole = nil
+        }
+        return true
     }
 
-    /// Ends the room for everyone (host or co-host). The ended room stays on
-    /// screen with its clips until the user dismisses it.
-    func endRoom() async {
-        guard let room = currentRoom else { return }
+    /// Ends the room for everyone (host or co-host, live only — the
+    /// server decides). This is real server state, not a media
+    /// control, so it stays available in preview: a host whose live
+    /// room would end on leave must be able to end it by that name.
+    /// The ended room stays on screen; true only on server success.
+    @discardableResult
+    func endRoom(roomID: AudioRoomID? = nil) async -> Bool {
+        guard let id = roomID ?? currentRoom?.id else { return false }
         isWorking = true
         defer { isWorking = false }
         do {
-            try await repository.end(room.id)
+            try await repository.end(id)
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+        errorMessage = nil
+        // The server confirmed the end; mark exactly that, rather than
+        // letting a failed refetch resurrect a live room.
+        if currentRoom?.id == id {
             stopPolling()
             signalling.close()
             AudioRoomAudioSession.deactivate()
-            let ended = try await repository.room(room.id)
-            apply(ended)
-            clips = try await repository.clips(room.id)
-        } catch {
-            errorMessage = error.localizedDescription
+            localHandRaised = false
+            currentRoom?.state = .ended
         }
+        if previewRoom?.id == id { previewRoom?.state = .ended }
+        return true
     }
 
     /// Dismisses the ended-room summary.
@@ -251,6 +304,9 @@ final class AudioRoomStore {
         liveRooms = []
         scheduledRooms = []
         capabilities = .disabled
+        loadFailed = false
+        previewRequest += 1
+        clipsRequest += 1
         isLoading = false
         isJoining = false
         isWorking = false
@@ -285,7 +341,8 @@ final class AudioRoomStore {
     /// Invites someone to speak (host/co-host). No UI calls this yet: the
     /// server exposes no hand-raised queue to pick from (models C8).
     func inviteToSpeak(actorID: String, role: AudioRoomRole = .speaker) async {
-        guard let room = currentRoom else { return }
+        // Store refusal, not UI-hiding only: no media, no room action.
+        guard capabilities.canJoinAudio, let room = currentRoom else { return }
         isWorking = true
         defer { isWorking = false }
         do {
@@ -299,7 +356,8 @@ final class AudioRoomStore {
     // MARK: - Speakers / mic / recording
 
     func muteSpeaker(actorID: String, muted: Bool) async {
-        guard let room = currentRoom else { return }
+        // Store refusal, not UI-hiding only: no media, no room action.
+        guard capabilities.canJoinAudio, let room = currentRoom else { return }
         isWorking = true
         defer { isWorking = false }
         do {
@@ -310,7 +368,8 @@ final class AudioRoomStore {
     }
 
     func removeSpeaker(actorID: String) async {
-        guard let room = currentRoom else { return }
+        // Store refusal, not UI-hiding only: no media, no room action.
+        guard capabilities.canJoinAudio, let room = currentRoom else { return }
         isWorking = true
         defer { isWorking = false }
         do {
@@ -322,7 +381,8 @@ final class AudioRoomStore {
 
     /// Promotes or demotes a participant (host only for co-host changes).
     func setRole(actorID: String, role: AudioRoomRole) async {
-        guard let room = currentRoom else { return }
+        // Store refusal, not UI-hiding only: no media, no room action.
+        guard capabilities.canJoinAudio, let room = currentRoom else { return }
         isWorking = true
         defer { isWorking = false }
         do {
@@ -373,7 +433,7 @@ final class AudioRoomStore {
     /// Optimistic local count; the POST returns the server totals, which
     /// replace it, and the next poll corrects any drift.
     func sendReaction(_ kind: AudioRoomReactionKind) {
-        guard var room = currentRoom else { return }
+        guard capabilities.canJoinAudio, var room = currentRoom else { return }
         room.reactionCounts[kind, default: 0] += 1
         currentRoom = room
         let id = room.id
@@ -395,11 +455,16 @@ final class AudioRoomStore {
     /// "No clips were saved" without ever asking the server.
     func loadClips(roomID: AudioRoomID? = nil) async {
         guard let id = roomID ?? currentRoom?.id else { return }
-        clips = []
+        clipsRequest += 1
+        let request = clipsRequest
+        clipsState = .loading(roomID: id, request: request)
         do {
-            clips = try await repository.clips(id)
+            let clips = try await repository.clips(id)
+            guard clipsState.isCurrent(roomID: id, request: request) else { return }
+            clipsState = .loaded(roomID: id, request: request, clips: clips)
         } catch {
-            errorMessage = error.localizedDescription
+            guard clipsState.isCurrent(roomID: id, request: request) else { return }
+            clipsState = .failed(roomID: id, request: request, message: error.localizedDescription)
         }
     }
 
@@ -449,7 +514,7 @@ final class AudioRoomStore {
         signalling.close()
         AudioRoomAudioSession.deactivate()
         currentRoom = nil
-        clips = []
+        clipsState = .idle
         isMuted = false
         isSpeakerOn = false
         localHandRaised = false

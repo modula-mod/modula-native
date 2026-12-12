@@ -106,7 +106,10 @@ enum AudioRoomRole: String, Sendable, Equatable, Hashable {
         case "host": self = .host
         case "co_host", "co-host", "coHost": self = .coHost
         case "speaker": self = .speaker
-        default: self = .listener
+        case "listener": self = .listener
+        // An unknown role is no role, never a listener: mapping it to
+        // listener would invent a participant the server did not name.
+        default: return nil
         }
     }
 
@@ -205,7 +208,10 @@ struct AudioRoom: Identifiable, Sendable, Equatable, Hashable {
     var endedAt: Date?
     let createdAt: Date
     /// The signed-in user's role in this room (server `viewerRole`).
-    var myRole: AudioRoomRole
+    /// Nil when the server reports no joined participant row (or a role
+    /// this build does not know) — never a listener by default, or the
+    /// client could not tell a real participant from a bystander.
+    var myRole: AudioRoomRole?
     /// Filled from `GET .../reactions`, not from the room DTO (C5).
     var reactionCounts: [AudioRoomReactionKind: Int]
 
@@ -226,6 +232,59 @@ struct AudioRoom: Identifiable, Sendable, Equatable, Hashable {
     }
 
     var totalReactions: Int { reactionCounts.values.reduce(0, +) }
+
+    var isParticipant: Bool { myRole != nil }
+
+    /// The honest way out of this room, from the server's lifecycle:
+    /// a host leaving a live room ends it for everyone, so that is
+    /// End, never a plain Leave; a scheduled host cancels; any other
+    /// joined participant leaves. Ended and cancelled rooms offer
+    /// nothing (the server keeps participant rows after the end), and
+    /// a non-participant has nothing to leave.
+    var exitAction: AudioRoomExitAction? {
+        guard let myRole else { return nil }
+        switch state {
+        case .live: return myRole == .host ? .end : .leave
+        case .scheduled: return myRole == .host ? .cancel : .leave
+        case .ended, .cancelled: return nil
+        }
+    }
+}
+
+enum AudioRoomExitAction: Sendable, Equatable {
+    case leave, end, cancel
+}
+
+/// Clips are room-scoped and request-scoped: loading and failure are
+/// states of their own, so "no clips" can only be said after the server
+/// actually answered for this room, and a slow room-A response can
+/// never land under room B.
+enum AudioRoomClipsState: Sendable, Equatable {
+    case idle
+    case loading(roomID: AudioRoomID, request: Int)
+    case failed(roomID: AudioRoomID, request: Int, message: String)
+    case loaded(roomID: AudioRoomID, request: Int, clips: [AudioRoomClip])
+
+    func isCurrent(roomID: AudioRoomID, request: Int) -> Bool {
+        switch self {
+        case .idle: false
+        case .loading(let id, let token), .failed(let id, let token, _),
+             .loaded(let id, let token, _):
+            id == roomID && token == request
+        }
+    }
+
+    /// The state as it applies to one room; another room's clips,
+    /// failure or loading are simply not this room's.
+    func forRoom(_ roomID: AudioRoomID) -> AudioRoomClipsState {
+        switch self {
+        case .loading(let id, _) where id != roomID,
+             .failed(let id, _, _) where id != roomID,
+             .loaded(let id, _, _) where id != roomID:
+            .idle
+        default: self
+        }
+    }
 }
 
 /// A recorded clip of a room (server `AudioRoomClipDto`). Clips carry a
@@ -403,7 +462,7 @@ enum AudioRoomPayloadDecoder {
             startedAt: date(value["startedAt"]),
             endedAt: date(value["endedAt"]),
             createdAt: date(value["createdAt"]) ?? Date(),
-            myRole: AudioRoomRole(parsing: value["viewerRole"]?.string) ?? .listener,
+            myRole: AudioRoomRole(parsing: value["viewerRole"]?.string),
             reactionCounts: [:]
         )
     }
