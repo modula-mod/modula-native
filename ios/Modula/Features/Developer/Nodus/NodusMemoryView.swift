@@ -267,9 +267,10 @@ struct NodusMemoryView: View {
 private struct NodusMemoryExportFile: Transferable {
     let json: String
     static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .json, suggestedFileName: "modula-memory.json") { file in
+        DataRepresentation(exportedContentType: .json) { file in
             Data(file.json.utf8)
         }
+        .suggestedFileName("modula-memory.json")
     }
 }
 
