@@ -6,6 +6,7 @@ import UIKit
 struct HelpSettingsHost: View {
     let route: HelpSettingsRoute
     @Environment(AppEnvironment.self) private var app
+    @State private var tipsReplayRequested = false
 
     var body: some View {
         switch route {
@@ -33,6 +34,23 @@ struct HelpSettingsHost: View {
                         SettingsNavigationRow(title: "About & Legal", subtitle: "Version, privacy policy, terms", symbol: "info.circle") {
                             app.navigation.open(.settings(.about(.root)))
                         }
+                    }
+                }
+                SettingsGroup(title: "Tips", subtitle: "Occasional hints in context, at most one a day. They stop once you have done the thing they describe.") {
+                    VStack(spacing: 0) {
+                        SettingsNavigationRow(
+                            title: "Replay tips",
+                            subtitle: tipsReplayRequested
+                                ? "Tips will start again next time you open Modula"
+                                : "Show Modula’s hints again from the beginning",
+                            symbol: "lightbulb") {
+                            // TipKit can only wipe its datastore before it
+                            // configures, so this takes effect next launch
+                            // and says so (ModulaTips).
+                            ModulaTips.requestReset()
+                            tipsReplayRequested = true
+                        }
+                        .accessibilityIdentifier("settings.help.replayTips")
                     }
                 }
                 SettingsAPIFootnote(text: "Support requests and status come straight from Modula’s servers.")
