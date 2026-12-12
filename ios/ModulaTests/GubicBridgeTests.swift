@@ -473,6 +473,29 @@ final class ProductHubOverhaulBTests: XCTestCase {
         XCTAssertEqual(activity?.line, "Ana played Orbit Tap")
     }
 
+    @MainActor
+    func testGubicIdentityChangeClearsAccountScopedRows() {
+        let store = GubicStore(client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")))
+        let game: JSONValue = .object(["gameId": .string("digital.modula.games.orbit"),
+                                       "title": .string("Orbit Tap")])
+        store.friendActivity = [GubicFriendActivity(json: .object([
+            "kind": .string("recentlyPlayed"), "at": .string("2026-12-12T00:00:00.000Z"),
+            "identity": .object(["handle": .string("ana"), "displayName": .string("Ana")]),
+            "game": game, "achievement": .null]))!]
+        store.continuePlaying = [GubicContinueItem(json: .object([
+            "gameId": .string("digital.modula.games.orbit"), "game": game,
+            "lastPlayedAt": .string("2026-12-12T00:00:00.000Z"), "playCount": .number(3),
+            "totalPlaySeconds": .number(600), "sessionActive": .bool(false)]))!]
+        store.activitySharing = GubicActivitySharing(shareRecentlyPlayed: true, shareAchievements: true)
+        store.homeState = .loaded
+        store.resetForIdentityChange()
+        XCTAssertTrue(store.friendActivity.isEmpty)
+        XCTAssertTrue(store.continuePlaying.isEmpty)
+        XCTAssertTrue(store.library.isEmpty)
+        XCTAssertNil(store.activitySharing)
+        XCTAssertEqual(store.homeState, .idle)
+    }
+
     func testStudioLanguageNeverClaimsPublishing() {
         XCTAssertEqual(DeveloperStudioLanguage.projectLine(template: "records", version: "0.1.0",
                                                              installedHere: false),

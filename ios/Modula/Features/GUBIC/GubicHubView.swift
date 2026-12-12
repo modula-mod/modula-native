@@ -163,6 +163,14 @@ struct GubicHubView: View {
         .tint(.primary)
         .animation(reduceMotion ? nil : .snappy, value: tab)
         .task { await reload() }
+        .onChange(of: app.auth.account?.accountId) { _, _ in
+            store.resetForIdentityChange()
+            Task { await reload() }
+        }
+        .onChange(of: app.actingActor.actingActorId) { _, _ in
+            store.resetForIdentityChange()
+            Task { await reload() }
+        }
         .fullScreenCover(item: $playing) { source in
             GubicPlayerView(source: source, store: store) { playing = nil }
         }
@@ -490,6 +498,13 @@ struct GubicActivitySharingSection: View {
     @State private var message: String?
 
     var body: some View {
+        // The message lives outside the if-let: a failed PUT whose
+        // reload also fails clears activitySharing, and the person
+        // still gets told why the toggles went away.
+        if let message, store.activitySharing == nil {
+            Text(message).font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("gubic.sharing.error")
+        }
         if let sharing = store.activitySharing {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Text("Activity sharing").font(.title3.bold())

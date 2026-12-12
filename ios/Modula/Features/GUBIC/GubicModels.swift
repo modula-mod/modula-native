@@ -406,7 +406,27 @@ final class GubicStore {
     var capabilities = GubicCapabilities()
     var capabilitiesState: GubicLoadState = .idle
 
+    /// Bumped on every account/identity switch so a load started for
+    /// the previous identity can never land its rows afterwards.
+    private var accountGeneration = 0
+
     init(client: GreenfieldClient) { self.client = client }
+
+    /// Navigation is reset on an account switch, but this store must not
+    /// rely on being unmounted: friend-activity rows are the previous
+    /// identity's, and an in-flight load would otherwise repopulate
+    /// them. Discover is public catalogue and stays.
+    func resetForIdentityChange() {
+        accountGeneration += 1
+        libraryState = .idle
+        library = []
+        homeState = .idle
+        continuePlaying = []
+        friendActivity = []
+        activitySharing = nil
+        capabilities = GubicCapabilities()
+        capabilitiesState = .idle
+    }
 
     func loadDiscover() async {
         discoverState = .loading
@@ -429,12 +449,15 @@ final class GubicStore {
     }
 
     func loadLibrary() async {
+        let generation = accountGeneration
         libraryState = .loading
         do {
             let value = try await client.authenticatedJSON("GET", path: GubicAPI.library)
+            guard generation == accountGeneration else { return }
             library = value["items"]?.array?.compactMap(GubicLibraryItem.init(json:)) ?? []
             libraryState = .loaded
         } catch {
+            guard generation == accountGeneration else { return }
             libraryState = .from(error)
         }
     }
@@ -443,14 +466,17 @@ final class GubicStore {
     /// without the route yet — hides both rows and the sharing toggles:
     /// Discover and Library carry on exactly as before.
     func loadHome() async {
+        let generation = accountGeneration
         homeState = .loading
         do {
             let value = try await client.authenticatedJSON("GET", path: GubicAPI.home)
+            guard generation == accountGeneration else { return }
             continuePlaying = value["continuePlaying"]?.array?.compactMap(GubicContinueItem.init(json:)) ?? []
             friendActivity = value["friendActivity"]?.array?.compactMap(GubicFriendActivity.init(json:)) ?? []
             activitySharing = GubicActivitySharing(json: value["activitySharing"])
             homeState = .loaded
         } catch {
+            guard generation == accountGeneration else { return }
             continuePlaying = []
             friendActivity = []
             activitySharing = nil
@@ -463,15 +489,22 @@ final class GubicStore {
             "shareRecentlyPlayed": .bool(sharing.shareRecentlyPlayed),
             "shareAchievements": .bool(sharing.shareAchievements),
         ]))
-        activitySharing = GubicActivitySharing(json: value) ?? sharing
+        // Fail closed: a 200 whose body does not decode never shows the
+        // requested state as if the server had confirmed it.
+        guard let confirmed = GubicActivitySharing(json: value) else { throw APIError.invalidResponse }
+        activitySharing = confirmed
     }
 
     func loadCapabilities() async {
+        let generation = accountGeneration
         capabilitiesState = .loading
         do {
-            capabilities = GubicCapabilities(json: try await client.authenticatedJSON("GET", path: GubicAPI.capabilities))
+            let value = try await client.authenticatedJSON("GET", path: GubicAPI.capabilities)
+            guard generation == accountGeneration else { return }
+            capabilities = GubicCapabilities(json: value)
             capabilitiesState = .loaded
         } catch {
+            guard generation == accountGeneration else { return }
             capabilities = GubicCapabilities()
             capabilitiesState = .from(error)
         }
