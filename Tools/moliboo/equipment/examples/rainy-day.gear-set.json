@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "modula.moliboo.gear-set.1",
+  "setId": "rainy-day",
+  "piecesRequired": 2,
+  "stats": {
+    "guard": 1
+  },
+  "authority": "server"
+}
