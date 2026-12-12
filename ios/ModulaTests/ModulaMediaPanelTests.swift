@@ -727,6 +727,36 @@ final class PhotoLibrarySurfaceTests: XCTestCase {
         XCTAssertFalse(ModulaPhotoPickerRules.isVideo([]))
         XCTAssertFalse(ModulaPhotoPickerRules.isVideo([.gif]))
     }
+
+    /// #677 metadata contract: the two nil exceptions are deliberate,
+    /// and a still that cannot be re-encoded throws so callers fail
+    /// closed instead of uploading the original.
+    func testPreparePhotoForUploadExceptionsAndFailure() async {
+        do {
+            let gif = try await CreationStudioStore.preparePhotoForUpload(
+                Data([0x47, 0x49, 0x46]), type: .gif, keepOriginal: false, highResolution: true)
+            XCTAssertNil(gif, "GIFs are a named exception")
+            let kept = try await CreationStudioStore.preparePhotoForUpload(
+                Data([0xFF, 0xD8]), type: .jpeg, keepOriginal: true, highResolution: true)
+            XCTAssertNil(kept, "kept originals with high resolution on are a named exception")
+        } catch {
+            XCTFail("the named exceptions must not throw: \(error)")
+        }
+        do {
+            _ = try await CreationStudioStore.preparePhotoForUpload(
+                Data("not an image".utf8), type: .jpeg, keepOriginal: false, highResolution: true)
+            XCTFail("an unencodable still must throw, never fall back to the original")
+        } catch {
+            // Expected: the caller drops the photo.
+        }
+        do {
+            _ = try await CreationStudioStore.preparePhotoForUpload(
+                Data("not an image".utf8), type: .jpeg, keepOriginal: true, highResolution: false)
+            XCTFail("keep-original without high resolution still re-encodes, and failure throws")
+        } catch {
+            // Expected.
+        }
+    }
 }
 
 private final class PanelMediaStubProtocol: URLProtocol, @unchecked Sendable {

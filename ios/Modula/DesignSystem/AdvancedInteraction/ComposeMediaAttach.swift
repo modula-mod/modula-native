@@ -323,11 +323,11 @@ struct ComposeMediaAttachStage: View {
 
     /// Find 305A: what the system picker hands back goes through the same
     /// doors as everything else here, never a shortcut. Photos go to the
-    /// existing photos-picked door (the composer usually re-encodes
-    /// stills, but not universally: GIFs and kept originals are not
-    /// re-encoded, a re-encode failure keeps the original data, and
-    /// videos are copied verbatim, so no metadata-stripping promise
-    /// is made here);
+    /// existing photos-picked door, which re-encodes stills and fails
+    /// closed when it cannot (the photo is not added); the named
+    /// exceptions are GIFs, kept originals with high-resolution
+    /// uploads on, and videos, which are copied as they are — the
+    /// same wording Settings → Media → Images shows the person;
     /// a video is copied to a file and given to the destination's video
     /// handler, which is the same handler the grid's own videos use. The
     /// picker carries no photo library, so no asset identifier exists to
