@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// Moliboo Care widget — the equipped Moliboo's face + name, today's streak,
-/// coins, and the next achievement's progress bar (or the daily chest state).
+/// Moliboo Care widget — the equipped Moliboo's face + name, today's streak
+/// and the next achievement's progress bar. Device coins are retired.
 ///
 /// Data (all on-device, no new permissions/backend):
 /// - Resident: the Genesis Personal from `MolibooResidentCenter` only;
 ///   unresolved shows honest copy and no stats (A0).
-/// - Streak / coins / achievements / chest: `MascotProgressStore.shared`
+/// - Streak / achievements: `MascotProgressStore.shared`
 ///   (UserDefaults-backed, "composer.mascot.progress").
 ///
 /// Sizes: Small + Medium. Tap opens the Moliboo settings (handled in
@@ -86,11 +86,8 @@ struct BoardMolibooCareFace: View {
                             .foregroundStyle(.orange)
                         Text(progress.streak == 1 ? "1 day" : "\(progress.streak) days")
                             .font(.system(size: 14, weight: .semibold))
-                        Text("· \(progress.coins) coins")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(.secondary)
                     }
-                    .accessibilityLabel("\(progress.streak) day streak, \(progress.coins) coins")
+                    .accessibilityLabel("\(progress.streak) day streak")
                     HStack(spacing: ModulaSpacing.xxs) {
                         Image(systemName: boardMode.symbol)
                             .font(.system(size: 11, weight: .semibold))
@@ -102,7 +99,7 @@ struct BoardMolibooCareFace: View {
                     Spacer(minLength: 0)
                     nextAchievementRow
                 } else {
-                    // A0 fix 2: unresolved shows no streak, coins, mode or
+                    // A0 fix 2: unresolved shows no streak, mode or
                     // achievement — legacy numbers under "No Moliboo born
                     // yet" would claim a resident that is not resolved.
                     Text(residentState.unresolvedMessage ?? "")
@@ -138,10 +135,6 @@ struct BoardMolibooCareFace: View {
                         .tint(.orange)
                 }
                 .accessibilityLabel("\(next.title), \(p.value) of \(p.goal)")
-            } else if progress.canOpenChest {
-                Label("Daily chest ready", systemImage: "gift.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.orange)
             } else {
                 Label("All achievements unlocked", systemImage: "checkmark.seal.fill")
                     .font(.system(size: 13, weight: .semibold))
@@ -163,7 +156,7 @@ struct BoardMolibooCareFace: View {
     /// render with at most the blink. The figure stays a still pose; a
     /// periodic 4.5 s timeline (not a frame loop) squashes it for one blink
     /// beat, and only while the app is foregrounded and Reduce Motion is
-    /// off. Care truth above (streak, coins, next achievement) is read from
+    /// off. Care truth above (streak, next achievement) is read from
     /// the same stores as before — nothing is invented and nothing here
     /// pays stage prices.
     @ViewBuilder

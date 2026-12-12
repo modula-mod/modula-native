@@ -95,3 +95,35 @@ pending that decision — previews can no longer create or change it, and a
 fresh account gets no Pip. **Named regression:** the DNA figure is static
 (no bounce/gaze/breath/care-profile motion); hints and Studio now say so.
 A2 owns the rig. Draft only.
+
+## Accepted recommendations applied (2026-12-12 22:38)
+
+Main b248335e merged in cleanly. Decisions 2, 16 and 17: device coins are
+retired in code, not just hidden — comments, reactions and achievements mint
+none, the random daily chest returns nothing and is never available, the
+device coin shop sells nothing, and the Board shows no coin balance or chest.
+The legacy balance field still decodes and stays in the read-only inventory;
+it is never converted to server money. Wardrobe returns as server inventory;
+the classic kind Studio remains DEBUG-only and server character equip is
+collectible/preview only in this slice. Any future coins are an earned-only
+server ledger, or none; no RNG rewards.
+
+Decision 3, verified against moliboo_registry.json: 215 unique numbers,
+001-100 the First 100 canon (100), 101-115 Legends (15), 116-215 Series 2
+(100). That is the mapping; nothing is renumbered. Note the registry header
+calls 001-100 Originals while the master-doc families name only 001-025 The
+Originals — labels to reconcile in copy, numbers unchanged.
+
+Decisions 19: sealed chapters hidden even from greetings and never simulate
+the dead are recorded doctrine; no sealed-chapter or deceased-simulation
+surface exists in this slice, so nothing here implements or violates them.
+
+STILL BLOCKED, plainly: question 1 was marked personal (star) in
+QUESTIONS-FOR-ANDREI.md, and that file says accept-all covers everything
+except the starred personal ones, including Nebbi. The read-only Nebbi
+mapping check was not done: it would need Andrei account credentials or a
+production database query for his data, neither of which this work may use.
+Nothing was rewritten. Merging this PR would flip existing accounts to the
+DNA resident, so it stays draft until Andrei answers question 1 himself
+and the mapping is checked by a route he authorises. OD-007 also remains
+unresolved by number only.
