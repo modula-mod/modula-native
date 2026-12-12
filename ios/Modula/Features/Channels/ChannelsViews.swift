@@ -938,6 +938,7 @@ struct ChannelComposerSheet: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("New announcement")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear {
