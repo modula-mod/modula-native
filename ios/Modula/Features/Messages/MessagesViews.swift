@@ -3873,6 +3873,7 @@ struct ConversationComposerDock: View {
             onVoiceNote: app.messaging.capabilities.voiceNotes ? { note in
                 Task { await app.messaging.sendVoice(note, conversation: conversationID, viewer: dockViewer) }
             } : nil,
+            voiceNoteDestination: app.messaging.conversation(id: conversationID).map { app.messaging.title(for: $0) },
             // Audit R1 (fix round, blocker B2): no scheduling affordance
             // in a conversation treated as encrypted; the store refuses
             // scheduling there too (MessagingStore.schedule).
@@ -4600,6 +4601,8 @@ struct MessageComposer: View {
     var mentionSuggestions: [ModulaComposerMention] = []
     var onMentionQuery: ((String?) -> Void)? = nil
     var onVoiceNote: ((ModulaVoiceNote) -> Void)? = nil
+    /// Find 382: the chat title, so a kept recording always names where it goes.
+    var voiceNoteDestination: String? = nil
     var onSchedule: (() -> Void)? = nil
     /// Attach tray options (the + in the field pill). Empty means no tray: the +
     /// falls back to `onAttachment`, if any. Chats pass only options with a working
@@ -4679,6 +4682,7 @@ struct MessageComposer: View {
                 mediaPanelActive: $showStickers,
                 showsFormatting: showsFormatting,
                 onVoiceNote: onVoiceNote,
+                voiceNoteDestination: voiceNoteDestination,
                 collapsesWhenUnfocused: false,
                 hidesMascotWhileComposing: true,
                 hidesMascot: !showsMascot,

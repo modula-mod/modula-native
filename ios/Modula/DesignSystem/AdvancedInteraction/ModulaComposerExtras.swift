@@ -35,12 +35,13 @@ struct ModulaVoiceNoteReview: Equatable, Sendable {
 /// set and read nowhere, and session and startup errors returned false in
 /// silence, so the mic simply did nothing.
 enum ModulaVoiceRecorderFailure: Equatable, Sendable {
-    case permissionDenied, couldNotStart
+    case permissionDenied, couldNotStart, alreadyRecording
 
     var message: String {
         switch self {
         case .permissionDenied: "Microphone is off for Modula, so voice notes can't record."
         case .couldNotStart: "Couldn't start recording. Nothing was recorded — try again."
+        case .alreadyRecording: "A voice note is already recording in the pill above. Send or discard it first."
         }
     }
 }
@@ -86,6 +87,13 @@ final class ModulaVoiceRecorder: ObservableObject {
         // A note waiting for a decision is never recorded over: the strip is
         // the way out, and it is on screen wherever this recorder is used.
         guard review == nil else { return false }
+        // Find 382: one microphone, one note. A note kept alive in the
+        // recording layer blocks every other composer, by name, rather
+        // than fighting it for the audio session.
+        if let kept = ModulaRecordingLayer.shared.session, kept.recorder !== self {
+            failure = .alreadyRecording
+            return false
+        }
         failure = nil
         let granted = await requestPermission()
         guard granted else { failure = .permissionDenied; return false }
@@ -229,6 +237,172 @@ final class ModulaVoiceRecorder: ObservableObject {
         return stride(from: 0, to: values.count, by: bucket).prefix(count).map { start in
             let slice = values[start..<min(start + bucket, values.count)]
             return Int((slice.max() ?? 0) * 100)
+        }
+    }
+}
+
+/// Find 382: recording as a persistent layer, over the one real recording
+/// flow that exists (hands-free chat voice notes). Nothing new records:
+/// the composer hands its own live recorder here only when the person
+/// explicitly chose "keep recording if I browse elsewhere", named the
+/// destination, and then left. The five-minute limit, the interruption
+/// stop and the background stop are the recorder's own and unchanged, so
+/// this never records in the background, never transcribes, and the note
+/// stays the same temporary file until it is sent or discarded.
+enum ModulaRecordingIdentity {
+    /// Account plus acting identity. No account, no kept recording.
+    static func key(accountId: String?, actingActorId: String?) -> String? {
+        let account = accountId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !account.isEmpty else { return nil }
+        return account + "|" + (actingActorId ?? "")
+    }
+}
+
+@MainActor
+final class ModulaRecordingLayer: ObservableObject {
+    static let shared = ModulaRecordingLayer()
+
+    struct Session {
+        let recorder: ModulaVoiceRecorder
+        /// Shown unmissably in the pill, so a note can never be sent to a
+        /// chat the person has forgotten about.
+        let destination: String
+        let identityKey: String
+        let onUse: (ModulaVoiceNote) -> Void
+    }
+
+    @Published private(set) var session: Session?
+
+    @discardableResult
+    func adopt(recorder: ModulaVoiceRecorder, destination: String, identityKey: String,
+               onUse: @escaping (ModulaVoiceNote) -> Void) -> Bool {
+        let destination = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard session == nil, recorder.isRecording, !destination.isEmpty, !identityKey.isEmpty else { return false }
+        session = Session(recorder: recorder, destination: destination, identityKey: identityKey, onUse: onUse)
+        return true
+    }
+
+    /// Send is the recorder's own finish or held review note, once. The
+    /// session clears first, so a double tap cannot send twice.
+    func send() {
+        guard let session else { return }
+        self.session = nil
+        let note = session.recorder.isRecording ? session.recorder.finish() : session.recorder.takeReviewNote()
+        if let note { session.onUse(note) }
+    }
+
+    func discard() {
+        guard let session else { return }
+        self.session = nil
+        if session.recorder.isRecording { session.recorder.cancel() }
+        session.recorder.discardReviewNote()
+    }
+
+    /// Signing out or switching account or acting identity destroys the
+    /// note rather than carrying one identity's audio into another.
+    func identityChanged(to currentKey: String?) {
+        guard let session, session.identityKey != currentKey else { return }
+        discard()
+    }
+
+    /// The composer that lent the recorder may come back and send or
+    /// discard it there; a recorder with nothing left is not a session.
+    func pruneStale() {
+        guard let session, !session.recorder.isRecording, session.recorder.review == nil else { return }
+        self.session = nil
+    }
+}
+
+/// The shell host: above every screen, clear of the resting chrome, and
+/// absent (not merely hidden) when nothing is recording.
+struct ModulaRecordingLayerHost: View {
+    @ObservedObject private var layer = ModulaRecordingLayer.shared
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.shellChromeMetrics) private var chromeMetrics
+
+    private var identityKey: String? {
+        ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId,
+                                    actingActorId: app.actingActor.actingActorId)
+    }
+
+    var body: some View {
+        Group {
+            if let session = layer.session {
+                ModulaRecordingLayerPill(recorder: session.recorder, destination: session.destination,
+                                         send: { layer.send() }, discard: { layer.discard() },
+                                         pruneStale: { layer.pruneStale() })
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .padding(.bottom, chromeMetrics.reservedBottomHeight + ModulaSpacing.xs)
+            }
+        }
+        .onChange(of: identityKey) { _, key in layer.identityChanged(to: key) }
+    }
+}
+
+/// Unmissable by design: a red recording dot that never skins away, the
+/// word Recording, the destination, the elapsed time, and visible Send
+/// and Discard controls (no gesture-only way out). A note the recorder
+/// stopped by itself says why and waits for the same decision.
+private struct ModulaRecordingLayerPill: View {
+    @ObservedObject var recorder: ModulaVoiceRecorder
+    let destination: String
+    let send: () -> Void
+    let discard: () -> Void
+    let pruneStale: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var confirmsDiscard = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+            HStack(spacing: 10) {
+                if recorder.isRecording {
+                    Circle().fill(Color.red).frame(width: 10, height: 10)
+                        .opacity(reduceMotion ? 1 : (Int(recorder.elapsed * 2) % 2 == 0 ? 1 : 0.4))
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "mic.fill").foregroundStyle(.red).accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(recorder.isRecording ? "Recording for \(destination)" : "Voice note for \(destination)")
+                        .font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(recorder.isRecording
+                         ? Duration.seconds(recorder.elapsed).formatted(.time(pattern: .minuteSecond)) + " · microphone on · stops at five minutes"
+                         : recorder.review?.stop.message ?? "")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Button("Discard", role: .destructive) { confirmsDiscard = true }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                Button("Send") { send() }
+                    .font(.subheadline.weight(.bold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityLabel("Send voice note to \(destination)")
+                    .accessibilityIdentifier("recording.layer.send")
+            }
+            if recorder.isRecording {
+                ModulaWaveformView(levels: recorder.levels, tint: .red).frame(height: 22)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, ModulaSpacing.xs)
+        .frame(maxWidth: 560)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
+        .overlay {
+            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
+                .strokeBorder(Color.red.opacity(0.55), lineWidth: 1.5)
+                .allowsHitTesting(false)
+        }
+        .confirmationDialog("Discard this voice note?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            Button("Discard voice note", role: .destructive) { discard() }
+            Button("Keep recording", role: .cancel) {}
+        } message: {
+            Text("It has not been sent to \(destination), and the audio on this iPhone is deleted.")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("recording.layer")
+        .onChange(of: recorder.isRecording) { _, recording in
+            if !recording { pruneStale() }
         }
     }
 }

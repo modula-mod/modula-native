@@ -148,4 +148,24 @@ final class VoiceRecorderReviewTests: XCTestCase {
             XCTAssertTrue(stop.message.hasSuffix("Your voice note is here."), stop.message)
         }
     }
+
+    func testRecordingLayerRefusesAnythingButALiveNamedIdentifiedNote() {
+        // Find 382: the layer never starts a recording of its own, never
+        // carries an unnamed destination, and never exists signed out.
+        let layer = ModulaRecordingLayer()
+        let recorder = ModulaVoiceRecorder()
+        XCTAssertFalse(layer.adopt(recorder: recorder, destination: "Ana", identityKey: "a|") { _ in },
+                       "a recorder that is not recording is not adopted")
+        XCTAssertNil(layer.session)
+        XCTAssertNil(ModulaRecordingIdentity.key(accountId: nil, actingActorId: "page"))
+        XCTAssertNil(ModulaRecordingIdentity.key(accountId: "  ", actingActorId: nil))
+        XCTAssertEqual(ModulaRecordingIdentity.key(accountId: " a ", actingActorId: nil), "a|")
+        XCTAssertNotEqual(ModulaRecordingIdentity.key(accountId: "a", actingActorId: nil),
+                          ModulaRecordingIdentity.key(accountId: "a", actingActorId: "page"),
+                          "switching acting identity is a different identity for audio")
+        XCTAssertTrue(ModulaVoiceRecorderFailure.alreadyRecording.message.contains("already recording"))
+        // No session: send, discard and identity changes are all no-ops.
+        layer.send(); layer.discard(); layer.identityChanged(to: nil); layer.pruneStale()
+        XCTAssertNil(layer.session)
+    }
 }
