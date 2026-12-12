@@ -406,6 +406,7 @@
 		78D28FAF8F3512A2B86EB876 /* Round18Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 669AA32C78D28FAF8F3512A2 /* Round18Tests.swift */; };
 		F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3427042EF308FB884AB67F5B /* Round8Tests.swift */; };
 		19A75D8794DB08A28E4EF12D /* Round17Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 070BAA7319A75D8794DB08A2 /* Round17Tests.swift */; };
+		B24100000000000000000004 /* BreakReminderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24100000000000000000003 /* BreakReminderTests.swift */; };
 		C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */; };
 		C6C0415B564B4AF99F04577A /* MessageMenuGroupsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E97E3943BDC49978A3904D5 /* MessageMenuGroupsTests.swift */; };
 		3B3C33ABCCBE936ACA739CB8 /* Round16Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33759A463B3C33ABCCBE936A /* Round16Tests.swift */; };
@@ -887,6 +888,7 @@
 		R50100000000000000000003 /* PostSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000003 /* PostSharing.swift */; };
 		R50100000000000000000002 /* MessageInlineContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000002 /* MessageInlineContent.swift */; };
 		R50100000000000000000001 /* ModulaPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000001 /* ModulaPreferences.swift */; };
+		B24100000000000000000002 /* BreakReminder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24100000000000000000001 /* BreakReminder.swift */; };
 		Q50100000000000000000004 /* ModulaSurfaceEffects.metal in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000004 /* ModulaSurfaceEffects.metal */; };
 		Q50100000000000000000003 /* ModulaSurfaceEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000003 /* ModulaSurfaceEffects.swift */; };
 		Q50100000000000000000002 /* SettingsServiceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000002 /* SettingsServiceModels.swift */; };
@@ -1277,6 +1279,7 @@
 		669AA32C78D28FAF8F3512A2 /* Round18Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round18Tests.swift; path = Round18Tests.swift; sourceTree = "<group>"; };
 		3427042EF308FB884AB67F5B /* Round8Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round8Tests.swift; sourceTree = "<group>"; };
 		070BAA7319A75D8794DB08A2 /* Round17Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round17Tests.swift; path = Round17Tests.swift; sourceTree = "<group>"; };
+		B24100000000000000000003 /* BreakReminderTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BreakReminderTests.swift; path = BreakReminderTests.swift; sourceTree = "<group>"; };
 		C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round9Tests.swift; sourceTree = "<group>"; };
 		9E97E3943BDC49978A3904D5 /* MessageMenuGroupsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessageMenuGroupsTests.swift; sourceTree = "<group>"; };
 		33759A463B3C33ABCCBE936A /* Round16Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round16Tests.swift; path = Round16Tests.swift; sourceTree = "<group>"; };
@@ -1785,6 +1788,7 @@
 		R40100000000000000000003 /* PostSharing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostSharing.swift; path = Features/Social/PostSharing.swift; sourceTree = "<group>"; };
 		R40100000000000000000002 /* MessageInlineContent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageInlineContent.swift; path = Features/Messages/MessageInlineContent.swift; sourceTree = "<group>"; };
 		R40100000000000000000001 /* ModulaPreferences.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPreferences.swift; path = Core/Preferences/ModulaPreferences.swift; sourceTree = "<group>"; };
+		B24100000000000000000001 /* BreakReminder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BreakReminder.swift; path = Core/Preferences/BreakReminder.swift; sourceTree = "<group>"; };
 		Q40100000000000000000004 /* ModulaSurfaceEffects.metal */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.metal; name = ModulaSurfaceEffects.metal; path = DesignSystem/ModulaSurfaceEffects.metal; sourceTree = "<group>"; };
 		Q40100000000000000000003 /* ModulaSurfaceEffects.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaSurfaceEffects.swift; path = DesignSystem/ModulaSurfaceEffects.swift; sourceTree = "<group>"; };
 		Q40100000000000000000002 /* SettingsServiceModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsServiceModels.swift; path = Features/Settings/SettingsServiceModels.swift; sourceTree = "<group>"; };
@@ -1868,6 +1872,7 @@
 				669AA32C78D28FAF8F3512A2 /* Round18Tests.swift */,
 				3427042EF308FB884AB67F5B /* Round8Tests.swift */,
 				070BAA7319A75D8794DB08A2 /* Round17Tests.swift */,
+				B24100000000000000000003 /* BreakReminderTests.swift */,
 				C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */,
 				9E97E3943BDC49978A3904D5 /* MessageMenuGroupsTests.swift */,
 				33759A463B3C33ABCCBE936A /* Round16Tests.swift */,
@@ -2517,6 +2522,7 @@
 				R40100000000000000000003 /* PostSharing.swift */,
 				R40100000000000000000002 /* MessageInlineContent.swift */,
 				R40100000000000000000001 /* ModulaPreferences.swift */,
+				B24100000000000000000001 /* BreakReminder.swift */,
 				Q40100000000000000000004 /* ModulaSurfaceEffects.metal */,
 				Q40100000000000000000003 /* ModulaSurfaceEffects.swift */,
 				Q40100000000000000000002 /* SettingsServiceModels.swift */,
@@ -3121,6 +3127,7 @@
 				78D28FAF8F3512A2B86EB876 /* Round18Tests.swift in Sources */,
 				F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */,
 				19A75D8794DB08A28E4EF12D /* Round17Tests.swift in Sources */,
+				B24100000000000000000004 /* BreakReminderTests.swift in Sources */,
 				C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */,
 				C6C0415B564B4AF99F04577A /* MessageMenuGroupsTests.swift in Sources */,
 				3B3C33ABCCBE936ACA739CB8 /* Round16Tests.swift in Sources */,
@@ -3653,6 +3660,7 @@
 				R50100000000000000000003 /* PostSharing.swift in Sources */,
 				R50100000000000000000002 /* MessageInlineContent.swift in Sources */,
 				R50100000000000000000001 /* ModulaPreferences.swift in Sources */,
+				B24100000000000000000002 /* BreakReminder.swift in Sources */,
 				Q50100000000000000000004 /* ModulaSurfaceEffects.metal in Sources */,
 				Q50100000000000000000003 /* ModulaSurfaceEffects.swift in Sources */,
 				Q50100000000000000000002 /* SettingsServiceModels.swift in Sources */,

@@ -841,6 +841,11 @@ struct GeneralBehaviourSettingsPage: View {
     @AppStorage("settings.focus.hideBadges") private var hideBadges = false
     @AppStorage("settings.focus.dimActivity") private var dimActivity = true
     @AppStorage("settings.focus.allowMentions") private var allowMentions = true
+    /// Find 241: only these two choices are stored, locally. Elapsed
+    /// time is in memory only and never becomes usage history.
+    @AppStorage(BreakReminderSettings.enabledKey) private var breakReminderEnabled = false
+    @AppStorage(BreakReminderSettings.intervalMinutesKey)
+    private var breakReminderMinutes = BreakReminderSettings.defaultIntervalMinutes
     /// The Product Hub District Spine, the same stored values the Hub reads.
     @AppStorage(ProductHubSpinePreferences.sideKey) private var hubSpineSide = ProductHubSpineSide.right.rawValue
     @AppStorage(ProductHubSpinePreferences.hapticsKey) private var hubSpineHaptics = true
@@ -960,6 +965,32 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsTileToggle(title: "Save Stories you post to Photos", symbol: "photo.fill", isOn: $autoSaveStories).settingsAnchor("settings.photos.autoSaveStories")
                 SettingsDivider()
                 SettingsTileToggle(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint).settingsAnchor("settings.photos.limitedLibraryHint")
+            }
+            SettingsGroup(title: "Break Reminder",
+                          subtitle: "Off unless you turn it on. Time counts only while Modula is active in the foreground and unlocked; leaving for 5 minutes or more resets the stretch, and shorter absences pause it without counting. Elapsed time stays in memory on this device — there is no daily total, history, notification, or server record.",
+                          anchor: "behaviour.breakReminder") {
+                SettingsTileToggle(title: "Remind me to take a break", symbol: "cup.and.saucer.fill", isOn: $breakReminderEnabled)
+                    .accessibilityIdentifier("settings.breakReminder.enabled")
+                if breakReminderEnabled {
+                    SettingsDivider()
+                    HStack(spacing: 12) {
+                        SettingsIconTile(symbol: "clock.fill")
+                        Text("After continuous use")
+                        Spacer()
+                        Picker("After continuous use", selection: Binding(
+                            get: { BreakReminderSettings.validatedIntervalMinutes(breakReminderMinutes) },
+                            set: { breakReminderMinutes = $0 }
+                        )) {
+                            ForEach(BreakReminderSettings.intervalChoices, id: \.self) {
+                                Text("\($0) minutes").tag($0)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                    }
+                    .frame(minHeight: 52)
+                    .accessibilityIdentifier("settings.breakReminder.interval")
+                }
             }
             SettingsGroup(title: "During iOS Focus", anchor: "behaviour.focus") {
                 SettingsTileToggle(title: "Hide tab badges", symbol: "moon.fill", isOn: $hideBadges).settingsAnchor("settings.focus.hideBadges")
