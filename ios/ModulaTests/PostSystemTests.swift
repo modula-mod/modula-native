@@ -872,4 +872,131 @@ final class ArticlePublishIdentityTests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), ["a", "b", "c"])
         XCTAssertEqual(RouteParser.parse("/post/post-abc/quotes"), .post("post-abc", .quotes))
     }
+
+    func testQuotesEmptyPageWithMoreIsNeverNoneVisible() {
+        // The server's bounded scan can return empty + hasMore + frontier
+        // cursor: older quotes are unchecked, so "no quotes you can see"
+        // would be false, whatever the stored count says.
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 323, hasMore: true, nextCursor: "c1"),
+            .moreToCheck
+        )
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 0, hasMore: true, nextCursor: "c1"),
+            .moreToCheck
+        )
+        // More remain but no usable way onward is incomplete, not empty.
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 323, hasMore: true, nextCursor: nil),
+            .couldNotContinue
+        )
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 323, hasMore: true, nextCursor: ""),
+            .couldNotContinue
+        )
+        // None-visible and no-quotes only once nothing remains unchecked.
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 3, hasMore: false, nextCursor: nil),
+            .noneVisible
+        )
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(quoteCount: 0, hasMore: false, nextCursor: nil),
+            .noQuotes
+        )
+        XCTAssertTrue(PostQuotesLogic.canContinue(hasMore: true, nextCursor: "c1"))
+        XCTAssertFalse(PostQuotesLogic.canContinue(hasMore: true, nextCursor: nil))
+        XCTAssertFalse(PostQuotesLogic.canContinue(hasMore: true, nextCursor: ""))
+        XCTAssertFalse(PostQuotesLogic.canContinue(hasMore: false, nextCursor: "c1"))
+    }
+
+    @MainActor
+    func testQuotesContinuationFollowsEmptyPagesToVisibleQuotes() async throws {
+        func post(_ id: String) -> SocialPost {
+            SocialPayloadDecoder.post(.object([
+                "id": .string(id), "createdAt": .string("2026-12-12T09:00:00.000Z"),
+                "kind": .string("text"), "text": .string(id)
+            ]))!
+        }
+        var requested: [String?] = []
+        let page = try await PostQuotesLogic.followingEmptyPages(startingAt: nil) { cursor in
+            requested.append(cursor)
+            switch cursor {
+            case nil:
+                return PostQuotePage(items: [], nextCursor: "c1", hasMore: true, quoteCount: 323)
+            case "c1":
+                return PostQuotePage(items: [], nextCursor: "c2", hasMore: true, quoteCount: 323)
+            default:
+                return PostQuotePage(items: [post("q1")], nextCursor: nil, hasMore: false, quoteCount: 323)
+            }
+        }
+        XCTAssertEqual(requested, [nil, "c1", "c2"])
+        XCTAssertEqual(page.items.map(\.id), ["q1"])
+        XCTAssertFalse(page.hasMore)
+
+        // A short visible page is a real page: never prefetched past.
+        var shortRequests = 0
+        let short = try await PostQuotesLogic.followingEmptyPages(startingAt: nil) { _ in
+            shortRequests += 1
+            return PostQuotePage(items: [post("q2")], nextCursor: "c9", hasMore: true, quoteCount: 9)
+        }
+        XCTAssertEqual(shortRequests, 1)
+        XCTAssertEqual(short.nextCursor, "c9")
+        XCTAssertTrue(short.hasMore)
+    }
+
+    @MainActor
+    func testQuotesContinuationIsBoundedAndKeepsTheCursor() async throws {
+        var requested: [String?] = []
+        let page = try await PostQuotesLogic.followingEmptyPages(startingAt: nil) { cursor in
+            requested.append(cursor)
+            return PostQuotePage(
+                items: [], nextCursor: "c\(requested.count)", hasMore: true, quoteCount: 5000
+            )
+        }
+        XCTAssertEqual(requested.count, PostQuotesLogic.maxPagesPerSearch)
+        XCTAssertTrue(page.items.isEmpty)
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.nextCursor, "c\(PostQuotesLogic.maxPagesPerSearch)")
+        // The bound leaves an honest, continuable state for the person.
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(
+                quoteCount: page.quoteCount, hasMore: page.hasMore, nextCursor: page.nextCursor
+            ),
+            .moreToCheck
+        )
+    }
+
+    @MainActor
+    func testQuotesContinuationDropsStalledCursorAndPropagatesErrors() async throws {
+        // A repeated cursor makes no progress: stop, keep hasMore true,
+        // drop the cursor so the list reads incomplete, not finished.
+        var requests = 0
+        let stalled = try await PostQuotesLogic.followingEmptyPages(startingAt: "c1") { _ in
+            requests += 1
+            return PostQuotePage(items: [], nextCursor: "c1", hasMore: true, quoteCount: 40)
+        }
+        XCTAssertEqual(requests, 1)
+        XCTAssertTrue(stalled.hasMore)
+        XCTAssertNil(stalled.nextCursor)
+        XCTAssertEqual(
+            PostQuotesLogic.emptyPresentation(
+                quoteCount: stalled.quoteCount, hasMore: stalled.hasMore, nextCursor: stalled.nextCursor
+            ),
+            .couldNotContinue
+        )
+
+        // A continuation failure, account change included, is never
+        // swallowed into an empty list.
+        do {
+            _ = try await PostQuotesLogic.followingEmptyPages(startingAt: nil) { cursor in
+                if cursor == nil {
+                    return PostQuotePage(items: [], nextCursor: "c1", hasMore: true, quoteCount: 40)
+                }
+                throw APIError.accountChanged
+            }
+            XCTFail("a continuation error must propagate")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .accountChanged)
+        }
+    }
 }

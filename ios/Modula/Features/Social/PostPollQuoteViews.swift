@@ -242,19 +242,12 @@ struct PostQuotesView: View {
                 } else if let failure, items.isEmpty {
                     failureView(failure)
                 } else if items.isEmpty {
-                    ContentUnavailableView {
-                        Label(quoteCount > 0 ? "No quotes you can see" : "No quotes yet", systemImage: "quote.bubble")
-                    } description: {
-                        Text(quoteCount > 0
-                            ? "This post has been quoted, but none of those quotes are visible to you."
-                            : "Posts that quote this one show up here.")
-                    }
-                    .padding(.top, 40)
+                    emptyView
                 } else {
                     ForEach(items) { post in
                         SharedFeedPostCard(post: post, identifierPrefix: "quotes")
                     }
-                    if hasMore {
+                    if PostQuotesLogic.canContinue(hasMore: hasMore, nextCursor: nextCursor) {
                         Button {
                             Task { await loadMore() }
                         } label: {
@@ -268,6 +261,20 @@ struct PostQuotesView: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .disabled(loadingMore)
                         .accessibilityIdentifier("post.quotes.more")
+                    } else if hasMore {
+                        // More remain but no usable cursor came back: say
+                        // the list is incomplete, never that it is finished.
+                        VStack(spacing: ModulaSpacing.sm) {
+                            Label("More quotes couldn't be loaded.", systemImage: "exclamationmark.triangle")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Button("Retry") { Task { await load() } }
+                                .font(.footnote.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("post.quotes.retry")
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, ModulaSpacing.sm)
                     } else if PostQuotesLogic.showsHiddenQuotesNote(loaded: items.count, quoteCount: quoteCount, hasMore: hasMore) {
                         Label("Some quotes aren't visible to you.", systemImage: "lock")
                             .font(.footnote)
@@ -284,6 +291,57 @@ struct PostQuotesView: View {
         .navigationTitle("Quotes")
         .task { if items.isEmpty { await load() } }
         .accessibilityIdentifier("post.quotes")
+    }
+
+    @ViewBuilder
+    private var emptyView: some View {
+        switch PostQuotesLogic.emptyPresentation(quoteCount: quoteCount, hasMore: hasMore, nextCursor: nextCursor) {
+        case .moreToCheck:
+            // The bounded scan found nothing visible yet, but older quotes
+            // are still unchecked. Never claim none are visible here.
+            ContentUnavailableView {
+                Label("More quotes to check", systemImage: "quote.bubble")
+            } description: {
+                Text("No visible quotes in the part checked so far. There are older quotes still to check.")
+            } actions: {
+                Button {
+                    Task { await loadMore() }
+                } label: {
+                    if loadingMore {
+                        ProgressView()
+                    } else {
+                        Text("Search older quotes")
+                    }
+                }
+                .disabled(loadingMore)
+                .accessibilityIdentifier("post.quotes.more")
+            }
+            .padding(.top, 40)
+        case .couldNotContinue:
+            ContentUnavailableView {
+                Label("Couldn't finish checking quotes", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text("There may be more quotes, but the list couldn't continue.")
+            } actions: {
+                Button("Retry") { Task { await load() } }
+                    .accessibilityIdentifier("post.quotes.retry")
+            }
+            .padding(.top, 40)
+        case .noneVisible:
+            ContentUnavailableView {
+                Label("No quotes you can see", systemImage: "quote.bubble")
+            } description: {
+                Text("This post has been quoted, but none of those quotes are visible to you.")
+            }
+            .padding(.top, 40)
+        case .noQuotes:
+            ContentUnavailableView {
+                Label("No quotes yet", systemImage: "quote.bubble")
+            } description: {
+                Text("Posts that quote this one show up here.")
+            }
+            .padding(.top, 40)
+        }
     }
 
     @ViewBuilder
@@ -317,7 +375,9 @@ struct PostQuotesView: View {
         loading = true
         defer { loading = false }
         do {
-            let page = try await app.postActions.loadQuotes(postID: postID, cursor: nil)
+            let page = try await PostQuotesLogic.followingEmptyPages(startingAt: nil) { cursor in
+                try await app.postActions.loadQuotes(postID: postID, cursor: cursor)
+            }
             items = page.items
             nextCursor = page.nextCursor
             hasMore = page.hasMore
@@ -331,17 +391,20 @@ struct PostQuotesView: View {
     }
 
     private func loadMore() async {
-        guard hasMore, !loadingMore, let cursor = nextCursor else { return }
+        guard PostQuotesLogic.canContinue(hasMore: hasMore, nextCursor: nextCursor), !loadingMore, let cursor = nextCursor else { return }
         loadingMore = true
         defer { loadingMore = false }
         do {
-            let page = try await app.postActions.loadQuotes(postID: postID, cursor: cursor)
+            let page = try await PostQuotesLogic.followingEmptyPages(startingAt: cursor) { cursor in
+                try await app.postActions.loadQuotes(postID: postID, cursor: cursor)
+            }
             items = PostQuotesLogic.merging(items, page: page.items)
             nextCursor = page.nextCursor
             hasMore = page.hasMore
             quoteCount = page.quoteCount
         } catch {
-            // Keep the loaded quotes; the button stays for another try.
+            // Keep the loaded quotes and the cursor; the button stays
+            // for another try, and an empty list stays "more to check".
         }
     }
 }
