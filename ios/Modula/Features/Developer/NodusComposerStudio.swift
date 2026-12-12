@@ -346,7 +346,7 @@ final class NodusDictation: ObservableObject {
     private var sessionApply: ((String) -> Void)?
     private var listeningStatusText: String?
 
-    static let defaultListeningStatus = "Listening on this iPhone \u2014 audio is not uploaded"
+    static let defaultListeningStatus = "Listening on this iPhone — audio is not uploaded"
 
     func toggle(current: @escaping () -> String, apply: @escaping (String) -> Void,
                 listeningStatus: String = NodusDictation.defaultListeningStatus) {
@@ -490,7 +490,7 @@ final class NodusDictation: ObservableObject {
 /// route), or hold to talk and release to finish (an accelerator only).
 /// The hold needs a deliberate 450 ms press, sliding away before it engages
 /// abandons the press, and sliding away while holding cancels the
-/// transcript \u2014 so a stray touch cannot quietly open the microphone.
+/// transcript — so a stray touch cannot quietly open the microphone.
 /// VoiceOver gets a plain button whose default action is the tap.
 struct ModulaVoiceInputControl: View {
     @ObservedObject var dictation: NodusDictation
