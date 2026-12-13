@@ -438,6 +438,24 @@ struct MolibooGenesisDNAFigure: View {
         }
     }
     var body: some View {
+        // One being everywhere (2026-12-13): the same soft-shaded rig
+        // renderer at a still pose when the family rig exists — Canvas,
+        // no TimelineView — and the plain DNA drawing only for a body
+        // with no rig yet, never a substitute being.
+        if let figure = AliveMolibooResidentFigure.resolve(dna: dna) {
+            Canvas { context, canvasSize in
+                let frame = MolibooRigEvaluator.evaluate(figure.rig, input: MolibooRigInput(
+                    playing: [MolibooRigPlaying(clip: "idle", time: 0)]
+                        + (smiling ? [] : [MolibooRigPlaying(clip: "shy", time: 0.6)]),
+                    personality: figure.personality.patch))
+                AliveMolibooRigRenderer.draw(rig: figure.rig, frame: frame, in: context,
+                                             size: canvasSize, centreFraction: 0.5, facing: 1,
+                                             style: figure.style, drawsGround: false,
+                                             largeFigure: true)
+            }
+            .frame(width: size * 1.25, height: size * 1.25)
+            .accessibilityHidden(true)
+        } else {
         ZStack {
             if dna.body == "sprite" {
                 Ellipse().fill(accent.opacity(0.55)).frame(width: size*0.42, height: size*0.2)
@@ -473,6 +491,7 @@ struct MolibooGenesisDNAFigure: View {
         }
         .frame(width: size*1.25, height: size*1.25)
         .accessibilityHidden(true)
+        }
     }
     @ViewBuilder private var eye: some View {
         if dna.eyes == "sleepy" {

@@ -599,6 +599,7 @@ struct MolibooWorldView: View {
             .background { stageBackdrop }
             .overlay {
                 ZStack {
+                    // Contact shadow lives in the rig renderer, at the body's real height.
                     // The rig draws its own shadow and it travels with
                     // the figure; a fixed ellipse would be left behind.
                     if resident?.dna == nil {
@@ -741,6 +742,21 @@ struct MolibooWorldView: View {
         let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
         return shape
             .fill(LinearGradient(colors: stageBackdropColors, startPoint: .top, endPoint: .bottom))
+            .overlay {
+                // 2026-12-13: a real home, not the being's own colour
+                // painted behind it. Bundled character-free Studio scene
+                // (Meadow/Library are the same seam); the DNA gradient
+                // stays underneath as the no-art fallback, particles and
+                // care/Focus dimming still compose on top. Fixed-size
+                // clipped box so scaledToFill cannot widen the page.
+                GeometryReader { geo in
+                    ShellSceneImage(scene: .studio)
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                }
+                .clipShape(shape)
+            }
             .overlay {
                 // The DNA particle field: static unless the sky itself
                 // changes (§1.4) — no TimelineView, no ambient loop.
