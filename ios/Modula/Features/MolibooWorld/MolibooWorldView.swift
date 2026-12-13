@@ -32,7 +32,7 @@ struct MolibooWorldView: View {
             }
         }
     }
-    enum Route: Hashable { case studio, photo, preview(String), collection, cards, settings }
+    enum Route: Hashable { case studio, photo, preview(String), districts, cards, settings }
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
@@ -110,12 +110,6 @@ struct MolibooWorldView: View {
     @State private var game: MolibooMiniGame?
     @State private var sheet: Section?
     @State private var scrollY: CGFloat = 0
-    /// Global bottom of the pinned header and top of the inline family tabs: once the tabs reach the
-    /// header they stick under it (like a pinned section header) instead of fading out beneath it.
-    @State private var headerBottom: CGFloat = 0
-    @State private var headerHeight: CGFloat = 0
-    @State private var inlineTabsTop: CGFloat = .greatestFiniteMagnitude
-    private var tabsPinned: Bool { shows("collection") && inlineTabsTop < headerBottom + 4 }
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var toast: String?
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -134,9 +128,6 @@ struct MolibooWorldView: View {
     /// screens, so the capsule glides there first and glides back to Home when they close.
     @State private var navSelection: Section = .home
     @Namespace private var navNS
-    /// Family page shown in "Choose your Moliboo" (tab strip and pager share it).
-    @State private var pickerFamily: MolibooFamily?
-    @Namespace private var familyTabNS
     #if DEBUG
     @AppStorage("moliboo.world.debugHour") private var debugHour = -1
     #endif
@@ -286,7 +277,7 @@ struct MolibooWorldView: View {
                         MolibooGenesisBanner(client: app.client, accountID: genesisAccountID)
                     }
                     if shows("activities"), residentState.isResident { careSections }
-                    if shows("collection") { collection.padding(.top, ModulaSpacing.sm).padding(.horizontal, -24) }
+                    if shows("collection") { collection.padding(.top, ModulaSpacing.sm) }
                 }
                 // Extra bottom room so the last cards settle fully above the floating chat field.
                 .padding(.horizontal, ModulaSpacing.lg).padding(.bottom, 72)
@@ -321,23 +312,11 @@ struct MolibooWorldView: View {
                     header
                         .padding(.horizontal, 20)
                         .padding(.bottom, ModulaSpacing.xs)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerBottom = $0.maxY; headerHeight = $0.height }
                         .background(alignment: .top) {
                             // Round 20: the shared edge blur (behind the header, ramping out below it).
                             ModulaEdgeBlur(edge: .top, solid: 0.55)
                                 .padding(.bottom, -36)
                                 .opacity(min(1, max(0, (scrollY - 8) / 28)))
-                        }
-                        .overlay(alignment: .top) {
-                            if tabsPinned {
-                                // Sticky family tabs just below the header. Overlay = layout-neutral, so the scroll
-                                // content never jumps when they pin / unpin.
-                                familyTabs
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .offset(y: headerHeight)
-                                    .transition(.opacity)
-                                    .accessibilityIdentifier("world.family.tabs.pinned")
-                            }
                         }
                 }
             }
@@ -437,7 +416,6 @@ struct MolibooWorldView: View {
         .task {
             #if DEBUG
             if let k = MOL03DebugHarness.arg("-MOLWorldKind"), !didApplyDebugKind { didApplyDebugKind = true; preview = MolibooCataloguePreview(kindRaw: k) }
-            if let f = MOL03DebugHarness.arg("-MOLWorldFamily").flatMap(MolibooFamily.init(rawValue:)) { pickerFamily = f }
             if let y = MOL03DebugHarness.arg("-MOLWorldScrollY").flatMap(Double.init) {
                 Task { try? await Task.sleep(for: .seconds(1.5)); scrollPosition.scrollTo(y: y) }
             }
@@ -573,7 +551,7 @@ struct MolibooWorldView: View {
                     .accessibilityIdentifier("world.sparkle").accessibilityLabel("Surprise")
                     Menu {
                         Button { route = .settings } label: { Label("Moliboo settings", systemImage: "gearshape") }
-                        Button { route = .collection } label: { Label("Collection", systemImage: "square.grid.2x2") }
+                        Button { route = .districts } label: { Label("Districts", systemImage: "map") }
                         if MolibooCardFlags.enabled {
                             Button { route = .cards } label: { Label("Trading Cards", systemImage: "rectangle.portrait.on.rectangle.portrait.angled") }
                         }
@@ -1349,140 +1327,14 @@ struct MolibooWorldView: View {
         }
     }
 
-    // MARK: Collection
+    // MARK: Citizens
 
-    /// Families with members, read from data (new families such as Legends appear automatically).
-    private var pickerFamilies: [MolibooFamily] { MolibooFamily.allCases.filter { !$0.isDraft && !$0.kinds.isEmpty } }
-    private var currentPickerFamily: MolibooFamily { pickerFamily ?? pickerFamilies.first ?? .originals }
-
-    private static let pickerColumns = 4
-    private static let pickerTileHeight: CGFloat = 130
-    private static let pickerSpacing: CGFloat = 10
-    private static let pickerPageHeader: CGFloat = 64
-
-    private func pickerPageHeight(_ f: MolibooFamily) -> CGFloat {
-        let rows = CGFloat((f.kinds.count + Self.pickerColumns - 1) / Self.pickerColumns)
-        return Self.pickerPageHeader + rows * Self.pickerTileHeight + max(0, rows - 1) * Self.pickerSpacing + 8
-    }
-
+    /// The citizens live in their districts now, behind one door. The
+    /// inline family pager that used to sit under the resident's home
+    /// was a second catalogue with the same truth; it is gone, and the
+    /// tiles it carried live in the district screens.
     private var collection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // "See all" was a duplicate of More → Collection, so the picker title stands alone.
-            Text("Meet Moliboos").font(.headline)
-                .foregroundStyle(.primary)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, ModulaSpacing.lg)
-            familyTabs
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { inlineTabsTop = $0 }
-                .opacity(tabsPinned ? 0 : 1)
-                .accessibilityHidden(tabsPinned)
-            familyPages
-        }
-        .onAppear { if pickerFamily == nil { pickerFamily = pickerFamilies.first } }
-    }
-
-    /// Liquid Glass family tab strip, kept in sync with the pager below.
-    private var familyTabs: some View {
-        ModulaSegmentedControl("Families", selection: Binding(get: { currentPickerFamily }, set: { f in withAnimation(navAnimation) { pickerFamily = f } }),
-                               options: pickerFamilies, identifier: { "world.family.tab.\($0.rawValue)" }) { $0.displayTitle }
-            .padding(.horizontal, ModulaSpacing.lg)
-    }
-
-    /// One page per family, paged horizontally. Height follows the visible page so short families leave no gap.
-    private var familyPages: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: 0) {
-                ForEach(pickerFamilies) { f in
-                    familyPage(f)
-                        .padding(.horizontal, ModulaSpacing.lg)
-                        .containerRelativeFrame(.horizontal)
-                        .id(f)
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .modulaHorizontalRail()
-        .scrollTargetBehavior(.paging)
-        .scrollIndicators(.hidden)
-        .scrollPosition(id: Binding(get: { Optional(currentPickerFamily) }, set: { if let f = $0 { withAnimation(navAnimation) { pickerFamily = f } } }))
-        .frame(height: pickerPageHeight(currentPickerFamily), alignment: .top)
-        .animation(navAnimation, value: currentPickerFamily)
-        .accessibilityIdentifier("world.family.pages")
-    }
-
-    private func familyPage(_ f: MolibooFamily) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                MolibooFamilyTitle(text: f.displayTitle)
-                // Region under the title; skip it when it just repeats the title (The Underground).
-                let numbers = String(format: "#%03d–%03d", f.range.lowerBound, f.range.upperBound)
-                Text(f.world == f.displayTitle ? numbers : "\(f.world) · \(numbers)")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            .frame(height: Self.pickerPageHeader - 12, alignment: .bottomLeading)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            // Tiles are static UIImage thumbs, never live figures (scroll performance).
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.pickerSpacing), count: Self.pickerColumns),
-                      spacing: Self.pickerSpacing) {
-                ForEach(f.kinds.map(\.rawValue), id: \.self) { id in collectionTile(id) }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .accessibilityIdentifier("world.family.page.\(f.rawValue)")
-    }
-
-    private func collectionTile(_ id: String) -> some View {
-        let selected = id == preview?.kindRaw
-        let kind = ModulaMascotKind(rawValue: id)
-        let num = kind?.number ?? MolibooRegistry.descriptor(for: id)?.canonicalNumber ?? 0
-        let state = MolibooCatalogueState.resolve(canPreview: kind != nil)
-        return Button { preview = MolibooCataloguePreview(kindRaw: id); route = .preview(id) } label: {
-            VStack(spacing: ModulaSpacing.xxs) {
-                ZStack(alignment: .topTrailing) {
-                    Group {
-                        if let img = MolibooPortrait.thumb(for: id, dressed: false) ?? MolibooPortrait.image(for: id) {
-                            Image(uiImage: img).resizable().interpolation(.medium).scaledToFit()
-                        } else {
-                            Color(uiColor: .tertiarySystemFill)
-                        }
-                    }
-                    .frame(width: 60, height: 60)
-                }
-                Text(String(format: "#%03d", num))
-                    .font(.caption2.monospaced()).foregroundStyle(.secondary)
-                Text(kind?.name ?? id.capitalized)
-                    .font(.caption.weight(.semibold)).lineLimit(1)
-                Text(state.label).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .padding(.vertical, 10).padding(.horizontal, 6)
-            .frame(maxWidth: .infinity).frame(height: Self.pickerTileHeight)
-            .foregroundStyle(.primary)
-            .background(
-                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
-                    .strokeBorder(selected ? teal.opacity(0.9) : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5)
-            )
-            .overlay(alignment: .topTrailing) {
-                if selected {
-                    Image(systemName: "checkmark.circle.fill").font(.body).foregroundStyle(.white, teal).padding(ModulaSpacing.xxs)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("world.collection.\(id)")
-        .accessibilityLabel("\(kind?.name ?? id), \(state.label). Preview only, not your Moliboo")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func sectionTitle(_ t: String, seeAll: @escaping () -> Void) -> some View {
-        ModulaSectionHeader(title: t, action: seeAll, style: .compact,
-                            actionIdentifier: "world.seeall.\(t.lowercased().replacingOccurrences(of: " ", with: "-"))")
-        // Sections bleed edge to edge (padding -24), so the title restores the page margin.
-        .padding(.horizontal, ModulaSpacing.lg)
+        MolibooDistrictsDoor { route = .districts }
     }
 
     // MARK: Navigation
@@ -1505,7 +1357,7 @@ struct MolibooWorldView: View {
             if let resident { MolibooResidentPhotoView(resident: resident) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
         case .preview(let id):
             if let kind = ModulaMascotKind(rawValue: id) { MolibooCharacterDetailView(kind: kind) } else { ContentUnavailableView("Not yet available", systemImage: "sparkles") }
-        case .collection: MolibooCollectionView()
+        case .districts: MolibooDistrictsView(resident: resident)
         case .cards: MolibooCardsHomeView()
         case .settings: MolibooSettingsView()
         }

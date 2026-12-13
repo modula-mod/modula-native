@@ -688,6 +688,7 @@
 		6ECC96543D004968824E4D21 /* VerificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C21129D0F87411096F0EF8A /* VerificationTests.swift */; };
 		468D390B47E928EFA0E7AFA5 /* RecapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E012391C1A761209D2AA0AEE /* RecapTests.swift */; };
 		125C654D42EAE82AB09536F0 /* MolibooGenesisTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC78C4111493BED37DE23D0B /* MolibooGenesisTests.swift */; };
+		C1213D000000000000000008 /* MolibooDistrictsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1213D000000000000000007 /* MolibooDistrictsTests.swift */; };
 		A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */; };
 		F10100000000000000000007 /* ProfileContextActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100000000000000000007 /* ProfileContextActions.swift */; };
 		F10100000000000000000008 /* ProfileShareViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100000000000000000008 /* ProfileShareViews.swift */; };
@@ -926,6 +927,9 @@
 		E12130000000000000000004 /* MolibooRGB.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12130000000000000000003 /* MolibooRGB.swift */; };
 		E12130000000000000000006 /* MolibooGenesisDNAFigure.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12130000000000000000005 /* MolibooGenesisDNAFigure.swift */; };
 		E12130000000000000000008 /* MolibooResidentWardrobeContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12130000000000000000007 /* MolibooResidentWardrobeContent.swift */; };
+		C1213D000000000000000002 /* MolibooDistricts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1213D000000000000000001 /* MolibooDistricts.swift */; };
+		C1213D000000000000000004 /* MolibooDistrictsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1213D000000000000000003 /* MolibooDistrictsView.swift */; };
+		C1213D000000000000000006 /* MolibooDistrictView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1213D000000000000000005 /* MolibooDistrictView.swift */; };
 		E1213000000000000000000A /* MolibooResidentWardrobeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12130000000000000000009 /* MolibooResidentWardrobeStore.swift */; };
 		E1213000000000000000000C /* ResidentWearablesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1213000000000000000000B /* ResidentWearablesTests.swift */; };
 /* End PBXBuildFile section */
@@ -1651,6 +1655,7 @@
 		8C21129D0F87411096F0EF8A /* VerificationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VerificationTests.swift; sourceTree = "<group>"; };
 		E012391C1A761209D2AA0AEE /* RecapTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecapTests.swift; sourceTree = "<group>"; };
 		BC78C4111493BED37DE23D0B /* MolibooGenesisTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooGenesisTests.swift; sourceTree = "<group>"; };
+		C1213D000000000000000007 /* MolibooDistrictsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooDistrictsTests.swift; sourceTree = "<group>"; };
 		A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MOL06MarketplaceTests.swift; sourceTree = "<group>"; };
 		F00100000000000000000007 /* ProfileContextActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileContextActions.swift; path = Features/Profile/ProfileContextActions.swift; sourceTree = "<group>"; };
 		F00100000000000000000008 /* ProfileShareViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileShareViews.swift; path = Features/Profile/ProfileShareViews.swift; sourceTree = "<group>"; };
@@ -1862,6 +1867,9 @@
 		E12130000000000000000003 /* MolibooRGB.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooRGB.swift; path = DesignSystem/Mascot/MolibooRGB.swift; sourceTree = "<group>"; };
 		E12130000000000000000005 /* MolibooGenesisDNAFigure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisDNAFigure.swift; path = Features/MolibooGenesis/MolibooGenesisDNAFigure.swift; sourceTree = "<group>"; };
 		E12130000000000000000007 /* MolibooResidentWardrobeContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooResidentWardrobeContent.swift; path = Features/MolibooWorld/MolibooResidentWardrobeContent.swift; sourceTree = "<group>"; };
+		C1213D000000000000000001 /* MolibooDistricts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooDistricts.swift; path = Features/MolibooWorld/MolibooDistricts.swift; sourceTree = "<group>"; };
+		C1213D000000000000000003 /* MolibooDistrictsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooDistrictsView.swift; path = Features/MolibooWorld/MolibooDistrictsView.swift; sourceTree = "<group>"; };
+		C1213D000000000000000005 /* MolibooDistrictView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooDistrictView.swift; path = Features/MolibooWorld/MolibooDistrictView.swift; sourceTree = "<group>"; };
 		E12130000000000000000009 /* MolibooResidentWardrobeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooResidentWardrobeStore.swift; path = Features/MolibooWorld/MolibooResidentWardrobeStore.swift; sourceTree = "<group>"; };
 		E1213000000000000000000B /* ResidentWearablesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResidentWearablesTests.swift; path = ResidentWearablesTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -2115,6 +2123,7 @@
 				8C21129D0F87411096F0EF8A /* VerificationTests.swift */,
 				E012391C1A761209D2AA0AEE /* RecapTests.swift */,
 				BC78C4111493BED37DE23D0B /* MolibooGenesisTests.swift */,
+				C1213D000000000000000007 /* MolibooDistrictsTests.swift */,
 				B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */,
 				B1PRESENCES2TESTFILE0001 /* MolibooPresenceS2Tests.swift */,
 				B1PRESENCES3TESTFILE0001 /* MolibooPresenceS3Tests.swift */,
@@ -2493,6 +2502,9 @@
 				699909A12EF8AE3B97932643 /* MolibooWorldParts.swift */,
 				E12130000000000000000009 /* MolibooResidentWardrobeStore.swift */,
 				E12130000000000000000007 /* MolibooResidentWardrobeContent.swift */,
+				C1213D000000000000000001 /* MolibooDistricts.swift */,
+				C1213D000000000000000003 /* MolibooDistrictsView.swift */,
+				C1213D000000000000000005 /* MolibooDistrictView.swift */,
 				014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */,
 				B1PRESENCES1FILE00000001 /* MolibooPresence.swift */,
 				B1PRESENCES2FILE00000001 /* MolibooCareReflection.swift */,
@@ -3429,6 +3441,7 @@
 				6ECC96543D004968824E4D21 /* VerificationTests.swift in Sources */,
 				468D390B47E928EFA0E7AFA5 /* RecapTests.swift in Sources */,
 				125C654D42EAE82AB09536F0 /* MolibooGenesisTests.swift in Sources */,
+				C1213D000000000000000008 /* MolibooDistrictsTests.swift in Sources */,
 				B1PRESENCES1TESTBUILD001 /* MolibooPresenceTests.swift in Sources */,
 				B1PRESENCES2TESTBUILD001 /* MolibooPresenceS2Tests.swift in Sources */,
 				B1PRESENCES3TESTBUILD001 /* MolibooPresenceS3Tests.swift in Sources */,
@@ -3700,6 +3713,9 @@
 				02E5B361C03A5E96E30FB139 /* MolibooWorldParts.swift in Sources */,
 				E1213000000000000000000A /* MolibooResidentWardrobeStore.swift in Sources */,
 				E12130000000000000000008 /* MolibooResidentWardrobeContent.swift in Sources */,
+				C1213D000000000000000002 /* MolibooDistricts.swift in Sources */,
+				C1213D000000000000000004 /* MolibooDistrictsView.swift in Sources */,
+				C1213D000000000000000006 /* MolibooDistrictView.swift in Sources */,
 				665A72EAB1D0B7C25F2A312C /* MolibooWorldView.swift in Sources */,
 				B1PRESENCES1BUILD0000001 /* MolibooPresence.swift in Sources */,
 				B1PRESENCES2BUILD0000001 /* MolibooCareReflection.swift in Sources */,
