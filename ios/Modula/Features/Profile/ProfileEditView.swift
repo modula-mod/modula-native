@@ -493,10 +493,16 @@ struct ProfileEditView: View {
                 }
             }
             .accessibilityIdentifier("profile.edit.visibility")
-            Text(visibilityConsequence)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Text(visibilityConsequence)
+                } else {
+                    Text(visibilityConsequence)
+                        .lineLimit(2, reservesSpace: true)
+                }
+            }
                 .font(.caption)
                 .foregroundStyle(palette.secondary)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2, reservesSpace: !dynamicTypeSize.isAccessibilitySize)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
                 .animation(spring, value: draft?.visibility)
