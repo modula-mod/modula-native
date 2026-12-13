@@ -302,15 +302,42 @@ final class MolibooPresenceS3Tests: XCTestCase {
         XCTAssertEqual(MolibooModeStore.visitStartingMode(preSelection: nil, conversationMode: nil, homeDefault: .companion), .companion)
     }
 
-    // MARK: - The rail (§2.3)
+    // MARK: - The edge notch reel (§2.3)
 
-    func testRailOrderCentresTheSelectedModeAndKeepsEveryMode() {
-        for selected in MolibooMode.allCases {
-            let ordered = MolibooModeRailOrder.orderedModes(selected: selected)
-            XCTAssertEqual(ordered.count, MolibooMode.allCases.count)
-            XCTAssertEqual(Set(ordered), Set(MolibooMode.allCases), "No mode ever leaves the rail.")
-            XCTAssertEqual(ordered[1], selected, "The selected mode sits centred (second of four).")
+    /// The shared Hub notch, fed postures: one fixed order, every
+    /// mode named, and a stop carries a name and a mark only -- no
+    /// portrait or colour a mode could be mistaken for.
+    func testEdgeReelStopsAreEveryModeInOneFixedOrder() {
+        let items = MolibooMode.edgeReelItems
+        XCTAssertEqual(items.map(\.id), ["companion", "planner", "coach", "focus"])
+        XCTAssertEqual(items.map(\.title), MolibooMode.allCases.map(\.title))
+        XCTAssertEqual(items.map(\.label), items.map(\.title),
+                       "No invented count beside a posture.")
+        XCTAssertEqual(items.map(\.symbol), MolibooMode.allCases.map(\.symbol))
+        for mode in MolibooMode.allCases {
+            XCTAssertEqual(items[mode.edgeReelIndex].id, mode.rawValue)
         }
+        // The reel loops (the shared geometry), so Focus wraps to
+        // Companion and no mode is ever out of reach.
+        XCTAssertEqual(ProductHubDistricts.wrapped(MolibooMode.focus.edgeReelIndex + 1,
+                                                   count: items.count),
+                       MolibooMode.companion.edgeReelIndex)
+    }
+
+    /// A drag is a preview, never a choice: passing through Focus
+    /// persists nothing, announces nothing and suppresses nothing;
+    /// letting go somewhere else commits exactly that mode, and
+    /// letting go back home commits nothing at all.
+    func testModeReelCommitsOnlyOnRelease() {
+        let timing = ModulaEdgeReelSelectionTiming.onRelease
+        for target in MolibooMode.allCases.indices {
+            XCTAssertNil(timing.dragSelection(target: target))
+        }
+        XCTAssertEqual(timing.releaseSelection(start: 0, target: 3, previewed: 3), 3)
+        XCTAssertEqual(timing.releaseSelection(start: 0, target: 2, previewed: 1), 2,
+                       "A flick past the last previewed detent still lands where it settles.")
+        XCTAssertNil(timing.releaseSelection(start: 2, target: 2, previewed: 3),
+                     "Back where you started is not a switch.")
     }
 
     func testModeCycleVisitsEveryModeAndReturns() {
@@ -319,5 +346,69 @@ final class MolibooPresenceS3Tests: XCTestCase {
         for _ in 0..<MolibooMode.allCases.count { mode = mode.next; seen.append(mode) }
         XCTAssertEqual(seen.last, .companion)
         XCTAssertEqual(Set(seen.dropLast()), Set(MolibooMode.allCases))
+    }
+    /// The being stands on the painted ground, and the screen stays
+    /// painted (reviews 6321090676 and 6321202910). The first cut
+    /// bared the bottom; the second bought coverage by moving the
+    /// scene 170pt down, so the Studio rug (0.746 of the art) landed
+    /// around y 634 on a 393x852 phone, behind the facts sheet at
+    /// about y 580, and the figure floated. This pins BOTH: the
+    /// measured standing fraction of each painting on the contact
+    /// shadow inside the stage, and art plus mirrored extension
+    /// covering the whole container.
+    func testHomeSceneGroundAnchoredAndCoveredAtEveryPortraitHeight() {
+        let containers: [(CGSize, CGFloat)] = [
+            (CGSize(width: 320, height: 568), 20),
+            (CGSize(width: 375, height: 667), 20),
+            (CGSize(width: 393, height: 852), 59),
+            (CGSize(width: 430, height: 932), 59),
+            (CGSize(width: 820, height: 1180), 24),
+        ]
+        for (size, safeTop) in containers {
+            for scene in [ShellScene.studio, .meadow, .library] {
+                let place = MolibooHomeSceneGeometry.placement(
+                    container: size, safeAreaTop: safeTop, scene: scene)
+                let band = MolibooHomeSceneGeometry.groundBand(scene)
+                let standing = MolibooHomeSceneGeometry.standingFraction(scene)
+                XCTAssertTrue(band.contains(standing),
+                              "\(scene) standing fraction is inside its measured ground")
+                // Standing: that fraction of the painting is the
+                // contact shadow, inside the stage, clear of the
+                // facts sheet that begins at the stage's bottom.
+                XCTAssertEqual(place.art.minY + standing * place.art.height,
+                               place.groundY, accuracy: 0.001,
+                               "\(scene) ground on the shadow at \(size)")
+                XCTAssertGreaterThan(place.groundY, place.stage.minY)
+                XCTAssertLessThan(place.groundY, place.stage.maxY - 60,
+                                  "\(scene) feet clear of the sheet at \(size)")
+                XCTAssertLessThan(place.art.minY + band.lowerBound * place.art.height,
+                                  place.stage.maxY,
+                                  "\(scene) rug or clearing starts above the sheet at \(size)")
+                // Coverage: the art at its own aspect reaches the
+                // top and both edges, and the mirrored scene below
+                // its own bottom edge reaches the container bottom.
+                XCTAssertEqual(place.art.height / place.art.width,
+                               MolibooHomeSceneGeometry.artHeightOverWidth, accuracy: 0.001)
+                XCTAssertLessThanOrEqual(place.art.minX, 0)
+                XCTAssertGreaterThanOrEqual(place.art.maxX, size.width)
+                XCTAssertLessThanOrEqual(place.art.minY, 0,
+                                         "\(scene) art starts at or above the top at \(size)")
+                XCTAssertEqual(place.extensionBelow.minY, place.art.maxY, accuracy: 0.001,
+                               "no seam gap under \(scene) at \(size)")
+                XCTAssertLessThanOrEqual(place.extensionBelow.minX, 0)
+                XCTAssertGreaterThanOrEqual(place.extensionBelow.maxX, size.width)
+                XCTAssertGreaterThanOrEqual(place.extensionBelow.maxY, size.height,
+                                            "\(scene) painted to the bottom at \(size)")
+            }
+        }
+        // The review's own phone, in numbers: Studio stage 173-581,
+        // contact shadow about 495, rug top about 437 -- in front
+        // of the shelves and above the sheet, not behind it.
+        let studio = MolibooHomeSceneGeometry.placement(
+            container: CGSize(width: 393, height: 852), safeAreaTop: 59, scene: .studio)
+        XCTAssertEqual(studio.stage.minY, 173)
+        XCTAssertEqual(studio.stage.maxY, 581)
+        XCTAssertEqual(studio.groundY, 495.44, accuracy: 0.01)
+        XCTAssertEqual(studio.art.minY + 0.746 * studio.art.height, 437.3, accuracy: 0.5)
     }
 }

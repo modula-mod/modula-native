@@ -1929,6 +1929,57 @@ struct ProductHubNotchShape: Shape {
     }
 }
 
+/// One stop on the shared edge notch reel. `title` stands on end in
+/// the selected pill; `label` is the horizontal truth beside it (the
+/// Hub adds its real count there, Moliboo modes need no number).
+struct ModulaEdgeReelItem: Equatable, Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    let label: String
+}
+
+/// The one-time hint a host may lend the reel, with the host's own
+/// accessibility identifiers. No hint is the ordinary case.
+struct ModulaEdgeReelHint: Equatable {
+    let text: String
+    let identifier: String
+    let dismissIdentifier: String
+}
+
+/// When a drag becomes a selection. The Hub previews live, detent by
+/// detent, because its shelves are already warm and a cancelled turn
+/// can hand the starting district straight back. A Moliboo mode is a
+/// posture the user chooses: the reel may travel and tick under the
+/// finger, but nothing is persisted, announced or suppressed until
+/// the finger lets go on a different mode. Pure, so that fence is
+/// testable without a phone.
+enum ModulaEdgeReelSelectionTiming: Equatable {
+    case live
+    case onRelease
+
+    /// The selection a new detent under a still-moving finger makes,
+    /// if any. The caller only asks when the detent actually changed.
+    func dragSelection(target: Int) -> Int? {
+        self == .live ? target : nil
+    }
+
+    /// The selection a released, non-cancelled reel makes, if any:
+    /// live hosts have already applied every detent, so only a flick
+    /// past the last one is new; on-release hosts commit exactly
+    /// once, and only when the reel ends somewhere else.
+    func releaseSelection(start: Int, target: Int, previewed: Int?) -> Int? {
+        switch self {
+        case .live: target != previewed ? target : nil
+        case .onRelease: target != start ? target : nil
+        }
+    }
+}
+
+/// The Product Hub's district spine: the shared notch reel, fed real
+/// districts and selecting live. Kept as the Hub's own door so its
+/// labels, identifiers, hint and count flag cannot drift when another
+/// surface (the Moliboo home) borrows the mechanism.
 struct ProductHubDistrictSpine: View {
     let districts: [ProductHubDistrict]
     let currentIndex: Int
@@ -1945,6 +1996,55 @@ struct ProductHubDistrictSpine: View {
     var onHintAnswered: () -> Void = {}
     var onSelect: (ProductHubDistrict) -> Void
 
+    var body: some View {
+        ModulaEdgeNotchReel(
+            items: districts.map {
+                ModulaEdgeReelItem(id: $0.id, title: $0.title,
+                                   symbol: $0.symbol, label: flagText($0))
+            },
+            currentIndex: currentIndex, side: side,
+            haptics: haptics, sounds: sounds, panelOpen: $panelOpen,
+            selectionTiming: .live,
+            accessibilityLabel: "Hub district",
+            accessibilityHint: "Swipe up or down to change district",
+            accessibilityIdentifier: "product-hub.spine",
+            rowIdentifier: { "product-hub.spine.district.\($0)" },
+            hint: hintVisible ? ModulaEdgeReelHint(
+                text: "Drag the edge to move around the Hub",
+                identifier: "product-hub.spine.hint",
+                dismissIdentifier: "product-hub.spine.hint.dismiss") : nil,
+            onHintAnswered: onHintAnswered) { onSelect(districts[$0]) }
+    }
+
+    private func flagText(_ item: ProductHubDistrict) -> String {
+        if item.count > 0 { return "\(item.title) · \(item.count)" }
+        return query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? item.title : "\(item.title) · nothing matches"
+    }
+}
+
+/// The shared edge notch reel, born as the Hub's district spine
+/// (above) and now also the Moliboo home's mode picker: one cut, one
+/// reel, one gesture, one shell window -- hosts lend it stops and a
+/// selection rule, never a second implementation.
+struct ModulaEdgeNotchReel: View {
+    let items: [ModulaEdgeReelItem]
+    let currentIndex: Int
+    let side: ProductHubSpineSide
+    let haptics: Bool
+    let sounds: Bool
+    /// Owned by the host, so an outside tap and any change underneath
+    /// can dismiss it.
+    @Binding var panelOpen: Bool
+    let selectionTiming: ModulaEdgeReelSelectionTiming
+    let accessibilityLabel: String
+    let accessibilityHint: String
+    let accessibilityIdentifier: String
+    let rowIdentifier: (String) -> String
+    var hint: ModulaEdgeReelHint?
+    var onHintAnswered: () -> Void = {}
+    var onSelect: (Int) -> Void
+
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -1952,8 +2052,8 @@ struct ProductHubDistrictSpine: View {
     @State private var startIndex: Int?
     @State private var applied: Int?
     /// The reel's continuous, unwrapped position while a finger (or
-    /// its settle) owns it; nil at rest, when the current district
-    /// simply is the position.
+    /// its settle) owns it; nil at rest, when the current stop simply
+    /// is the position.
     @State private var dragPosition: CGFloat?
     @State private var rejected = false
     @State private var axisLocked = false
@@ -1961,13 +2061,21 @@ struct ProductHubDistrictSpine: View {
     @State private var awake = false
     @State private var awakeToken = 0
     @State private var settleToken = 0
-    /// Whose notch window is registered with the shell, so one Hub
-    /// leaving can never clear another Hub's window.
+    /// Whose notch window is registered with the shell, so one host
+    /// leaving can never clear another host's window.
     @State private var owner = UUID().uuidString
     @ScaledMetric(relativeTo: .subheadline) private var flagHeight: CGFloat = 40
 
-    private var district: ProductHubDistrict {
-        districts[min(max(currentIndex, 0), districts.count - 1)]
+    private var currentItem: ModulaEdgeReelItem {
+        items[min(max(currentIndex, 0), items.count - 1)]
+    }
+
+    /// What the horizontal flag names: the detent under the finger
+    /// while a drag owns the reel (for an on-release host that stop
+    /// is a preview, not yet a choice), else the current stop.
+    private var displayedItem: ModulaEdgeReelItem {
+        if let applied, items.indices.contains(applied) { return items[applied] }
+        return currentItem
     }
 
     /// What the reel shows: the finger's position, snapped detent to
@@ -1996,7 +2104,7 @@ struct ProductHubDistrictSpine: View {
         // alone, at final geometry. Interruptible either way: an
         // outside tap or a turn mid-entrance simply wins.
         .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: panelOpen)
-        .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: hintVisible)
+        .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: hint != nil)
         .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: awake)
     }
 
@@ -2004,14 +2112,14 @@ struct ProductHubDistrictSpine: View {
         if panelOpen {
             ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(districts.enumerated()), id: \.element.id) { index, item in
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     Button {
                         panelOpen = false
                         if index != currentIndex { commit(index) }
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: item.symbol).frame(width: 24)
-                            Text(flagText(item)).font(.subheadline.weight(index == currentIndex ? .bold : .regular))
+                            Text(item.label).font(.subheadline.weight(index == currentIndex ? .bold : .regular))
                             Spacer(minLength: 12)
                             if index == currentIndex { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
                         }
@@ -2020,20 +2128,20 @@ struct ProductHubDistrictSpine: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("product-hub.spine.district.\(item.id)")
+                    .accessibilityIdentifier(rowIdentifier(item.id))
                 }
             }
             .frame(width: 220)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(width: 220, height: ProductHubDistricts.panelHeight(count: districts.count))
+            .frame(width: 220, height: ProductHubDistricts.panelHeight(count: items.count))
             .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
             .transition(panelTransition)
         } else if awake {
             // The count the pill has no room for, at the notch's own
             // centre -- the district it names is always the middle
             // one now, so the flag never has to chase a node.
-            Text(cancelling ? "Release to stay" : flagText(district))
+            Text(cancelling ? "Release to stay" : displayedItem.label)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
                 .padding(.horizontal, 14)
@@ -2042,13 +2150,13 @@ struct ProductHubDistrictSpine: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .transition(.opacity)
-        } else if hintVisible {
+        } else if let hint {
             // One quiet line, once per identity, never a tour. Tapping
             // the pill, opening the panel or turning the reel answers
             // it for good; the close button is for people who need
             // none of it.
             HStack(spacing: 2) {
-                Text("Drag the edge to move around the Hub")
+                Text(hint.text)
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 14)
@@ -2064,11 +2172,11 @@ struct ProductHubDistrictSpine: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss hint")
-                .accessibilityIdentifier("product-hub.spine.hint.dismiss")
+                .accessibilityIdentifier(hint.dismissIdentifier)
             }
             .frame(maxWidth: 230)
             .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
-            .accessibilityIdentifier("product-hub.spine.hint")
+            .accessibilityIdentifier(hint.identifier)
             .transition(.opacity)
         }
     }
@@ -2089,12 +2197,6 @@ struct ProductHubDistrictSpine: View {
     /// Shared glass, which is already opaque under Reduce Transparency.
     private func surface(_ shape: some Shape) -> some View {
         Color.clear.modulaGlass(in: shape, interactive: false)
-    }
-
-    private func flagText(_ item: ProductHubDistrict) -> String {
-        if item.count > 0 { return "\(item.title) · \(item.count)" }
-        return query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? item.title : "\(item.title) · nothing matches"
     }
 
     /// The notch and the reel inside it. The cut is opaque black --
@@ -2140,23 +2242,23 @@ struct ProductHubDistrictSpine: View {
         }
         .onDisappear { app.navigation.spatial.clearEdgeNotchWindow(owner: owner) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Hub district")
-        .accessibilityValue("\(flagText(district)), \(currentIndex + 1) of \(districts.count)")
-        .accessibilityHint("Swipe up or down to change district")
-        .accessibilityIdentifier("product-hub.spine")
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue("\(currentItem.label), \(currentIndex + 1) of \(items.count)")
+        .accessibilityHint(accessibilityHint)
+        .accessibilityIdentifier(accessibilityIdentifier)
         .accessibilityAdjustableAction { direction in
             // The loop, by voice as by finger: up is the next
             // district, down the one before, round either end.
             switch direction {
             case .increment:
-                commit(ProductHubDistricts.wrapped(currentIndex + 1, count: districts.count))
+                commit(ProductHubDistricts.wrapped(currentIndex + 1, count: items.count))
             case .decrement:
-                commit(ProductHubDistricts.wrapped(currentIndex - 1, count: districts.count))
+                commit(ProductHubDistricts.wrapped(currentIndex - 1, count: items.count))
             @unknown default: break
             }
         }
         .accessibilityActions {
-            ForEach(Array(districts.enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Button(item.title) { commit(index) }
             }
         }
@@ -2169,7 +2271,7 @@ struct ProductHubDistrictSpine: View {
     /// both back. That is the whole morph, and it is continuous
     /// because the position is.
     private func slotView(_ slot: Int) -> some View {
-        let item = districts[ProductHubDistricts.wrapped(slot, count: districts.count)]
+        let item = items[ProductHubDistricts.wrapped(slot, count: items.count)]
         let distance = CGFloat(slot) - reelPosition
         let closeness = max(0, 1 - abs(distance))
         let named = ProductHubDistricts.pillHeight(title: item.title)
@@ -2236,10 +2338,14 @@ struct ProductHubDistrictSpine: View {
                 let target = cancelling
                     ? start
                     : ProductHubDistricts.wrapped(
-                        ProductHubDistricts.detent(position: position), count: districts.count)
+                        ProductHubDistricts.detent(position: position), count: items.count)
                 if target != applied {
                     applied = target
-                    onSelect(districts[target])
+                    // Live hosts preview the detent; on-release hosts
+                    // (a Moliboo posture) have chosen nothing yet.
+                    if let selection = selectionTiming.dragSelection(target: target) {
+                        onSelect(selection)
+                    }
                     if !cancelling {
                         if haptics { HapticEngine.shared.play(.selection) }
                         if sounds { ProductHubSpineTick.shared.play() }
@@ -2268,7 +2374,7 @@ struct ProductHubDistrictSpine: View {
                     // list, so dragging is never required.
                     if let step = ProductHubDistricts.tapStep(locationY: value.startLocation.y) {
                         panelOpen = false
-                        commit(ProductHubDistricts.wrapped(start + step, count: districts.count))
+                        commit(ProductHubDistricts.wrapped(start + step, count: items.count))
                         settleReel(to: CGFloat(start + step))
                     } else {
                         dragPosition = nil
@@ -2287,11 +2393,15 @@ struct ProductHubDistrictSpine: View {
                     let slot = ProductHubDistricts.settleTarget(
                         start: start, translationY: value.translation.height,
                         predictedY: value.predictedEndTranslation.height)
-                    let target = ProductHubDistricts.wrapped(slot, count: districts.count)
-                    if target != wasApplied {
-                        onSelect(districts[target])
-                        if sounds { ProductHubSpineTick.shared.play() }
+                    let target = ProductHubDistricts.wrapped(slot, count: items.count)
+                    if let selection = selectionTiming.releaseSelection(
+                        start: start, target: target, previewed: wasApplied) {
+                        onSelect(selection)
                     }
+                    // The flick carried the reel past the last detent
+                    // the finger felt: that detent ticks too, whether
+                    // or not it is where a choice was committed.
+                    if target != wasApplied, sounds { ProductHubSpineTick.shared.play() }
                     if target != start, haptics { HapticEngine.shared.play(.drop) }
                     settleReel(to: CGFloat(slot))
                 }
@@ -2319,12 +2429,12 @@ struct ProductHubDistrictSpine: View {
     }
 
     private func commit(_ index: Int) {
-        // The district you are already in is not a commit: no haptic
+        // The stop you are already on is not a commit: no haptic
         // for a VoiceOver action or panel row that changes nothing.
-        guard districts.indices.contains(index), index != currentIndex else { return }
+        guard items.indices.contains(index), index != currentIndex else { return }
         onHintAnswered()
-        onSelect(districts[index])
-        // One word for a committed district, however it was reached:
+        onSelect(index)
+        // One word for a committed stop, however it was reached:
         // the reel release's soft drop, not a second navigation tick.
         if haptics { HapticEngine.shared.play(.drop) }
         awake = true

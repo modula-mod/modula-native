@@ -846,7 +846,9 @@ struct GeneralBehaviourSettingsPage: View {
     @AppStorage(BreakReminderSettings.enabledKey) private var breakReminderEnabled = false
     @AppStorage(BreakReminderSettings.intervalMinutesKey)
     private var breakReminderMinutes = BreakReminderSettings.defaultIntervalMinutes
-    /// The Product Hub District Spine, the same stored values the Hub reads.
+    /// The shared edge notch reel -- the Product Hub's districts and
+    /// the Moliboo home's modes read the same stored values, because
+    /// which hand a person uses is theirs, not a screen's.
     @AppStorage(ProductHubSpinePreferences.sideKey) private var hubSpineSide = ProductHubSpineSide.right.rawValue
     @AppStorage(ProductHubSpinePreferences.hapticsKey) private var hubSpineHaptics = true
     @AppStorage(ProductHubSpinePreferences.soundsKey) private var hubSpineSounds = true
@@ -869,9 +871,13 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsDivider()
                 HStack(spacing: 12) {
                     SettingsIconTile(symbol: "square.grid.2x2")
-                    Text("Product Hub edge reel")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Edge reel")
+                        Text("Product Hub · Moliboo modes")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Spacer()
-                    Picker("Product Hub edge reel", selection: $hubSpineSide) {
+                    Picker("Edge reel", selection: $hubSpineSide) {
                         ForEach(ProductHubSpineSide.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     .labelsHidden()

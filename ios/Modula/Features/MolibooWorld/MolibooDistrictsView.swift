@@ -10,8 +10,9 @@ import UIKit
 // draft are named places that are not yet open — a name and a palette
 // chip, no citizens, no counts, no promises.
 //
-// No scene raster is relabelled as a district here: the bundled scenes
-// are Modula scenes with unconfirmed district matches, so a district's
+// No scene raster is relabelled as a district here: the painted sky
+// isles are the World hero only, with no district claimed for them, and
+// a district's
 // card is its existing family theme and its own citizens' real figures.
 // Citizen figures are the static cached thumbs the old picker used,
 // bare and as themselves, never live rigs in a scrolling grid and never
@@ -113,7 +114,15 @@ struct MolibooCitizenTile: View {
                 MolibooCharacterDetailView(kind: kind)
             } label: {
                 VStack(spacing: ModulaSpacing.xxs) {
-                    MolibooCitizenThumb(citizen: citizen, size: 72)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(LinearGradient(
+                                colors: [Color(red: 0.87, green: 0.92, blue: 0.99),
+                                         Color(red: 0.97, green: 0.90, blue: 0.87)],
+                                startPoint: .top, endPoint: .bottom))
+                        MolibooCitizenThumb(citizen: citizen, size: 82)
+                    }
+                    .frame(height: 92)
                     Text("#\(citizen.catalogueNumber)")
                         .font(.caption2.monospaced()).foregroundStyle(.secondary)
                     Text(citizen.name)
@@ -124,7 +133,10 @@ struct MolibooCitizenTile: View {
                         .font(.caption2).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(MolibooCatalogueState.meet.label)
+                    // The action, in words: "Meet" alone explained
+                    // nothing. The detail it opens is preview-only,
+                    // which the district truth line states.
+                    Text("Tap to meet")
                         .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 10).padding(.horizontal, 6)
@@ -240,6 +252,7 @@ struct MolibooDistrictsContent: View {
     var districts: [MolibooDistrict]
     var search: String = ""
     var onPersonal: () -> Void = {}
+    @State private var filterID: String?
 
     private var open: [MolibooDistrict] { districts.filter(\.isOpen) }
     private var notYetOpen: [MolibooDistrict] { districts.filter { !$0.isOpen } }
@@ -247,13 +260,17 @@ struct MolibooDistrictsContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+            worldHero
             personalCard
             if query.isEmpty {
+                districtTiles
                 Text("The numbered Moliboos are citizens of the World — the same for everyone, and glad to be met. Nobody is born as them.")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                ForEach(open) { district in districtCard(district) }
-                if !notYetOpen.isEmpty {
+                ForEach(open.filter { filterID == nil || $0.id == filterID }) { district in
+                    districtCard(district)
+                }
+                if filterID == nil, !notYetOpen.isEmpty {
                     ModulaSectionHeader(title: "Not yet open", style: .compact)
                         .padding(.top, ModulaSpacing.xs)
                     VStack(spacing: 0) {
@@ -271,6 +288,81 @@ struct MolibooDistrictsContent: View {
                 searchResults
             }
         }
+    }
+
+    /// The World, painted: original sky-isles art made for this
+    /// surface. It claims no district and shows no citizen — the real
+    /// places and beings are the cards below.
+    private var worldHero: some View {
+        ZStack(alignment: .leading) {
+            GeometryReader { geo in
+                Image("MolibooDistrictSkyIsles")
+                    .resizable().interpolation(.high).scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height).clipped()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Meet the\ncitizens")
+                    .font(.system(.title, design: .rounded).weight(.heavy))
+                    .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
+                Text("The named Moliboos\nof the World")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.75))
+            }
+            .padding(.leading, 18)
+        }
+        .frame(height: 168)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Meet the citizens. The named Moliboos of the World")
+        .accessibilityIdentifier("world.districts.hero")
+    }
+
+    /// Soft place tiles: every open district, its own accent and its
+    /// real citizen count. Draft places are not filters to nothing.
+    private var districtTiles: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                // The All tile is fixed pastel, so its mark is fixed
+                // ink; the district tiles are a translucent accent
+                // over the theme and keep the primary colour.
+                districtTile(title: "All", accent: Color(red: 0.98, green: 0.89, blue: 0.86),
+                             icon: Color(red: 0.10, green: 0.16, blue: 0.28),
+                             count: open.reduce(0) { $0 + $1.visibleCitizens.count },
+                             selected: filterID == nil) { filterID = nil }
+                    .accessibilityIdentifier("world.districts.filter.all")
+                ForEach(open) { district in
+                    districtTile(title: district.title,
+                                 accent: MolibooDistrictStyle.accent(district).opacity(0.35),
+                                 count: district.visibleCitizens.count,
+                                 selected: filterID == district.id) { filterID = district.id }
+                        .accessibilityIdentifier("world.districts.filter.\(district.id)")
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func districtTile(title: String, accent: Color, icon: Color = .primary, count: Int,
+                              selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: "map").font(.title3.weight(.semibold))
+                    .foregroundStyle(icon)
+                    .frame(width: 58, height: 52)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(selected ? Color.accentColor : .clear, lineWidth: 2.2))
+                Text(title).font(.caption.weight(selected ? .bold : .semibold))
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Text("\(count)").font(.caption2).foregroundStyle(.secondary)
+            }
+            .frame(width: 82)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     // MARK: Personal, pinned outside the catalogue
@@ -331,17 +423,23 @@ struct MolibooDistrictsContent: View {
         } label: {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                    // Fixed ink: the poster scene is pastel in both
+                    // themes, so primary/secondary text (white and
+                    // grey in dark) cannot sit on it.
                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(district.title)
                             .font(.system(.title3, design: .rounded).weight(.bold))
+                            .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
                             .fixedSize(horizontal: false, vertical: true)
                         Text(cardLine(district))
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.subheadline)
+                            .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.72))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.72))
                         .padding(.top, 6)
                 }
                 HStack(spacing: ModulaSpacing.xs) {
@@ -350,7 +448,10 @@ struct MolibooDistrictsContent: View {
                     }
                     Spacer(minLength: 0)
                     Text("\(district.visibleCitizens.count) citizens")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Color.white.opacity(0.72), in: Capsule())
                 }
             }
             .padding(ModulaSpacing.md)
