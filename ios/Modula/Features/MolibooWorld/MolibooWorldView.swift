@@ -1,24 +1,104 @@
 import SwiftUI
 import UIKit
 
-/// Where the painted home art sits in its container, as pure numbers.
+/// Where the painted home art sits in its container, as pure numbers,
+/// anchored to the GROUND the being stands on, not only to the
+/// container rectangle (review 6321202910).
 ///
-/// The art is taller than the screen and lifted, so its clear rug or
-/// clearing lands where the being stands. The lift is measured from
-/// the container's TOP, and the extra height is greater than the
-/// lift, so the art covers the container at every height: it starts
-/// `lift` points above the top and ends `overscan - lift` points
-/// below the bottom. The first cut put the taller image in a centred
-/// stack, which split the extra height between both ends and left
-/// the art ending 90pt above the bottom of a portrait iPhone
-/// (review 6321090676); the view below is top-leading and uses this
-/// frame exactly, so coverage does not depend on stack centring.
+/// The previous frame proved coverage by moving the whole scene
+/// 170pt down, which put the Studio rug behind the facts sheet and
+/// left the figure floating in front of the shelves. Coverage and
+/// standing are two separate jobs, so they are solved separately:
+///
+/// 1. Standing. Each shipped painting (1120x2240, measured on the
+///    actual art) carries the band its ground occupies and the
+///    fraction inside that band where a figure stands: the Studio
+///    rug runs 0.746-0.923 of the height (standing 0.82), the
+///    Library rug 0.700-0.908 (standing 0.79), the Meadow clearing
+///    0.460-0.905 (standing 0.70, well into the clear grass with
+///    the horizon behind the being). The art is scaled no larger
+///    than full width needs (or than reaching the top needs) and
+///    lifted so that standing fraction lands exactly on the rig's
+///    contact shadow at rest: safe area, the header inset, the
+///    section bar, then the stage with its centred figure canvas.
+/// 2. Coverage. A ground-anchored painting ends above the bottom
+///    of a tall phone -- that part of the screen is under the facts
+///    sheet at rest, but it must still be painted, never a system
+///    strip (review 6321090676). The same art, mirrored vertically
+///    so its own bottom edge meets itself, extends below the seam.
+///    Scene-matched by construction, and it never moves the ground.
 enum MolibooHomeSceneGeometry {
-    static let lift: CGFloat = 260
-    static let overscan: CGFloat = 340
-    static func imageFrame(container: CGSize) -> CGRect {
-        CGRect(x: 0, y: -lift, width: container.width,
-               height: container.height + overscan)
+    /// The three shipped home paintings are all 1120x2240.
+    static let artHeightOverWidth: CGFloat = 2
+    /// Stage and figure canvas, shared with the view below so the
+    /// anchor can never drift from the layout it anchors to.
+    static let stageHeight: CGFloat = 408
+    static let figureCanvasHeight: CGFloat = 300
+    /// Above the stage at rest: the header safe-area inset (44pt
+    /// buttons, 4pt above, 8pt below, 8pt inset spacing) and the
+    /// section bar (6pt above, 44pt). All fixed heights, so Dynamic
+    /// Type does not move the ground. A transient pre-selection
+    /// banner pushes the scroll content, not the home; the anchor
+    /// is the resting home.
+    static let headerInsetHeight: CGFloat = 64
+    static let sectionBarHeight: CGFloat = 50
+
+    /// The measured ground band of a scene's painting, as fractions
+    /// of the art height, and where in it the being stands.
+    /// The resident store only ever offers these three scenes.
+    static func groundBand(_ scene: ShellScene) -> ClosedRange<CGFloat> {
+        switch scene {
+        case .studio: 0.746...0.923
+        case .library: 0.700...0.908
+        default: 0.460...0.905   // meadow clearing
+        }
+    }
+    static func standingFraction(_ scene: ShellScene) -> CGFloat {
+        switch scene {
+        case .studio: 0.82
+        case .library: 0.79
+        default: 0.70   // meadow
+        }
+    }
+
+    struct Placement {
+        /// The stage at rest, in container coordinates. The facts
+        /// sheet begins at its bottom edge.
+        let stage: CGRect
+        /// Where the rig's contact shadow centres at rest.
+        let groundY: CGFloat
+        let art: CGRect
+        /// The mirrored scene below the art's own bottom edge.
+        let extensionBelow: CGRect
+    }
+
+    static func placement(container: CGSize, safeAreaTop: CGFloat,
+                          scene: ShellScene) -> Placement {
+        let stageTop = safeAreaTop + headerInsetHeight + sectionBarHeight
+        let stage = CGRect(x: 0, y: stageTop, width: container.width,
+                           height: stageHeight)
+        // The figure as the rig actually draws it on the compact
+        // stage: its own sizing and centre, then the middle of the
+        // contact shadow (0.455 of the figure below the centre,
+        // 0.105 tall -- AliveMolibooRigRenderer.draw).
+        let canvas = CGSize(width: container.width, height: figureCanvasHeight)
+        let figure = CGFloat(AliveMolibooRigRenderer.figureSize(in: canvas, largeFigure: true))
+        let centre = AliveMolibooRigRenderer.centre(in: canvas, fraction: 0.5, largeFigure: true)
+        let groundY = stageTop + (stageHeight - figureCanvasHeight) / 2
+            + centre.y + figure * (0.455 + 0.105 / 2)
+        let standing = standingFraction(scene)
+        // No larger than needed: full width at the art's own aspect,
+        // unless reaching the top from the ground needs more.
+        let artHeight = max(container.width * artHeightOverWidth, groundY / standing)
+        let artWidth = artHeight / artHeightOverWidth
+        let art = CGRect(x: (container.width - artWidth) / 2,
+                         y: groundY - standing * artHeight,
+                         width: artWidth, height: artHeight)
+        let extensionBelow = CGRect(
+            x: art.minX, y: art.maxY, width: artWidth,
+            height: max(artHeight, container.height - art.maxY))
+        return Placement(stage: stage, groundY: groundY, art: art,
+                         extensionBelow: extensionBelow)
     }
 }
 
@@ -638,7 +718,7 @@ struct MolibooWorldView: View {
         // Large unclipped pet + soft contact shadow. No platform glow, arches, or clip masks.
         // No card and no backdrop of its own: the being stands in the
         // full-bleed scene behind the whole home.
-        Color.clear.frame(maxWidth: .infinity).frame(height: 408)
+        Color.clear.frame(maxWidth: .infinity).frame(height: MolibooHomeSceneGeometry.stageHeight)
             .overlay {
                 ZStack {
                     // Contact shadow lives in the rig renderer, at the body's real height.
@@ -683,7 +763,7 @@ struct MolibooWorldView: View {
                         // The whole stage, not a 248pt square: a run needs
                         // somewhere to run to.
                         .frame(maxWidth: .infinity)
-                        .frame(height: 300)
+                        .frame(height: MolibooHomeSceneGeometry.figureCanvasHeight)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: stageGaze)
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
                         // bounds, so they ran into the 248pt square's edges. Pad, apply, un-pad.
@@ -772,17 +852,28 @@ struct MolibooWorldView: View {
     /// dimming compose on top exactly as they did on the card.
     private var homeSceneBleed: some View {
         GeometryReader { geo in
-            // Top-leading, and every layer sized outright: a centred
-            // stack would split the art's extra height between both
-            // ends and bare the bottom (MolibooHomeSceneGeometry).
-            let art = MolibooHomeSceneGeometry.imageFrame(container: geo.size)
+            // Top-leading, and every layer sized outright, so the
+            // placement is exactly the pure geometry: the painting's
+            // standing fraction on the contact shadow, and the same
+            // scene mirrored below its own bottom edge for coverage
+            // (MolibooHomeSceneGeometry). This reader ignores the
+            // safe area, so its insets are the device's.
+            let place = MolibooHomeSceneGeometry.placement(
+                container: geo.size, safeAreaTop: geo.safeAreaInsets.top,
+                scene: residentScene)
             ZStack(alignment: .topLeading) {
                 Color(uiColor: .systemBackground)
                     .frame(width: geo.size.width, height: geo.size.height)
                 Image(residentScene.molibooHomeAssetName)
-                    .resizable().interpolation(.high).scaledToFill()
-                    .frame(width: art.width, height: art.height)
-                    .offset(y: art.minY)
+                    .resizable().interpolation(.high)
+                    .frame(width: place.extensionBelow.width,
+                           height: place.extensionBelow.height)
+                    .scaleEffect(x: 1, y: -1)
+                    .offset(x: place.extensionBelow.minX, y: place.extensionBelow.minY)
+                Image(residentScene.molibooHomeAssetName)
+                    .resizable().interpolation(.high)
+                    .frame(width: place.art.width, height: place.art.height)
+                    .offset(x: place.art.minX, y: place.art.minY)
                 if let dnaSky {
                     MolibooStageParticleField(sky: dnaSky)
                         .frame(width: geo.size.width, height: geo.size.height)

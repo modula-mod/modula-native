@@ -295,7 +295,9 @@ struct MolibooGenesisCertificateView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(field.value)
                             .font(field.copyable ? .caption.weight(.semibold).monospaced() : .subheadline.weight(.semibold))
-                            .lineLimit(field.copyable ? 2 : nil)
+                            // No line limit: an ID must never truncate,
+                            // least of all at accessibility sizes
+                            // (review 6321202910 note).
                             .minimumScaleFactor(field.copyable ? 0.82 : 1)
                             .allowsTightening(field.copyable)
                             .fixedSize(horizontal: false, vertical: true)
