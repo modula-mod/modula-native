@@ -4,28 +4,6 @@ import SwiftUI
 // Thumbnails are static (`.still`) figures in a lazy grid; only the detail screen mounts an animated renderer,
 // and `MolibooActiveRendererBudget` keeps at most one animated figure live at a time.
 
-enum MolibooDownloadState: Equatable {
-    case builtIn
-    case installed(String)
-    case updateAvailable(String)
-
-    var label: String {
-        switch self {
-        case .builtIn: "Built in"
-        case .installed(let v): "Artwork \(v)"
-        case .updateAvailable(let v): "Update \(v)"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .builtIn: "checkmark.seal"
-        case .installed: "arrow.down.circle.fill"
-        case .updateAvailable: "arrow.triangle.2.circlepath.circle"
-        }
-    }
-}
-
 @MainActor
 enum MolibooCatalogueQuery {
     /// Pure filter used by the browser and tests: family (nil = all) and a case-insensitive search over
@@ -41,27 +19,21 @@ enum MolibooCatalogueQuery {
             return names[c.familyId]?.contains(q) ?? false
         }
     }
-
-    static func downloadState(_ c: MolibooRegistryCharacter, manager: MolibooPackageManager) -> MolibooDownloadState {
-        if let update = manager.updates.first(where: { $0.packageId == c.packageId }) { return .updateAvailable(update.version) }
-        if let v = manager.installedVersions[c.packageId] { return .installed(v) }
-        return .builtIn
-    }
 }
 
 struct MolibooCollectionBrowser: View {
     var onSelect: (ModulaMascotKind) -> Void = { _ in }
     @State private var family: String?
     @State private var search = ""
-    @State private var manager = MolibooPackageManager.shared
     private let registry = MolibooRegistryStore.bundled
 
     var body: some View {
         let families = registry?.families.filter { $0.series == 1 } ?? []
-        // Series 2 drafts have no built-in figure. The studio collection shows the native roster only.
-        let roster = (registry?.characters ?? []).filter { $0.kind != nil }
+        // Citizens v1: only the released roster, the same 115 the
+        // districts open. Draft Series 2 rows have code figures, but
+        // their districts are not open and they are not shown here.
+        let roster = (registry?.characters ?? []).filter { $0.availability == "released" && $0.kind != nil }
         let shown = MolibooCatalogueQuery.filter(roster, family: family, search: search, families: families)
-        let _ = MolibooPackageRevision.shared.value
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -122,39 +94,39 @@ struct MolibooCollectionBrowser: View {
     }
 
     private func tile(_ c: MolibooRegistryCharacter, kind: ModulaMascotKind) -> some View {
-        let state = MolibooCatalogueQuery.downloadState(c, manager: manager)
-        return VStack(spacing: ModulaSpacing.xxs) {
+        VStack(spacing: ModulaSpacing.xxs) {
             ModulaMascotFigure(kind: kind, pose: .still(), size: 34)
                 .frame(width: 72, height: 66)
             Text(c.name).font(.caption.weight(.bold))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 3) {
-                Text("#\(c.catalogueNumber)").font(.caption2.monospaced())
-                Image(systemName: state.symbol).font(.caption2)
-            }
-            .foregroundStyle(.secondary)
+            Text("#\(c.catalogueNumber)").font(.caption2.monospaced())
+                .foregroundStyle(.secondary)
         }
         .padding(ModulaSpacing.xs)
         .frame(maxWidth: .infinity)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(c.name), number \(c.number), \(state.label)")
+        .accessibilityLabel("\(c.name), number \(c.number). Meet. Preview only, not your Moliboo")
     }
 }
 
+/// A citizen, met read-only. Registry truth only — name, number,
+/// title, traits, district, signature, expressions — drawn as
+/// themselves, never dressed in anyone's outfit. No rarity, price,
+/// ownership or download word: none of those records exists.
 struct MolibooCharacterDetailView: View {
     let kind: ModulaMascotKind
-    var outfit: MascotOutfit = .empty
     @State private var lastReaction: String?
-    @State private var manager = MolibooPackageManager.shared
 
     var body: some View {
-        let _ = MolibooPackageRevision.shared.value
-        if let c = kind.registryEntry {
+        // Fail closed: a draft citizen's district is not open, so no
+        // door — districts, Studio, settings or a debug route — can
+        // present them as someone to meet yet.
+        if let c = kind.registryEntry, c.availability == "released" {
             ScrollView {
                 VStack(spacing: 18) {
-                    MolibooAnimatedFigure(kind: kind, size: 120, outfit: kind.supportsWardrobe ? outfit : .empty) { lastReaction = $0 }
+                    MolibooAnimatedFigure(kind: kind, size: 120, outfit: .empty) { lastReaction = $0 }
                         .frame(height: 240)
                     VStack(spacing: ModulaSpacing.xxs) {
                         Text(c.name).font(.system(.title2, design: .rounded).weight(.heavy))
@@ -162,6 +134,30 @@ struct MolibooCharacterDetailView: View {
                             .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)
+                    if let district = MolibooDistricts.district(for: c), district.isOpen {
+                        NavigationLink {
+                            MolibooDistrictView(district: district)
+                        } label: {
+                            HStack(spacing: ModulaSpacing.xs) {
+                                Circle().fill(MolibooDistrictStyle.accent(district)).frame(width: 12, height: 12)
+                                Text("Lives in \(district.title)").font(.subheadline.weight(.semibold))
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.primary)
+                        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
+                        .accessibilityIdentifier("moliboo.detail.district.\(district.id)")
+                    }
+                    if !c.traits.isEmpty {
+                        section("Traits") {
+                            Text(c.traits.joined(separator: " · ")).font(.body)
+                        }
+                    }
                     section("Personality") {
                         Text(c.personality.description).font(.body)
                         meter("Energy", c.personality.energy)
@@ -189,22 +185,18 @@ struct MolibooCharacterDetailView: View {
                         }
                         .modulaHorizontalRail()
                     }
-                    section("Wardrobe") {
-                        Text(c.wearable ? "Wears Moliboo accessories, fitted for its shape." : "A Legend wears its own look, so accessories are not shown.")
-                            .font(.body)
-                    }
-                    section("Artwork") {
-                        let state = MolibooCatalogueQuery.downloadState(c, manager: manager)
-                        Label(state.label, systemImage: state.symbol).font(.body)
-                        Text("Works offline once installed. Built-in art is always kept.").font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text(c.wearable
+                         ? "A citizen of the World, the same for everyone. Meeting them changes nothing about your Moliboo."
+                         : "A Legend wears its own look. Meeting them changes nothing about your Moliboo.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(ModulaSpacing.md)
             }
             .navigationTitle(c.name)
             .accessibilityIdentifier("moliboo.detail.\(c.key)")
         } else {
-            ContentUnavailableView("Moliboo unavailable", systemImage: "questionmark.circle")
+            ContentUnavailableView("Not yet available", systemImage: "sparkles")
         }
     }
 
@@ -252,7 +244,7 @@ struct MolibooCollectionEntry: View {
                 }
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("All Moliboos").font(.subheadline.weight(.semibold))
-                    Text("\(MolibooRegistryStore.bundled?.characters.filter { $0.kind != nil }.count ?? 0) built-in characters · personalities, moves and artwork")
+                    Text("\(MolibooRegistryStore.bundled?.characters.filter { $0.availability == \"released\" && $0.kind != nil }.count ?? 0) citizens to meet · personalities and moves")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
