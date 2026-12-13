@@ -200,4 +200,16 @@ enum MolibooSpriteAdapter {
         if clips.contains("laugh") { return .happy }
         return .idle
     }
+
+    /// The stage's one state decision. A real milestone celebrates once,
+    /// then is present — never looping happy. The fences outrank the
+    /// celebration: a blank milestone id is not a real signal and falls
+    /// through to the plan, and a dozing being stays asleep.
+    static func stageState(plan: AliveMolibooPlan, signal: AliveMolibooSignal,
+                           dozing: Bool, milestoneElapsed: TimeInterval)
+        -> MolibooSpriteState {
+        let base = state(plan: plan, signal: signal, dozing: dozing)
+        guard !dozing, signal.isReal, case .milestone = signal else { return base }
+        return milestoneElapsed < 1.7 ? .celebrate : .idle
+    }
 }

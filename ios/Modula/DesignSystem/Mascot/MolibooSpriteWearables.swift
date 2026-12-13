@@ -5,10 +5,12 @@ import SwiftUI
 // dark outline, two flat colours per item, no gradients, no texture, no
 // wallpaper, readable small. Inspiration law only; no reference character.
 //
-// Honesty first: 57 of the 80 are implemented (60, then 3 art-QA pruned). The other 20 collapse into a
-// neighbour at sprite size (a third knit scarf, a fourth pair of round
-// glasses, dots-that-are-embers vs dots-that-are-sparks) and are pruned in
-// `legacyIDMap`, never counted. Recolours are not items. Cosmetic only: no
+// Honesty first: 57 of Track C's 80 are in this first wave. Of the rest,
+// 10 came back only as genuinely different silhouettes in the expansion
+// file, 12 still collapse into a neighbour at sprite size (a third knit
+// scarf, dots-that-are-embers vs dots-that-are-sparks) and live in
+// `legacyIDMap`, and the half-moon reading glasses stay art-pruned.
+// Pruned ids are never counted. Recolours are not items. Cosmetic only: no
 // prices, stats, rarity, ownership or RNG anywhere in this file.
 //
 // Integrated 2026-12-13 through the renderer's own layer seam
@@ -19,7 +21,7 @@ import SwiftUI
 // already in the app are refit here under their OWN ids (never renamed into
 // a neighbour); see MolibooSpriteOutfit for the no-drop gate. This catalogue
 // is renderer truth, not a shop listing: the wardrobe still offers only the
-// ten resident pieces until Andrei decides how the 60 are offered, so no
+// ten resident pieces until Andrei decides how the 116 are offered, so no
 // fake inventory or free-for-all is invented here.
 //
 // Anchors re-measured from the renderer code, design units, origin ground
@@ -55,14 +57,14 @@ enum MolibooSpriteWearablesCatalogue {
     static let tails = ["cub", "wisp"]
 
     static let items: [MolibooSpriteWearable] = [
-        // Head (7) — bands and circlets sit on the forehead, crest/ears free
+        // Head (6) — bands and circlets sit on the forehead, crest/ears free
         .init(id: "tidepool-shell-circlet", name: "Shell and pearl circlet", slot: .head, families: all),
         .init(id: "honeycrumb-gingham-bow", name: "Gingham bow band", slot: .head, families: all),
         .init(id: "hedgerow-acorn-wreath", name: "Acorn and leaf wreath", slot: .head, families: all),
         .init(id: "prism-shard-circlet", name: "Crystal shard circlet", slot: .head, families: all),
         .init(id: "geargarden-goggles", name: "Brass goggles, pushed up", slot: .head, families: all),
         .init(id: "cinder-knit-headband", name: "Ember knit headband", slot: .head, families: all),
-        // Face (5)
+        // Face (4)
         .init(id: "honeycrumb-jam-cheeks", name: "Jam heart cheeks", slot: .face, families: all),
         .init(id: "duskpaper-star-freckles", name: "Gold star freckles", slot: .face, families: all),
         .init(id: "prism-spectacles", name: "Prism spectacles", slot: .face, families: all),
@@ -75,7 +77,7 @@ enum MolibooSpriteWearablesCatalogue {
         .init(id: "geargarden-key-lanyard", name: "Key lanyard", slot: .neck, families: torso),
         .init(id: "cinder-chunky-scarf", name: "Chunky hearth scarf", slot: .neck, families: torso),
         .init(id: "observatory-star-collar", name: "Star collar", slot: .neck, families: torso),
-        // Body (5) — open panels, belly never swallowed whole
+        // Body (4) — open panels, belly never swallowed whole
         .init(id: "tidepool-sailcloth-vest", name: "Sailcloth vest", slot: .body, families: torso),
         .init(id: "honeycrumb-apron", name: "Picnic apron", slot: .body, families: torso),
         .init(id: "geargarden-work-vest", name: "Canvas work vest", slot: .body, families: torso),
@@ -132,7 +134,7 @@ enum MolibooSpriteWearablesCatalogue {
     // expansion wave; the slipped half-moon glasses stay pruned.
     static let artPruned = ["observatory-reading-glasses"]
 
-    /// The 20 pruned Track C ids and the implemented item each collapses
+    /// The 12 still-pruned Track C ids and the implemented item each collapses
     /// into at sprite size. A stored pruned id resolves, never dangles.
     static let legacyIDMap: [String: String] = [
         "observatory-velvet-circlet": "cinder-knit-headband",       // plain band
@@ -212,6 +214,16 @@ enum MolibooSpriteOutfit {
 
 enum MolibooSpriteWearablePainter {
 
+    /// Exclusive painter routing: expansion ids are painted only by
+    /// MolibooSpriteWearableExpansion (which filters to its own items),
+    /// never also by a first-wave case. The restored paper fan was
+    /// double-painted with its old pruned feather-petal art before this
+    /// partition; a stale case here can no longer reach an expansion id.
+    static func firstWaveItems(_ worn: [MolibooSpriteWearable]) -> [MolibooSpriteWearable] {
+        let expansion = Set(MolibooSpriteWearableExpansion.items.map(\.id))
+        return worn.filter { !expansion.contains($0.id) }
+    }
+
     /// One being, one pose transform: the renderer's layer seam draws
     /// aura/capes behind, garments before the real arms, limb props with
     /// the limbs and head/face last. The painter still refuses unknown,
@@ -223,16 +235,17 @@ enum MolibooSpriteWearablePainter {
         var seen = Set<MolibooSpriteWearableSlot>()
         let worn = itemIDs.compactMap { MolibooSpriteOutfit.wearable(id: $0) }
             .filter { $0.families.contains(look.family) && seen.insert($0.slot).inserted }
+        let firstWave = firstWaveItems(worn)
         MolibooSpritePainter.draw(look, pose: pose, u: u, in: ctx) { layer, anchors, u, c in
             let w = W(u: u, look: look, pose: pose, anchors: anchors, c: c)
             func ids(_ slots: [MolibooSpriteWearableSlot]) -> [MolibooSpriteWearable] {
-                slots.flatMap { slot in worn.filter { $0.slot == slot } }
+                slots.flatMap { slot in firstWave.filter { $0.slot == slot } }
             }
             switch layer {
             case .back:
                 ids([.aura, .back]).forEach { w.behind($0.id) }
                 // The teal scarf's tail hangs behind, its wrap in .body.
-                if worn.contains(where: { $0.id == "teal-explorer-scarf" }) {
+                if firstWave.contains(where: { $0.id == "teal-explorer-scarf" }) {
                     w.curve((0.20, -0.38), (0.36, -0.26), (0.33, -0.08), 0.10, W.tealDark)
                 }
             case .body:
@@ -858,12 +871,6 @@ enum MolibooSpriteWearablePainter {
                 band(0.055, C.rose)
                 for x in [-0.18, -0.06, 0.06] { dot(x, -0.675 + abs(x) * 0.18, 0.016, C.cream, stroke: false) }
                 bow(0.20, -0.71, 0.105, C.rose, C.cream)
-            case "duskpaper-fan-circlet":
-                for (a, col) in [(-0.85, C.rose), (-0.42, C.gold), (0.0, C.rose),
-                                 (0.42, C.gold), (0.85, C.rose)] {
-                    fill(petal(0, -0.68, a, 0.22, 0.062), col)
-                }
-                band(0.030, C.brown); dot(0, -0.68, 0.04, C.gold)
             case "hedgerow-acorn-wreath":
                 band(0.035, C.leaf)
                 for (x, y, a) in [(-0.23, -0.65, -1.1), (-0.13, -0.71, -0.55), (0.0, -0.73, 0.0),

@@ -85,6 +85,28 @@ final class MolibooSpriteStatesTests: XCTestCase {
         }
     }
 
+    func testStageMilestoneFences() {
+        func stage(_ signal: AliveMolibooSignal, dozing: Bool = false,
+                   elapsed: TimeInterval) -> MolibooSpriteState {
+            MolibooSpriteAdapter.stageState(
+                plan: AliveMolibooBehaviour.plan(.init(signal: signal)),
+                signal: signal, dozing: dozing, milestoneElapsed: elapsed)
+        }
+        // A blank id is not a real milestone: no celebration, ever.
+        XCTAssertEqual(stage(.milestone(id: "  "), elapsed: 0.2), .idle)
+        XCTAssertEqual(stage(.milestone(id: ""), elapsed: 0), .idle)
+        // Dozing outranks even a real milestone, early and late.
+        XCTAssertEqual(stage(.milestone(id: "m1"), dozing: true, elapsed: 0.2), .sleep)
+        XCTAssertEqual(stage(.milestone(id: "m1"), dozing: true, elapsed: 9), .sleep)
+        // A real milestone celebrates once, then is present.
+        XCTAssertEqual(stage(.milestone(id: "m1"), elapsed: 0.2), .celebrate)
+        XCTAssertEqual(stage(.milestone(id: "m1"), elapsed: 1.7), .idle)
+        XCTAssertEqual(stage(.milestone(id: "m1"), elapsed: 9), .idle)
+        // Other signals are untouched by the milestone timing.
+        XCTAssertEqual(stage(.working(runID: "r1"), elapsed: 0.2), .review)
+        XCTAssertEqual(stage(.blocked, elapsed: 0.2), .waiting)
+    }
+
     func testLookCompass() {
         var seen = Set<String>()
         for i in 0..<16 {
@@ -222,6 +244,22 @@ final class MolibooSpriteStatesTests: XCTestCase {
         XCTAssertEqual(MolibooSpriteOutfit.resolve(
             outfit([.tail: "observatory-moon-bell"]), family: "wisp"),
             ["observatory-moon-bell"])
+    }
+
+    func testPainterRoutingIsExclusive() {
+        // Every expansion id is kept away from the first-wave painter
+        // (the restored paper fan was double-painted with its old pruned
+        // art), and every first-wave/resident id still reaches it.
+        let expansion = MolibooSpriteWearableExpansion.items
+        XCTAssertTrue(MolibooSpriteWearablePainter.firstWaveItems(expansion).isEmpty)
+        let fan = expansion.first { $0.id == "duskpaper-fan-circlet" }!
+        XCTAssertTrue(MolibooSpriteWearablePainter.firstWaveItems([fan]).isEmpty)
+        let own = MolibooSpriteWearablesCatalogue.items
+            + Array(MolibooSpriteOutfit.resident.values)
+        XCTAssertEqual(Set(MolibooSpriteWearablePainter.firstWaveItems(own).map(\.id)),
+                       Set(own.map(\.id)))
+        XCTAssertEqual(MolibooSpriteWearablePainter.firstWaveItems(own + expansion).count,
+                       own.count)
     }
 
     func testAnchorArmRadiusMatchesPainter() {

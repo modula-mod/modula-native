@@ -34,21 +34,13 @@ import SwiftUI
 //    cub only. Kite/balloons/banner hang from a harness, never a paw, so
 //    the armless-in-hand orb can wear them honestly.
 //
-// HONESTY: this file is uncompiled and unrendered isolated code. The PR
-// implementer must compile it, render every item on every legal family,
-// lop/tall/antenna/sprout head tests, hard palettes, 32pt, and motion,
-// then tune geometry from the sheets. Numbers here are measured from the
-// renderer/anchor code, not proved by a picture.
-//
-// Integration (one call): in MolibooSpriteWearablePainter.drawDressed, add
-// these items to the catalogue lookup (MolibooSpriteOutfit.wearable should
-// also search MolibooSpriteWearableExpansion.items, and restored ids must
-// be REMOVED from legacyIDMap/artPruned so they stop resolving to a
-// neighbour), then inside the layer closure call
-//   MolibooSpriteWearableExpansion.draw(layer: layer, itemIDs: worn.map(\.id),
-//       look: look, pose: pose, anchors: anchors, u: u, in: c)
-// Slots are exclusive, so expansion and first-wave pieces never paint the
-// same slot; this file applies the same face/head/neck shifts as #720.
+// Integrated through MolibooSpriteWearablePainter.drawDressed, which
+// partitions the outfit first: expansion ids reach only this painter
+// (draw filters to this file's items), first-wave and resident ids only
+// the first-wave painter, so no id can be double-painted. Restored ids
+// are out of legacyIDMap/artPruned. This file applies the same
+// face/head/neck shifts as the first wave. Rendered and tuned from
+// sheets 2026-12-13; phone QA is Andrei's.
 
 enum MolibooSpriteWearableExpansion {
 

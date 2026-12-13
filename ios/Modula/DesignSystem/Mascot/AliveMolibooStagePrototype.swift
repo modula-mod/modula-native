@@ -487,11 +487,11 @@ struct AliveMolibooStagePrototypeView: View {
                 facing: facing, tempo: personality.tempo,
                 reduceMotion: still, lowPower: lowPower), items)
         }
-        var state = MolibooSpriteAdapter.state(plan: plan, signal: signal, dozing: dozing)
-        // Milestone: celebrate once, then present — never looping happy.
-        if case .milestone = signal {
-            state = date.timeIntervalSince(expressionStartedAt) < 1.7 ? .celebrate : .idle
-        }
+        // Milestone timing lives in the adapter, behind the same
+        // real-signal and dozing fences as every other state.
+        let state = MolibooSpriteAdapter.stageState(
+            plan: plan, signal: signal, dozing: dozing,
+            milestoneElapsed: date.timeIntervalSince(expressionStartedAt))
         if state == .idle, !reduceMotion, hypot(gaze.x, gaze.y) > 0.45,
            let degrees = MolibooSpriteClips.lookDegrees(dx: gaze.x, dy: gaze.y) {
             var pose = MolibooSpriteClips.look(degrees: degrees, family: look.family)
