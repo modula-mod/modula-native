@@ -74,8 +74,18 @@ enum MessageInlineContent: Equatable, Sendable {
 /// whitespace-separated web address counts, and never one touching a
 /// hidden spoiler or details run.
 enum ChatGifLink {
+    /// Paths on a provider host that no image decoder can draw. Giphy
+    /// serves the same item as .gif, .mp4 and more, so the host alone
+    /// never makes a video rendition a GIF: it stays a video link.
+    private static let nonImageExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "webm", "mkv", "avi", "mp3", "m4a", "wav", "ogg",
+        "json", "html", "htm", "txt", "xml", "pdf", "zip", "js", "css",
+    ]
+
     static func isGIF(_ url: URL) -> Bool {
-        if url.pathExtension.lowercased() == "gif" { return true }
+        let ext = url.pathExtension.lowercased()
+        if ext == "gif" { return true }
+        guard !nonImageExtensions.contains(ext) else { return false }
         // The Greenfield GIF proxy serves Giphy; its renditions are not
         // promised a .gif path, so the provider media hosts count too.
         guard let host = url.host()?.lowercased() else { return false }
@@ -108,6 +118,20 @@ enum ChatGifLink {
             return (url, (rest as String).trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return nil
+    }
+
+    /// Every visible GIF address taken out, and how many there were,
+    /// for the surfaces that show words only (the send fly-in, the
+    /// Translation popover). A second typed address is still an
+    /// address there, never words; a hidden one stays in its run.
+    static func removingAll(from text: String) -> (count: Int, text: String) {
+        var rest = text
+        var count = 0
+        while let found = extractingFirst(from: rest) {
+            rest = found.text
+            count += 1
+        }
+        return (count, rest)
     }
 }
 
@@ -152,19 +176,7 @@ struct MessageInlineContentView: View {
     var body: some View {
         switch content {
         case .image(let url) where ChatGifLink.isGIF(url):
-            // The animated pipeline comments already use (paused under
-            // Reduce Motion); chat used to decode frame 0 as a still.
-            ZStack(alignment: .bottomLeading) {
-                ModulaAnimatedRemoteImage(url: url)
-                Text("GIF").font(.caption2.weight(.heavy)).padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white)
-                    .padding(6)
-            }
-            .frame(width: 240, height: 180)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("GIF")
-            .accessibilityIdentifier("messages.inlineGif")
+            MessageInlineGifView(url: url)
         case .image(let url):
             ModulaRemoteImage(url: url, cacheKey: "message-inline:\(url.absoluteString)", maximumPixelSize: 900) { phase in
                 switch phase {
@@ -201,6 +213,138 @@ struct MessageInlineContentView: View {
             MessageLinkPreview(url: url)
                 .frame(maxWidth: 280)
         }
+    }
+}
+
+/// A GIF in a chat bubble, inline or attached. The tile takes the
+/// decoded GIF's own shape inside chat bounds, so a portrait GIF is
+/// never cropped into a landscape box; tapping it opens the whole
+/// thing full screen, still animated. A load or decode that fails
+/// says so and gives the shortened link back, because the address
+/// has already been taken out of the words.
+struct MessageInlineGifView: View {
+    let url: URL
+    @State private var viewing: MessageLinkTarget?
+
+    static let maxWidth: CGFloat = 240
+    static let maxHeight: CGFloat = 300
+
+    /// The decoded size fitted inside the chat bounds, aspect kept.
+    /// An unknown or empty size gets the old landscape placeholder.
+    nonisolated static func tileSize(for imageSize: CGSize) -> CGSize {
+        guard imageSize.width > 0, imageSize.height > 0 else { return CGSize(width: 240, height: 180) }
+        let scale = min(maxWidth / imageSize.width, maxHeight / imageSize.height)
+        return CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+    }
+
+    var body: some View {
+        ModulaAnimatedRemoteImagePhase(url: url) { phase in
+            switch phase {
+            case .loading:
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(width: 240, height: 180)
+                    .overlay { ProgressView() }
+                    .accessibilityLabel("GIF loading")
+                    .accessibilityIdentifier("messages.inlineGif.loading")
+            case .success(let image):
+                let size = Self.tileSize(for: image.size)
+                Button {
+                    HapticEngine.shared.play(.navigation)
+                    viewing = MessageLinkTarget(url: url)
+                } label: {
+                    ZStack(alignment: .bottomLeading) {
+                        ModulaAnimatedImage(image: image, contentMode: .scaleAspectFit)
+                        Text("GIF").font(.caption2.weight(.heavy)).padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white)
+                            .padding(6)
+                    }
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("GIF")
+                .accessibilityHint("Opens full screen")
+                .accessibilityIdentifier("messages.inlineGif")
+            case .failure:
+                Link(destination: url) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("GIF couldn't load", systemImage: "photo.badge.exclamationmark")
+                            .font(.subheadline.weight(.semibold))
+                        Text(MessagePreviewText.displayLink(url))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .frame(maxWidth: 240, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("GIF couldn't load. Link: \(MessagePreviewText.displayHost(url))")
+                .accessibilityIdentifier("messages.inlineGif.failed")
+            }
+        }
+        .fullScreenCover(item: $viewing) { target in
+            MessageGifViewer(url: target.url)
+        }
+    }
+}
+
+/// Full-screen GIF viewer: the whole animation, fitted, never a
+/// cropped still. The decoded image comes from the same cache as the
+/// tile, so opening it fetches nothing again.
+struct MessageGifViewer: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            ModulaAnimatedRemoteImagePhase(url: url) { phase in
+                switch phase {
+                case .loading:
+                    ProgressView().tint(.white)
+                case .success(let image):
+                    ModulaAnimatedImage(image: image, contentMode: .scaleAspectFit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel("GIF")
+                        .accessibilityAddTraits(.isImage)
+                case .failure:
+                    VStack(spacing: 6) {
+                        Image(systemName: "photo.badge.exclamationmark")
+                            .font(.title2)
+                        Text("GIF couldn't load")
+                            .font(.subheadline.weight(.semibold))
+                        Text(MessagePreviewText.displayLink(url))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(20)
+                }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.45), in: Circle())
+            }
+            .padding(.trailing, 16)
+            .padding(.top, 8)
+            .accessibilityLabel("Close GIF")
+            .accessibilityIdentifier("messages.gifViewer.close")
+        }
+        .statusBarHidden()
+        .accessibilityIdentifier("messages.gifViewer")
     }
 }
 
@@ -787,6 +931,22 @@ enum MessageQuoteText {
         let quote = quoted.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return (quote, body)
     }
+
+    /// The leading quote lines exactly as written, markers and all,
+    /// and everything after them. Draft and edit handling works on
+    /// the body alone and puts this prefix back untouched, so a GIF
+    /// address or sticker token inside someone else's quoted words
+    /// can never move into the composer's strip as the sender's own.
+    static func leadingQuote(in text: String) -> (quote: String, body: String)? {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        var index = 0
+        while index < lines.count, lines[index].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+            index += 1
+        }
+        guard index > 0 else { return nil }
+        return (lines[..<index].joined(separator: "\n"),
+                lines[index...].joined(separator: "\n"))
+    }
 }
 
 /// One-line, human text for anywhere a message is summarised: inbox rows, Starred, search,
@@ -831,6 +991,34 @@ enum MessagePreviewText {
     /// sticker tokens become [Sticker] / [Sticker unavailable].
     static func humanText(_ raw: String) -> String {
         ModulaLocalSticker.replacingVisibleTokens(in: raw)
+    }
+
+    /// The sender's own words alone: no quote, no visible sticker
+    /// token, no visible GIF address. Other links and markup stay as
+    /// written, and a hidden run keeps its source, exactly as in the
+    /// parsers above.
+    static func words(in raw: String) -> String {
+        let parsed = ModulaLocalSticker.parse(MessageQuoteText.split(raw).body)
+        return ChatGifLink.removingAll(from: parsed.text).text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What the Translation popover is handed: the words, never a raw
+    /// token or a provider address. Empty when there is nothing to
+    /// translate, so the caller can leave the popover unopened.
+    static func translationText(_ raw: String) -> String {
+        words(in: raw)
+    }
+
+    /// What lifts off the composer on send: the words, or "GIF" when
+    /// a GIF goes on its own. A provider address never flies across
+    /// the screen, and stickers alone keep their old quiet send.
+    static func flyInText(_ raw: String) -> String {
+        let parsed = ModulaLocalSticker.parse(MessageQuoteText.split(raw).body)
+        let gifs = ChatGifLink.removingAll(from: parsed.text)
+        let words = gifs.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !words.isEmpty { return words }
+        return gifs.count > 0 ? "GIF" : ""
     }
 
     /// "https://www.kl-cc.co.uk/x" → "kl-cc.co.uk".

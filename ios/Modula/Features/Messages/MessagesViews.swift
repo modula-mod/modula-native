@@ -2045,7 +2045,6 @@ struct ConversationView: View {
     @State private var showInfo = false
     @State private var jumpTarget: MessageID?
     @State private var showsJumpToDate = false
-    @State private var translatingText: String?
     @State private var jumpDate = Date()
     @State private var replyTarget: Message?
     @State private var editing: Message?
@@ -3128,7 +3127,9 @@ struct ConversationView: View {
         guard let attempt = app.messaging.takeDraftForSend(conversation: conversationID, replyTo: target) else { return }
         HapticEngine.shared.play(.lightImpact)
         let cleanText = ModulaLocalSticker.extract(text).text
-        if !cleanText.isEmpty { launchFlyIn(cleanText) }
+        // Words, or "GIF" alone: a provider address never flies.
+        let flyIn = MessagePreviewText.flyInText(text)
+        if !flyIn.isEmpty { launchFlyIn(flyIn) }
         if !cleanText.isEmpty, cleanText.count <= 8 { MessageRecentTokenStore.remember(cleanText) }
         Task {
             // Audit I01: no success island, and no success haptic from it,
@@ -3258,8 +3259,13 @@ struct ConversationView: View {
             }
         case "translate":
             // On-device Translation popover (iOS 17.4+); nothing is sent to Modula.
-            let text = message.body.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { translatingText = text }
+            // The words alone, never a sticker token or a GIF address,
+            // and no popover at all when there are no words.
+            let text = MessagePreviewText.translationText(message.body.text)
+            if !text.isEmpty {
+                translateText = text
+                showTranslate = true
+            }
         case "copy":
             UIPasteboard.general.string = MessagePreviewText.humanText(message.body.text)
             HapticEngine.shared.play(.confirmation)
@@ -3320,9 +3326,6 @@ struct ConversationView: View {
             selectingText = IdentifiedMessageText(text: MessagePreviewText.humanText(MessageQuoteText.split(message.body.text).body))
         case "shareMessage":
             sharingText = IdentifiedMessageText(text: MessagePreviewText.humanText(MessageQuoteText.split(message.body.text).body))
-        case "translate":
-            translateText = MessageQuoteText.split(message.body.text).body
-            showTranslate = true
         case let id where id.hasPrefix("remind:"):
             if let option = MessageReminderOption(rawValue: String(id.dropFirst(7))) {
                 let title = conversation.map { app.messaging.title(for: $0) } ?? "Chat"
@@ -4285,9 +4288,7 @@ struct MessageBubble: View {
                 if !parsed.stickers.isEmpty {
                     ModulaLocalStickerRow(stickers: parsed.stickers)
                 }
-                ForEach(0..<parsed.unavailableStickerCount, id: \.self) { _ in
-                    ModulaUnavailableStickerView()
-                }
+                ModulaUnavailableStickerRow(count: parsed.unavailableStickerCount)
                 if message.kind != .voice, let attachment = parsed.inline {
                     MessageInlineContentView(content: attachment)
                 }
@@ -4687,7 +4688,9 @@ struct MessageBubble: View {
         let visible = ModulaRichText.plainText(parsed.text)
         if !visible.isEmpty { parts.append(visible) }
         if !parsed.stickers.isEmpty { parts.append(parsed.stickers.map(\.label).joined(separator: ", ")) }
-        if parsed.unavailableStickerCount > 0 { parts.append("Sticker unavailable") }
+        if parsed.unavailableStickerCount > 0 {
+            parts.append(ModulaUnavailableStickerRow.label(for: parsed.unavailableStickerCount))
+        }
         if parsed.hasGIF { parts.append("GIF") }
         if message.isDeleted { parts.append("Unsent") }
         if message.replyTo != nil { parts.append("Reply") }
@@ -5647,6 +5650,15 @@ struct DirectMessageView: View {
     @State private var composerFocused = false
     @State private var pendingStickers: [PendingChatSticker] = []
     @State private var pendingGif: PendingChatGif?
+    /// The field owns its text while it is being typed, exactly as an
+    /// existing chat's composer does. It is loaded from the store on
+    /// arrival and stored back as typed; it is never a view of an
+    /// extraction, so no keystroke can stage, trim or delete anything
+    /// under the caret.
+    @State private var draftText = ""
+    /// The chat the field and strip were loaded for; nothing is
+    /// written before that load, or for another person.
+    @State private var loadedDraftKey: ConversationID?
     @State private var panelTabRequest: ModulaComposerMediaPanel.Tab? = nil
     /// Owned here so a server-pack sticker lands at the caret (I12).
     @State private var editor = ModulaRichEditorController()
@@ -5717,10 +5729,7 @@ struct DirectMessageView: View {
             MessagePendingStickersStrip(stickers: pendingStickers, gif: pendingGif, onRemove: removePendingSticker,
                                         onRemoveGif: { pendingGif = nil; flushPendingStickers() })
             MessageComposer(
-                text: Binding(
-                    get: { ChatPendingStickers.extractContent(app.messaging.drafts[key] ?? "").text },
-                    set: { writeDirectDraft(typed: $0) }
-                ),
+                text: $draftText,
                 canSend: app.messaging.capabilities.startConversation,
                 hasSendableStagedContent: ChatPendingStickers.hasSendableContent(stickers: pendingStickers, gif: pendingGif),
                 showsAttachments: true,
@@ -5740,8 +5749,8 @@ struct DirectMessageView: View {
                         pendingGif = PendingChatGif(url: url)
                         flushPendingStickers()
                     } else if !editor.insert(url.absoluteString, separated: true), !editor.hasMarkedText {
-                        let current = ChatPendingStickers.extractContent(app.messaging.drafts[key] ?? "").text
-                        writeDirectDraft(typed: current.isEmpty ? url.absoluteString : current + " " + url.absoluteString)
+                        draftText = draftText.isEmpty ? url.absoluteString : draftText + " " + url.absoluteString
+                        flushPendingStickers()
                     }
                 },
                 requestedPanelTab: $panelTabRequest,
@@ -5754,6 +5763,7 @@ struct DirectMessageView: View {
                 guard let text = app.messaging.takePendingDirectDraft(handle: handle) else { return }
                 pendingStickers = []
                 pendingGif = nil
+                draftText = ""
                 Task {
                     if let conversation = await app.messaging.startDirect(handle: handle, viewer: viewer, text: text) {
                         IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
@@ -5770,37 +5780,32 @@ struct DirectMessageView: View {
         // another chat's stickers.
         .onAppear { restorePendingStickers() }
         .onChange(of: key) { _, _ in restorePendingStickers() }
-    }
-
-    /// The field is a view of the stored draft, so a GIF address or
-    /// sticker token typed or pasted into it must move to the strip
-    /// here: the getter already hides it, and without this the next
-    /// strip flush would delete it unseen.
-    private func writeDirectDraft(typed: String) {
-        let incoming = ChatPendingStickers.extractContent(typed)
-        if let gif = incoming.gif { pendingGif = gif }
-        if !incoming.stickers.isEmpty {
-            pendingStickers = Array((pendingStickers + incoming.stickers).prefix(ChatPendingStickers.maxStickers))
-        }
-        app.messaging.drafts[key] = ChatPendingStickers.combinedText(
-            typed: incoming.text, stickers: pendingStickers, gif: pendingGif)
+        .onChange(of: draftText) { _, _ in flushPendingStickers() }
     }
 
     private func restorePendingStickers() {
         let content = ChatPendingStickers.extractContent(app.messaging.drafts[key] ?? "")
         pendingStickers = content.stickers
         pendingGif = content.gif
+        draftText = content.text
+        loadedDraftKey = key
     }
 
-    /// Write the strip into the existing draft store now, not on
-    /// disappear. Every strip change calls this, so leaving, relaunching
-    /// or a sticker with no words beside it needs no parting flush --
-    /// and there is deliberately none: after a first send succeeds the
-    /// store carries any next draft into the real chat and clears this
-    /// key, and a disappear flush would write its stickers back here.
+    /// Write the field and the strip into the existing draft store
+    /// now, not on disappear. Every keystroke and strip change calls
+    /// this, so leaving, relaunching or a sticker with no words beside
+    /// it needs no parting flush -- and there is deliberately none:
+    /// after a first send succeeds the store carries any next draft
+    /// into the real chat and clears this key, and a disappear flush
+    /// would write its stickers back here. The text is the field's
+    /// own, stored as typed and never re-extracted from the store:
+    /// extraction here is what staged a GIF the moment its extension
+    /// completed, stranded the query typed after it, pulled a GIF out
+    /// of an unclosed spoiler, and deleted pasted tokens past four.
     private func flushPendingStickers() {
+        guard loadedDraftKey == key else { return }
         app.messaging.drafts[key] = ChatPendingStickers.storedDraft(
-            keepingTextFrom: app.messaging.drafts[key] ?? "", stickers: pendingStickers, gif: pendingGif)
+            typed: draftText, stickers: pendingStickers, gif: pendingGif)
     }
 
     private func removePendingSticker(_ pending: PendingChatSticker) {
@@ -5816,11 +5821,11 @@ struct DirectMessageView: View {
             flushPendingStickers()
             HapticEngine.shared.play(.selection)
         } else if !editor.insert(sticker.emoji, separated: true), !editor.hasMarkedText {
-            // No editor to insert into: the stored draft is the only text
-            // there is, so the emoji joins its end as it always did.
-            let current = ChatPendingStickers.extractContent(app.messaging.drafts[key] ?? "").text
-            let next = current.isEmpty ? sticker.emoji : current + (current.hasSuffix(" ") ? "" : " ") + sticker.emoji
-            app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: next, stickers: pendingStickers, gif: pendingGif)
+            // No editor to insert into, so the emoji joins the end of
+            // the field as it always did.
+            draftText = draftText.isEmpty ? sticker.emoji
+                : draftText + (draftText.hasSuffix(" ") ? "" : " ") + sticker.emoji
+            flushPendingStickers()
         }
     }
 
@@ -5871,8 +5876,8 @@ struct DirectMessageView: View {
                                     // An opener replaces the words, as it
                                     // always did; a staged sticker is not
                                     // words and stays staged.
-                                    app.messaging.drafts[key] = ChatPendingStickers.combinedText(
-                                        typed: opener, stickers: pendingStickers, gif: pendingGif)
+                                    draftText = opener
+                                    flushPendingStickers()
                                     composerFocused = true
                                     HapticEngine.shared.play(.selection)
                                 } label: {

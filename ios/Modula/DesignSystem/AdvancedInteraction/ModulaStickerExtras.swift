@@ -185,6 +185,41 @@ struct ModulaUnavailableStickerView: View {
     }
 }
 
+/// The unavailable stickers of one message, bounded like the known
+/// row: a received message can carry any number of unknown tokens,
+/// so at most four tiles are ever drawn and the rest are said as a
+/// count. Previews and VoiceOver keep the full count.
+struct ModulaUnavailableStickerRow: View {
+    let count: Int
+
+    static let maxTiles = 4
+    static func tileCount(for count: Int) -> Int { min(max(count, 0), maxTiles) }
+    static func remainder(for count: Int) -> Int { max(count - maxTiles, 0) }
+    static func label(for count: Int) -> String {
+        count == 1 ? "Sticker unavailable" : "\(count) stickers unavailable"
+    }
+
+    var body: some View {
+        if count > 0 {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: ModulaSpacing.xs) {
+                    ForEach(0..<Self.tileCount(for: count), id: \.self) { _ in
+                        ModulaUnavailableStickerView(size: count == 1 ? 96 : 64)
+                    }
+                }
+                if Self.remainder(for: count) > 0 {
+                    Text("+\(Self.remainder(for: count)) more")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("messages.sticker.unavailableMore")
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Self.label(for: count))
+        }
+    }
+}
+
 // MARK: - Animated emoji stickers (pure SwiftUI, no Lottie)
 
 struct ModulaAnimatedSticker: View {

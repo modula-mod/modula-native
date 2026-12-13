@@ -48,14 +48,19 @@ enum ChatPendingStickers {
     /// both the stored draft and the wire text (plain and encrypted
     /// sends carry the same string), so a recipient on this build
     /// recognises the GIF again and an older client at least gets a
-    /// working address.
+    /// working address. Leading quote lines stay in front of the strip
+    /// items: a quote is only a quote while it leads, and an edit that
+    /// stages the sender's own sticker must not demote it to body text.
     static func combinedText(typed: String, stickers: [PendingChatSticker], gif: PendingChatGif? = nil) -> String {
         let tokens = stickers.compactMap { $0.unavailableToken ?? ModulaLocalSticker.from($0.sticker)?.token }
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let split = MessageQuoteText.leadingQuote(in: typed)
         var parts: [String] = []
+        if let split { parts.append(split.quote) }
         if !tokens.isEmpty { parts.append(tokens.joined(separator: " ")) }
         if let gif { parts.append(gif.url.absoluteString) }
-        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !typed.isEmpty { parts.append(typed) }
+        let body = (split?.body ?? typed).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !body.isEmpty { parts.append(body) }
         return parts.joined(separator: "\n")
     }
 
@@ -73,12 +78,29 @@ enum ChatPendingStickers {
 
     /// Pulls tokens and the GIF address back out of a stored draft: the
     /// strip owns them again and the field shows only the typed text.
-    /// Runs on every draft load, so a failed send, an edit, or a
-    /// conversation switch never surfaces raw tokens or addresses. A
-    /// GIF address someone typed or pasted on its own stages the same
-    /// way, and sends as the identical string.
+    /// Runs on a draft load, never on a keystroke, so a failed send, an
+    /// edit, or a conversation switch never surfaces raw tokens or
+    /// addresses, while text still being typed is never rewritten
+    /// under the caret. Only the body is parsed, as in the bubble:
+    /// leading quote lines come back exactly as written, and a GIF or
+    /// token inside them stays quoted. A spoiler or details run the
+    /// sender has not closed yet protects everything from its opener
+    /// on, so reloading a half-written spoiler cannot pull its GIF
+    /// out into the strip. Nothing is capped here: more tokens than a
+    /// pick would allow all come back, never silently dropped.
     static func extractContent(_ stored: String) -> ChatDraftContent {
-        let parsed = ModulaLocalSticker.parse(stored)
+        guard let split = MessageQuoteText.leadingQuote(in: stored) else {
+            return extractBody(stored)
+        }
+        let content = extractBody(split.body)
+        return ChatDraftContent(
+            stickers: content.stickers, gif: content.gif,
+            text: content.text.isEmpty ? split.quote : split.quote + "\n" + content.text)
+    }
+
+    private static func extractBody(_ body: String) -> ChatDraftContent {
+        let (prefix, unclosed) = splittingUnclosedHidden(body)
+        let parsed = ModulaLocalSticker.parse(prefix)
         let stickers = parsed.items.map { item -> PendingChatSticker in
             switch item {
             case .sticker(let sticker): PendingChatSticker(sticker: sticker.asSticker)
@@ -86,9 +108,54 @@ enum ChatPendingStickers {
             }
         }
         let gif = ChatGifLink.extractingFirst(from: parsed.text)
+        var text = gif?.text ?? parsed.text
+        if !unclosed.isEmpty {
+            let separator = prefix.hasSuffix("\n") ? "\n"
+                : (prefix.last?.isWhitespace == true ? " " : "")
+            text = text.isEmpty ? unclosed : text + separator + unclosed
+        }
         return ChatDraftContent(stickers: stickers,
                                 gif: gif.map { PendingChatGif(url: $0.url) },
-                                text: gif?.text ?? parsed.text)
+                                text: text)
+    }
+
+    private static let spoilerMarkerRegex = try! NSRegularExpression(pattern: #"\|\|"#)
+    private static let detailsOpenRegex = try! NSRegularExpression(
+        pattern: #"<details(?:\s+open)?\s*>"#, options: [.caseInsensitive])
+    private static let detailsCloseRegex = try! NSRegularExpression(
+        pattern: #"</details\s*>"#, options: [.caseInsensitive])
+
+    /// The body split at the first hidden run that is still open: an
+    /// odd spoiler marker, or a details opener with no close after it.
+    /// The tail is half-written markup, so draft extraction leaves it
+    /// byte for byte; the bubble's own parser still treats an unclosed
+    /// marker in a sent message as literal text, as it always has.
+    private static func splittingUnclosedHidden(_ text: String) -> (prefix: String, unclosed: String) {
+        let ns = text as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        var starts: [Int] = []
+        let markers = spoilerMarkerRegex.matches(in: text, range: full)
+        if markers.count % 2 == 1, let last = markers.last { starts.append(last.range.location) }
+        let events = detailsOpenRegex.matches(in: text, range: full).map { (location: $0.range.location, open: true) }
+            + detailsCloseRegex.matches(in: text, range: full).map { (location: $0.range.location, open: false) }
+        var openers: [Int] = []
+        for event in events.sorted(by: { $0.location < $1.location }) {
+            if event.open { openers.append(event.location) } else if !openers.isEmpty { openers.removeLast() }
+        }
+        if let first = openers.first { starts.append(first) }
+        guard let start = starts.min() else { return (text, "") }
+        return (ns.substring(to: start), ns.substring(from: start))
+    }
+
+    /// The stored draft for text the field owns right now. The typed
+    /// text is stored as typed, never extracted: a GIF address still
+    /// gaining its query, an unclosed spoiler, or more pasted sticker
+    /// tokens than the strip holds as picks all survive every
+    /// keystroke and the send, and only a later draft load stages
+    /// what it safely can.
+    static func storedDraft(typed: String, stickers: [PendingChatSticker],
+                            gif: PendingChatGif? = nil) -> String {
+        combinedText(typed: typed, stickers: stickers, gif: gif)
     }
 
     static func extractDraft(_ stored: String) -> (stickers: [PendingChatSticker], text: String) {
