@@ -190,9 +190,9 @@ final class MolibooSpriteStatesTests: XCTestCase {
         XCTAssertFalse(c.items(family: "sprite").contains { $0.slot == .back })
         XCTAssertFalse(c.items(family: "orb").contains { [.hand, .feet, .tail].contains($0.slot) })
         XCTAssertTrue(c.items.filter { $0.slot == .feet }.allSatisfy { $0.families == ["cub"] })
-        // Expansion + district waves: 59 more, all family-true, no dupes.
-        XCTAssertEqual(c.allItems.count, 116)
-        XCTAssertEqual(Set(c.allItems.map(\.id)).count, 116)
+        // Expansion + district + citizen parts: 101 more, family-true.
+        XCTAssertEqual(c.allItems.count, 158)
+        XCTAssertEqual(Set(c.allItems.map(\.id)).count, 158)
         XCTAssertTrue(c.allItems(family: "wisp").allSatisfy {
             [.head, .face, .tail, .aura].contains($0.slot) })
         XCTAssertFalse(c.allItems(family: "sprite").contains { $0.slot == .back })
@@ -205,6 +205,35 @@ final class MolibooSpriteStatesTests: XCTestCase {
             XCTAssertNotNil(c.allItems.first { $0.id == id }, id)
             XCTAssertNil(c.legacyIDMap[id], id)
         }
+    }
+
+    func testCitizenPartsArePartsNotClones() {
+        let sources = MolibooSpriteWearableExpansion.citizenPartSources
+        XCTAssertEqual(sources.count, 42)
+        let expansion = MolibooSpriteWearableExpansion.items
+        for (id, source) in sources {
+            XCTAssertNotNil(expansion.first { $0.id == id }, id)
+            XCTAssertFalse(source.isEmpty, id)
+            // Legends are non-wearable in the registry; no mythic clone,
+            // no citizen number, no poster number in any credit.
+            XCTAssertFalse(source.contains("Legends"), id)
+            XCTAssertFalse(source.contains("#"), id)
+        }
+        // Every designed set is ordinary distinct slots, at most four.
+        XCTAssertEqual(MolibooSpriteWearableExpansion.sets.count, 28)
+        for set in MolibooSpriteWearableExpansion.sets {
+            let slots = set.itemIDs.compactMap { MolibooSpriteOutfit.wearable(id: $0)?.slot }
+            XCTAssertEqual(slots.count, set.itemIDs.count, set.id)
+            XCTAssertEqual(Set(slots).count, slots.count, set.id)
+        }
+        // Family truth for the new wave, by name.
+        XCTAssertNil(MolibooSpriteOutfit.resolve(
+            ResidentOutfit(items: [.feet: "underground-skateboard"]), family: "wisp"))
+        XCTAssertNil(MolibooSpriteOutfit.resolve(
+            ResidentOutfit(items: [.back: "enchanted-petal-wings"]), family: "sprite"))
+        XCTAssertEqual(MolibooSpriteOutfit.resolve(
+            ResidentOutfit(items: [.head: "clocklings-gear-ears"]), family: "wisp"),
+            ["clocklings-gear-ears"])
     }
 
     func testResidentTenRefitUnderOwnIDs() {

@@ -21,7 +21,7 @@ import SwiftUI
 // already in the app are refit here under their OWN ids (never renamed into
 // a neighbour); see MolibooSpriteOutfit for the no-drop gate. This catalogue
 // is renderer truth, not a shop listing: the wardrobe still offers only the
-// ten resident pieces until Andrei decides how the 116 are offered, so no
+// ten resident pieces until Andrei decides how the 158 are offered, so no
 // fake inventory or free-for-all is invented here.
 //
 // Anchors re-measured from the renderer code, design units, origin ground

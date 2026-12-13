@@ -41,6 +41,30 @@ import SwiftUI
 // are out of legacyIDMap/artPruned. This file applies the same
 // face/head/neck shifts as the first wave. Rendered and tuned from
 // sheets 2026-12-13; phone QA is Andrei's.
+//
+// Citizen parts wave (Andrei 2026-12-13 14:58: "Also about the previous
+// 215, I want to take parts from them as well, accessories, wardrobe and
+// more from them"). Audited from the bundled registry (215 citizens, 17
+// families, 115 released / 100 draft), the built-in spec tables and the
+// 14:32 posters. 42 genuinely distinct parts ship below, each credited to
+// its citizen/family source in `citizenPartSources`; parts, never clones:
+// no whole citizen, no number, no biography, and a Personal is never born
+// as a named citizen. Legends are audited but their identifying mythic
+// silhouettes are pruned (that family is non-wearable in the registry), as
+// are neighbours of the existing 126 (shell backpack, pocket watch,
+// lanterns, scarves, crystal/mushroom/flame/cloud headwear, dot auras) and
+// body/face identity itself. These are accessories, not DNA: the optional
+// silhouette trait ids are the server Slice B contract, so no client-only
+// trait id is invented here and uniqueness is still not claimed live.
+// Renderer truth only, like the rest of this catalogue: nothing is listed
+// or owned here. Accepted offering direction (Andrei 2026-12-13 15:06,
+// all 12 recommendations): district sets free/earnable in P0, citizens'
+// signature pieces earnable through World, nothing paid until the P2
+// rails are real, and no rarity tiers, odds or prices on a Personal or
+// in this file. Bloodlines, ancient traits and Awakening are accepted
+// direction left to follow-on work: bloodline/ancient traits belong in
+// the server Slice B DNA contract and Awakening needs real milestone
+// records, so no sprite signal or DNA claim is invented here.
 
 enum MolibooSpriteWearableExpansion {
 
@@ -116,6 +140,98 @@ enum MolibooSpriteWearableExpansion {
         .init(id: "aurora-ribbon-scarf", name: "Aurora scarf", slot: .neck, families: MolibooSpriteWearablesCatalogue.torso),
         .init(id: "cinder-flame-hood", name: "Flame hood", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
         .init(id: "lantern-star-scarf", name: "Festival star scarf", slot: .neck, families: MolibooSpriteWearablesCatalogue.torso),
+        // Citizen parts wave — sources in citizenPartSources below.
+        .init(id: "originals-axolotl-frills", name: "Axolotl frill band", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "originals-pocket-moon-ring", name: "Pocket moon ring", slot: .aura, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "originals-spring-shoes", name: "Spring shoes", slot: .feet, families: ["cub"]),
+        .init(id: "angels-halo", name: "Floating halo", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "angels-harp", name: "Little harp", slot: .hand, families: MolibooSpriteWearablesCatalogue.hands),
+        .init(id: "angels-heart-antennae", name: "Heart antennae", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "underground-speaker-backpack", name: "Speaker backpack", slot: .back, families: MolibooSpriteWearablesCatalogue.backs),
+        .init(id: "underground-skateboard", name: "Skateboard", slot: .feet, families: ["cub"]),
+        .init(id: "underground-paint-splash-cheeks", name: "Paint splash cheeks", slot: .face, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "enchanted-antler-circlet", name: "Antler circlet", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "enchanted-petal-wings", name: "Petal wings", slot: .back, families: MolibooSpriteWearablesCatalogue.backs),
+        .init(id: "stardust-nebula-trail", name: "Nebula trail", slot: .aura, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "dreamers-nightcap", name: "Floppy nightcap", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "dreamers-blanket-wrap", name: "Star blanket wrap", slot: .body, families: MolibooSpriteWearablesCatalogue.torso),
+        .init(id: "dreamers-curled-horns", name: "Curled cloud horns", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "tideborn-fan-ears", name: "Coral fan ears", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "tideborn-jelly-bell", name: "Jelly bell hat", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "skyweavers-pinwheel-antennae", name: "Pinwheel antennae", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "skyweavers-crescent-winglets", name: "Crescent winglets", slot: .back, families: MolibooSpriteWearablesCatalogue.backs),
+        .init(id: "cinderlings-coal-crack-cheeks", name: "Coal crack cheeks", slot: .face, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "cinderlings-heart-shoes", name: "Ember heart shoes", slot: .feet, families: ["cub"]),
+        .init(id: "mosslight-leaf-collar", name: "Leaf collar", slot: .neck, families: MolibooSpriteWearablesCatalogue.torso),
+        .init(id: "mosslight-bluebell-cap", name: "Bluebell cap", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "aurora-snowflake-crown", name: "Snowflake crown", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "aurora-floating-ribbon", name: "Floating aurora ribbon", slot: .aura, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "clocklings-gear-ears", name: "Copper gear ears", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "clocklings-spring-crown", name: "Spring spiral crown", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "clocklings-pendulum-tail", name: "Pendulum tail bob", slot: .tail, families: MolibooSpriteWearablesCatalogue.tails),
+        .init(id: "clocklings-clockhand-brows", name: "Clock hand brows", slot: .face, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "sugarvale-lemon-slice-ears", name: "Lemon slice ears", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "sugarvale-biscuit-satchel", name: "Biscuit satchel", slot: .satchel, families: MolibooSpriteWearablesCatalogue.torso),
+        .init(id: "sugarvale-candy-bead-necklace", name: "Candy bead necklace", slot: .neck, families: MolibooSpriteWearablesCatalogue.torso),
+        .init(id: "inkbound-paper-ears", name: "Folded paper ears", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "inkbound-parchment-curl-tail", name: "Parchment curl tail", slot: .tail, families: MolibooSpriteWearablesCatalogue.tails),
+        .init(id: "inkbound-stamp-shoes", name: "Brick stamp shoes", slot: .feet, families: ["cub"]),
+        .init(id: "neon-pixel-ears", name: "Stepped pixel ears", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "neon-lightning-cheeks", name: "Lightning cheek marks", slot: .face, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "neon-ring-ears", name: "Loop ring ears", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "neon-pixel-trail", name: "Pixel trail", slot: .aura, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "lantern-carnival-mask", name: "Carnival brow mask", slot: .face, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "lantern-ribbon-curl-antennae", name: "Ribbon curl antennae", slot: .head, families: MolibooSpriteWearablesCatalogue.all),
+        .init(id: "lantern-confetti-aura", name: "Confetti aura", slot: .aura, families: MolibooSpriteWearablesCatalogue.all),
+    ]
+
+    /// Honest credit for the citizen parts wave: the registry citizen or
+    /// family each part was taken from. Credit in code only — never an
+    /// ownership, number or "born as" claim, and poster numbers are not
+    /// used (poster 101-200 vs code canon is Andrei's open decision).
+    static let citizenPartSources: [String: String] = [
+        "originals-axolotl-frills": "Pip, The Originals (axolotl frills)",
+        "originals-pocket-moon-ring": "Orbit, The Originals (ring and pocket moon)",
+        "originals-spring-shoes": "Pogo, The Originals (spring foot)",
+        "angels-halo": "Aura and Haloa, Angels (halo)",
+        "angels-harp": "Lyra, Angels (harp; Tempoo poster too)",
+        "angels-heart-antennae": "Cheri, Angels (heart antenna)",
+        "underground-speaker-backpack": "Riff, Underground (speakers)",
+        "underground-skateboard": "Skid, Underground (skateboard)",
+        "underground-paint-splash-cheeks": "Graff, Underground (paint drips)",
+        "enchanted-antler-circlet": "Willow and Eldra, Enchanted (antlers)",
+        "enchanted-petal-wings": "Pollen, Enchanted (petals and wings)",
+        "stardust-nebula-trail": "Nebbi, Stardust (nebula glow)",
+        "dreamers-nightcap": "Dozi, Dreamers (nightcap)",
+        "dreamers-blanket-wrap": "Drifty, Dreamers (blanket)",
+        "dreamers-curled-horns": "Hushby, Dreamers (ram horns)",
+        "tideborn-fan-ears": "Calyra, Tideborn (coral fan ears)",
+        "tideborn-jelly-bell": "Nerlo, Tideborn (jelly bell)",
+        "skyweavers-pinwheel-antennae": "Breezo, Skyweavers (pinwheel antennae)",
+        "skyweavers-crescent-winglets": "Aerin, Skyweavers (crescent winglets)",
+        "cinderlings-coal-crack-cheeks": "Kohli, Cinderlings (gold cracks)",
+        "cinderlings-heart-shoes": "Searli, Cinderlings (heartlike feet)",
+        "mosslight-leaf-collar": "Berru, Mosslight Grove (leaflike collar)",
+        "mosslight-bluebell-cap": "Veyla, Mosslight Grove (bluebell)",
+        "aurora-snowflake-crown": "Kivvi, Aurora Vale (snowflake crown)",
+        "aurora-floating-ribbon": "Selka, Aurora Vale (floating ribbon)",
+        "clocklings-gear-ears": "Cogsy, Clocklings (copper gear ears)",
+        "clocklings-spring-crown": "Whirlo, Clocklings (spring spiral crown)",
+        "clocklings-pendulum-tail": "Pendli, Clocklings (pendulum)",
+        "clocklings-clockhand-brows": "Ticklet, Clocklings (clock hand brows)",
+        "sugarvale-lemon-slice-ears": "Zestiq, Sugarvale (lemon ears, poster slices)",
+        "sugarvale-biscuit-satchel": "Biskin, Sugarvale (biscuit)",
+        "sugarvale-candy-bead-necklace": "Bonbiri, Sugarvale (candy beads)",
+        "inkbound-paper-ears": "Papillo, Inkbound Atelier (paper triangle ears)",
+        "inkbound-parchment-curl-tail": "Scrolli, Inkbound Atelier (parchment curl)",
+        "inkbound-stamp-shoes": "Stampo, Inkbound Atelier (stamp feet)",
+        "neon-pixel-ears": "Pixori, Neon Arcade (stepped pixel ears)",
+        "neon-lightning-cheeks": "Voltae, Neon Arcade (lightning cheeks)",
+        "neon-ring-ears": "Loopin, Neon Arcade (ring ears)",
+        "neon-pixel-trail": "Glitch and Datto, Underground and Neon Arcade (pixels)",
+        "lantern-carnival-mask": "Masqora, Lantern Parade (carnival mask)",
+        "lantern-ribbon-curl-antennae": "Ribbika, Lantern Parade (ribbon curls)",
+        "lantern-confetti-aura": "Confira, Lantern Parade (confetti)",
     ]
 
     /// Pruned #720 ids this file restores as different silhouettes. The
@@ -187,6 +303,16 @@ enum MolibooSpriteWearableExpansion {
         .init(id: "district-inkbound", name: "Inkbound Atelier", itemIDs: ["inkbound-quill", "hedgerow-post-bag", "observatory-pages"], note: "Quill, satchel, pages."),
         .init(id: "district-neon", name: "Neon Arcade", itemIDs: ["neon-headset", "neon-controller", "cinder-music-notes"], note: "Headset and controller."),
         .init(id: "district-lantern", name: "Lantern Parade", itemIDs: ["duskpaper-fan-circlet", "lantern-star-scarf", "duskpaper-tail-lantern", "cinder-music-notes"], note: "Fan, stars, lantern."),
+        .init(id: "citizen-angels-harp", name: "Angels harp", itemIDs: ["angels-halo", "angels-harp", "cinder-music-notes"], note: "Halo, harp, notes. A part each, never a citizen."),
+        .init(id: "citizen-underground-street", name: "Underground street", itemIDs: ["underground-speaker-backpack", "underground-skateboard", "underground-paint-splash-cheeks"], note: "Speaker, board, paint."),
+        .init(id: "citizen-dreamers-nap", name: "Dreamers nap", itemIDs: ["dreamers-nightcap", "dreamers-blanket-wrap", "stardust-nebula-trail"], note: "Nightcap and blanket; no neck piece at the chin."),
+        .init(id: "citizen-tideborn-jelly", name: "Tideborn jelly", itemIDs: ["tideborn-jelly-bell", "tidepool-pearl-necklace", "tidepool-bubbles"], note: "Jelly bell, pearls, bubbles."),
+        .init(id: "citizen-skyweavers-pinwheel", name: "Skyweavers pinwheel", itemIDs: ["skyweavers-pinwheel-antennae", "skyweavers-compass", "meadow-kite"], note: "Pinwheels, compass, kite."),
+        .init(id: "citizen-clocklings-tinker", name: "Clocklings tinker", itemIDs: ["clocklings-gear-ears", "clocklings-wrench", "clocklings-pendulum-tail"], note: "Gear ears, wrench, pendulum."),
+        .init(id: "citizen-sugarvale-bakery", name: "Sugarvale bakery", itemIDs: ["sugarvale-lemon-slice-ears", "sugarvale-biscuit-satchel", "sugarvale-candy-bead-necklace"], note: "Lemon, biscuit, beads."),
+        .init(id: "citizen-inkbound-paper", name: "Inkbound paper", itemIDs: ["inkbound-paper-ears", "inkbound-quill", "inkbound-parchment-curl-tail"], note: "Paper ears, quill, parchment."),
+        .init(id: "citizen-neon-pixel", name: "Neon pixel", itemIDs: ["neon-pixel-ears", "neon-controller", "neon-pixel-trail"], note: "Pixel ears and trail."),
+        .init(id: "citizen-lantern-carnival", name: "Lantern carnival", itemIDs: ["lantern-ribbon-curl-antennae", "lantern-carnival-mask", "lantern-confetti-aura"], note: "Ribbons, brow mask, confetti; eyes clear."),
     ]
 
     static func item(id: String) -> MolibooSpriteWearable? { items.first { $0.id == id } }
@@ -463,6 +589,63 @@ enum MolibooSpriteWearableExpansion {
                     dot(x, y, r, C.white)
                 }
                 fill(ellipse(0.35, -0.36, 0.07, 0.17), C.sky)
+
+            case "originals-pocket-moon-ring":
+                // Tilted ring behind the being, pocket moon on it; the
+                // body hides the middle so it reads as an orbit, not a hoop.
+                c.stroke(ellipse(0, -0.40, 0.63, 0.20, rot: -0.16), with: .color(ink),
+                         style: StrokeStyle(lineWidth: line * 2.2))
+                c.stroke(ellipse(0, -0.40, 0.63, 0.20, rot: -0.16), with: .color(C.gold.color),
+                         style: StrokeStyle(lineWidth: line * 1.0))
+                crescent(-0.56, -0.58, 0.095, C.gold)
+                dot(0.58, -0.24, 0.046, C.sky)
+            case "stardust-nebula-trail":
+                for (x, y, r, col) in [(-0.52, -0.16, 0.115, C.violet), (-0.44, -0.30, 0.095, C.lilac),
+                                       (-0.56, -0.42, 0.075, C.violet), (-0.38, -0.08, 0.070, C.lilac)] {
+                    dot(x, y, r, col)
+                }
+                star(-0.50, -0.28, 0.042, C.cream, stroke: false)
+                star(-0.40, -0.12, 0.034, C.gold, stroke: false)
+                star(0.54, -0.70, 0.038, C.gold)
+            case "aurora-floating-ribbon":
+                for (d, col) in [(0.0, C.mint), (0.055, C.sky), (0.11, C.lilac)] {
+                    curve((-0.60, -0.66 + d), (-0.34, -0.86 + d), (-0.38, -0.52 + d), 0.038, col)
+                    curve((-0.38, -0.52 + d), (-0.58, -0.42 + d), (-0.54, -0.20 + d), 0.038, col)
+                }
+                star(-0.54, -0.14, 0.040, C.gold)
+            case "neon-pixel-trail":
+                for (x, y, w, col) in [(-0.40, -0.14, 0.095, C.sky), (-0.52, -0.26, 0.075, C.violet),
+                                       (-0.44, -0.42, 0.060, C.rose), (-0.58, -0.52, 0.048, C.sky),
+                                       (0.52, -0.74, 0.055, C.mint)] {
+                    fill(rrect(x - w / 2, y - w / 2, w, w, 0.008), col)
+                    dot(x - w * 0.18, y - w * 0.18, w * 0.14, C.white, stroke: false)
+                }
+            case "lantern-confetti-aura":
+                for (x, y, a, col) in [(-0.52, -0.72, 0.6, C.rose), (-0.42, -0.88, -0.4, C.gold),
+                                       (0.50, -0.84, 0.9, C.teal), (0.58, -0.58, -0.7, C.rose),
+                                       (-0.58, -0.36, 0.3, C.gold), (0.54, -0.20, 0.5, C.violet)] {
+                    seg((x - cos(a) * 0.055, y - sin(a) * 0.055),
+                        (x + cos(a) * 0.055, y + sin(a) * 0.055), 0.034, col)
+                }
+                star(-0.48, -0.54, 0.038, C.gold); star(0.46, -0.68, 0.034, C.rose)
+            case "underground-speaker-backpack":
+                fill(rrect(-0.58, -0.62, 0.30, 0.46, 0.05), C.navy)
+                dot(-0.43, -0.46, 0.105, C.sky); dot(-0.43, -0.46, 0.055, C.navy)
+                dot(-0.43, -0.24, 0.065, C.rose); dot(-0.43, -0.24, 0.030, C.cream)
+                curve((-0.50, -0.62), (-0.43, -0.72), (-0.36, -0.62), 0.028, C.steel)
+                fill(ellipse(0.35, -0.36, 0.065, 0.17), C.navy)
+            case "enchanted-petal-wings":
+                for s in [-1.0, 1.0] {
+                    fill(petal(s * 0.16, -0.42, s * 1.05, 0.54, 0.13), C.pink)
+                    fill(petal(s * 0.16, -0.32, s * 1.55, 0.46, 0.11), C.cream)
+                    fill(petal(s * 0.16, -0.48, s * 0.55, 0.40, 0.10), C.rose)
+                }
+            case "skyweavers-crescent-winglets":
+                for s in [-1.0, 1.0] {
+                    fill(petal(s * 0.15, -0.30, s * 0.85, 0.58, 0.10), C.white)
+                    fill(petal(s * 0.15, -0.26, s * 1.30, 0.48, 0.085), C.sky)
+                    inkLine((s * 0.22, -0.34), (s * 0.48, -0.58), 0.6)
+                }
             default: break
             }
         }
@@ -491,7 +674,9 @@ enum MolibooSpriteWearableExpansion {
                 curve((-0.19, -0.375), (0, -0.325), (0.19, -0.375), 0.026, C.brown)
                 dot(0, -0.342, 0.044, C.gold)
             case "meadow-kite", "duskpaper-balloon-bunch", "storybook-banner",
-                 "hedgerow-shell-backpack", "tideborn-bubble-backpack":
+                 "hedgerow-shell-backpack", "tideborn-bubble-backpack",
+                 "underground-speaker-backpack", "enchanted-petal-wings",
+                 "skyweavers-crescent-winglets":
                 for s in [-1.0, 1.0] {
                     curve((s * 0.18, -0.39), (s * 0.25, -0.28), (s * 0.21, -0.13), 0.045, C.brown)
                 }
@@ -621,7 +806,7 @@ enum MolibooSpriteWearableExpansion {
             case "storybook-wooden-sword", "storybook-round-shield", "observatory-moon-staff",
                  "hedgerow-bow", "tidepool-umbrella", "tidepool-fishing-rod",
                  "duskpaper-paintbrush", "cinder-lute", "meadow-butterfly-net",
-                 "neon-controller", "inkbound-quill", "clocklings-wrench":
+                 "neon-controller", "inkbound-quill", "clocklings-wrench", "angels-harp":
                 hand(id)
             case "hedgerow-leaf-cheeks":
                 let col = look.body.luminance > 0.42 ? C.leaf : C.mint
@@ -631,6 +816,103 @@ enum MolibooSpriteWearableExpansion {
                 }
             case "duskpaper-star-spectacles", "geargarden-monocle":
                 eyewear(id)
+            case "dreamers-blanket-wrap":
+                panels(C.navy, inner: 0.07, hem: -0.05)
+                for s in [-1.0, 1.0] {
+                    curve((s * 0.09, -0.38), (s * 0.13, -0.22), (s * 0.13, -0.06), 0.035, C.lilac)
+                    star(s * 0.22, -0.26, 0.042, C.gold, stroke: false)
+                    crescent(s * 0.20, -0.13, 0.040, C.cream)
+                }
+                dot(0, -0.345, 0.038, C.gold)
+            case "sugarvale-biscuit-satchel":
+                strap()
+                fill(rrect(-0.57, -0.26, 0.31, 0.24, 0.045), C.wood)
+                fill(rrect(-0.535, -0.225, 0.24, 0.17, 0.035), C.tan)
+                for (x, y) in [(-0.50, -0.19), (-0.42, -0.20), (-0.34, -0.18),
+                               (-0.49, -0.11), (-0.41, -0.10), (-0.33, -0.11)] {
+                    dot(x, y, 0.018, C.brown, stroke: false)
+                }
+                dot(-0.415, -0.245, 0.032, C.rose)
+            case "mosslight-leaf-collar":
+                for (x, y, a) in [(-0.22, -0.35, -2.2), (-0.13, -0.315, -2.8),
+                                  (0.0, -0.30, 3.14), (0.13, -0.315, 2.8),
+                                  (0.22, -0.35, 2.2)] {
+                    fill(petal(x, y, a, 0.20, 0.072), C.leaf)
+                }
+                dot(0, -0.31, 0.040, C.rose)
+            case "sugarvale-candy-bead-necklace":
+                curve((-0.21, -0.365), (0, -0.20), (0.21, -0.365), 0.016, C.cream)
+                for (x, y, col) in [(-0.20, -0.345, C.teal), (-0.145, -0.30, C.rose),
+                                    (-0.075, -0.272, C.gold), (0.0, -0.262, C.sky),
+                                    (0.075, -0.272, C.rose), (0.145, -0.30, C.teal),
+                                    (0.20, -0.345, C.gold)] {
+                    dot(x, y, 0.042, col)
+                    dot(x - 0.014, y - 0.014, 0.012, C.white, stroke: false)
+                }
+            case "originals-spring-shoes", "cinderlings-heart-shoes", "inkbound-stamp-shoes":
+                footwear(id)
+            case "underground-skateboard":
+                // One board on the real foot anchors, shoes on the deck.
+                let l = foot(-1), r = foot(1)
+                let y = max(l.1, r.1) + 0.045
+                curve((l.0 - 0.17, y - 0.035), (0, y + 0.015), (r.0 + 0.17, y - 0.035), 0.055, C.teal)
+                for x in [l.0 - 0.04, r.0 + 0.04] {
+                    dot(x, y + 0.055, 0.042, C.rose); dot(x, y + 0.055, 0.016, C.cream)
+                }
+                for f in [l, r] { fill(ellipse(f.0, y - 0.045, 0.105, 0.055), C.navy) }
+                star(0, y - 0.005, 0.034, C.gold, stroke: false)
+            case "clocklings-pendulum-tail":
+                let t = tailBand, d = look.family == "wisp" ? 0.08 : 0.13
+                seg(t, (t.0 + 0.03, t.1 + d), 0.020, C.brown)
+                dot(t.0 + 0.035, t.1 + d + 0.06, 0.082, C.gold)
+                dot(t.0 + 0.035, t.1 + d + 0.06, 0.052, C.cream)
+                dot(t.0 + 0.035, t.1 + d + 0.06, 0.020, C.rose)
+            case "inkbound-parchment-curl-tail":
+                let t = tailBand
+                fill(ellipse(t.0 + 0.02, t.1 + 0.05, 0.105, 0.115, rot: 0.4), C.cream)
+                fill(ellipse(t.0 + 0.03, t.1 + 0.05, 0.072, 0.080, rot: 0.4), C.wood)
+                fill(ellipse(t.0 + 0.04, t.1 + 0.05, 0.040, 0.046, rot: 0.4), C.cream)
+                dot(t.0 + 0.045, t.1 + 0.05, 0.020, C.rust)
+                seg(t, (t.0, t.1 + 0.02), 0.028, C.rust)
+            case "underground-paint-splash-cheeks":
+                for s in [-1.0, 1.0] {
+                    let col = s < 0 ? C.teal : C.rose
+                    dot(s * 0.23, -0.465, 0.045, col, stroke: false)
+                    dot(s * 0.285, -0.44, 0.028, col, stroke: false)
+                    dot(s * 0.20, -0.42, 0.022, C.gold, stroke: false)
+                    seg((s * 0.24, -0.44), (s * 0.24, -0.375), 0.026, col)
+                }
+            case "cinderlings-coal-crack-cheeks":
+                for s in [-1.0, 1.0] {
+                    seg((s * 0.22, -0.50), (s * 0.27, -0.46), 0.024, C.amber)
+                    seg((s * 0.27, -0.46), (s * 0.25, -0.40), 0.024, C.amber)
+                    seg((s * 0.27, -0.46), (s * 0.33, -0.44), 0.020, C.coral)
+                    dot(s * 0.27, -0.46, 0.020, C.gold, stroke: false)
+                }
+            case "clocklings-clockhand-brows":
+                // Mismatched hands above the eyes; eyes and mouth clear.
+                let gx = pose.gazeX * 0.035
+                seg((-0.20 + gx, -0.665), (-0.06 + gx, -0.705), 0.030, C.navy)
+                fill(poly([(-0.06 + gx, -0.705), (-0.015 + gx, -0.685), (-0.075 + gx, -0.665)]), C.navy)
+                seg((0.07 + gx, -0.71), (0.18 + gx, -0.66), 0.030, C.rust)
+                dot(-0.20 + gx, -0.665, 0.026, C.gold); dot(0.07 + gx, -0.71, 0.026, C.gold)
+            case "neon-lightning-cheeks":
+                for s in [-1.0, 1.0] {
+                    fill(poly([(s * 0.26, -0.52), (s * 0.20, -0.45), (s * 0.25, -0.45),
+                               (s * 0.21, -0.375), (s * 0.30, -0.465), (s * 0.25, -0.465)]),
+                         look.body.luminance > 0.42 ? C.teal : C.mint)
+                }
+            case "lantern-carnival-mask":
+                // Brow mask only: scallops and points above the eyes, so
+                // the being's own eyes and expression are never covered.
+                let gx = pose.gazeX * 0.035
+                for (x, h) in [(-0.22, 0.16), (-0.11, 0.22), (0.11, 0.22), (0.22, 0.16)] {
+                    fill(petal(x + gx, -0.60, x * 1.4, h, 0.070), C.violet)
+                }
+                curve((-0.28 + gx, -0.585), (gx, -0.645), (0.28 + gx, -0.585), 0.065, C.navy)
+                crescent(gx, -0.635, 0.045, C.gold)
+                dot(-0.28 + gx, -0.575, 0.030, C.gold); dot(0.28 + gx, -0.575, 0.030, C.gold)
+
             default:
                 head(id)
             }
@@ -666,6 +948,24 @@ enum MolibooSpriteWearableExpansion {
                     curve((x + s * 0.08, y - 0.01), (x + s * 0.15, y - 0.05),
                           (x + s * 0.11, y - 0.12), 0.045, C.navy)   // curled toe
                     star(x + s * 0.11, y - 0.135, 0.042, C.gold)
+
+                case "originals-spring-shoes":
+                    fill(ellipse(x, y - 0.045, 0.11, 0.06, rot: s * 0.08), C.rose)
+                    for i in 0..<3 {
+                        let d = Double(i) * 0.032
+                        seg((x - 0.055, y + 0.005 + d), (x + 0.055, y + 0.021 + d), 0.020, C.steel)
+                    }
+                    seg((x - 0.07, y + 0.095), (x + 0.07, y + 0.095), 0.024, C.navy)
+                case "cinderlings-heart-shoes":
+                    fill(ellipse(x - 0.045, y - 0.035, 0.062, 0.058), C.rose)
+                    fill(ellipse(x + 0.045, y - 0.035, 0.062, 0.058), C.rose)
+                    fill(poly([(x - 0.10, y - 0.02), (x + 0.10, y - 0.02), (x, y + 0.075)]), C.rose)
+                    star(x, y - 0.025, 0.030, C.gold, stroke: false)
+                case "inkbound-stamp-shoes":
+                    fill(rrect(x - 0.095, y - 0.10, 0.19, 0.13, 0.025), C.rust)
+                    fill(rrect(x - 0.07, y - 0.075, 0.14, 0.08, 0.018), C.cream)
+                    dot(x, y - 0.035, 0.034, C.rust)
+                    seg((x - 0.10, y + 0.045), (x + 0.10, y + 0.045), 0.030, C.brown)
                 default:   // roller skates: boot, plate, two big wheels
                     fill(rrect(x - 0.078, y - 0.17, 0.156, 0.13, 0.035), C.rose)
                     fill(ellipse(x + s * 0.02, y - 0.045, 0.11, 0.055, rot: s * 0.08), C.rose)
@@ -749,6 +1049,17 @@ enum MolibooSpriteWearableExpansion {
                 seg((x - 0.02, y + 0.10), (x + 0.16, y - 0.22), 0.060, C.steel)
                 dot(x + 0.19, y - 0.27, 0.095, C.silver)
                 fill(poly([(x + 0.19, y - 0.27), (x + 0.30, y - 0.36), (x + 0.25, y - 0.20)]), C.cream, stroke: false)
+
+            case "angels-harp":
+                curve((x + 0.06, y + 0.18), (x + 0.02, y - 0.18), (x + 0.16, y - 0.42), 0.045, C.gold)
+                curve((x + 0.16, y - 0.42), (x + 0.30, y - 0.36), (x + 0.28, y - 0.18), 0.045, C.gold)
+                seg((x + 0.28, y - 0.18), (x + 0.10, y + 0.18), 0.040, C.brown)
+                seg((x + 0.06, y + 0.18), (x + 0.14, y + 0.18), 0.040, C.gold)
+                for i in 0..<4 {
+                    let d = Double(i) * 0.045
+                    inkLine((x + 0.10 + d, y - 0.34 + d * 0.7), (x + 0.10 + d * 0.5, y + 0.14), 0.55)
+                }
+                star(x + 0.16, y - 0.46, 0.040, C.rose)
             default:   // butterfly net
                 seg((x - 0.03, y + 0.07), (x + 0.12, y - 0.20), 0.032, C.brown)
                 c.fill(ellipse(x + 0.19, y - 0.33, 0.125, 0.145, rot: 0.4),
@@ -924,6 +1235,156 @@ enum MolibooSpriteWearableExpansion {
                 }
                 band(0.060, C.rust, y: -0.60, lift: 0.045, half: 0.26)
                 dot(0, -0.615, 0.038, C.gold)
+
+            // Citizen parts: side pieces and crest channels throughout,
+            // so ears, wings and the being's own crest are never deleted.
+            case "originals-axolotl-frills":
+                band(0.030, C.teal, y: -0.60, lift: 0.05, half: 0.25)
+                for s in [-1.0, 1.0] {
+                    for (a, l) in [(0.65, 0.24), (1.15, 0.27), (1.65, 0.22)] {
+                        fill(petal(s * 0.24, -0.64, s * a, l, 0.062), C.pink)
+                    }
+                    dot(s * 0.24, -0.64, 0.038, C.rose)
+                }
+            case "angels-halo":
+                c.stroke(ellipse(0, -0.935, 0.19, 0.052), with: .color(ink),
+                         style: StrokeStyle(lineWidth: line * 2.4))
+                c.stroke(ellipse(0, -0.935, 0.19, 0.052), with: .color(C.gold.color),
+                         style: StrokeStyle(lineWidth: line * 1.1))
+                star(0.24, -0.88, 0.036, C.gold)
+            case "angels-heart-antennae":
+                for s in [-1.0, 1.0] {
+                    curve((s * 0.11, -0.66), (s * 0.20, -0.78), (s * 0.26, -0.83), 0.024, C.navy)
+                    dot(s * 0.26 - 0.038, -0.885, 0.052, C.rose)
+                    dot(s * 0.26 + 0.038, -0.885, 0.052, C.rose)
+                    fill(poly([(s * 0.26 - 0.085, -0.87), (s * 0.26 + 0.085, -0.87),
+                               (s * 0.26, -0.79)]), C.rose)
+                }
+            case "enchanted-antler-circlet":
+                band(0.035, C.leaf, y: -0.60, lift: 0.05, half: 0.25)
+                for s in [-1.0, 1.0] {
+                    curve((s * 0.17, -0.65), (s * 0.26, -0.80), (s * 0.30, -0.95), 0.042, C.brown)
+                    curve((s * 0.23, -0.78), (s * 0.16, -0.84), (s * 0.14, -0.92), 0.032, C.brown)
+                    curve((s * 0.27, -0.86), (s * 0.36, -0.88), (s * 0.40, -0.94), 0.032, C.brown)
+                    fill(petal(s * 0.18, -0.66, s * 1.2, 0.11, 0.038), C.mint)
+                }
+            case "dreamers-nightcap":
+                curve((0.02, -0.68), (-0.14, -0.92), (-0.36, -0.84), 0.17, C.navy)
+                curve((-0.30, -0.86), (-0.42, -0.82), (-0.44, -0.72), 0.10, C.navy)
+                star(-0.12, -0.80, 0.042, C.gold, stroke: false)
+                crescent(-0.26, -0.83, 0.038, C.cream)
+                dot(-0.44, -0.69, 0.062, C.cream)
+                band(0.070, C.cream, y: -0.615, lift: 0.045, half: 0.26)
+            case "dreamers-curled-horns":
+                for s in [-1.0, 1.0] {
+                    dot(s * 0.31, -0.64, 0.125, C.tan)
+                    dot(s * 0.31, -0.64, 0.088, C.cream)
+                    dot(s * 0.31, -0.64, 0.052, C.tan)
+                    dot(s * 0.31, -0.64, 0.024, C.brown)
+                }
+            case "tideborn-fan-ears":
+                for s in [-1.0, 1.0] {
+                    for (a, l, col) in [(0.45, 0.28, C.coral), (0.95, 0.31, C.rose),
+                                        (1.45, 0.27, C.coral), (1.90, 0.20, C.pink)] {
+                        fill(petal(s * 0.23, -0.62, s * a, l, 0.072), col)
+                    }
+                    dot(s * 0.23, -0.62, 0.045, C.cream)
+                    dot(s * 0.23, -0.62, 0.022, C.teal)
+                }
+            case "tideborn-jelly-bell":
+                splitDome(C.lilac, top: -0.86, half: 0.29, brow: -0.66)
+                for s in [-1.0, 1.0] {
+                    dot(s * 0.16, -0.78, 0.034, C.white, stroke: false)
+                    dot(s * 0.23, -0.71, 0.024, C.sky, stroke: false)
+                    curve((s * 0.29, -0.64), (s * 0.35, -0.54), (s * 0.30, -0.44), 0.038, C.lilac)
+                    curve((s * 0.24, -0.63), (s * 0.28, -0.55), (s * 0.25, -0.48), 0.028, C.sky)
+                }
+            case "skyweavers-pinwheel-antennae":
+                for s in [-1.0, 1.0] {
+                    curve((s * 0.11, -0.66), (s * 0.20, -0.76), (s * 0.27, -0.82), 0.024, C.leaf)
+                    for (a, col) in [(0.4, C.mint), (1.95, C.leaf), (3.5, C.mint), (5.05, C.gold)] {
+                        fill(petal(s * 0.27, -0.84, a + (s < 0 ? 0.5 : 0), 0.16, 0.058), col)
+                    }
+                    dot(s * 0.27, -0.84, 0.036, C.cream)
+                }
+            case "mosslight-bluebell-cap":
+                splitDome(C.denim, top: -0.87, half: 0.28, brow: -0.68)
+                for x in [-0.24, -0.15, -0.06, 0.06, 0.15, 0.24] {
+                    dot(x, -0.655, 0.040, C.sky)
+                }
+                curve((0.15, -0.84), (0.20, -0.92), (0.28, -0.93), 0.028, C.leaf)
+                fill(petal(0.28, -0.93, 1.2, 0.11, 0.040), C.mint)
+            case "aurora-snowflake-crown":
+                band(0.045, C.sky, y: -0.60, lift: 0.05, half: 0.26)
+                for (x, y, r) in [(-0.23, -0.75, 0.058), (-0.11, -0.84, 0.070),
+                                  (0.11, -0.84, 0.070), (0.23, -0.75, 0.058)] {
+                    for i in 0..<3 {
+                        let a = Double(i) * .pi / 3 + 0.4
+                        seg((x - cos(a) * r, y - sin(a) * r), (x + cos(a) * r, y + sin(a) * r),
+                            0.028, C.sky)
+                    }
+                    dot(x, y, 0.028, C.white)
+                }
+            case "clocklings-gear-ears":
+                for s in [-1.0, 1.0] {
+                    let x = s * 0.32, y = -0.70
+                    for i in 0..<8 {
+                        let a = Double(i) * .pi / 4
+                        dot(x + cos(a) * 0.105, y + sin(a) * 0.105, 0.042, C.gold)
+                    }
+                    dot(x, y, 0.105, C.gold); dot(x, y, 0.068, C.cream); dot(x, y, 0.032, C.rust)
+                }
+            case "clocklings-spring-crown":
+                band(0.045, C.gold, y: -0.60, lift: 0.05, half: 0.25)
+                for i in 0..<4 {
+                    let y = -0.70 - Double(i) * 0.075, r = 0.115 - Double(i) * 0.014
+                    c.stroke(ellipse(0.17, y, r, 0.038), with: .color(ink),
+                             style: StrokeStyle(lineWidth: line * 1.7))
+                    c.stroke(ellipse(0.17, y, r, 0.038), with: .color(C.gold.color),
+                             style: StrokeStyle(lineWidth: line * 0.8))
+                }
+                star(0.17, -0.97, 0.038, C.rose)
+            case "sugarvale-lemon-slice-ears":
+                for s in [-1.0, 1.0] {
+                    let x = s * 0.32, y = -0.70
+                    dot(x, y, 0.135, C.cream); dot(x, y, 0.112, C.gold)
+                    for i in 0..<6 {
+                        let a = Double(i) * .pi / 3 + 0.3
+                        seg((x, y), (x + cos(a) * 0.10, y + sin(a) * 0.10), 0.018, C.cream)
+                    }
+                    dot(x, y, 0.028, C.gold)
+                }
+            case "inkbound-paper-ears":
+                for s in [-1.0, 1.0] {
+                    fill(poly([(s * 0.14, -0.64), (s * 0.42, -0.92), (s * 0.46, -0.58),
+                               (s * 0.26, -0.56)]), C.cream)
+                    fill(poly([(s * 0.20, -0.63), (s * 0.42, -0.92), (s * 0.34, -0.62)]), C.wood)
+                    inkLine((s * 0.20, -0.63), (s * 0.42, -0.92), 0.65)
+                    dot(s * 0.30, -0.70, 0.020, C.denim, stroke: false)
+                }
+            case "neon-pixel-ears":
+                for s in [-1.0, 1.0] {
+                    for (dx, y, col) in [(0.18, -0.68, C.denim), (0.28, -0.68, C.sky),
+                                         (0.23, -0.79, C.denim), (0.34, -0.79, C.denim),
+                                         (0.29, -0.90, C.sky), (0.40, -0.90, C.denim)] {
+                        fill(rrect(s * dx - 0.055, y - 0.055, 0.11, 0.11, 0.012), col)
+                    }
+                }
+            case "neon-ring-ears":
+                for s in [-1.0, 1.0] {
+                    c.stroke(ellipse(s * 0.33, -0.72, 0.115, 0.145, rot: s * 0.25),
+                             with: .color(ink), style: StrokeStyle(lineWidth: line * 2.6))
+                    c.stroke(ellipse(s * 0.33, -0.72, 0.115, 0.145, rot: s * 0.25),
+                             with: .color(C.sky.color), style: StrokeStyle(lineWidth: line * 1.3))
+                    dot(s * 0.24, -0.62, 0.032, C.teal)
+                }
+            case "lantern-ribbon-curl-antennae":
+                for s in [-1.0, 1.0] {
+                    curve((s * 0.12, -0.65), (s * 0.34, -0.95), (s * 0.44, -0.72), 0.055, C.rose)
+                    curve((s * 0.44, -0.72), (s * 0.36, -0.56), (s * 0.26, -0.62), 0.050, C.pink)
+                    curve((s * 0.18, -0.64), (s * 0.28, -0.84), (s * 0.20, -0.92), 0.042, C.pink)
+                    dot(s * 0.13, -0.65, 0.038, C.gold)
+                }
             default: break
             }
         }
@@ -938,6 +1399,6 @@ enum MolibooSpriteWearableExpansion {
         static let denim = h("#3E62A6"), lilac = h("#C9B8FF"), silver = h("#C7CEE0")
         static let steel = h("#7E8AA8"), leaf = h("#4E9A63"), mint = h("#8FD6A4")
         static let olive = h("#7A8450"), tan = h("#D9A866"), brown = h("#8A5A36")
-        static let ink2 = h("#3A3560")
+        static let ink2 = h("#3A3560"), violet = h("#8B6FD8")
     }
 }
