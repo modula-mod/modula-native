@@ -5273,6 +5273,7 @@ final class ModuleStoreTests: XCTestCase {
         }
         _ = try await client.signIn(email: "a@b.c", password: "pw")
         let store = ProductHubStore(client: client)
+        store.bundledCodeIDs = ["digital.modula.vault-notes"]
         store.settlePollInterval = .milliseconds(5)
 
         let installed = await store.install("digital.modula.vault-notes", permissions: ["functions:register"])
@@ -5312,6 +5313,7 @@ final class ModuleStoreTests: XCTestCase {
         }
         _ = try await client.signIn(email: "a@b.c", password: "pw")
         let store = ProductHubStore(client: client)
+        store.bundledCodeIDs = ["digital.modula.vault-notes"]
         let ok = await store.install("digital.modula.vault-notes", permissions: [])
         XCTAssertFalse(ok)
         XCTAssertNil(store.operations["digital.modula.vault-notes"])
