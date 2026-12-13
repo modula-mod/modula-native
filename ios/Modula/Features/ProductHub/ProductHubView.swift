@@ -2044,12 +2044,21 @@ struct ProductHubView: View {
     // off in Settings > Gestures; ambient audio means the silent switch
     // still wins (see ProductHubSpineTick).
     @AppStorage(ProductHubSpinePreferences.soundsKey) private var spineSounds = true
-    @State private var session: ProductHubSession
+    @State private var ownSession = ProductHubSession()
+    /// Only the tab's own Hub (featured) shares the session that
+    /// remembers where you left it; any other Hub gets its own, so it
+    /// can never mutate the Hub underneath or need restoring. This
+    /// must follow the route, not the first init: a tab root's
+    /// SwiftUI state survives root route changes, so a Hub first
+    /// mounted as Installed would otherwise keep that private
+    /// session when the root later becomes featured — and an explicit
+    /// reset of the shared session (What's New) would never reach it.
+    private var session: ProductHubSession { route == .featured ? .shared : ownSession }
     @State private var gubic: GubicStore?
     @State private var gubicAccount: String??
     @State private var isSearchPresented = false
     @State private var spinePanelOpen = false
-    @State private var appliedRoute = false
+    @State private var appliedRoute: ProductHubRoute?
     /// Non-observable scroll observation (P1): frames arrive every
     /// scroll frame and invalidate nothing; the session is written
     /// only when a user scroll settles.
@@ -2060,10 +2069,6 @@ struct ProductHubView: View {
 
     init(route: ProductHubRoute) {
         self.route = route
-        // Only the tab's own Hub shares the session that remembers where you
-        // left it. A pushed Hub (Installed, a kind, search) gets its own, so
-        // it can never mutate the Hub underneath or need restoring.
-        _session = State(initialValue: route == .featured ? .shared : ProductHubSession())
     }
 
     private var items: [ProductHubItem] {
@@ -2224,6 +2229,9 @@ struct ProductHubView: View {
         .accessibilityIdentifier("product-hub")
         .modulaCanvas()
         .onAppear { prepare() }
+        // A tab root can change route under the same mounted view;
+        // the new route must be applied, not the first one kept.
+        .onChange(of: route) { prepare() }
         // The panel never outlives the state it named.
         .onChange(of: session.place) { spinePanelOpen = false }
         // An explicit unfiltered-Discover landing (What's New): search
@@ -2780,12 +2788,15 @@ struct ProductHubView: View {
     /// route defines every layer (`ProductHubSession.apply`).
     private func prepare() {
         if session.adopt(accountID: app.auth.account?.accountId) {
-            appliedRoute = false
+            appliedRoute = nil
         }
         spineHintSeen = ProductHubSpineHintStore().isSeen(accountID: app.auth.account?.accountId)
-        guard !appliedRoute else { return }
-        appliedRoute = true
-        if session.apply(route) { isSearchPresented = true }
+        guard appliedRoute != route else { return }
+        appliedRoute = route
+        // apply() says whether this route wants the search field;
+        // a route that does not (featured included) closes one left
+        // presented by the route before it.
+        isSearchPresented = session.apply(route)
     }
 
     /// Gubic data for the unified list, respecting the existing feature
