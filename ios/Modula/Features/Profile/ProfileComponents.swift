@@ -130,7 +130,6 @@ private struct ProfileRefreshIndicator: View {
                 if state.refreshing {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(app.appearance.liveAccent)
                 } else {
                     Circle()
                         .trim(from: 0, to: progress)
