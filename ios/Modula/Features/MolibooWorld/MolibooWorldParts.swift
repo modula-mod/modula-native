@@ -493,7 +493,24 @@ enum MolibooStickerCatalogue {
 struct MolibooStickerSheet: View {
     let resident: MolibooGenesisCompanion
     var outfit: ResidentOutfit = .bare
+    /// The World's visit fence, when it opened this.
+    var knownFocusOrDND = false
+    /// The World's visit resolution: the stickers are only ever
+    /// opened from a visit, so an unresolved one is passed as
+    /// unresolved -- never the presentation Companion, and never
+    /// the stored posture a pending pre-selection is not in.
+    var visitMode: MolibooVisitModeResolution
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var fenceSession = MolibooSoundFenceSession()
     let notify: (String) -> Void
+    private var soundFences: MolibooSoundFences {
+        fenceSession.fences(registryID: resident.registryID, visitMode: visitMode,
+                            knownFocusOrDND: knownFocusOrDND,
+                            reduceMotion: reduceMotion,
+                            sceneActive: scenePhase == .active)
+    }
     @State private var selectedID: String?
     @State private var shareImage: UIImage?
     @State private var shareDetent: ModulaSheetDetent = .medium
@@ -575,6 +592,9 @@ struct MolibooStickerSheet: View {
                 }
             }
         }
+        .task(id: app.auth.account?.accountId) {
+            await fenceSession.load(client: app.client, accountID: app.auth.account?.accountId)
+        }
     }
 
     /// The chosen sticker, large, with the two real routes out:
@@ -637,7 +657,11 @@ struct MolibooStickerSheet: View {
     }
 
     @MainActor private func copy(_ sticker: MolibooStickerPose) {
-        if let img = render(sticker) { UIPasteboard.general.image = img; notify("\(sticker.title) sticker copied") }
+        if let img = render(sticker) {
+            UIPasteboard.general.image = img; notify("\(sticker.title) sticker copied")
+            MolibooSounds.play(.sticker, voice: MolibooVoice.derive(dna: resident.dna),
+                               fences: soundFences)
+        }
         else { notify("Couldn't make that sticker") }
     }
 }
@@ -649,7 +673,26 @@ struct MolibooStickerSheet: View {
 /// preview cannot reach this view.
 struct MolibooResidentStudioView: View {
     let resident: MolibooGenesisCompanion
+    /// The World's visit fence, when it opened this; Settings
+    /// doors resolve the stored posture and server Focus in the
+    /// fence session below.
+    var knownFocusOrDND = false
+    /// The World's visit resolution when it opened this -- an
+    /// unresolved visit stays quiet here too, never the
+    /// presentation Companion; nil (a Settings door, no visit)
+    /// resolves the stored posture in the session.
+    var visitMode: MolibooVisitModeResolution?
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var fenceSession = MolibooSoundFenceSession()
     @State private var wardrobe = MolibooResidentWardrobeStore.shared
+    private var soundFences: MolibooSoundFences {
+        fenceSession.fences(registryID: resident.registryID, visitMode: visitMode,
+                            knownFocusOrDND: knownFocusOrDND,
+                            reduceMotion: reduceMotion,
+                            sceneActive: scenePhase == .active)
+    }
     @State private var bounceToken = 0
     private var family: String {
         AliveMolibooResidentFigure.resolve(dna: resident.dna)?.rig.family ?? ""
@@ -662,11 +705,28 @@ struct MolibooResidentStudioView: View {
                     companion: resident,
                     outfit: wardrobe.outfit(registryID: resident.registryID, family: family, spriteFamily: spriteFamily),
                     scene: wardrobe.scene(registryID: resident.registryID),
+                    focusOrDND: soundFences.focusOrDND,
+                    soundFences: soundFences,
                     bounceToken: bounceToken,
-                    onToggle: { wardrobe.toggle(piece: $0, registryID: resident.registryID, family: family, spriteFamily: spriteFamily) },
-                    onApplyLook: { wardrobe.apply(outfit: $0, registryID: resident.registryID, family: family, spriteFamily: spriteFamily) },
+                    onToggle: { item in
+                        let worn = wardrobe.outfit(registryID: resident.registryID, family: family, spriteFamily: spriteFamily)
+                            .items.values.contains(item.id)
+                        wardrobe.toggle(piece: item, registryID: resident.registryID, family: family, spriteFamily: spriteFamily)
+                        MolibooSounds.play(worn ? .undress : .dress,
+                                           voice: MolibooVoice.derive(dna: resident.dna),
+                                           fences: soundFences)
+                    },
+                    onApplyLook: {
+                        wardrobe.apply(outfit: $0, registryID: resident.registryID, family: family, spriteFamily: spriteFamily)
+                        MolibooSounds.play(.dress, voice: MolibooVoice.derive(dna: resident.dna),
+                                           fences: soundFences)
+                    },
                     onScene: { wardrobe.setScene($0, registryID: resident.registryID) },
-                    onNatural: { wardrobe.clearItems(registryID: resident.registryID) },
+                    onNatural: {
+                        wardrobe.clearItems(registryID: resident.registryID)
+                        MolibooSounds.play(.undress, voice: MolibooVoice.derive(dna: resident.dna),
+                                           fences: soundFences)
+                    },
                     onSeeItMove: { bounceToken += 1 })
                 MolibooGenesisCertificateEntry(characterID: resident.registryID)
             }
@@ -677,6 +737,9 @@ struct MolibooResidentStudioView: View {
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("Studio").navigationBarTitleDisplayMode(.large)
         .accessibilityIdentifier("world.resident.studio")
+        .task(id: app.auth.account?.accountId) {
+            await fenceSession.load(client: app.client, accountID: app.auth.account?.accountId)
+        }
     }
 }
 
@@ -1176,7 +1239,7 @@ struct MolibooBagView: View {
     let resident: MolibooGenesisCompanion
     let client: GreenfieldClient
     let outfit: ResidentOutfit
-    let scene: ShellScene
+    let scene: MolibooHomeScene
     let family: String
     @State private var owned: [MolibooInventoryEntry]?
     @State private var loadFailed = false
@@ -1339,12 +1402,12 @@ struct MolibooBagView: View {
     private var scenes: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Scenes").font(.headline).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 200 : 104), spacing: 12)],
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 200 : 140), spacing: 12)],
                       alignment: .leading, spacing: 12) {
-                ForEach([ShellScene.studio, .meadow, .library]) { choice in
+                ForEach(MolibooHomeScene.allCases) { choice in
                     VStack(alignment: .leading, spacing: 5) {
                         GeometryReader { geo in
-                            ShellSceneImage(scene: choice).scaledToFill()
+                            Image(choice.assetName).resizable().interpolation(.high).scaledToFill()
                                 .frame(width: geo.size.width, height: geo.size.height).clipped()
                         }
                         .frame(height: 68).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

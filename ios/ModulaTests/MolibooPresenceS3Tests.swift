@@ -365,7 +365,7 @@ final class MolibooPresenceS3Tests: XCTestCase {
             (CGSize(width: 820, height: 1180), 24),
         ]
         for (size, safeTop) in containers {
-            for scene in [ShellScene.studio, .meadow, .library] {
+            for scene in MolibooHomeScene.allCases {
                 let place = MolibooHomeSceneGeometry.placement(
                     container: size, safeAreaTop: safeTop, scene: scene)
                 let band = MolibooHomeSceneGeometry.groundBand(scene)
