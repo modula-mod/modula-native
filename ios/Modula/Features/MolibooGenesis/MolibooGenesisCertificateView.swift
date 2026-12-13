@@ -206,9 +206,12 @@ struct MolibooGenesisCertificateView: View {
 
     private var header: some View {
         VStack(spacing: 4) {
-            Text("THE MOLIVERSE")
+            // The Registry is who issued this, so the Registry is
+            // the name on it. (The old header used a reserved
+            // world-name that was never cleared for launch UI.)
+            Text("MOLIBOO REGISTRY")
                 .font(.caption.weight(.bold))
-                .tracking(3)
+                .tracking(2.4)
                 .foregroundStyle(.secondary)
             Text(certificate?.title ?? "Certificate of Origin")
                 .font(.system(.title3, design: .serif).weight(.bold))
@@ -291,7 +294,10 @@ struct MolibooGenesisCertificateView: View {
                         .foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(field.value)
-                            .font(field.copyable ? .footnote.weight(.semibold).monospaced() : .subheadline.weight(.semibold))
+                            .font(field.copyable ? .caption.weight(.semibold).monospaced() : .subheadline.weight(.semibold))
+                            .lineLimit(field.copyable ? 2 : nil)
+                            .minimumScaleFactor(field.copyable ? 0.82 : 1)
+                            .allowsTightening(field.copyable)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                         if field.copyable {

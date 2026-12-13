@@ -133,7 +133,10 @@ struct MolibooCitizenTile: View {
                         .font(.caption2).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(MolibooCatalogueState.meet.label)
+                    // The action, in words: "Meet" alone explained
+                    // nothing. The detail it opens is preview-only,
+                    // which the district truth line states.
+                    Text("Tap to meet")
                         .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 10).padding(.horizontal, 6)
@@ -420,17 +423,23 @@ struct MolibooDistrictsContent: View {
         } label: {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                    // Fixed ink: the poster scene is pastel in both
+                    // themes, so primary/secondary text (white and
+                    // grey in dark) cannot sit on it.
                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(district.title)
                             .font(.system(.title3, design: .rounded).weight(.bold))
+                            .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
                             .fixedSize(horizontal: false, vertical: true)
                         Text(cardLine(district))
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.subheadline)
+                            .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.72))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.72))
                         .padding(.top, 6)
                 }
                 HStack(spacing: ModulaSpacing.xs) {
@@ -439,7 +448,10 @@ struct MolibooDistrictsContent: View {
                     }
                     Spacer(minLength: 0)
                     Text("\(district.visibleCitizens.count) citizens")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Color.white.opacity(0.72), in: Capsule())
                 }
             }
             .padding(ModulaSpacing.md)

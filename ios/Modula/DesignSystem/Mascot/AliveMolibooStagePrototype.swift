@@ -937,9 +937,13 @@ enum AliveMolibooRigRenderer {
         // landed cub's is close and dark. Radial gradient, no blur.
         let lift = min(0.4, max(0, 0.06 - (frame.world["body"]?.y ?? 0)))
         let shadowW = figure * (0.76 - lift * 0.55)
+        // Tucked under the body, not floating below it: the old
+        // 0.50 offset left a visible gap of painted ground between
+        // feet and shadow, so the being read as hovering over its
+        // own shadow. A real lift still shrinks and softens it.
         let shadowRect = CGRect(x: centre.x - CGFloat(shadowW / 2),
-                                y: centre.y + CGFloat(figure * 0.50),
-                                width: CGFloat(shadowW), height: CGFloat(figure * 0.13))
+                                y: centre.y + CGFloat(figure * (0.455 + lift * 0.10)),
+                                width: CGFloat(shadowW), height: CGFloat(figure * 0.105))
         context.fill(Path(ellipseIn: shadowRect), with: .radialGradient(
             Gradient(stops: [.init(color: Color(red: 0.14, green: 0.10, blue: 0.18)
                                         .opacity(0.34 - lift * 0.35), location: 0),

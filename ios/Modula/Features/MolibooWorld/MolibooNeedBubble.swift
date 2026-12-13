@@ -1,7 +1,9 @@
 import SwiftUI
 
-// Round 30: Moliboo World 2D need bubble. When your Moliboo is hungry, sleepy, messy or lonely, a small
-// glass bubble floats by its head with the need; tap it to open Care. Hidden while asleep.
+// Moliboo World need bubble. When your Moliboo is hungry, sleepy,
+// messy or lonely, a small glass bubble floats by its head naming
+// the need AND the tap that answers it; tapping runs that real care
+// action. Hidden while asleep.
 
 enum MolibooNeed: String, CaseIterable, Sendable {
     case hungry, sleepy, messy, lonely
@@ -12,6 +14,25 @@ enum MolibooNeed: String, CaseIterable, Sendable {
         case .sleepy: "Sleepy"
         case .messy: "Needs a bath"
         case .lonely: "Wants a cuddle"
+        }
+    }
+
+    /// The care this need asks for, in the words on the bubble.
+    var actionTitle: String {
+        switch self {
+        case .hungry: "Tap to feed"
+        case .sleepy: "Tap to nap"
+        case .messy: "Tap to bathe"
+        case .lonely: "Tap to cuddle"
+        }
+    }
+
+    var careAction: MolibooCareAction {
+        switch self {
+        case .hungry: .feed
+        case .sleepy: .nap
+        case .messy: .bath
+        case .lonely: .cuddle
         }
     }
 
@@ -53,12 +74,18 @@ struct MolibooNeedBubble: View {
             HapticEngine.shared.play(.selection)
             action()
         } label: {
-            Label(need.title, systemImage: need.symbol)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
-                .fixedSize()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+            HStack(spacing: 7) {
+                Image(systemName: need.symbol)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(need.title).font(.caption.weight(.semibold))
+                    Text(need.actionTitle).font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .foregroundStyle(.primary)
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
                 .modulaGlass(in: Capsule(), interactive: true)
                 .overlay(alignment: .bottomLeading) {
                     // Thought-bubble tail towards the pet.
@@ -67,7 +94,7 @@ struct MolibooNeedBubble: View {
         }
         .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
         .symbolEffect(.pulse, isActive: animating && !reduceMotion)
-        .accessibilityLabel("\(need.title). Opens care")
+        .accessibilityLabel("\(need.title). \(need.actionTitle)")
         .accessibilityIdentifier("world.need.\(need.rawValue)")
     }
 }

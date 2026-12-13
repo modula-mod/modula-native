@@ -121,7 +121,7 @@ enum ResidentWearablesCatalogue {
 
     static let items: [ResidentWearableItem] = [
         .init(id: "mosslight-flower-crown", slot: .head, name: "Mosslight flower crown",
-              plainSentence: "A vine crown with cream and blush flowers. Your crest or ears stay yours.",
+              plainSentence: "A vine crown with cream and blush flowers.",
               symbol: "camera.macro", fits: all,
               layers: [.init(ref: "crown", anchor: "headTop", offset: p(0, 0.06), width: 0.74, height: 0.24,
                              drawOrder: 34, squash: 0.5, widthFollowsSilhouette: true,
@@ -137,7 +137,7 @@ enum ResidentWearablesCatalogue {
                              familyWidths: [cub: 0.60, wisp: 0.54])],
               extent: ext(-0.38, -0.52, 0.76, 0.32)),
         .init(id: "round-brass-glasses", slot: .face, name: "Round brass glasses",
-              plainSentence: "Round brass rims. Eyes, gaze and expressions stay readable.",
+              plainSentence: "Round brass rims with clear lenses.",
               symbol: "eyeglasses", fits: all,
               layers: [.init(ref: "glasses", anchor: "face", offset: p(0, -0.01), width: 0.72, height: 0.30,
                              drawOrder: 26, squash: 0.3,
@@ -180,14 +180,14 @@ enum ResidentWearablesCatalogue {
                              familyWidths: [sprite: 0.80])],
               extent: ext(-0.48, 0.12, 0.96, 0.42)),
         .init(id: "warm-hand-lantern", slot: .hand, name: "Warm hand lantern",
-              plainSentence: "A brass lantern held in a real paw, with a warm flame.",
+              plainSentence: "A brass lantern with a warm flame, carried at your side.",
               symbol: "lamp.desk", fits: bodied,
               layers: [.init(ref: "lantern", anchor: "handR", offset: p(0.17, 0.02), width: 0.26, height: 0.40,
                              drawOrder: 30, rotation: 0.25, squash: 0.25,
                              familyOffsets: [cub: p(0.14, -0.02)])],
               extent: ext(-0.72, 0.08, 1.44, 0.62)),
         .init(id: "cub-explorer-boots", slot: .feet, name: "Cub explorer boots",
-              plainSentence: "Brown boots on a cub's real moving feet.",
+              plainSentence: "Sturdy brown boots for small feet.",
               symbol: "shoeprints.fill", fits: [cub],
               layers: [
                 .init(ref: "boot", anchor: "bone:footL", offset: p(0, -0.01), width: 0.31, height: 0.19,
@@ -196,7 +196,7 @@ enum ResidentWearablesCatalogue {
                       drawOrder: -9, squash: 0.3)],
               extent: ext(-0.46, 0.38, 0.92, 0.26)),
         .init(id: "firefly-aura", slot: .aura, name: "Firefly aura",
-              plainSentence: "A few warm fireflies and stars, kept clear of the face.",
+              plainSentence: "A few warm fireflies and stars drifting around you.",
               symbol: "lightspectrum.horizontal", fits: all,
               layers: [
                 .init(ref: "auraBack", anchor: "aura", width: 1.62, height: 1.30,

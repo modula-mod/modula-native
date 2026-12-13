@@ -301,8 +301,10 @@ struct MolibooWorldView: View {
                     .padding(.horizontal, ModulaSpacing.lg)
                     .padding(.top, ModulaSpacing.lg)
                     // Extra bottom room so the last cards settle fully
-                    // above the floating chat field.
-                    .padding(.bottom, 72)
+                    // above the floating chat field and tab bar: the
+                    // At home card used to end cut off behind the
+                    // composer with nowhere left to scroll.
+                    .padding(.bottom, 132)
                     .frame(maxWidth: .infinity)
                     .background(
                         Color(uiColor: .systemBackground),
@@ -424,7 +426,7 @@ struct MolibooWorldView: View {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .full) {
-                    GoalsListView(client: app.client) { goal in
+                    GoalsListView(client: app.client, companion: resident) { goal in
                         // Goals §6.3: the card routes to World with a
                         // SUGGESTED mode, through the S3 seam — the
                         // suggestion is requested here and applied
@@ -715,9 +717,14 @@ struct MolibooWorldView: View {
                             .allowsHitTesting(false)
                             .accessibilityIdentifier("world.speech")
                     }
-                    // Round 30: the most pressing need floats by its head; tap for Care.
+                    // The most pressing need floats by its head, and
+                    // tapping it does the care it names -- a bath for
+                    // "Needs a bath" -- through the same store path
+                    // (cooldowns and all) as the Care sheet.
                     if speech == nil, !showWelcome, residentState.isResident, let need = MolibooNeed.top(careState) {
-                        MolibooNeedBubble(need: need, animating: motionAllowed && scrollY < 90) { showCareSheet = true }
+                        MolibooNeedBubble(need: need, animating: motionAllowed && scrollY < 90) {
+                            performAction(need.careAction)
+                        }
                             .offset(x: 92, y: -118)
                             .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
                     }
@@ -847,10 +854,14 @@ struct MolibooWorldView: View {
                     Text(residentState.isResident ? "YOURS · BONDED  ·  \(familyName)" : "YOUR MOLIBOO")
                         .font(.caption2.weight(.bold))
                         .tracking(0.8)
-                        .foregroundStyle(stageAccent)
+                        // Primary text, accent only as the wash: a pale
+                        // DNA accent (a light yellow lineage) made this
+                        // line near-unreadable on the sheet.
+                        .foregroundStyle(.primary)
                         .textCase(.uppercase)
                         .padding(.horizontal, 10).padding(.vertical, ModulaSpacing.xxs)
-                        .background(stageAccent.opacity(0.14), in: Capsule())
+                        .background(stageAccent.opacity(0.20), in: Capsule())
+                        .overlay(Capsule().strokeBorder(stageAccent.opacity(0.40), lineWidth: 0.75))
                         .accessibilityIdentifier("world.identity.caption")
                     Text(resident?.displayName ?? residentState.unresolvedTitle ?? "Your Moliboo")
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
@@ -933,13 +944,13 @@ struct MolibooWorldView: View {
                     }
                 } label: {
                     homeFact(symbol: currentMode.symbol, title: currentMode.title,
-                             detail: "Mode · tap to change posture")
+                             detail: "Posture · tap to change")
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("world.home.mode")
                 .accessibilityHint("Companion, Planner, Coach or Focus. The same Moliboo in every posture.")
                 homeFact(symbol: focusKind.symbol, title: focusKind.title,
-                         detail: "Your Focus, mirrored here")
+                         detail: "How others can reach you")
                     .accessibilityIdentifier("world.home.focus")
                 homeFact(symbol: emotion.symbol, title: emotion.label,
                          detail: "How \(displayName) seems now")

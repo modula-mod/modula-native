@@ -513,8 +513,23 @@ struct MolibooResidentWardrobeContent: View {
                             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .stroke(scene == choice ? Color.accentColor : .clear, lineWidth: 2.4))
-                            Text(choice.title).font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
+                            .overlay(alignment: .topTrailing) {
+                                if scene == choice {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(Color.white, Color.accentColor)
+                                        .padding(6)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            HStack(spacing: 5) {
+                                Text(choice.title).font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                if scene == choice {
+                                    Text("Current").font(.caption2.weight(.bold))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
                         }
                     }
                     .buttonStyle(.plain)

@@ -66,15 +66,19 @@ struct MolibooDistrictContent: View {
 
     private var header: some View {
         let accent = MolibooDistrictStyle.accent(district)
+        // No second title: the navigation bar already names the
+        // district, and the hero repeating it in large type inside
+        // its own card read as a card nested in a card. The hero is
+        // the place itself -- subtitle, count and citizens -- in
+        // fixed ink on its pastel poster, both themes.
         return VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-            Text(district.title)
-                .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                .fixedSize(horizontal: false, vertical: true)
             Text([district.subtitle, district.rangeLabel].compactMap { $0 }.joined(separator: " · "))
-                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
                 .fixedSize(horizontal: false, vertical: true)
-            Text("\(district.visibleCitizens.count) citizens")
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text("\(district.visibleCitizens.count) citizens to meet")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.72))
             HStack(alignment: .bottom, spacing: 4) {
                 ForEach(district.previewCitizens) { MolibooCitizenThumb(citizen: $0, size: 76) }
                 Spacer(minLength: 0)
@@ -90,7 +94,8 @@ struct MolibooDistrictContent: View {
             RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                 .strokeBorder(accent.opacity(0.28), lineWidth: 0.5)
         )
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(district.title). \(district.visibleCitizens.count) citizens to meet")
         .accessibilityAddTraits(.isHeader)
     }
 
