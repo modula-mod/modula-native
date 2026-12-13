@@ -843,6 +843,7 @@ struct ExpandableTabBar: View {
     @State private var spaceSwitchError: String?
     @AccessibilityFocusState private var spacesHeaderFocused: Bool
     @State private var showsIdentities = false
+    @State private var showsDimonWallet = false
     @State private var scrubbedRow: Int?
     /// Measured height of the Focus rows stack (scrub geometry, §4.3).
     @State private var focusRowsHeight: CGFloat = 0
@@ -1087,6 +1088,14 @@ struct ExpandableTabBar: View {
             Group {
                 ModulaSheet(sizing: .full) {
                     NavigationStack { IdentitiesView() }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsDimonWallet) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { DimonWalletView(accountId: app.auth.account?.accountId) }
                 }
             }
             .modulaSheetStyle()
@@ -1638,6 +1647,10 @@ struct ExpandableTabBar: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
             Divider()
+            DimonWalletPanelRow(accountId: app.auth.account?.accountId) {
+                store.collapse()
+                showsDimonWallet = true
+            }
             panelFooter
         }
         .padding(ModulaSpacing.md)
