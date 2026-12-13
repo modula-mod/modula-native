@@ -15,10 +15,31 @@ private enum PackagePlanningError: LocalizedError {
     }
 }
 
+/// How long an online eligibility outcome may be reused (Andrei,
+/// 2026-12-12: revoked should mean revoked). The cache used to live for
+/// the whole session, so a server-side revocation of the active release
+/// was not noticed until a version/install change or a relaunch. Now an
+/// outcome older than this is re-checked against the registry on the
+/// next catalogue load; a failed re-check leaves the release ineligible
+/// (fail-closed), and offline launch still uses only the previously
+/// verified account-scoped bytes, as before.
+enum ModuleEligibilityFreshness {
+    static let maxAge: TimeInterval = 15 * 60
+    static func isFresh(checkedAt: Date, now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince(checkedAt)
+        return age >= 0 && age < maxAge
+    }
+}
+
 @MainActor @Observable
 final class ProductHubStore {
     private let client: GreenfieldClient
     var activation: ModuleActivationController?
+    /// Module ids whose code ships in the app, supplied by AppEnvironment
+    /// from the runtime's bundled manifests. Only these may install
+    /// without a signed package plan; every other product must present a
+    /// plan this build can verify (see ModuleHostRuntime).
+    var bundledCodeIDs: Set<String> = []
     /// Assigning a different account is itself the scope change: the previous
     /// account's in-memory data is cleared and its reviewed-grants file is
     /// deleted at the moment of assignment, before the new account's load
@@ -65,9 +86,10 @@ final class ProductHubStore {
     /// version, rollback candidate). A hit means nothing about the installation
     /// changed since the last check, so the descriptor + package-plan round trips
     /// are skipped entirely; re-checks happen only on a version/install change.
-    /// Trade-off, by design: a server-side revocation of the active release is
-    /// not noticed until the next version/install change. The launch gate stays
-    /// fail-closed — a release with no cached outcome is not eligible.
+    /// An outcome is reused only while fresh (ModuleEligibilityFreshness),
+    /// so a server-side revocation is noticed within minutes, not at the
+    /// next version change. The launch gate stays fail-closed — a release
+    /// with no fresh outcome is not eligible.
     private struct EligibilityCacheKey: Hashable {
         var accountID: String?
         var moduleId: String
@@ -79,6 +101,7 @@ final class ProductHubStore {
         var gameReleaseId: String? = nil
         var moduleReleaseId: String? = nil
         var rollbackReleaseId: String? = nil
+        var checkedAt: Date = Date()
     }
     private var eligibilityCache: [EligibilityCacheKey: EligibilityCacheValue] = [:]
     /// In-flight eligibility pass, shared so concurrent loads coalesce onto one pass.
@@ -459,7 +482,7 @@ final class ProductHubStore {
                 let key = EligibilityCacheKey(accountID: accountID, moduleId: product.moduleId,
                                               releaseId: active?.releaseId, version: installedVersion,
                                               rollbackReleaseId: candidate?.releaseId)
-                if let cached = eligibilityCache[key] {
+                if let cached = eligibilityCache[key], ModuleEligibilityFreshness.isFresh(checkedAt: cached.checkedAt) {
                     if let releaseId = cached.gameReleaseId { newGameEligible[product.moduleId] = releaseId }
                     if let releaseId = cached.rollbackReleaseId { newRollbackEligible[product.moduleId] = releaseId }
                 } else {
@@ -476,7 +499,7 @@ final class ProductHubStore {
                 let key = EligibilityCacheKey(accountID: accountID, moduleId: product.moduleId,
                                               releaseId: active.releaseId, version: installedVersion,
                                               rollbackReleaseId: nil)
-                if let cached = eligibilityCache[key] {
+                if let cached = eligibilityCache[key], ModuleEligibilityFreshness.isFresh(checkedAt: cached.checkedAt) {
                     if let releaseId = cached.moduleReleaseId { newModuleEligible[product.moduleId] = releaseId }
                 } else {
                     misses.append(EligibilityWorkItem(moduleId: product.moduleId, isGame: false, active: active,
@@ -839,6 +862,14 @@ final class ProductHubStore {
             }
             let packagePlan = approvedPlan
             if let packagePlan { packagePlans[id] = packagePlan }
+            // No signed plan and no code in the app means nothing this
+            // build could ever open: refuse before the account gains an
+            // installation that only looks installed. Bundled modules
+            // keep their plan-less path; local development returned above.
+            guard packagePlan != nil || bundledCodeIDs.contains(id) else {
+                lifecycleErrors[id] = "This product has no signed package this version of Modula can run yet."
+                return false
+            }
             _ = try await client.installModule(id, version: product(id)?.latestVersion, approvedPermissions: permissions,
                                                idempotencyKey: Self.key("install", id),
                                                packageLockSha256: packagePlan?.lockSha256,
@@ -2546,6 +2577,11 @@ struct ProductHubView: View {
 
     /// The real doors at the end of Discover: Gubic itself when games are in
     /// view, Apps, Handles, and the work threshold. Quiet rows, not shelves.
+    /// Hub shape (Andrei, 2026-12-12): Developer Studio is the work door and
+    /// Forge is reserved for the real submission pipeline; Mini Apps is a
+    /// separate named door, not a district, until search, counts, detail
+    /// and permissions truth are unified; there is no paid Featured — no
+    /// shelf here is for sale, and publisher pages are provenance.
     /// Handles is a door, not a district: districts are places and catalogue
     /// kinds with real counts, and a handle is none of those — nothing there
     /// is a catalogue item, and nothing is for sale.

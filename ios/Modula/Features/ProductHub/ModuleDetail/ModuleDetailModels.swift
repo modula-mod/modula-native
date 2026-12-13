@@ -159,6 +159,33 @@ enum ModuleVersion {
     }
 }
 
+/// What this build can actually run, stated as a runtime capability —
+/// never as a list of bundled module ids (Andrei, 2026-12-12). A properly
+/// published Forge module used to read "Not on iOS yet" simply because no
+/// bundled manifest carried its id, while the install flow already held
+/// the real verifier: the signed package plan is dispatched through
+/// PackageMediaCompatibility, every required capability must be
+/// host-supported, and bytes are digest-checked before activation
+/// (ProductHubStore.validateSupportedPackagePlan). This gate therefore
+/// answers only what the catalogue row itself proves:
+/// - the product is for iOS, when it declares platforms at all;
+/// - its kind has a package shape this host dispatches (module content,
+///   Gubic game + runtime), or code for it genuinely ships in the app.
+/// Anything else stays fail-closed, and a module whose signed plan this
+/// build cannot verify is refused at review with the real reason — the
+/// button never guesses from an id.
+enum ModuleHostRuntime {
+    /// Kinds with a complete native package verifier in this build.
+    static let packagedKinds: Set<String> = ["module", "game"]
+
+    static func canRun(_ product: CatalogueProduct, hasBundledCode: Bool) -> Bool {
+        let platforms = product.platforms.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        if !platforms.isEmpty, !platforms.contains("ios") { return false }
+        if packagedKinds.contains(ProductHubKinds.normalize(product.productKind)) { return true }
+        return hasBundledCode
+    }
+}
+
 struct ModuleDetailPresentation: Equatable {
     var product: CatalogueProduct
     var installation: ModuleInstallation?
@@ -167,13 +194,12 @@ struct ModuleDetailPresentation: Equatable {
     var bundled: Bool
     var bundledVersion: String?
     var signedIn: Bool = true
-    /// Declarative Product UI packages the host can run without bundled React Native code.
-    var declarativeHost: Bool = false
 
     var installed: Bool { installation?.isPresent == true }
 
-    /// The store button. Install state comes from the server; "bundled" only means the
-    /// app can run it — a bundled module still has to be installed for the account,
+    /// The store button. Install state comes from the server; whether this
+    /// build can run the product is ModuleHostRuntime, not a bundled-id
+    /// list. A bundled module still has to be installed for the account,
     /// because its records are scoped to the installation.
     var primaryAction: ModulePrimaryAction {
         switch operation {
@@ -191,13 +217,13 @@ struct ModuleDetailPresentation: Equatable {
                 default: return .installing
                 }
             }
-            guard bundled || declarativeHost else { return .unavailable }
+            guard ModuleHostRuntime.canRun(product, hasBundledCode: bundled) else { return .unavailable }
             if updateAvailable { return .update }
             return .open
         }
         if status.contains("incompatible") { return .incompatible }
         if status.contains("coming") || !product.installable { return .comingSoon }
-        guard bundled || declarativeHost else { return .unavailable }
+        guard ModuleHostRuntime.canRun(product, hasBundledCode: bundled) else { return .unavailable }
         return signedIn ? .install : .signIn
     }
 

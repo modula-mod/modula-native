@@ -14,10 +14,11 @@ import SwiftUI
 /// Section 13 decisions (recorded in the PR body):
 /// - Q2 Panels: no tile in v1 — no Panels route or Product Hub panels
 ///   collection exists, so there is no honest destination.
-/// - Q3 Forge: always opens the Product Hub developer section. No Builder
-///   Module id exists in the client or the server repo, so an installed-check
-///   cannot be evaluated honestly; the developer section is where the Builder
-///   Module will live when it ships.
+/// - Q3 Forge: superseded 2026-12-12. Forge is reserved for the real
+///   submission pipeline, which has no native screen yet, and the old tile
+///   opened a developer collection that changed nothing. The honest door
+///   is Developer Studio, under that name; a Forge tile returns only with
+///   a real submissions destination.
 /// - Q4 Recent chats: yes, max 3, in-memory only.
 /// - Q6 iPad/landscape: superseded — the dock is a full-body panel on every
 ///   width (Andrei, 2026-12-06; see SpatialDockLayer). The 600 pt cap is gone.
@@ -173,9 +174,8 @@ struct QuickAccessModulaGrid: View {
 
     /// Games is always shown (Q8, decided by Andrei 2026-12-04: games are
     /// live from launch, never hidden). Panels is deferred: no Panels
-    /// route exists (Q2). Forge opens the Product Hub developer section —
-    /// the Builder Module has no client-visible id yet (see the file
-    /// header). Extensions opens Settings › Chats › Previews, the page
+    /// route exists (Q2). No Forge tile until submissions are real (Q3,
+    /// see the file header); Developer Studio is the work door. Extensions opens Settings › Chats › Previews, the page
     /// that holds the Browser extensions entry. The hub tile is named
     /// Product Hub — a Modules tile inside Modules is a riddle — and keeps
     /// its identifier.
@@ -183,9 +183,7 @@ struct QuickAccessModulaGrid: View {
         var tiles = [
             Tile(id: "games", title: "Games", symbol: "gamecontroller",
                  route: .productHub(.gubic)),
-            Tile(id: "forge", title: "Forge", symbol: "hammer",
-                 route: .productHub(.collection(.developer))),
-            Tile(id: "studio", title: "Studio", symbol: "paintpalette",
+            Tile(id: "studio", title: "Developer Studio", symbol: "hammer",
                  route: .developer(.studio)),
             Tile(id: "saved", title: "Saved", symbol: "bookmark",
                  route: .saved(.root)),

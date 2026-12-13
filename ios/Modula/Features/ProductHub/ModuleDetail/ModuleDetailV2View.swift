@@ -229,8 +229,7 @@ struct ModuleDetailV2View: View {
             operation: app.catalogue.operations[moduleID],
             bundled: bundled,
             bundledVersion: manifest?.version,
-            signedIn: app.auth.account != nil,
-            declarativeHost: product.betaClassification == "local-development" || product.productKind == "game"
+            signedIn: app.auth.account != nil
         )
     }
 

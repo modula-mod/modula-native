@@ -130,6 +130,7 @@ final class AppEnvironment {
         }
         catalogue = ProductHubStore(client: client)
         catalogue.activation = moduleActivation
+        catalogue.bundledCodeIDs = Set(runtime.manifests.map(\.id))
         #if DEBUG
         if let index = launchArguments.firstIndex(of: "--modula-dev-modules-root"),
            launchArguments.indices.contains(launchArguments.index(after: index)) {
