@@ -191,6 +191,16 @@ struct MolibooWorldView: View {
     private var aliveFocusOrDND: Bool {
         currentMode == .focus || focusKind == .doNotDisturb || focusKind == .invisible
     }
+    /// The honest subset the rig art can actually draw: happy and excited
+    /// have faces; curious/thinking/sad do not exist yet and stay neutral
+    /// rather than being mimed. Sleep comes from the quiet signal.
+    private var aliveExpression: AliveMolibooExpression? {
+        switch emotion {
+        case .happy: .smile
+        case .excited: .laugh
+        default: nil
+        }
+    }
     private var dnaSky: MolibooStageSky? { MolibooStageSky(dna: presenceDNA, period: period) }
     /// Gaze (§1.3): the composer wins (looking down at the work), then a
     /// recent finger or tap on the stage, then the idle machine's slow drift.
@@ -596,19 +606,16 @@ struct MolibooWorldView: View {
             .background { stageBackdrop }
             .overlay {
                 ZStack {
-                    Ellipse()
-                        .fill(Color.primary.opacity(0.10))
-                        .frame(width: 140, height: 26)
-                        .blur(radius: reduceMotion ? 0 : 8)
-                        .offset(y: 108)
-                        .allowsHitTesting(false)
+                    // Contact shadow lives in the rig renderer, at the body's real height.
                     Group {
                         if let resident, resident.dna != nil {
                             // A3: the resident's own family rig, or the
                             // static DNA figure for a body with no rig yet.
                             AliveMolibooResidentView(companion: resident, signal: aliveSignal,
                                                      focusOrDND: aliveFocusOrDND, compact: true,
-                                                     forceReduceMotion: forceReduceMotion)
+                                                     forceReduceMotion: forceReduceMotion,
+                                                     externalGaze: stageGaze,
+                                                     externalExpression: aliveExpression)
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: "pawprint.fill").font(.system(size: 56)).foregroundStyle(.secondary)
@@ -705,6 +712,21 @@ struct MolibooWorldView: View {
         let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
         return shape
             .fill(LinearGradient(colors: stageBackdropColors, startPoint: .top, endPoint: .bottom))
+            .overlay {
+                // 2026-12-13: a real home, not the being's own colour
+                // painted behind it. Bundled character-free Studio scene
+                // (Meadow/Library are the same seam); the DNA gradient
+                // stays underneath as the no-art fallback, particles and
+                // care/Focus dimming still compose on top. Fixed-size
+                // clipped box so scaledToFill cannot widen the page.
+                GeometryReader { geo in
+                    ShellSceneImage(scene: .studio)
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                }
+                .clipShape(shape)
+            }
             .overlay {
                 // The DNA particle field: static unless the sky itself
                 // changes (§1.4) — no TimelineView, no ambient loop.

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -250,7 +251,7 @@ final class AliveMolibooRigTests: XCTestCase {
         XCTAssertTrue(Set(["wingL", "wingR"]).isSubset(of: Set(sprite.rig.bones.map(\.id))))
         let cub = try XCTUnwrap(AliveMolibooResidentFigure.resolve(dna: dna("cub", silhouette: "wide", eyes: "sleepy")))
         XCTAssertTrue(Set(["earL", "earR", "tail", "footL"]).isSubset(of: Set(cub.rig.bones.map(\.id))))
-        XCTAssertEqual(cub.style.scaleX, 1.14, "A1 silhouette proportions")
+        XCTAssertEqual(cub.style.scaleX, 1.08, "bounded body-only silhouette (2026-12-13)")
         XCTAssertEqual(cub.style.eyeSet, "sleepy")
         XCTAssertEqual(AliveMolibooResidentFigure.resolve(dna: dna("orb", eyes: "???"))?.style.eyeSet,
                        "round", "unknown eyes stay round, never invented")
@@ -273,5 +274,55 @@ final class AliveMolibooRigTests: XCTestCase {
             movement: .run, reduceMotion: true, words: wisp.words)).isStill)
         XCTAssertFalse(AliveMolibooBehaviour.plan(AliveMolibooContext(
             movement: .run, lowPower: true, words: wisp.words)).allowsRoaming)
+    }
+
+    // MARK: - 2026-12-13 art overhaul
+
+    func testCrestAndShadowNeverClip() {
+        for size in [CGSize(width: 248, height: 248), CGSize(width: 180, height: 180),
+                     CGSize(width: 360, height: 292)] {
+            let b = AliveMolibooRigRenderer.figureBounds(in: size, largeFigure: true)
+            XCTAssertGreaterThanOrEqual(b.minY, 0, "crest + idle bob clip in \(size)")
+            XCTAssertLessThanOrEqual(b.maxY, size.height, "shadow clips in \(size)")
+            XCTAssertGreaterThanOrEqual(b.minX, 0)
+            XCTAssertLessThanOrEqual(b.maxX, size.width)
+        }
+    }
+
+    func testDerivedPaletteBoundsForHardDNA() throws {
+        // Andrei's green/yellow, pale-on-pale, same-hue, dark, violet.
+        for (p, sec, a) in [("#63D67B", "#2E8B6B", "#F6CE5A"), ("#F2F2E8", "#FFFFFF", "#FFE08A"),
+                            ("#5CC8E8", "#5CC8E8", "#5CC8E8"), ("#23233F", "#101020", "#FF8AC2"),
+                            ("#8A6BE8", "#3A3FA8", "#FF8AC2")] {
+            let pal = AliveMolibooPalette(primary: try XCTUnwrap(MolibooRGB(hex: p)),
+                                          secondary: try XCTUnwrap(MolibooRGB(hex: sec)),
+                                          accent: try XCTUnwrap(MolibooRGB(hex: a)))
+            XCTAssertGreaterThan(pal.light.luminance, pal.mid.luminance, p)
+            XCTAssertLessThan(pal.dark.luminance, pal.mid.luminance - 0.03, "shading inverts for \(p)")
+            XCTAssertLessThan(pal.outline.luminance, pal.dark.luminance + 0.01, p)
+            XCTAssertGreaterThan(pal.belly.luminance, pal.mid.luminance, p)
+            XCTAssertGreaterThan(pal.blush.red, pal.blush.green, "blush stays warm")
+        }
+    }
+
+    func testNoBrowsAtRestAndFamilyTruth() throws {
+        XCTAssertFalse(AliveMolibooRigRenderer.showsBrows(slots: ["eyeL": "eyeBead", "eyeR": "eyeBead"]))
+        XCTAssertFalse(AliveMolibooRigRenderer.showsBrows(slots: ["eyeL": "eyeHappy", "eyeR": "eyeHappy"]))
+        XCTAssertFalse(AliveMolibooRigRenderer.showsBrows(slots: ["eyeL": "eyeNarrow", "eyeR": "eyeNarrow"]),
+                       "sleepy has no brows")
+        XCTAssertTrue(AliveMolibooRigRenderer.showsBrows(slots: ["eyeL": "eyeNarrow", "eyeR": "eyeBead"]),
+                      "tease only")
+        func rig(_ n: String) throws -> MolibooRig {
+            try MolibooRig.decode(repoFile("Tools/moliboo/rig/examples/\(n).rig.json"))
+        }
+        let wisp = try rig("wisp-drop")
+        XCTAssertFalse(wisp.bones.contains { $0.id.hasPrefix("foot") || $0.id.hasPrefix("arm") },
+                       "a wisp never grows legs or arms")
+        for name in ["floating-blob", "sprite-winged", "cub"] {
+            let r = try rig(name)
+            XCTAssertTrue(Set(["armL", "armR"]).isSubset(of: Set(r.bones.map(\.id))), "\(name) paws")
+        }
+        XCTAssertFalse(try rig("floating-blob").bones.contains { $0.id.hasPrefix("foot") },
+                       "floating hovers; its shadow does the ground")
     }
 }

@@ -38,7 +38,7 @@
       "parent": "body",
       "rest": {
         "x": 0,
-        "y": -0.06
+        "y": 0
       },
       "limits": {
         "rotationDeg": [
@@ -51,32 +51,32 @@
       "id": "eyeL",
       "parent": "face",
       "rest": {
-        "x": -0.18,
-        "y": -0.05
+        "x": -0.185,
+        "y": -0.01
       }
     },
     {
       "id": "eyeR",
       "parent": "face",
       "rest": {
-        "x": 0.18,
-        "y": -0.05
+        "x": 0.185,
+        "y": -0.01
       }
     },
     {
       "id": "browL",
       "parent": "face",
       "rest": {
-        "x": -0.18,
-        "y": -0.17
+        "x": -0.185,
+        "y": -0.15
       }
     },
     {
       "id": "browR",
       "parent": "face",
       "rest": {
-        "x": 0.18,
-        "y": -0.17
+        "x": 0.185,
+        "y": -0.15
       }
     },
     {
@@ -84,7 +84,7 @@
       "parent": "face",
       "rest": {
         "x": 0,
-        "y": 0.1
+        "y": 0.15
       }
     },
     {
@@ -92,7 +92,8 @@
       "parent": "body",
       "rest": {
         "x": -0.46,
-        "y": 0.12
+        "y": 0.2,
+        "rotationDeg": -30
       },
       "limits": {
         "rotationDeg": [
@@ -106,7 +107,8 @@
       "parent": "body",
       "rest": {
         "x": 0.46,
-        "y": 0.12
+        "y": 0.2,
+        "rotationDeg": 30
       },
       "limits": {
         "rotationDeg": [
@@ -135,7 +137,7 @@
       "id": "footL",
       "parent": "root",
       "rest": {
-        "x": -0.2,
+        "x": -0.25,
         "y": 0.5
       },
       "limits": {
@@ -149,7 +151,7 @@
       "id": "footR",
       "parent": "root",
       "rest": {
-        "x": 0.2,
+        "x": 0.25,
         "y": 0.5
       },
       "limits": {
@@ -163,8 +165,8 @@
       "id": "earL",
       "parent": "body",
       "rest": {
-        "x": -0.32,
-        "y": -0.38
+        "x": -0.36,
+        "y": -0.4
       },
       "limits": {
         "rotationDeg": [
@@ -177,8 +179,8 @@
       "id": "earR",
       "parent": "body",
       "rest": {
-        "x": 0.32,
-        "y": -0.38
+        "x": 0.36,
+        "y": -0.4
       },
       "limits": {
         "rotationDeg": [
@@ -209,7 +211,7 @@
       "kind": "nativeShape",
       "ref": "native:ellipse",
       "size": [
-        0.96,
+        1.04,
         0.86
       ],
       "paletteRole": "mid"
@@ -219,8 +221,8 @@
       "kind": "nativeShape",
       "ref": "native:eye/bead",
       "size": [
-        0.17,
-        0.2
+        0.15,
+        0.21
       ],
       "paletteRole": "iris"
     },
@@ -229,8 +231,8 @@
       "kind": "nativeShape",
       "ref": "native:eye/happy",
       "size": [
-        0.17,
-        0.09
+        0.16,
+        0.1
       ],
       "paletteRole": "outline"
     },
@@ -239,8 +241,8 @@
       "kind": "nativeShape",
       "ref": "native:eye/narrow",
       "size": [
-        0.17,
-        0.07
+        0.16,
+        0.08
       ],
       "paletteRole": "outline"
     },
@@ -249,8 +251,8 @@
       "kind": "nativeShape",
       "ref": "native:mouth/smile",
       "size": [
-        0.17,
-        0.07
+        0.115,
+        0.095
       ],
       "paletteRole": "outline"
     },
@@ -259,8 +261,8 @@
       "kind": "nativeShape",
       "ref": "native:mouth/open-smile",
       "size": [
-        0.19,
-        0.11
+        0.16,
+        0.13
       ],
       "paletteRole": "outline"
     },
@@ -270,7 +272,7 @@
       "ref": "native:mouth/small",
       "size": [
         0.08,
-        0.03
+        0.04
       ],
       "paletteRole": "outline"
     },
@@ -279,7 +281,7 @@
       "kind": "nativeShape",
       "ref": "native:brow",
       "size": [
-        0.14,
+        0.12,
         0.03
       ],
       "paletteRole": "outline"
@@ -290,7 +292,7 @@
       "ref": "native:ellipse",
       "size": [
         0.14,
-        0.24
+        0.26
       ],
       "paletteRole": "dark"
     },
@@ -299,8 +301,8 @@
       "kind": "nativeShape",
       "ref": "native:ellipse",
       "size": [
-        0.22,
-        0.1
+        0.27,
+        0.13
       ],
       "paletteRole": "dark"
     },
@@ -309,8 +311,8 @@
       "kind": "nativeShape",
       "ref": "native:ear",
       "size": [
-        0.24,
-        0.24
+        0.27,
+        0.27
       ],
       "paletteRole": "dark"
     },
@@ -365,13 +367,13 @@
     {
       "id": "armL",
       "bone": "armL",
-      "drawOrder": -5,
+      "drawOrder": 10,
       "defaultPart": "armNub"
     },
     {
       "id": "armR",
       "bone": "armR",
-      "drawOrder": -5,
+      "drawOrder": 10,
       "defaultPart": "armNub"
     },
     {
@@ -2080,6 +2082,6 @@
   },
   "provenance": {
     "source": "A3 DNA cub family from A1 audit: upright eared cub, paws ears and tail as real bones",
-    "artStatus": "first resident art, not final; charm judged on phone"
+    "artStatus": "2026-12-13 soft-shaded art overhaul: lower wider face, paws/fins, no rest brows; charm judged on phone"
   }
 }

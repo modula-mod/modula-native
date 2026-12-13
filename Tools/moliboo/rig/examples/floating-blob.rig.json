@@ -4,7 +4,8 @@
   "id": "floating-blob",
   "family": "floatingBlob",
   "modules": [
-    "crest"
+    "crest",
+    "fins"
   ],
   "bones": [
     {
@@ -37,7 +38,7 @@
       "parent": "body",
       "rest": {
         "x": 0,
-        "y": -0.02
+        "y": 0
       },
       "limits": {
         "rotationDeg": [
@@ -50,23 +51,23 @@
       "id": "eyeL",
       "parent": "face",
       "rest": {
-        "x": -0.16,
-        "y": -0.04
+        "x": -0.185,
+        "y": -0.01
       }
     },
     {
       "id": "eyeR",
       "parent": "face",
       "rest": {
-        "x": 0.16,
-        "y": -0.04
+        "x": 0.185,
+        "y": -0.01
       }
     },
     {
       "id": "browL",
       "parent": "face",
       "rest": {
-        "x": -0.16,
+        "x": -0.185,
         "y": -0.15
       }
     },
@@ -74,7 +75,7 @@
       "id": "browR",
       "parent": "face",
       "rest": {
-        "x": 0.16,
+        "x": 0.185,
         "y": -0.15
       }
     },
@@ -83,7 +84,7 @@
       "parent": "face",
       "rest": {
         "x": 0,
-        "y": 0.1
+        "y": 0.15
       }
     },
     {
@@ -91,12 +92,42 @@
       "parent": "body",
       "rest": {
         "x": 0,
-        "y": -0.47
+        "y": -0.6
       },
       "limits": {
         "rotationDeg": [
           -24,
           24
+        ]
+      }
+    },
+    {
+      "id": "armL",
+      "parent": "body",
+      "rest": {
+        "x": -0.46,
+        "y": 0.2,
+        "rotationDeg": -30
+      },
+      "limits": {
+        "rotationDeg": [
+          -130,
+          130
+        ]
+      }
+    },
+    {
+      "id": "armR",
+      "parent": "body",
+      "rest": {
+        "x": 0.46,
+        "y": 0.2,
+        "rotationDeg": 30
+      },
+      "limits": {
+        "rotationDeg": [
+          -130,
+          130
         ]
       }
     }
@@ -107,7 +138,7 @@
       "kind": "nativeShape",
       "ref": "native:ellipse",
       "size": [
-        0.96,
+        1.04,
         0.86
       ],
       "paletteRole": "mid"
@@ -117,8 +148,8 @@
       "kind": "nativeShape",
       "ref": "native:eye/bead",
       "size": [
-        0.17,
-        0.2
+        0.15,
+        0.21
       ],
       "paletteRole": "iris"
     },
@@ -127,8 +158,8 @@
       "kind": "nativeShape",
       "ref": "native:eye/happy",
       "size": [
-        0.17,
-        0.09
+        0.16,
+        0.1
       ],
       "paletteRole": "outline"
     },
@@ -137,8 +168,8 @@
       "kind": "nativeShape",
       "ref": "native:eye/narrow",
       "size": [
-        0.17,
-        0.07
+        0.16,
+        0.08
       ],
       "paletteRole": "outline"
     },
@@ -147,8 +178,8 @@
       "kind": "nativeShape",
       "ref": "native:mouth/smile",
       "size": [
-        0.17,
-        0.07
+        0.115,
+        0.095
       ],
       "paletteRole": "outline"
     },
@@ -157,8 +188,8 @@
       "kind": "nativeShape",
       "ref": "native:mouth/open-smile",
       "size": [
-        0.19,
-        0.11
+        0.16,
+        0.13
       ],
       "paletteRole": "outline"
     },
@@ -168,7 +199,7 @@
       "ref": "native:mouth/small",
       "size": [
         0.08,
-        0.03
+        0.04
       ],
       "paletteRole": "outline"
     },
@@ -177,7 +208,7 @@
       "kind": "nativeShape",
       "ref": "native:brow",
       "size": [
-        0.14,
+        0.12,
         0.03
       ],
       "paletteRole": "outline"
@@ -187,10 +218,20 @@
       "kind": "nativeShape",
       "ref": "native:crest",
       "size": [
-        0.16,
-        0.16
+        0.165,
+        0.21
       ],
       "paletteRole": "accent"
+    },
+    {
+      "id": "armNub",
+      "kind": "nativeShape",
+      "ref": "native:ellipse",
+      "size": [
+        0.14,
+        0.26
+      ],
+      "paletteRole": "dark"
     }
   ],
   "slots": [
@@ -235,6 +276,18 @@
       "bone": "crest",
       "drawOrder": 15,
       "defaultPart": "crestOrb"
+    },
+    {
+      "id": "armL",
+      "bone": "armL",
+      "drawOrder": 10,
+      "defaultPart": "armNub"
+    },
+    {
+      "id": "armR",
+      "bone": "armR",
+      "drawOrder": 10,
+      "defaultPart": "armNub"
     }
   ],
   "anchors": [
@@ -435,6 +488,48 @@
             {
               "t": 1.7,
               "v": 8,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 3.4,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armL",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.7,
+              "v": 7,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 3.4,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armR",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.7,
+              "v": -7,
               "ease": "easeInOut"
             },
             {
@@ -1199,6 +1294,6 @@
   },
   "provenance": {
     "source": "A3 DNA floating family from A1 audit: puff and orb share a skeleton, palette and personality differ",
-    "artStatus": "first resident art, not final; charm judged on phone"
+    "artStatus": "2026-12-13 soft-shaded art overhaul: lower wider face, paws/fins, no rest brows; charm judged on phone"
   }
 }
