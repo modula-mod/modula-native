@@ -71,18 +71,44 @@ final class MascotContext {
 @MainActor
 final class MascotSound {
     static let shared = MascotSound()
-    enum Cue: String, CaseIterable { case hop, pick, send, wake, tick, pop }
+    enum Cue: String, CaseIterable {
+        case hop, pick, send, wake, tick, pop
+
+        /// The voice cue the shared gate judges this legacy cue as, so
+        /// its rate limit and Reduce Motion rule are the real ones: a
+        /// hop is motion, a tick is a small repeated sound.
+        var gateCue: MolibooVoiceCue {
+            switch self {
+            case .hop: .jump
+            case .pick: .sticker
+            case .send: .play
+            case .wake: .wake
+            case .tick: .sniff
+            case .pop: .boop
+            }
+        }
+    }
 
     /// One off switch for every Moliboo sound: the account-keyed voice
     /// settings, which inherit the old device toggle on first activation.
     var enabled: Bool { MolibooSoundSettingsStore.shared.settings.enabled }
 
-    /// Synthesis lives in `ModulaSoundSynthesiser` (the design system's one
-    /// engine); the mascot keeps its six cues, its own "Moliboo sounds" toggle
-    /// and identical tones.
-    func play(_ cue: Cue) {
-        guard enabled else { return }
-        ModulaSoundSynthesiser.shared.play(key: "mascot.\(cue.rawValue)", tones: Self.tones(cue))
+    /// The mascot keeps its six cues and their tones, but there is no
+    /// private door to the synthesiser: every call site goes through
+    /// the voice's one admission -- the account's volume and off
+    /// switch, the resident's Focus posture, Do Not Disturb, the
+    /// server Invisible mask (quiet until the shared fence session
+    /// confirms it, and on failure), Reduce Motion, Low Power,
+    /// VoiceOver and the scene. Call sites that sound unasked pass
+    /// .ambient and are fenced harder, like ambient life.
+    func play(_ cue: Cue, origin: MolibooSoundOrigin = .direct) {
+        MolibooSounds.playFenced(
+            key: "mascot.\(cue.rawValue)", gateCue: cue.gateCue, origin: origin,
+            tones: Self.tones(cue),
+            fences: MolibooSoundFenceSession.shared.fences(
+                registryID: MolibooResidentCenter.shared.state.companion?.registryID,
+                reduceMotion: UIAccessibility.isReduceMotionEnabled,
+                sceneActive: UIApplication.shared.applicationState == .active))
     }
 
     private static func tones(_ cue: Cue) -> [ModulaSynthTone] {
@@ -514,7 +540,7 @@ struct ModulaComposerMascot: View {
                 if new && !old { sent() }
             }
             .onChange(of: touch != nil) { _, touching in if touching { wake() } }
-            .onChange(of: context.chargeTick) { _, _ in brain.react(.happy); brain.burst(.sparkle); MascotSound.shared.play(.wake) }
+            .onChange(of: context.chargeTick) { _, _ in brain.react(.happy); brain.burst(.sparkle); MascotSound.shared.play(.wake, origin: .ambient) }
             .onChange(of: colorScheme) { _, _ in brain.react(.surprised) }
             .task(id: busy) {
                 // Soft thinking tick while generating / sending.
@@ -522,7 +548,7 @@ struct ModulaComposerMascot: View {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(1100))
                     guard !Task.isCancelled else { break }
-                    MascotSound.shared.play(.tick)
+                    MascotSound.shared.play(.tick, origin: .ambient)
                 }
             }
             .accessibilityElement()

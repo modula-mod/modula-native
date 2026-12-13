@@ -210,4 +210,121 @@ final class MolibooVoiceScenesTests: XCTestCase {
         XCTAssertEqual(MolibooSoundFenceResolver.mode(registryID: nil, store: store), .companion)
         XCTAssertEqual(MolibooSoundFenceResolver.mode(registryID: "", store: store), .companion)
     }
+
+    @MainActor
+    func testSoundFenceSessionFailsClosedUntilConfirmedAndOnFailure() async {
+        struct Offline: Error {}
+        let preferences: JSONValue = .object([
+            "enabled": .bool(true), "categories": .object([:]),
+            "quietHours": .object([
+                "enabled": .bool(false), "start": .string("22:00"),
+                "end": .string("07:00"), "timezone": .string("UTC"),
+                "manualActive": .bool(false), "manualUntil": .null,
+                "activeNow": .bool(false), "effectiveEndsAt": .null]),
+            "version": .number(1), "updatedAt": .string("2000-01-01T00:00:00.000Z")])
+        func readBack(invisible: Bool) -> MolibooSoundFenceSession.Transport {
+            { _, path, _ in
+                if path == FocusSession.focusPath {
+                    return .object(["invisible": .bool(invisible), "idlePinned": .bool(false),
+                                    "effectiveStatus": .string(invisible ? "invisible" : "online")])
+                }
+                return preferences
+            }
+        }
+        func fences(_ session: MolibooSoundFenceSession) -> MolibooSoundFences {
+            session.fences(registryID: nil, reduceMotion: false, sceneActive: true)
+        }
+        // Unconfirmed is quiet in the gate itself, direct or ambient.
+        for origin in [MolibooSoundOrigin.direct, .care, .ambient] {
+            XCTAssertFalse(MolibooSoundGate.shouldSound(
+                cue: .boop, origin: origin, enabled: true, volume: 0.8,
+                fences: MolibooSoundFences(serverFocusUnconfirmed: true),
+                secondsSinceSameCue: nil))
+        }
+        let session = MolibooSoundFenceSession()
+        XCTAssertTrue(fences(session).serverFocusUnconfirmed,
+                      "quiet before any load, never a guessed online")
+        await session.load(accountID: "a1") { _, _, _ in throw Offline() }
+        XCTAssertTrue(fences(session).serverFocusUnconfirmed, "quiet on failure")
+        // A Focus answer without the Quiet Hours read-back is not a
+        // confirmation either.
+        await session.load(accountID: "a1") { _, path, _ in
+            if path == FocusSession.focusPath {
+                return .object(["invisible": .bool(false), "idlePinned": .bool(false),
+                                "effectiveStatus": .string("online")])
+            }
+            throw Offline()
+        }
+        XCTAssertTrue(fences(session).serverFocusUnconfirmed)
+        await session.load(accountID: "a1", transport: readBack(invisible: false))
+        XCTAssertFalse(fences(session).serverFocusUnconfirmed)
+        // A failed reload drops the earlier success rather than
+        // sounding on a state the server may have moved past.
+        await session.load(accountID: "a1") { _, _, _ in throw Offline() }
+        XCTAssertTrue(fences(session).serverFocusUnconfirmed)
+        await session.load(accountID: "a1", transport: readBack(invisible: true))
+        XCTAssertFalse(fences(session).serverFocusUnconfirmed)
+        XCTAssertTrue(fences(session).focusOrDND, "the confirmed Invisible mask")
+        // Another account starts unconfirmed; nobody is quiet too.
+        session.activate(accountID: "a2")
+        XCTAssertTrue(fences(session).serverFocusUnconfirmed)
+        await session.load(accountID: nil, transport: readBack(invisible: false))
+        XCTAssertTrue(fences(session).serverFocusUnconfirmed)
+        // A tab-bar confirmation never confirms an unconfirmed session,
+        // and only ever lands for its own account.
+        session.activate(accountID: "a1")
+        session.adoptConfirmedFocus(
+            PresenceFocus(invisible: false, idlePinned: false, effectiveStatus: .online),
+            accountID: "a1")
+        XCTAssertTrue(fences(session).serverFocusUnconfirmed)
+        XCTAssertNil(session.focus)
+        await session.load(accountID: "a1", transport: readBack(invisible: false))
+        session.adoptConfirmedFocus(
+            PresenceFocus(invisible: true, idlePinned: false, effectiveStatus: .invisible),
+            accountID: "someone-else")
+        XCTAssertEqual(session.focus?.invisible, false, "another account's state never lands")
+        session.adoptConfirmedFocus(
+            PresenceFocus(invisible: true, idlePinned: false, effectiveStatus: .invisible),
+            accountID: "a1")
+        XCTAssertTrue(fences(session).focusOrDND,
+                      "turning Invisible on quiets cues at once")
+    }
+
+    @MainActor
+    func testLegacyMascotCuesShareTheGateAndVolume() {
+        // Every legacy cue is judged as a real voice cue: a hop is
+        // motion, so Reduce Motion holds it like a jump.
+        XCTAssertEqual(MascotSound.Cue.allCases.count, 6)
+        XCTAssertEqual(MascotSound.Cue.hop.gateCue, .jump)
+        XCTAssertEqual(MascotSound.Cue.pop.gateCue, .boop)
+        XCTAssertEqual(MascotSound.Cue.tick.gateCue, .sniff)
+        for cue in MascotSound.Cue.allCases {
+            for fenced in [MolibooSoundFences(focusOrDND: true),
+                           MolibooSoundFences(serverFocusUnconfirmed: true),
+                           MolibooSoundFences(voiceOver: true),
+                           MolibooSoundFences(sceneActive: false)] {
+                XCTAssertFalse(MolibooSoundGate.shouldSound(
+                    cue: cue.gateCue, origin: .direct, enabled: true, volume: 0.8,
+                    fences: fenced, secondsSinceSameCue: nil), cue.rawValue)
+            }
+            XCTAssertFalse(MolibooSoundGate.shouldSound(
+                cue: cue.gateCue, origin: .direct, enabled: true, volume: 0,
+                fences: MolibooSoundFences(), secondsSinceSameCue: nil), cue.rawValue)
+            XCTAssertFalse(MolibooSoundGate.shouldSound(
+                cue: cue.gateCue, origin: .ambient, enabled: true, volume: 0.8,
+                fences: MolibooSoundFences(lowPower: true),
+                secondsSinceSameCue: nil), cue.rawValue)
+        }
+        XCTAssertFalse(MolibooSoundGate.shouldSound(
+            cue: MascotSound.Cue.hop.gateCue, origin: .direct, enabled: true, volume: 0.8,
+            fences: MolibooSoundFences(reduceMotion: true), secondsSinceSameCue: nil))
+        // The account's volume scales the tones, and the buffer key
+        // bucket moves with it so no old buffer replays louder.
+        let tones = [ModulaSynthTone(from: 520, to: 880, dur: 0.09, gain: 0.32)]
+        XCTAssertEqual(MolibooSounds.scaled(tones, volume: 1), tones)
+        XCTAssertEqual(MolibooSounds.scaled(tones, volume: 0.5)[0].gain,
+                       0.32 * pow(0.5, 1.4), accuracy: 0.000001)
+        XCTAssertLessThan(MolibooSounds.scaled(tones, volume: 0.5)[0].gain, 0.32)
+        XCTAssertNotEqual(MolibooSounds.volumeBucket(0.5), MolibooSounds.volumeBucket(1))
+    }
 }

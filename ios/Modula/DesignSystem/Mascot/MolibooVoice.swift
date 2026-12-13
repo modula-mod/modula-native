@@ -51,6 +51,12 @@ struct MolibooSoundFences: Equatable, Sendable {
     var lowPower = false
     var voiceOver = false
     var sceneActive = true
+    /// The server Focus read-back has not confirmed a state for this
+    /// account yet, or its load failed. Invisible lives only on the
+    /// server, so unconfirmed means quiet -- never a guessed online.
+    /// Kept apart from focusOrDND so a motion surface reading that
+    /// fence is never told a Focus state nobody confirmed.
+    var serverFocusUnconfirmed = false
 }
 
 /// The one pure decision, tested without audio hardware.
@@ -60,7 +66,8 @@ enum MolibooSoundGate {
                             fences: MolibooSoundFences,
                             secondsSinceSameCue: TimeInterval?,
                             ambientProtected: Bool = false) -> Bool {
-        guard enabled, volume > 0.001, fences.sceneActive, !fences.voiceOver else { return false }
+        guard enabled, volume > 0.001, fences.sceneActive, !fences.voiceOver,
+              !fences.serverFocusUnconfirmed else { return false }
         // Focus and Do Not Disturb mean quiet, without exception.
         guard !fences.focusOrDND else { return false }
         // Falling asleep may sigh once; a dozing Moliboo makes no other sound.
@@ -337,25 +344,79 @@ enum MolibooSoundFenceResolver {
 }
 
 /// One surface's read of the server Focus state, for sound fences
-/// only. The same `FocusSession` the tab bar and the World load: a
-/// confirmed load mirrors the server Quiet Hours (Do Not Disturb)
-/// and carries the Invisible mask; a failure leaves the local truth
-/// standing, never a guessed state. Keyed by account, so nothing
-/// confirmed for one identity fences the next.
+/// only. It reads the same two canonical endpoints the tab bar and
+/// the World load: a confirmed load mirrors the server Quiet Hours
+/// (Do Not Disturb) and carries the Invisible mask. It FAILS CLOSED:
+/// until both read-backs confirm a state for this account -- and on
+/// any failure, including a reload after an earlier success -- the
+/// fence is unconfirmed and the gate stays quiet, because Invisible
+/// exists only on the server and an absent answer is not an online
+/// one. Keyed by account and generation, so nothing confirmed (or
+/// still in flight) for one identity fences the next. The shared
+/// session is loaded with the account for the legacy mascot cues,
+/// which have no surface of their own to load one.
 @MainActor @Observable
 final class MolibooSoundFenceSession {
-    private let session = FocusSession()
+    static let shared = MolibooSoundFenceSession()
+    typealias Transport = FocusSession.Transport
+
+    private(set) var focus: PresenceFocus?
+    private(set) var serverConfirmed = false
     private var accountID: String?
+    private var generation = 0
+
+    /// Synchronous bind, called from the account-change funnel before
+    /// any load is scheduled: the departed identity's confirmed state
+    /// stops fencing (or unfencing) sounds in the same instant.
+    func activate(accountID: String) {
+        guard !accountID.isEmpty, self.accountID != accountID else { return }
+        generation += 1
+        self.accountID = accountID; focus = nil; serverConfirmed = false
+    }
+
+    func resetForAccountChange() {
+        generation += 1
+        accountID = nil; focus = nil; serverConfirmed = false
+    }
 
     func load(client: GreenfieldClient, accountID: String?) async {
-        guard let accountID, !accountID.isEmpty else {
-            session.reset(); self.accountID = nil; return
-        }
-        if self.accountID != accountID { session.reset(); self.accountID = accountID }
-        session.transport = { @MainActor (method, path, body) in
+        await load(accountID: accountID) { @MainActor (method, path, body) in
             try await client.authenticatedJSON(method, path: path, body: body)
         }
-        await session.load()
+    }
+
+    func load(accountID: String?, transport: Transport) async {
+        guard let accountID, !accountID.isEmpty else { resetForAccountChange(); return }
+        activate(accountID: accountID)
+        // Every load re-earns its confirmation: quiet while it is in
+        // flight, and a failure drops the earlier state rather than
+        // sounding on a read-back the server may have moved past.
+        generation += 1
+        let token = generation
+        focus = nil; serverConfirmed = false
+        do {
+            let focusValue = try await transport("GET", FocusSession.focusPath, nil)
+            let decodedFocus = try GreenfieldValueDecoder.decode(PresenceFocus.self, from: focusValue)
+            let preferencesValue = try await transport("GET", PushAPI.preferences, nil)
+            let preferences = try GreenfieldValueDecoder.decode(PushPreferences.self, from: preferencesValue)
+            guard token == generation, self.accountID == accountID else { return }
+            QuietHoursWindow.mirror(preferences.quietHours)
+            focus = decodedFocus; serverConfirmed = true
+        } catch {
+            guard token == generation, self.accountID == accountID else { return }
+            focus = nil; serverConfirmed = false
+        }
+    }
+
+    /// A Focus change the tab bar just had the server confirm, for the
+    /// same account this session already confirmed: turning Invisible
+    /// on quiets the legacy cues at once, not at the next load. It
+    /// never confirms an unconfirmed session on its own -- the Quiet
+    /// Hours read-back is still owed.
+    func adoptConfirmedFocus(_ confirmed: PresenceFocus?, accountID: String?) {
+        guard serverConfirmed, let confirmed, let accountID,
+              accountID == self.accountID else { return }
+        focus = confirmed
     }
 
     func fences(registryID: String?, knownFocusOrDND: Bool = false,
@@ -364,12 +425,13 @@ final class MolibooSoundFenceSession {
         MolibooSoundFences(
             focusOrDND: MolibooSoundFenceResolver.focusOrDND(
                 mode: MolibooSoundFenceResolver.mode(registryID: registryID),
-                serverFocus: session.focus,
-                quietActive: session.quietActive(now: now),
+                serverFocus: focus,
+                quietActive: ModulaFocus.quietActive(now: now),
                 known: knownFocusOrDND),
             reduceMotion: reduceMotion,
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            sceneActive: sceneActive)
+            sceneActive: sceneActive,
+            serverFocusUnconfirmed: !serverConfirmed)
     }
 }
 
@@ -386,14 +448,21 @@ enum MolibooSounds {
     private static var lastAt: [MolibooVoiceCue: Date] = [:]
     private static var protectedUntil: Date?
 
-    /// Fences are required: there is no default that could quietly
-    /// bypass Focus, Do Not Disturb or Invisible. The stage passes
-    /// its own, every other surface a `MolibooSoundFenceSession`'s.
-    static func play(_ cue: MolibooVoiceCue, voice: MolibooVoice?,
-                     origin: MolibooSoundOrigin = .direct,
-                     fences: MolibooSoundFences,
-                     travelSeconds: Double = 0, now: Date = Date()) {
-        guard let voice else { return }
+    /// Tones at the person's volume, and the cache bucket that volume
+    /// falls in: the synthesiser caches buffers by key, so a changed
+    /// volume must never replay the old buffer.
+    static func scaled(_ tones: [ModulaSynthTone], volume: Double) -> [ModulaSynthTone] {
+        tones.map { var t = $0; t.gain *= pow(volume, 1.4); return t }
+    }
+    static func volumeBucket(_ volume: Double) -> Int { Int(volume * 20) }
+
+    /// The one admission every Moliboo sound passes, voice and legacy
+    /// mascot cue alike: the account's enabled and volume, Focus, Do
+    /// Not Disturb, Invisible, an unconfirmed server Focus, dozing,
+    /// Reduce Motion, Low Power, VoiceOver, the scene, the cue's rate
+    /// limit and ambient protection. Nil is quiet.
+    private static func admit(cue: MolibooVoiceCue, origin: MolibooSoundOrigin,
+                              fences: MolibooSoundFences, now: Date) -> MolibooSoundSettings? {
         var fences = fences
         // The mirrored Quiet Hours truth is merged here too, so a
         // fence resolved a moment before the window starts still
@@ -405,18 +474,49 @@ enum MolibooSounds {
             cue: cue, origin: origin, enabled: settings.enabled,
             volume: settings.volume, fences: fences,
             secondsSinceSameCue: lastAt[cue].map { now.timeIntervalSince($0) },
-            ambientProtected: protectedUntil.map { $0 > now } ?? false) else { return }
+            ambientProtected: protectedUntil.map { $0 > now } ?? false) else { return nil }
         lastAt[cue] = now
-        let tones = voice.tones(cue, travelSeconds: travelSeconds).map {
-            var t = $0; t.gain *= pow(settings.volume, 1.4); return t
-        }
+        return settings
+    }
+
+    private static func protect(origin: MolibooSoundOrigin, tones: [ModulaSynthTone], now: Date) {
         if origin != .ambient {
             protectedUntil = now.addingTimeInterval(tones.reduce(0) { $0 + $1.dur } + 0.25)
         }
+    }
+
+    /// Fences are required: there is no default that could quietly
+    /// bypass Focus, Do Not Disturb or Invisible. The stage passes
+    /// its own, every other surface a MolibooSoundFenceSession's.
+    static func play(_ cue: MolibooVoiceCue, voice: MolibooVoice?,
+                     origin: MolibooSoundOrigin = .direct,
+                     fences: MolibooSoundFences,
+                     travelSeconds: Double = 0, now: Date = Date()) {
+        guard let voice,
+              let settings = admit(cue: cue, origin: origin, fences: fences, now: now)
+        else { return }
+        let tones = scaled(voice.tones(cue, travelSeconds: travelSeconds),
+                           volume: settings.volume)
+        protect(origin: origin, tones: tones, now: now)
         let steps = cue.isLocomotion ? tones.count : 0
         ModulaSoundSynthesiser.shared.play(
-            key: "moliboo.\(voice.fingerprint).\(cue.rawValue).\(Int(settings.volume * 20)).\(steps)",
+            key: "moliboo.\(voice.fingerprint).\(cue.rawValue).\(volumeBucket(settings.volume)).\(steps)",
             tones: tones)
+    }
+
+    /// A legacy mascot cue's own tones through the same admission as
+    /// the voice, judged as its nearest voice cue: no second door,
+    /// no unscaled volume, no Focus or Invisible bypass.
+    static func playFenced(key: String, gateCue: MolibooVoiceCue,
+                           origin: MolibooSoundOrigin = .direct,
+                           tones: [ModulaSynthTone], fences: MolibooSoundFences,
+                           now: Date = Date()) {
+        guard let settings = admit(cue: gateCue, origin: origin, fences: fences, now: now)
+        else { return }
+        let tones = scaled(tones, volume: settings.volume)
+        protect(origin: origin, tones: tones, now: now)
+        ModulaSoundSynthesiser.shared.play(
+            key: "\(key).\(volumeBucket(settings.volume))", tones: tones)
     }
 }
 
