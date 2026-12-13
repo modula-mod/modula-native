@@ -1472,7 +1472,7 @@ struct PostCommentsView: View {
             assistantHandled.insert(cid)
             assistantBrain.react(.curious)
             assistantBrain.burst(.sparkle)
-            MascotSound.shared.play(.pop)
+            MascotSound.shared.play(.pop, origin: .ambient)
             HapticEngine.shared.play(.selection)
 
             let draftText = await MascotAssistantVoice.draftReply(

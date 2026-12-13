@@ -133,7 +133,14 @@ struct AliveMolibooStagePrototypeView: View {
     let rig: MolibooRig
     var providedName: String?
     var signal: AliveMolibooSignal
+    /// Motion's fence only: what the plan, teasing and roaming read.
     var focusOrDND: Bool
+    /// The full sound fence the owning surface's session resolved,
+    /// unconfirmed included, kept apart from motion so an absent
+    /// server answer quiets the voice without ever telling the
+    /// figure a Focus state nobody confirmed. Unsupplied is
+    /// unconfirmed, and unconfirmed is quiet.
+    var soundFences: MolibooSoundFences
     var style = AliveMolibooFigureStyle()
     var personality = MolibooRigPersonality.neutral
     /// Plan clip id -> this family's clip id (walk -> glide, and so on).
@@ -175,6 +182,9 @@ struct AliveMolibooStagePrototypeView: View {
     var ambientLife = true
     /// Reaction actually drawn, for a parent that owns the VoiceOver element.
     var onReaction: ((String, Double) -> Void)?
+    /// This being's own derived voice, or nil for the prototype, which
+    /// is nobody's Moliboo and stays silent.
+    var voice: MolibooVoice?
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
@@ -218,7 +228,8 @@ struct AliveMolibooStagePrototypeView: View {
     @State private var spriteReactionUntil: Date?
 
     init(rig: MolibooRig, providedName: String? = nil, signal: AliveMolibooSignal = .none,
-         focusOrDND: Bool = false, style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
+         focusOrDND: Bool = false, soundFences: MolibooSoundFences = MolibooSoundFences(),
+         style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
          personality: MolibooRigPersonality = .neutral, clipNames: [String: String] = [:],
          words: AliveMolibooLocomotionWords = .grounded,
          formLabel: String = "Grounded blob · Alive prototype",
@@ -227,11 +238,12 @@ struct AliveMolibooStagePrototypeView: View {
          externalGaze: Double? = nil, dozing: Bool = false,
          transientExpression: AliveMolibooExpression? = nil, bounceToken: Int = 0,
          careReaction: AliveMolibooCareReaction? = nil, outfit: ResidentOutfit = .bare, ambientLife: Bool = true,
-         onReaction: ((String, Double) -> Void)? = nil) {
+         onReaction: ((String, Double) -> Void)? = nil, voice: MolibooVoice? = nil) {
         self.rig = rig
         self.providedName = providedName
         self.signal = signal
         self.focusOrDND = focusOrDND
+        self.soundFences = soundFences
         self.style = style
         self.personality = personality
         self.clipNames = clipNames
@@ -248,9 +260,26 @@ struct AliveMolibooStagePrototypeView: View {
         self.outfit = outfit
         self.ambientLife = ambientLife
         self.onReaction = onReaction
+        self.voice = voice
     }
 
     private var name: String { AliveMolibooNaming.displayName(provided: providedName) }
+
+    /// The fences every sound from this stage is judged by: the
+    /// surface session's full fence -- server Focus, Quiet Hours
+    /// and unconfirmed -- with this stage's own conditions merged
+    /// in, never a fence rebuilt from the motion values, which
+    /// know nothing the server has not confirmed.
+    private var stageSoundFences: MolibooSoundFences {
+        soundFences.mergingStage(quietHoursSignal: signal == .quietHours,
+                                 dozing: dozing, reduceMotion: reduceMotion,
+                                 lowPower: lowPower, sceneActive: scenePhase == .active)
+    }
+    private func sound(_ cue: MolibooVoiceCue, _ origin: MolibooSoundOrigin,
+                       travelSeconds: Double = 0) {
+        MolibooSounds.play(cue, voice: voice, origin: origin,
+                           fences: stageSoundFences, travelSeconds: travelSeconds)
+    }
 
     /// Whether the behaviour plan would let this figure roam right now.
     /// Asked of the plan itself (as a walk, a travelling
@@ -321,7 +350,7 @@ struct AliveMolibooStagePrototypeView: View {
             if !permitted { settle() }
         }
                 .onChange(of: dozing) { was, isDozing in
-            if isDozing { settle(); spriteReaction = nil; spriteReactionUntil = nil }
+            if isDozing { settle(); spriteReaction = nil; spriteReactionUntil = nil; sound(.sleep, .ambient) }
             else if was, compact, !signal.isReal, !focusOrDND { react(.wakeStretch) }
         }
         .onChange(of: focusOrDND) { _, fenced in
@@ -343,19 +372,17 @@ struct AliveMolibooStagePrototypeView: View {
             guard compact, !dozing, !signal.isReal, let care else { return }
             lastInteractionAt = Date(); ignoredTeases = 0; settle()
             switch care.kind {
-            case .dance: react(.dance, cycles: 2)
-            case .feed: react(.munch)
-            case .cuddle: react(.nuzzle)
-            case .bath: react(.shakeDry)
+            case .dance: react(.dance, cycles: 2, origin: .care)
+            case .feed: react(.munch, origin: .care)
+            case .cuddle: react(.nuzzle, origin: .care)
+            case .bath: react(.bathBubbles, origin: .care)
             }
         }
         .onChange(of: bounceToken) { _, _ in
             guard compact, !dozing, !signal.isReal else { return }
             lastInteractionAt = Date()
             ignoredTeases = 0
-            settle()
-            movement = .jump
-            movementStartedAt = Date()
+            startJump(origin: .direct)
         }
         .task(id: ambientFences) { await runAmbient(fences: ambientFences) }
     }
@@ -412,7 +439,12 @@ struct AliveMolibooStagePrototypeView: View {
                 if ![.sleepy, .shy].contains(fences.restingExpression) {
                     show(.smile, for: beat.expressionSeconds)
                 }
-                react(.wave)
+                react(.wave, sound: false)   // never a sound on load
+            } else if let flourish = MolibooLife.flourish(index: ambientIndex, beat: beat,
+                                                          spriteCapable: spriteCapable) {
+                settle()
+                show(beat.expression, for: beat.expressionSeconds)
+                react(flourish, origin: .ambient)
             } else {
                 applyAmbient(beat)
             }
@@ -439,14 +471,13 @@ struct AliveMolibooStagePrototypeView: View {
         case .walk, .run:
             if let target = beat.targetFraction {
                 travel(toFraction: target, fast: beat.movement == .run,
-                       duration: beat.travelSeconds)
+                       duration: beat.travelSeconds, origin: .ambient)
             }
         case .jump:
-            settle()
-            movement = .jump
-            movementStartedAt = Date()
+            startJump(origin: .ambient, laughing: beat.expression == .laugh)
         case .rest:
             settle()
+            if beat.expression == .tease { sound(.tease, .ambient) }
         }
         show(beat.expression, for: beat.expressionSeconds)
     }
@@ -483,6 +514,15 @@ struct AliveMolibooStagePrototypeView: View {
                                                         time: timeline.date.timeIntervalSinceReferenceDate,
                                                         animated: !reduceMotion, lowPower: lowPower))
                         }
+                        var effects = context
+                        MolibooStageEffects.draw(
+                            state: signal.isReal || dozing ? nil
+                                : MolibooLife.drawnReaction(spriteReaction,
+                                                            spriteCapable: scene.sprite != nil),
+                            startedAt: spriteReactionStartedAt, until: spriteReactionUntil,
+                            at: timeline.date, centreFraction: scene.centreFraction,
+                            size: size, largeFigure: compact,
+                            still: reduceMotion || lowPower, in: &effects)
                     }
                     .accessibilityLabel("\(name). \(scene.statusLabel).")
                     if !compact { Text(scene.statusLabel)
@@ -757,7 +797,11 @@ struct AliveMolibooStagePrototypeView: View {
         gazeChangedAt = Date()
     }
 
-    private func react(_ state: MolibooSpriteState, cycles: Double = 1) {
+    private func react(_ state: MolibooSpriteState, cycles: Double = 1,
+                       origin: MolibooSoundOrigin = .direct, sound audible: Bool = true) {
+        // No sprite figure, no sprite-only reaction: never a spin
+        // sound or sparkles around a rig that is standing still.
+        guard MolibooLife.mayReact(state, spriteCapable: spriteCapable) else { return }
         spriteReaction = state
         spriteReactionStartedAt = Date()
         // The window is the clip's real wall-clock length at this
@@ -769,6 +813,7 @@ struct AliveMolibooStagePrototypeView: View {
                                                    lowPower: lowPower, cycles: cycles) + 0.15
         spriteReactionUntil = Date().addingTimeInterval(span)
         if spriteCapable { onReaction?(state.label, span) }
+        if audible, let cue = MolibooLife.cue(for: state) { sound(cue, origin) }
     }
 
     private func apply(_ response: AliveMolibooBehaviour.TouchResponse, for seconds: Double) {
@@ -779,7 +824,8 @@ struct AliveMolibooStagePrototypeView: View {
         impulseAt = Date()
     }
 
-    private func travel(toFraction destination: Double, fast: Bool?, duration: Double? = nil) {
+    private func travel(toFraction destination: Double, fast: Bool?, duration: Double? = nil,
+                        origin: MolibooSoundOrigin = .direct) {
         // The plan decides, not the caller: no control, gesture or
         // ambient beat can start a journey the plan forbids.
         guard roamingPermitted else { return }
@@ -794,10 +840,11 @@ struct AliveMolibooStagePrototypeView: View {
         guard distance > 0.02 else { return }
         let running = fast ?? (distance > 0.38)
         facing = target >= start ? 1 : -1
-        journey.begin(toFraction: target, at: now,
-                      duration: duration ?? distance / (running ? 0.42 : 0.18))
+        let span = duration ?? distance / (running ? 0.42 : 0.18)
+        journey.begin(toFraction: target, at: now, duration: span)
         movementStartedAt = now
         movement = running ? .run : .walk
+        sound(running ? .run : .walk, origin, travelSeconds: span)
     }
 
     // MARK: - Prototype controls
@@ -808,11 +855,7 @@ struct AliveMolibooStagePrototypeView: View {
                 Button("Rest") { settle() }
                 Button(words.slowVerb) { travel(toFraction: journey.targetFraction < 0.5 ? 0.78 : 0.22, fast: false) }
                 Button(words.fastVerb) { travel(toFraction: journey.targetFraction < 0.5 ? 0.82 : 0.18, fast: true) }
-                Button(words.hopVerb) {
-                    settle()
-                    movement = .jump
-                    movementStartedAt = Date()
-                }
+                Button(words.hopVerb) { startJump(origin: .direct) }
             }
             .disabled(!roamingPermitted)
             HStack(spacing: 8) {
@@ -820,6 +863,17 @@ struct AliveMolibooStagePrototypeView: View {
                 Button("Laugh") { show(.laugh, for: 1.6) }
                 Button("Tease") { show(.tease, for: 1.0) }
                     .disabled(teasing == .off || focusOrDND || signal.isReal)
+            }
+            // Only a sprite figure can do these; a v1 or rig-held
+            // being is never offered buttons its body cannot answer.
+            if spriteCapable {
+                HStack(spacing: 8) {
+                    Button("Wave") { react(.wave) }
+                    Button("Spin") { react(.spin) }
+                    Button("Sniff") { react(.sniff) }
+                    Button("Yawn") { react(.yawn) }
+                }
+                .disabled(signal.isReal || dozing || focusOrDND)
             }
             #if canImport(UIKit)
             ModulaSegmentedControl("Teasing", selection: Binding(
@@ -830,6 +884,13 @@ struct AliveMolibooStagePrototypeView: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .buttonStyle(.bordered)
+    }
+
+    private func startJump(origin: MolibooSoundOrigin, laughing: Bool = false) {
+        settle()
+        movement = .jump
+        movementStartedAt = Date()
+        sound(laughing ? .laugh : .jump, origin)
     }
 
     private func settle() {
@@ -1318,6 +1379,7 @@ struct AliveMolibooResidentFigure {
     var clipNames: [String: String]
     var words: AliveMolibooLocomotionWords
     var formLabel: String
+    var voice: MolibooVoice?
 
     private static let lock = NSLock()
     private nonisolated(unsafe) static var cache: [String: MolibooRig] = [:]
@@ -1401,7 +1463,8 @@ struct AliveMolibooResidentFigure {
                 sociability: dna.sociability.map(Double.init),
                 humour: dna.humour, patience: dna.patience),
             clipNames: clips, words: words,
-            formLabel: "\(body.capitalized) · born to you · first alive art")
+            formLabel: "\(body.capitalized) · born to you · first alive art",
+            voice: MolibooVoice.derive(dna: dna))
     }
 }
 
@@ -1413,6 +1476,9 @@ struct AliveMolibooResidentView: View {
     let companion: MolibooGenesisCompanion
     var signal: AliveMolibooSignal = .none
     var focusOrDND = false
+    /// The owning surface's full sound fence, separate from the
+    /// motion fence above; unsupplied stays unconfirmed and quiet.
+    var soundFences = MolibooSoundFences()
     var compact = false
     var forceReduceMotion = false
     var restingExpression: AliveMolibooExpression = .smile
@@ -1429,13 +1495,14 @@ struct AliveMolibooResidentView: View {
         if let figure = AliveMolibooResidentFigure.resolve(dna: companion.dna) {
             AliveMolibooStagePrototypeView(
                 rig: figure.rig, providedName: companion.personalName,
-                signal: signal, focusOrDND: focusOrDND, style: figure.style,
+                signal: signal, focusOrDND: focusOrDND, soundFences: soundFences,
+                style: figure.style,
                 personality: figure.personality, clipNames: figure.clipNames,
                 words: figure.words, formLabel: figure.formLabel,
                 compact: compact, forceReduceMotion: forceReduceMotion,
                 restingExpression: restingExpression, externalGaze: externalGaze,
                 dozing: dozing, transientExpression: transientExpression,
-                bounceToken: bounceToken, careReaction: careReaction, outfit: outfit, ambientLife: ambientLife, onReaction: onReaction)
+                bounceToken: bounceToken, careReaction: careReaction, outfit: outfit, ambientLife: ambientLife, onReaction: onReaction, voice: figure.voice)
         } else if let dna = companion.dna {
             VStack(spacing: 8) {
                 MolibooGenesisDNAFigure(dna: dna, size: compact ? 190 : 180)
