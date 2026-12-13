@@ -127,3 +127,15 @@ Nothing was rewritten. Merging this PR would flip existing accounts to the
 DNA resident, so it stays draft until Andrei answers question 1 himself
 and the mapping is checked by a route he authorises. OD-007 also remains
 unresolved by number only.
+
+## Resolved (2026-12-12 22:50, A3 note)
+
+The STILL BLOCKED paragraph above is history, not current state. Andrei
+answered question 1 himself at 22:50 — "DNA resident for everyone" — a
+fresh independent review (6316032470) was MERGE-READY on 6d790c28, and
+#698 merged as main 8b76fd59. The read-only Nebbi mapping check was still
+not performed (it needs Andrei's own route); nothing was rewritten, and
+his resident is whatever his server Genesis record already says. OD-007
+remains unresolved by number only. A3 wires the alive family rigs to this
+resident in World; small surfaces (composer, Home, Studio, Settings)
+still show the static DNA figure and say so.

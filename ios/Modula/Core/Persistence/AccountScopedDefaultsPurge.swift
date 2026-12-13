@@ -191,6 +191,8 @@ enum AccountScopedDefaultsPurge {
         "composer.mascot.assistant.enabled",
         "composer.mascot.assistant.kind",
         "moliboo.modes.conversations",
+        // Alive teasing option: the previous account's choice, not the next one's.
+        "moliboo.alive.teasing",
         // Manual Quiet Hours / DND mirror, alongside the scheduled window above.
         "settings.quietHours.manualActive",
         "settings.quietHours.manualUntil",

@@ -20,6 +20,30 @@ import SwiftUI
 //
 // Sleep, work and celebration have no buttons here on purpose: they
 // exist only when a caller hands in a real `AliveMolibooSignal`.
+//
+// A3 (2026-12-12, Andrei: "DNA resident for everyone"): the same stage
+// now carries the real Genesis resident, through
+// `AliveMolibooResidentFigure` below. That is a family decision, never a
+// costume change — no DNA body maps to the grounded prototype (puff/orb
+// float, wisp glides, cub is eared and grounded, sprite is winged, per
+// the A1 audit and `familyForDNA`), so each DNA family has its own rig
+// and an unknown body keeps the honest static DNA figure rather than a
+// substitute being. Palette, silhouette, eyes and bounded personality
+// come from the server DNA; certificate and DNA are never written, care
+// and memory are never read here, and a catalogue preview can never
+// reach this view (it takes a Genesis companion, not a kind).
+
+/// How one figure is coloured and proportioned. The prototype keeps its
+/// teal; a resident wears exactly its DNA palette.
+struct AliveMolibooFigureStyle: Equatable {
+    var primary = Color(red: 0.62, green: 0.90, blue: 0.82)
+    var secondary = Color(red: 0.08, green: 0.45, blue: 0.44)
+    var mid = Color(red: 0.22, green: 0.72, blue: 0.66)
+    var accent = Color(red: 0.98, green: 0.55, blue: 0.45)
+    var scaleX: Double = 1
+    var scaleY: Double = 1
+    var eyeSet = "round"
+}
 
 /// One journey across the stage, as a value. Keeping it out of the view
 /// means settling can be pinned by a test: when roaming stops being
@@ -65,11 +89,26 @@ struct AliveMolibooStagePrototypeView: View {
     var providedName: String?
     var signal: AliveMolibooSignal
     var focusOrDND: Bool
+    var style = AliveMolibooFigureStyle()
+    var personality = MolibooRigPersonality.neutral
+    /// Plan clip id -> this family's clip id (walk -> glide, and so on).
+    var clipNames: [String: String] = [:]
+    var words = AliveMolibooLocomotionWords.grounded
+    var formLabel = "Grounded blob · Alive prototype"
+    /// Compact is the World stage figure alone: no card, no controls, no
+    /// ground of its own (the World sky is the ground), and the World
+    /// keeps its own taps. Play lives in the full stage.
+    var compact = false
+    var forceReduceMotion = false
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var teasing: AliveMolibooTeasing
+    /// The person's option, kept on the device and purged with the
+    /// account (AccountScopedDefaultsPurge). Never a DNA verdict.
+    @AppStorage("moliboo.alive.teasing") private var teasingRaw = AliveMolibooTeasing.gentle.rawValue
+    private var teasing: AliveMolibooTeasing { AliveMolibooTeasing(rawValue: teasingRaw) ?? .gentle }
     @State private var movement: AliveMolibooMovement = .rest
     @State private var expression: AliveMolibooExpression = .neutral
     @State private var movementStartedAt = Date()
@@ -87,12 +126,22 @@ struct AliveMolibooStagePrototypeView: View {
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     init(rig: MolibooRig, providedName: String? = nil, signal: AliveMolibooSignal = .none,
-         focusOrDND: Bool = false, teasing: AliveMolibooTeasing = .gentle) {
+         focusOrDND: Bool = false, style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
+         personality: MolibooRigPersonality = .neutral, clipNames: [String: String] = [:],
+         words: AliveMolibooLocomotionWords = .grounded,
+         formLabel: String = "Grounded blob · Alive prototype",
+         compact: Bool = false, forceReduceMotion: Bool = false) {
         self.rig = rig
         self.providedName = providedName
         self.signal = signal
         self.focusOrDND = focusOrDND
-        _teasing = State(initialValue: teasing)
+        self.style = style
+        self.personality = personality
+        self.clipNames = clipNames
+        self.words = words
+        self.formLabel = formLabel
+        self.compact = compact
+        self.forceReduceMotion = forceReduceMotion
     }
 
     private var name: String { AliveMolibooNaming.displayName(provided: providedName) }
@@ -105,21 +154,27 @@ struct AliveMolibooStagePrototypeView: View {
         AliveMolibooBehaviour.plan(AliveMolibooContext(
             movement: .walk, signal: signal, teasing: teasing,
             focusOrDND: focusOrDND, reduceMotion: reduceMotion,
-            lowPower: lowPower)).allowsRoaming
+            lowPower: lowPower, words: words)).allowsRoaming
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.headline)
-                // A form label, never a personal name.
-                Text("Grounded blob · Alive prototype")
-                    .font(.caption).foregroundStyle(.secondary)
+        Group {
+            if compact {
+                stage.allowsHitTesting(false)
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name).font(.headline)
+                        // A form label, never a personal name.
+                        Text(formLabel)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    stage
+                    controls
+                }
+                .padding()
             }
-            stage
-            controls
         }
-        .padding()
         .onReceive(NotificationCenter.default.publisher(
             for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -144,34 +199,37 @@ struct AliveMolibooStagePrototypeView: View {
     private var stage: some View {
         // 60 fps at most, 15 in Low Power, a held pose in Reduce Motion,
         // and paused entirely when the scene is not active.
-        TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (lowPower ? 1.0 / 15 : 1.0 / 60),
+        TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (lowPower ? 1.0 / 15 : (compact ? 1.0 / 30 : 1.0 / 60)),
                                 paused: scenePhase != .active)) { timeline in
             GeometryReader { geometry in
                 let scene = makeScene(at: timeline.date)
                 ZStack(alignment: .bottomLeading) {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(LinearGradient(
-                            colors: [Color(red: 0.86, green: 0.93, blue: 0.97),
-                                     Color(red: 0.96, green: 0.94, blue: 0.86)],
-                            startPoint: .top, endPoint: .bottom))
+                    if !compact {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(LinearGradient(
+                                colors: [Color(red: 0.86, green: 0.93, blue: 0.97),
+                                         Color(red: 0.96, green: 0.94, blue: 0.86)],
+                                startPoint: .top, endPoint: .bottom))
+                    }
                     Canvas { context, size in
                         AliveMolibooRigRenderer.draw(rig: rig, frame: scene.frame,
                                                      in: context, size: size,
                                                      centreFraction: scene.centreFraction,
-                                                     facing: facing)
+                                                     facing: facing, style: style,
+                                                     drawsGround: !compact, largeFigure: compact)
                     }
                     .accessibilityLabel("\(name). \(scene.plan.statusLabel).")
-                    Text(scene.plan.statusLabel)
+                    if !compact { Text(scene.plan.statusLabel)
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.thinMaterial, in: Capsule())
-                        .padding(12)
+                        .padding(12) }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .gesture(touchGesture(scene: scene, size: geometry.size))
             }
         }
-        .frame(height: 330)
+        .frame(height: compact ? nil : 330)
     }
 
     private struct Scene {
@@ -194,31 +252,39 @@ struct AliveMolibooStagePrototypeView: View {
         let plan = AliveMolibooBehaviour.plan(AliveMolibooContext(
             movement: effectiveMovement, expression: effectiveExpression, signal: signal,
             teasing: teasing, focusOrDND: focusOrDND,
-            reduceMotion: reduceMotion, lowPower: lowPower))
+            reduceMotion: reduceMotion, lowPower: lowPower, words: words))
 
+        // The plan speaks one vocabulary; this family answers in its own
+        // clips. A clip the rig does not carry is dropped by the
+        // evaluator, never faked with another body's motion.
+        func mapped(_ item: MolibooRigPlaying) -> MolibooRigPlaying {
+            MolibooRigPlaying(clip: clipNames[item.clip] ?? item.clip,
+                              time: item.time, weight: item.weight)
+        }
         let playing: [MolibooRigPlaying]
         if plan.isStill {
-            playing = plan.playing(at: 0)
+            playing = plan.playing(at: 0).map(mapped)
         } else {
             playing = plan.clipIDs.enumerated().map { index, clip in
-                MolibooRigPlaying(clip: clip, time: date.timeIntervalSince(
-                    index == 0 ? movementStartedAt : expressionStartedAt))
+                mapped(MolibooRigPlaying(clip: clip, time: date.timeIntervalSince(
+                    index == 0 ? movementStartedAt : expressionStartedAt)))
             }
         }
         let gaze = smoothedGaze(at: date)
         let frame = MolibooRigEvaluator.evaluate(rig, input: MolibooRigInput(
             playing: playing,
+            personality: personality.patch,
             gaze: reduceMotion ? nil : gaze,
             blink: AliveMolibooBehaviour.blink(
                 at: date.timeIntervalSinceReferenceDate,
-                interval: MolibooRigPersonality.neutral.blinkInterval,
+                interval: personality.blinkInterval,
                 enabled: !reduceMotion && signal != .quietHours),
             springOffsets: reduceMotion ? [:] : springOffsets(at: date)))
         return Scene(plan: plan, frame: frame, centreFraction: centre, gaze: gaze)
     }
 
     private func smoothedGaze(at date: Date) -> MolibooRigPoint {
-        let lag = MolibooRigPersonality.neutral.gazeLag
+        let lag = personality.gazeLag
         let progress = min(1, max(0, date.timeIntervalSince(gazeChangedAt) / max(lag, 0.01)))
         let eased = 1 - pow(1 - progress, 2)
         return MolibooRigPoint(x: gazeFrom.x + (gazeTo.x - gazeFrom.x) * eased,
@@ -327,9 +393,9 @@ struct AliveMolibooStagePrototypeView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Button("Rest") { settle() }
-                Button("Walk") { travel(toFraction: journey.targetFraction < 0.5 ? 0.78 : 0.22, fast: false) }
-                Button("Run") { travel(toFraction: journey.targetFraction < 0.5 ? 0.82 : 0.18, fast: true) }
-                Button("Jump") {
+                Button(words.slowVerb) { travel(toFraction: journey.targetFraction < 0.5 ? 0.78 : 0.22, fast: false) }
+                Button(words.fastVerb) { travel(toFraction: journey.targetFraction < 0.5 ? 0.82 : 0.18, fast: true) }
+                Button(words.hopVerb) {
                     settle()
                     movement = .jump
                     movementStartedAt = Date()
@@ -342,9 +408,10 @@ struct AliveMolibooStagePrototypeView: View {
                 Button("Tease") { show(.tease, for: 1.0) }
                     .disabled(teasing == .off || focusOrDND || signal.isReal)
             }
-            ModulaSegmentedControl("Teasing", selection: $teasing,
+            ModulaSegmentedControl("Teasing", selection: Binding(
+                                       get: { teasing }, set: { teasingRaw = $0.rawValue }),
                                    options: AliveMolibooTeasing.allCases) { $0.label }
-            Text("Tap the stage to walk there, tap the figure to poke it, rub its belly to tickle it. Sleep, work and celebrations only come from real signals.")
+            Text("Tap the stage to go there, tap the figure to poke it, rub its belly to tickle it. Resting, working and celebrations only come from real signals — nothing here is mimed, and teasing is yours to turn off.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .buttonStyle(.bordered)
@@ -368,38 +435,39 @@ struct AliveMolibooStagePrototypeView: View {
 /// Draws evaluated slots in draw order. Parts are the rig's named native
 /// shapes; an unknown ref draws nothing rather than a placeholder being.
 enum AliveMolibooRigRenderer {
-    static func figureSize(in size: CGSize) -> Double {
-        Double(min(size.width * 0.46, size.height * 0.62))
+    static func figureSize(in size: CGSize, largeFigure: Bool = false) -> Double {
+        largeFigure ? Double(min(size.width * 0.76, size.height * 0.82))
+                    : Double(min(size.width * 0.46, size.height * 0.62))
     }
 
-    static func centre(in size: CGSize, fraction: Double) -> CGPoint {
-        let figure = figureSize(in: size)
+    static func centre(in size: CGSize, fraction: Double, largeFigure: Bool = false) -> CGPoint {
+        let figure = figureSize(in: size, largeFigure: largeFigure)
         return CGPoint(x: size.width * CGFloat(fraction),
                        y: size.height * 0.86 - CGFloat(0.52 * figure))
     }
 
-    private static let light = Color(red: 0.62, green: 0.90, blue: 0.82)
-    private static let mid = Color(red: 0.22, green: 0.72, blue: 0.66)
-    private static let dark = Color(red: 0.08, green: 0.45, blue: 0.44)
     private static let ink = Color(red: 0.07, green: 0.13, blue: 0.16)
-    private static let coral = Color(red: 0.98, green: 0.55, blue: 0.45)
 
     static func draw(rig: MolibooRig, frame: MolibooRigFrame, in context: GraphicsContext,
-                     size: CGSize, centreFraction: Double, facing: Double) {
-        let figure = figureSize(in: size)
-        let centre = centre(in: size, fraction: centreFraction)
+                     size: CGSize, centreFraction: Double, facing: Double,
+                     style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
+                     drawsGround: Bool = true, largeFigure: Bool = false) {
+        let figure = figureSize(in: size, largeFigure: largeFigure)
+        let centre = centre(in: size, fraction: centreFraction, largeFigure: largeFigure)
 
         // Ground and a shadow that answers the body's real height.
         var ground = context
-        ground.fill(Path(ellipseIn: CGRect(x: size.width * 0.06, y: size.height * 0.80,
-                                           width: size.width * 0.88, height: size.height * 0.13)),
-                    with: .color(Color(red: 0.72, green: 0.84, blue: 0.68).opacity(0.75)))
-        let lift = max(0, 0.06 - (frame.world["body"]?.y ?? 0.06))
+        if drawsGround {
+            ground.fill(Path(ellipseIn: CGRect(x: size.width * 0.06, y: size.height * 0.80,
+                                               width: size.width * 0.88, height: size.height * 0.13)),
+                        with: .color(Color(red: 0.72, green: 0.84, blue: 0.68).opacity(0.75)))
+        }
+        let lift = drawsGround ? max(0, 0.06 - (frame.world["body"]?.y ?? 0.06)) : 0
         let shadowWidth = figure * (0.78 - min(lift, 0.4) * 0.7)
         ground.fill(Path(ellipseIn: CGRect(
                         x: centre.x - CGFloat(shadowWidth / 2), y: size.height * 0.845,
                         width: CGFloat(shadowWidth), height: CGFloat(figure * 0.09))),
-                    with: .color(.black.opacity(0.18 - min(lift, 0.4) * 0.2)))
+                    with: .color(.black.opacity(drawsGround ? 0.18 - min(lift, 0.4) * 0.2 : 0)))
 
         let parts = Dictionary((rig.parts ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         let slots = (rig.slots ?? []).enumerated().sorted {
@@ -411,12 +479,16 @@ enum AliveMolibooRigRenderer {
             guard let partID = frame.slots[slot.id] ?? nil, let part = parts[partID],
                   part.size.count == 2, let world = frame.world[slot.bone] else { continue }
             var ctx = context
+            // DNA silhouette proportions (A1), around the figure's centre.
+            ctx.translateBy(x: centre.x, y: centre.y)
+            ctx.scaleBy(x: CGFloat(style.scaleX), y: CGFloat(style.scaleY))
+            ctx.translateBy(x: -centre.x, y: -centre.y)
             ctx.translateBy(x: centre.x + CGFloat(world.x * figure * facing),
                             y: centre.y + CGFloat(world.y * figure))
             ctx.rotate(by: .degrees(world.rotationDeg * facing))
             ctx.scaleBy(x: CGFloat(world.scaleX * facing), y: CGFloat(world.scaleY))
             ctx.opacity = world.opacity
-            draw(part: part, slot: slot.id, in: ctx,
+            draw(part: part, slot: slot.id, in: ctx, style: style,
                  width: part.size[0] * figure, height: part.size[1] * figure)
         }
     }
@@ -434,10 +506,32 @@ enum AliveMolibooRigRenderer {
     }
 
     private static func draw(part: MolibooRig.Part, slot: String, in ctx: GraphicsContext,
+                             style: AliveMolibooFigureStyle,
                              width w: Double, height h: Double) {
         var ctx = ctx
+        let light = style.primary, mid = style.mid, dark = style.secondary, coral = style.accent
         let line = max(2, w * 0.11)
         switch (slot, part.ref) {
+        case ("body", "native:drop"):
+            // A wisp: round head tapering to a tail, never legs.
+            var drop = Path()
+            drop.move(to: CGPoint(x: 0, y: h * 0.72))
+            drop.addQuadCurve(to: CGPoint(x: -w / 2, y: -h * 0.05),
+                              control: CGPoint(x: -w * 0.34, y: h * 0.42))
+            drop.addQuadCurve(to: CGPoint(x: 0, y: -h / 2), control: CGPoint(x: -w * 0.42, y: -h * 0.52))
+            drop.addQuadCurve(to: CGPoint(x: w / 2, y: -h * 0.05), control: CGPoint(x: w * 0.42, y: -h * 0.52))
+            drop.addQuadCurve(to: CGPoint(x: 0, y: h * 0.72), control: CGPoint(x: w * 0.34, y: h * 0.42))
+            ctx.fill(drop, with: .linearGradient(
+                Gradient(colors: [light, mid, dark]),
+                startPoint: CGPoint(x: -w * 0.25, y: -h / 2), endPoint: CGPoint(x: w * 0.2, y: h / 2)))
+            ctx.fill(Path(ellipseIn: rect(w * 0.52, h * 0.44, dy: h * 0.10)),
+                     with: .color(.white.opacity(0.32)))
+            ctx.fill(Path(ellipseIn: rect(w * 0.32, h * 0.15, dx: -w * 0.14, dy: -h * 0.34)),
+                     with: .color(.white.opacity(0.35)))
+            for side in [-1.0, 1.0] {
+                ctx.fill(Path(ellipseIn: rect(w * 0.15, h * 0.08, dx: side * w * 0.29, dy: h * 0.03)),
+                         with: .color(coral.opacity(0.45)))
+            }
         case ("body", _):
             ctx.fill(Path(ellipseIn: rect(w, h)), with: .linearGradient(
                 Gradient(colors: [light, mid, dark]),
@@ -502,8 +596,154 @@ enum AliveMolibooRigRenderer {
         case (_, "native:mouth/smile"):
             ctx.stroke(arc(w, h * 1.4, down: true), with: .color(ink),
                        style: StrokeStyle(lineWidth: line, lineCap: .round))
+        case (_, "native:wing"):
+            ctx.fill(Path(ellipseIn: rect(w, h)), with: .color(coral.opacity(0.55)))
+            ctx.fill(Path(ellipseIn: rect(w * 0.68, h * 0.55, dy: h * 0.28)),
+                     with: .color(coral.opacity(0.35)))
+        case (_, "native:ear"):
+            ctx.fill(Path(ellipseIn: rect(w, h)), with: .color(dark))
+            ctx.fill(Path(ellipseIn: rect(w * 0.55, h * 0.55, dy: h * 0.08)),
+                     with: .color(coral.opacity(0.7)))
+        case (_, "native:tail"):
+            ctx.fill(Path(ellipseIn: rect(w, h)), with: .color(dark))
+            ctx.fill(Path(ellipseIn: rect(w * 0.34, h * 0.9, dx: w * 0.36)),
+                     with: .color(coral))
+        case (_, "native:crest"):
+            var stem = Path()
+            stem.move(to: CGPoint(x: 0, y: h * 0.9))
+            stem.addQuadCurve(to: CGPoint(x: 0, y: h * 0.2), control: CGPoint(x: w * 0.3, y: h * 0.55))
+            ctx.stroke(stem, with: .color(dark),
+                       style: StrokeStyle(lineWidth: max(2, w * 0.14), lineCap: .round))
+            ctx.fill(Path(ellipseIn: rect(w, h)), with: .color(coral))
+            ctx.fill(Path(ellipseIn: rect(w * 0.36, h * 0.36, dx: -w * 0.14, dy: -h * 0.16)),
+                     with: .color(.white.opacity(0.65)))
         default:
             break
+        }
+        // DNA eyes, worn over the bead: sleepy is lidded, sparkle and
+        // bright catch more light. Expression slot swaps still win,
+        // because only the bead is touched.
+        if part.ref == "native:eye/bead" {
+            switch style.eyeSet {
+            case "sleepy":
+                ctx.stroke(arc(w * 1.15, h * 0.5, down: true), with: .color(ink),
+                           style: StrokeStyle(lineWidth: max(2, w * 0.16), lineCap: .round))
+            case "sparkle", "bright":
+                ctx.fill(Path(ellipseIn: rect(w * 0.2, h * 0.2, dx: w * 0.2, dy: -h * 0.3)),
+                         with: .color(.white))
+            default:
+                break
+            }
+        }
+    }
+}
+
+// MARK: - The real Genesis resident (A3)
+
+/// DNA -> family rig, exactly the A1 `familyForDNA` table. Nil for an
+/// unknown or missing body, a missing bundle rig, or a rig whose family
+/// is not the one the DNA asked for: the caller keeps the static DNA
+/// figure and says so, never a substitute being.
+struct AliveMolibooResidentFigure {
+    var rig: MolibooRig
+    var style: AliveMolibooFigureStyle
+    var personality: MolibooRigPersonality
+    var clipNames: [String: String]
+    var words: AliveMolibooLocomotionWords
+    var formLabel: String
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var cache: [String: MolibooRig] = [:]
+
+    private static func bundled(_ resource: String) -> MolibooRig? {
+        lock.lock(); defer { lock.unlock() }
+        if let held = cache[resource] { return held }
+        guard let rig = MolibooRig.bundled(resource) else { return nil }
+        cache[resource] = rig
+        return rig
+    }
+
+    static func resolve(dna: MolibooGenesisDNA?) -> AliveMolibooResidentFigure? {
+        guard let dna, let body = dna.body?.lowercased() else { return nil }
+        let family: String, resource: String, clips: [String: String]
+        let words: AliveMolibooLocomotionWords
+        switch body {
+        case "puff", "orb":
+            family = "floatingBlob"; resource = "floating-blob.rig"
+            clips = ["walk": "drift", "run": "driftFast", "jump": "bounce"]
+            words = .init(slowVerb: "Drift", fastVerb: "Drift fast", hopVerb: "Bounce",
+                          slow: "Drifting", fast: "Drifting fast", hop: "Bouncing")
+        case "wisp":
+            family = "wispDrop"; resource = "wisp-drop.rig"
+            clips = ["walk": "glide", "run": "glideFast", "jump": "bounce"]
+            words = .init(slowVerb: "Glide", fastVerb: "Glide fast", hopVerb: "Bounce",
+                          slow: "Gliding", fast: "Gliding fast", hop: "Bouncing")
+        case "sprite":
+            family = "spriteWinged"; resource = "sprite-winged.rig"
+            clips = ["walk": "flutter", "run": "flutterFast", "jump": "bounce"]
+            words = .init(slowVerb: "Flutter", fastVerb: "Flutter fast", hopVerb: "Bounce",
+                          slow: "Fluttering", fast: "Fluttering fast", hop: "Bouncing")
+        case "cub":
+            family = "cub"; resource = "cub.rig"; clips = [:]; words = .grounded
+        default:
+            return nil
+        }
+        guard let rig = bundled(resource), rig.family == family else { return nil }
+        let proportions: (Double, Double) = switch dna.silhouette {
+        case "tall": (0.88, 1.12)
+        case "wide": (1.14, 0.9)
+        case "small": (0.86, 0.86)
+        default: (1, 1)
+        }
+        // The same fallbacks the static DNA figure already uses, so the
+        // alive figure is the same being, moving — not a recoloured one.
+        let primary = Color(genesisHex: dna.palettePrimary ?? "#8A6BE8")
+        let secondary = Color(genesisHex: dna.paletteSecondary ?? "#3A3FA8")
+        return AliveMolibooResidentFigure(
+            rig: rig,
+            style: AliveMolibooFigureStyle(
+                primary: primary, secondary: secondary, mid: primary,
+                accent: Color(genesisHex: dna.paletteAccent ?? "#FF8AC2"),
+                scaleX: proportions.0, scaleY: proportions.1,
+                eyeSet: ["round", "sparkle", "sleepy", "bright"].contains(dna.eyes ?? "")
+                    ? (dna.eyes ?? "round") : "round"),
+            personality: MolibooRigEvaluator.personalityFromDNA(
+                curiosity: dna.curiosity.map(Double.init), energy: dna.energy.map(Double.init),
+                sociability: dna.sociability.map(Double.init),
+                humour: dna.humour, patience: dna.patience),
+            clipNames: clips, words: words,
+            formLabel: "\(body.capitalized) · born to you · first alive art")
+    }
+}
+
+/// The resident, alive where its family rig exists. Takes a Genesis
+/// companion only, so a catalogue preview, a kind key or an old pick can
+/// never be animated as somebody's Personal Moliboo. Born unnamed: the
+/// name is the companion's own chosen name or "Your Moliboo".
+struct AliveMolibooResidentView: View {
+    let companion: MolibooGenesisCompanion
+    var signal: AliveMolibooSignal = .none
+    var focusOrDND = false
+    var compact = false
+    var forceReduceMotion = false
+
+    var body: some View {
+        if let figure = AliveMolibooResidentFigure.resolve(dna: companion.dna) {
+            AliveMolibooStagePrototypeView(
+                rig: figure.rig, providedName: companion.personalName,
+                signal: signal, focusOrDND: focusOrDND, style: figure.style,
+                personality: figure.personality, clipNames: figure.clipNames,
+                words: figure.words, formLabel: figure.formLabel,
+                compact: compact, forceReduceMotion: forceReduceMotion)
+        } else if let dna = companion.dna {
+            VStack(spacing: 8) {
+                MolibooGenesisDNAFigure(dna: dna, size: compact ? 190 : 180)
+                if !compact {
+                    Text("This body does not have an alive rig yet, so the figure stays still rather than borrowing another Moliboo's body.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
         }
     }
 }

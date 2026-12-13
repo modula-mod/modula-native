@@ -88,6 +88,7 @@ struct MolibooWorldView: View {
     @State private var showSwitcher = false
     @State private var switcherQuery = ""
     @State private var showCareSheet = false
+    @State private var showAlivePlay = false
     /// Goals domain (modula-goals DESIGN §7): the goals surface is
     /// presented from Home, beside the care panel — not a new tab.
     @State private var showGoalsSheet = false
@@ -169,6 +170,26 @@ struct MolibooWorldView: View {
     /// Idle or Invisible.
     private var focusKind: ModulaFocusKind {
         focusSession.focus != nil ? focusSession.reachability : ModulaFocus.effective()
+    }
+    /// A3: the one real signal the alive figure may act on, from state
+    /// this view already holds. Quiet wins (Do Not Disturb or quiet
+    /// hours, verified the same way celebrations are suppressed), then a
+    /// presented real milestone by its idempotency key, then the chat run
+    /// actually in flight, then a failed or unavailable chat. No care
+    /// mood, streak or clock is dressed up as work, sleep or celebration:
+    /// with no signal the figure is simply here with you.
+    private var aliveSignal: AliveMolibooSignal {
+        if focusKind == .doNotDisturb || focusSession.quietActive(now: Date()) { return .quietHours }
+        if let presented = celebrationStore?.presented { return .milestone(id: presented.idempotencyKey) }
+        if let runID = chat?.activeRunID { return .working(runID: runID) }
+        if let phase = chat?.phase {
+            if case .failed = phase { return .blocked }
+            if case .unavailable = phase { return .blocked }
+        }
+        return .none
+    }
+    private var aliveFocusOrDND: Bool {
+        currentMode == .focus || focusKind == .doNotDisturb || focusKind == .invisible
     }
     private var dnaSky: MolibooStageSky? { MolibooStageSky(dna: presenceDNA, period: period) }
     /// Gaze (§1.3): the composer wins (looking down at the work), then a
@@ -358,6 +379,21 @@ struct MolibooWorldView: View {
                     MolibooCareSheet(characterID: careID, name: displayName, care: care) { a in
                         if a == .photo { showCareSheet = false }
                         performAction(a)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showAlivePlay) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ScrollView {
+                        if let resident {
+                            AliveMolibooResidentView(companion: resident, signal: aliveSignal,
+                                                     focusOrDND: aliveFocusOrDND,
+                                                     forceReduceMotion: forceReduceMotion)
+                                .accessibilityIdentifier("world.alive.play")
+                        }
                     }
                 }
             }
@@ -567,8 +603,12 @@ struct MolibooWorldView: View {
                         .offset(y: 108)
                         .allowsHitTesting(false)
                     Group {
-                        if let dna = resident?.dna {
-                            MolibooGenesisDNAFigure(dna: dna, size: 190, smiling: emotion != .sleepy)
+                        if let resident, resident.dna != nil {
+                            // A3: the resident's own family rig, or the
+                            // static DNA figure for a body with no rig yet.
+                            AliveMolibooResidentView(companion: resident, signal: aliveSignal,
+                                                     focusOrDND: aliveFocusOrDND, compact: true,
+                                                     forceReduceMotion: forceReduceMotion)
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: "pawprint.fill").font(.system(size: 56)).foregroundStyle(.secondary)
@@ -595,7 +635,7 @@ struct MolibooWorldView: View {
                         .onLongPressGesture(minimumDuration: 0.5) { showSwitcher = true }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(displayName), \(emotion.label)")
-                        .accessibilityHint(residentState.isResident ? "Tap to say hello, double-tap to chat, hold to preview the catalogue. The DNA figure is still for now." : "Hold to preview the catalogue")
+                        .accessibilityHint(residentState.isResident ? "Tap to say hello, double-tap to chat, hold to preview the catalogue. Play together is under At home." : "Hold to preview the catalogue")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("world.stage")
                         .matchedTransitionSource(id: "world.hero", in: zoomNS)
@@ -844,6 +884,14 @@ struct MolibooWorldView: View {
             Text("A mode is a posture, never a different Moliboo: name, face, colours and certificate stay exactly as they are.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if residentState.isResident {
+                Button { showAlivePlay = true } label: {
+                    Label("Play together", systemImage: "hand.tap")
+                }
+                .buttonStyle(.modulaSecondary)
+                .accessibilityIdentifier("world.home.play")
+                .accessibilityHint("Opens the stage where \(displayName) can move, be poked and tickled. Teasing can be turned off there.")
+            }
             MolibooGenesisCertificateEntry(characterID: careID)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
