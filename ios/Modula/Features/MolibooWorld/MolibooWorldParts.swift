@@ -500,6 +500,7 @@ struct MolibooResidentStudioView: View {
             .padding(ModulaSpacing.lg)
         }
         .navigationTitle("Studio").navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.visible, for: .navigationBar)
         .accessibilityIdentifier("world.resident.studio")
     }
 }
@@ -981,5 +982,169 @@ struct MolibooMemoryGame: View {
 
     private func restart() {
         cards = Self.deal(); faceUp = []; matched = []; moves = 0; busy = false; newBest = false; dealID += 1
+    }
+}
+
+// MARK: - Inventory (first-class, 2026-12-13)
+//
+// Andrei asked where the inventory was; it was behind a game flag.
+// This is the real bag: server-owned rows from GET /v1/moliboo/inventory
+// (owned only — a free catalogue row is never claimed as owned, and no
+// rarity, price or currency is shown), the local look honestly labelled
+// as worn on this iPhone, the bundled scenes, and the certificate.
+// Scrolls and enhancements have no server rows yet (server #463 is an
+// open draft), so those shelves say exactly that instead of showing
+// invented items. Nothing here grants, buys or equips.
+
+struct MolibooBagView: View {
+    let resident: MolibooGenesisCompanion
+    let client: GreenfieldClient
+    let outfit: ResidentOutfit
+    let scene: ShellScene
+    let family: String
+    @State private var owned: [MolibooInventoryEntry]?
+    @State private var loadFailed = false
+    @State private var shelf = "All"
+    private let shelves = ["All", "Wardrobe", "Scrolls", "Enhancements", "Scenes", "Certificates"]
+
+    private var worn: [ResidentWearableItem] {
+        outfit.sanitised(family: family).items.values
+            .compactMap(ResidentWearablesCatalogue.item(id:))
+            .sorted { $0.name < $1.name }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                hero
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(shelves, id: \.self) { name in
+                            Button(name) { shelf = name }
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14).frame(minHeight: 40)
+                                .background(shelf == name ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06), in: Capsule())
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(shelf == name ? [.isSelected] : [])
+                                .accessibilityIdentifier("world.inventory.shelf.\(name.lowercased())")
+                        }
+                    }
+                }
+                if shelf == "All" || shelf == "Wardrobe" { wardrobe }
+                if shelf == "All" || shelf == "Scrolls" {
+                    emptyShelf("Scrolls", symbol: "scroll",
+                               "No scrolls held. When the server issues one, it will be here with its real name and use.")
+                }
+                if shelf == "All" || shelf == "Enhancements" {
+                    emptyShelf("Enhancements", symbol: "sparkles",
+                               "No enhancements held. Nothing is shown here until a real server row exists.")
+                }
+                if shelf == "All" || shelf == "Scenes" { scenes }
+                if shelf == "All" || shelf == "Certificates" {
+                    Text("Certificates").font(.headline)
+                    MolibooGenesisCertificateEntry(characterID: resident.registryID)
+                }
+            }
+            .padding(ModulaSpacing.lg)
+        }
+        .navigationTitle("Inventory").navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .accessibilityIdentifier("world.inventory")
+        .task {
+            do {
+                owned = try await MolibooGameAPI(client: client).inventory()
+                    .entries.filter { $0.status == "owned" }
+            } catch { loadFailed = true }
+        }
+    }
+
+    private var hero: some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            if let dna = resident.dna {
+                MolibooGenesisDNAFigure(dna: dna, size: 84, outfit: outfit).frame(width: 96, height: 96)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(resident.displayName)'s bag").font(.title3.weight(.bold))
+                Text("Only what is really held. No prices, no rarity, nothing invented.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(ModulaSpacing.sm)
+        .background(LinearGradient(colors: [Color(red:0.96,green:0.87,blue:0.70), Color(red:0.74,green:0.85,blue:0.70)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    @ViewBuilder private var wardrobe: some View {
+        Text("Wardrobe").font(.headline)
+        if loadFailed {
+            Text("The server bag could not be loaded, so owned server pieces are not shown rather than guessed.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if let owned, !owned.isEmpty {
+            grid { ForEach(owned) { entry in
+                cell(name: entry.item.name, note: "Owned · server", symbol: entry.item.slot.symbol)
+            } }
+        } else if owned != nil {
+            Text("No owned server pieces yet.").font(.caption).foregroundStyle(.secondary)
+        } else { ProgressView() }
+        Text("Worn now · saved on this iPhone").font(.subheadline.weight(.semibold))
+        if worn.isEmpty {
+            Text("Natural, exactly as born. Free cosmetic pieces are in Studio.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            grid { ForEach(worn) { item in cell(name: item.name, note: "Worn", symbol: item.symbol) } }
+        }
+    }
+
+    private var scenes: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Scenes").font(.headline)
+            HStack(spacing: 12) {
+                ForEach([ShellScene.studio, .meadow, .library]) { choice in
+                    VStack(alignment: .leading, spacing: 5) {
+                        GeometryReader { geo in
+                            ShellSceneImage(scene: choice).scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height).clipped()
+                        }
+                        .frame(height: 68).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(scene == choice ? Color.accentColor : .clear, lineWidth: 2.4))
+                        Text(choice.title).font(.subheadline.weight(.semibold))
+                        Text(scene == choice ? "Current home" : "In Studio").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    private func grid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], alignment: .leading, spacing: 10) { content() }
+    }
+
+    private func cell(name: String, note: String, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Image(systemName: symbol).font(.title2)
+                .frame(maxWidth: .infinity).frame(height: 58)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Text(name).font(.caption.weight(.semibold)).lineLimit(2)
+            Text(note).font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func emptyShelf(_ title: String, symbol: String, _ line: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.title3).foregroundStyle(.secondary)
+                    .frame(width: 56, height: 56)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                Text(line).font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }

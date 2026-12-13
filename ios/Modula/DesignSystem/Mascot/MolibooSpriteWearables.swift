@@ -230,11 +230,20 @@ enum MolibooSpriteWearablePainter {
     /// duplicate-slot and family-impossible ids as a second fence, but
     /// callers that must not drop an outfit gate on MolibooSpriteOutfit
     /// first — this filter is defence, never the product decision.
+    /// Detail floor: at list size an aura and a tail charm turn a
+    /// dressed being into a knot, so they rest; head, face and clothes
+    /// stay, because that is who they are today. The outfit itself is
+    /// untouched — open them and everything is there.
+    static func paintedItems(itemIDs: [String], family: String, u: Double) -> [MolibooSpriteWearable] {
+        var seen = Set<MolibooSpriteWearableSlot>()
+        return itemIDs.compactMap { MolibooSpriteOutfit.wearable(id: $0) }
+            .filter { $0.families.contains(family) && seen.insert($0.slot).inserted
+                && (u >= 44 || ![.aura, .tail].contains($0.slot)) }
+    }
+
     static func drawDressed(_ look: MolibooSpriteLook, pose: MolibooSpritePose,
                             itemIDs: [String], u: Double, in ctx: GraphicsContext) {
-        var seen = Set<MolibooSpriteWearableSlot>()
-        let worn = itemIDs.compactMap { MolibooSpriteOutfit.wearable(id: $0) }
-            .filter { $0.families.contains(look.family) && seen.insert($0.slot).inserted }
+        let worn = paintedItems(itemIDs: itemIDs, family: look.family, u: u)
         let firstWave = firstWaveItems(worn)
         MolibooSpritePainter.draw(look, pose: pose, u: u, in: ctx) { layer, anchors, u, c in
             let w = W(u: u, look: look, pose: pose, anchors: anchors, c: c)
@@ -660,12 +669,12 @@ enum MolibooSpriteWearablePainter {
                 hand(id)
             // Face
             case "honeycrumb-jam-cheeks":
-                for s in [-1.0, 1.0] { heart(s * 0.205, -0.445, 0.045, C.rose) }
+                for s in [-1.0, 1.0] { heart(s * 0.205, -0.445, 0.068, C.rose) }
             case "duskpaper-star-freckles":
                 // Gold vanishes on honey: dark stars on light bodies.
                 let col = look.body.luminance > 0.42 ? C.navy : C.gold
                 for s in [-1.0, 1.0] {
-                    star(s * 0.20, -0.455, 0.050, col, stroke: false)
+                    star(s * 0.20, -0.455, 0.072, col, stroke: false)
                     star(s * 0.26, -0.50, 0.032, col, stroke: false)
                     dot(s * 0.15, -0.42, 0.016, col, stroke: false)
                 }

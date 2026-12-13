@@ -47,8 +47,8 @@ struct MolibooResidentWardrobeContent: View {
                 ForEach(visibleCategories(family: figure.rig.family)) { section in
                     VStack(alignment: .leading, spacing: 10) {
                         Text(section.title).font(.headline)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 12)],
-                                  alignment: .leading, spacing: 12) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)],
+                                  alignment: .leading, spacing: 10) {
                             ForEach(ResidentWearablesCatalogue.items(
                                 category: section, family: figure.rig.family)) { item in
                                 card(item, dna: dna)
@@ -131,14 +131,14 @@ struct MolibooResidentWardrobeContent: View {
     }
 
     private func chips(family: String) -> some View {
-        // Wrapped, not a horizontal scroll: every category stays visible.
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)],
-                  alignment: .leading, spacing: 8) {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
             chip("All", selected: category == nil) { category = nil }
             ForEach(ResidentWearablesCatalogue.categories(family: family)) { item in
                 chip(item.title, selected: category == item) { category = item }
                     .accessibilityIdentifier("world.wardrobe.slot.\(item.rawValue)")
             }
+          }.padding(.vertical, 2)
         }
     }
 
@@ -147,8 +147,8 @@ struct MolibooResidentWardrobeContent: View {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity).frame(minHeight: 40)
-                .padding(.horizontal, 8)
+                .frame(minHeight: 40)
+                .padding(.horizontal, 14)
                 .background(selected ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06),
                             in: Capsule())
                 .overlay(Capsule().stroke(selected ? Color.accentColor : Color.primary.opacity(0.10),
@@ -170,11 +170,11 @@ struct MolibooResidentWardrobeContent: View {
                             startPoint: .top, endPoint: .bottom))
                     // The piece on this being, same renderer and rig.
                     MolibooGenesisDNAFigure(
-                        dna: dna, size: 104,
+                        dna: dna, size: 76,
                         outfit: ResidentOutfit(items: [item.slot: item.id]))
-                        .frame(height: 128)
+                        .frame(height: 86)
                 }
-                .frame(height: 132)
+                .frame(height: 90)
                 HStack(spacing: 6) {
                     Text(item.name).font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary).lineLimit(2)
@@ -186,7 +186,7 @@ struct MolibooResidentWardrobeContent: View {
                     }
                 }
                 Text(item.plainSentence)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -93,9 +93,14 @@ struct GoalsListView: View {
     /// returned zero goals (see `GoalsListPresentation`).
     private var emptyState: some View {
         VStack(spacing: ModulaSpacing.sm) {
-            Image(systemName: "target")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
+            ZStack {
+                Circle().fill(LinearGradient(colors: [Color(red:0.98,green:0.86,blue:0.66), Color(red:0.72,green:0.84,blue:0.68)], startPoint:.top, endPoint:.bottom))
+                    .frame(width: 132, height: 132)
+                Circle().fill(Color.white.opacity(0.55)).frame(width: 96, height: 96).offset(y: 18)
+                Image(systemName: "target").font(.system(size: 46, weight: .semibold))
+                    .foregroundStyle(Color(red:0.35,green:0.45,blue:0.32))
+            }
+            .accessibilityHidden(true)
             Text(GoalsListPresentation.emptyMessage(for: filter))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

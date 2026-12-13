@@ -34,6 +34,52 @@ enum MolibooDistrictStyle {
     }
 }
 
+/// A place, drawn: sky in the district's own accent, a low sun,
+/// far and near hills and a path to stand on. Original flat shapes,
+/// static and identical under Reduce Motion — colour and ground so a
+/// district reads as somewhere, not a pastel card. No raster is
+/// relabelled as a district and no citizen is invented into it.
+struct MolibooPosterScene: View {
+    let accent: Color
+    let secondary: Color
+    var body: some View {
+        Canvas { c, size in
+            let w = size.width, h = size.height
+            c.fill(Path(CGRect(origin: .zero, size: size)),
+                   with: .linearGradient(Gradient(colors: [accent.opacity(0.72), secondary.opacity(0.45),
+                                                           Color(red: 1, green: 0.94, blue: 0.82)]),
+                                         startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+            // Sun and its halo, top right, clear of the title.
+            c.fill(Path(ellipseIn: CGRect(x: w*0.74, y: h*0.06, width: h*0.52, height: h*0.52)),
+                   with: .color(.white.opacity(0.35)))
+            c.fill(Path(ellipseIn: CGRect(x: w*0.79, y: h*0.13, width: h*0.34, height: h*0.34)),
+                   with: .color(Color(red: 1, green: 0.88, blue: 0.58)))
+            for (x,y,r) in [(0.12,0.16,0.05),(0.30,0.09,0.035),(0.58,0.18,0.04),(0.88,0.52,0.03)] {
+                c.fill(Path(ellipseIn: CGRect(x: w*x, y: h*y, width: h*r*2, height: h*r)),
+                       with: .color(.white.opacity(0.55)))
+            }
+            func hill(_ base: CGFloat, _ amp: CGFloat, _ colour: Color, _ phase: CGFloat) {
+                var p = Path(); p.move(to: CGPoint(x: 0, y: h))
+                for i in 0...40 {
+                    let x = w * CGFloat(i)/40
+                    p.addLine(to: CGPoint(x: x, y: h*base - sin(CGFloat(i)/40*3.4+phase)*h*amp))
+                }
+                p.addLine(to: CGPoint(x: w, y: h)); p.closeSubpath()
+                c.fill(p, with: .color(colour))
+            }
+            hill(0.72, 0.07, accent.opacity(0.45), 0.6)
+            hill(0.86, 0.05, accent.opacity(0.78), 2.4)
+            // The path the citizens stand on.
+            var path = Path()
+            path.move(to: CGPoint(x: w*0.38, y: h)); path.addLine(to: CGPoint(x: w*0.47, y: h*0.84))
+            path.addLine(to: CGPoint(x: w*0.58, y: h*0.84)); path.addLine(to: CGPoint(x: w*0.72, y: h))
+            path.closeSubpath()
+            c.fill(path, with: .color(Color(red: 0.96, green: 0.86, blue: 0.68).opacity(0.9)))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// A citizen's own static figure. Bare, cached, never a live renderer
 /// in a grid and never a substitute when art is missing.
 struct MolibooCitizenThumb: View {
@@ -300,7 +346,7 @@ struct MolibooDistrictsContent: View {
                 }
                 HStack(spacing: ModulaSpacing.xs) {
                     ForEach(district.previewCitizens) { citizen in
-                        MolibooCitizenThumb(citizen: citizen, size: 68)
+                        MolibooCitizenThumb(citizen: citizen, size: 84)
                     }
                     Spacer(minLength: 0)
                     Text("\(district.visibleCitizens.count) citizens")
@@ -311,16 +357,8 @@ struct MolibooDistrictsContent: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(.primary)
             .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
-                        .fill(LinearGradient(colors: [accent.opacity(0.26),
-                                                      MolibooDistrictStyle.secondary(district).opacity(0.10),
-                                                      Color(uiColor: .secondarySystemGroupedBackground)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Circle().fill(accent.opacity(0.14)).frame(width: 150, height: 150)
-                        .offset(x: 150, y: -70)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                MolibooPosterScene(accent: accent, secondary: MolibooDistrictStyle.secondary(district))
+                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
             }
             .overlay(
                 RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)

@@ -301,4 +301,34 @@ final class MolibooSpriteStatesTests: XCTestCase {
         XCTAssertEqual(d, 0.155, accuracy: 0.001)
         XCTAssertEqual(a["tailTip"]!.y, -0.51, accuracy: 0.001)
     }
+    func testWallDurationHonoursTempoLowPowerAndCycles() {
+        let base = MolibooSpriteClips.clip(.wakeStretch).duration
+        XCTAssertEqual(MolibooSpriteClips.wallDuration(.wakeStretch), base, accuracy: 0.001)
+        XCTAssertEqual(MolibooSpriteClips.wallDuration(.wakeStretch, tempo: 0.7), base / 0.7, accuracy: 0.001)
+        XCTAssertEqual(MolibooSpriteClips.wallDuration(.wakeStretch, tempo: 0.1), base / 0.7, accuracy: 0.001)
+        XCTAssertEqual(MolibooSpriteClips.wallDuration(.dance, lowPower: true, cycles: 2),
+                       MolibooSpriteClips.clip(.dance).duration * 2 * 1.7, accuracy: 0.001)
+    }
+
+    func testLegalSetsAreFamilyTrueAndOnePerSlot() {
+        for family in families {
+            for set in MolibooSpriteWearableExpansion.legalSets(family: family) {
+                let items = set.itemIDs.compactMap(MolibooSpriteOutfit.wearable(id:))
+                XCTAssertEqual(items.count, set.itemIDs.count, set.id)
+                XCTAssertGreaterThanOrEqual(items.count, 2, set.id)
+                XCTAssertTrue(items.allSatisfy { $0.families.contains(family) }, "\(set.id) \(family)")
+                XCTAssertEqual(Set(items.map(\.slot)).count, items.count, set.id)
+            }
+        }
+        XCTAssertTrue(MolibooSpriteWearableExpansion.legalSets(family: "nope").isEmpty)
+    }
+
+    func testSmallSizeDetailFloorRestsAuraAndTailOnly() {
+        let ids = MolibooSpriteWearableExpansion.sets.flatMap(\.itemIDs)
+        let small = MolibooSpriteWearablePainter.paintedItems(itemIDs: ids, family: "cub", u: 32)
+        XCTAssertFalse(small.contains { [.aura, .tail].contains($0.slot) })
+        let large = MolibooSpriteWearablePainter.paintedItems(itemIDs: ids, family: "cub", u: 160)
+        XCTAssertTrue(Set(small.map(\.id)).isSubset(of: Set(large.map(\.id))))
+    }
+
 }
