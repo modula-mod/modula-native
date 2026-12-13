@@ -454,7 +454,7 @@ struct ModuleDetailV2View: View {
             }
             return installedVersion.map { "Yours · version \($0)" } ?? "Yours"
         }
-        if !product.installable { return ProductHubCatalogue.unavailableReason(product) }
+        if !product.downloadable { return ProductHubCatalogue.unavailableReason(product) }
         if state.primaryAction == .unavailable {
             // A published panel, extension or other kind this app has no
             // host for yet: listed truthfully, never offered as installable.
@@ -586,10 +586,6 @@ struct ModuleDetailV2View: View {
     private func stars(_ value: Double) -> String {
         let full = min(5, max(0, Int(value.rounded())))
         return String(repeating: "★", count: full) + String(repeating: "☆", count: 5 - full)
-    }
-
-    private static func size(_ bytes: Int) -> String {
-        String(format: bytes >= 10_000_000 ? "%.0f" : "%.1f", Double(bytes) / 1_000_000)
     }
 
     // MARK: Sections
@@ -1240,7 +1236,7 @@ struct ModuleDetailV2View: View {
                 VStack(alignment: .leading, spacing: 10) {
                     info("Kind", ProductHubKinds.singular(ProductHubKinds.normalize(product.productKind)))
                     info("Publisher", listing?.publisherName ?? product.publisherName)
-                    if let bytes = listing?.sizeBytes { info("Size", "\(Self.size(bytes)) MB") }
+                    if let bytes = listing?.sizeBytes { info("Size", ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) }
                     if let category = listing?.category { info("Category", category) }
                     info("Compatibility", compatibility(product))
                     if let age = listing?.ageRating { info("Age guidance", age) }

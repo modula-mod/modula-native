@@ -99,6 +99,9 @@ enum ModulePrimaryAction: Equatable, Sendable {
     case unavailable
     case incompatible
     case comingSoon
+    /// A real record that cannot be had: revoked, quarantined or
+    /// unverified. Never dressed as Coming Soon.
+    case notAvailable
 
     var title: String {
         switch self {
@@ -112,6 +115,7 @@ enum ModulePrimaryAction: Equatable, Sendable {
         case .unavailable: "Not on iOS yet"
         case .incompatible: "Incompatible"
         case .comingSoon: "Coming Soon"
+        case .notAvailable: "Not Available"
         }
     }
 
@@ -221,17 +225,22 @@ struct ModuleDetailPresentation: Equatable {
             if updateAvailable { return .update }
             return .open
         }
+        if product.latestRevoked || product.latestQuarantined { return .notAvailable }
         if status.contains("incompatible") { return .incompatible }
-        if status.contains("coming") || !product.installable { return .comingSoon }
+        if status.contains("coming") || product.status.lowercased() == "planned" { return .comingSoon }
+        if !product.downloadable { return .notAvailable }
         guard ModuleHostRuntime.canRun(product, hasBundledCode: bundled) else { return .unavailable }
         return signedIn ? .install : .signIn
     }
 
-    /// An update is offered when the registry has a newer release than the account's
-    /// installation. Host compatibility is the registry's decision (`ModulaHost.version`),
-    /// not a comparison with the bundled module code's version label.
+    /// An update is offered when the registry has a newer, downloadable
+    /// release than the account's installation: a revoked, quarantined or
+    /// unverified latest is never an Update button. Host compatibility is
+    /// the registry's decision (`ModulaHost.version`), not a comparison
+    /// with the bundled module code's version label.
     var updateAvailable: Bool {
-        guard let current = installation?.version, let latest = product.latestVersion else { return false }
+        guard product.downloadable,
+              let current = installation?.version, let latest = product.latestVersion else { return false }
         return ModuleVersion.isOlder(current, than: latest)
     }
 
@@ -241,7 +250,7 @@ struct ModuleDetailPresentation: Equatable {
         var values: [String] = []
         if !product.productKind.isEmpty { values.append(product.productKind.capitalized) }
         values.append(contentsOf: product.platforms.map { $0.uppercased() == "IOS" ? "iOS" : $0.capitalized })
-        if product.installable { values.append("Installable") }
+        if product.downloadable, ModuleHostRuntime.canRun(product, hasBundledCode: bundled) { values.append("Installable") }
         return values
     }
 }
