@@ -746,7 +746,12 @@ final class DeviceSettingsBackupTests: XCTestCase {
                       "saveOriginals", "extension", "disabled", "autoSend", "quietHours", "digests", "labs"]
         for field in DeviceSettingsBackup.fields {
             for fragment in banned {
-                XCTAssertFalse(field.key.contains(fragment), "\(field.key) contains \(fragment)")
+                // Dotted fragments name a key COMPONENT: "board." must
+                // catch settings.board.x, not settings.keyboard.x.
+                let hit = fragment.hasSuffix(".")
+                    ? field.key.hasPrefix(fragment) || field.key.contains("." + fragment)
+                    : field.key.contains(fragment)
+                XCTAssertFalse(hit, "\(field.key) contains \(fragment)")
             }
         }
         XCTAssertEqual(Set(DeviceSettingsBackup.fields.map(\.key)).count, DeviceSettingsBackup.fields.count)

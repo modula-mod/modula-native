@@ -454,6 +454,10 @@ enum RouteParser {
         case "home":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .home("following") }
+            // Built-in slugs or a custom feed's UUID only: accepting any
+            // segment made /home/unknown a real screen instead of a
+            // rejected deep link.
+            guard ModulaFeed.builtInIDs.contains(p[1]) || UUID(uuidString: p[1]) != nil else { return nil }
             return .home(p[1])
         case "discover":
             guard p.count <= 2 else { return nil }
