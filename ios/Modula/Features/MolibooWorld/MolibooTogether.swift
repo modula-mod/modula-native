@@ -499,7 +499,7 @@ struct MolibooTogetherView: View {
     let resident: MolibooGenesisCompanion
     let outfit: ResidentOutfit
     let family: String
-    let homeScene: ShellScene
+    let homeScene: MolibooHomeScene
     let life: MolibooLifeState
     let bonding: MolibooBondingState?
     /// The server-confirmed Focus read-back only, mapped through
@@ -520,7 +520,7 @@ struct MolibooTogetherView: View {
     @State private var ritualKind: MolibooTinyRitual?
     @State private var now = Date()
     @State private var lookWorn = true
-    @State private var scene: ShellScene = .studio
+    @State private var scene: MolibooHomeScene = .studio
     @State private var bounceToken = 0
     @State private var round = 0
     @State private var guesses: [Int] = []
@@ -738,7 +738,7 @@ struct MolibooTogetherView: View {
         return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             Text("Dress rehearsal").font(.headline).accessibilityAddTraits(.isHeader)
             ZStack {
-                Image(scene.molibooHomeAssetName).resizable().scaledToFill()
+                Image(scene.assetName).resizable().scaledToFill()
                 AliveMolibooResidentView(companion: resident,
                                          focusOrDND: fences.quiet || fences.focusPosture,
                                          compact: true, forceReduceMotion: fences.reduceMotion,
@@ -777,10 +777,13 @@ struct MolibooTogetherView: View {
             }
             .togetherPickerStyle(accessibilitySize: dynamicTypeSize.isAccessibilitySize)
             .disabled(wornNames.isEmpty)
+            // All seven home scenes (#730), starting from the home
+            // scene passed in; a menu, because seven named places
+            // would only truncate as segments.
             Picker("Scene", selection: $scene) {
-                ForEach([ShellScene.studio, .meadow, .library]) { Text($0.title).tag($0) }
+                ForEach(MolibooHomeScene.allCases) { Text($0.title).tag($0) }
             }
-            .togetherPickerStyle(accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+            .pickerStyle(.menu)
         }
         .onChange(of: lookWorn) { _, _ in rendered = nil }
         .onChange(of: scene) { _, _ in rendered = nil }
@@ -872,7 +875,7 @@ struct MolibooTogetherView: View {
         let available = availablePoses(body)
         let chosen = available.contains(pose) ? pose : available.first
         return ZStack {
-            Image(scene.molibooHomeAssetName).resizable().scaledToFill()
+            Image(scene.assetName).resizable().scaledToFill()
             if let dna = resident.dna {
                 switch body {
                 case .sprite(let look, let family, let items):
