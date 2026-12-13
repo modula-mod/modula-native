@@ -286,6 +286,64 @@ final class VaultModulePackageTests: XCTestCase {
         ))
     }
 
+
+    /// Downloadable vertical slice at the native seam: the verified
+    /// frontend, not a synthesised Hub manifest, decides record types;
+    /// tampered and revoked updates leave the active release alone; a
+    /// record-free update carries no invented collection; rollback restores
+    /// the explicit types; purge removes the account bytes.
+    @MainActor
+    func testExplicitRecordTypesSurviveActivationUpdateRollbackAndPurge() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("record-types-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let account = "record-types-account"
+        let records = Data("""
+            {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","mpsVersion":"1.0","productId":"digital.modula.vault-notes","releaseVersion":"3.0.0","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"collection","title":"Notes","bindings":[{"id":"notes","source":"record.query","recordType":"note"},{"id":"folders","source":"record.query","recordType":"folder"}],"root":{"type":"section","children":[{"type":"recordList","binding":"notes"},{"type":"field","id":"tagPicker","field":{"recordType":"tag"}}]}}],"actions":[{"id":"createNote","family":"record.create","label":"New","recordType":"note"},{"id":"bad","family":"record.create","label":"Bad","recordType":"Bad_Type"}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+            """.utf8)
+        // manifest(version:) is the synthesised shape: a single generic collection.
+        let active = try controller.installLocalPackage(
+            accountID: account, moduleId: moduleID, version: "3.0.0", releaseId: "records-1",
+            frontend: records, hostManifest: manifest(version: "3.0.0"))
+        XCTAssertEqual(active.hostManifest.collections, ["note", "folder", "tag"])
+        XCTAssertEqual(controller.active(accountID: account, moduleId: moduleID)?.hostManifest.collections,
+                       ["note", "folder", "tag"], "explicit types must persist, not only return")
+
+        XCTAssertThrowsError(try controller.stageVerified(
+            accountID: account, moduleId: moduleID, version: "3.0.0", releaseId: "tampered",
+            frontend: records, frontendSha256: String(repeating: "0", count: 64),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest(version: "3.0.0"),
+            descriptor: nil), "tampered digest")
+        let revokedJSON: JSONValue = .object([
+            "descriptorVersion": .string("1.0.0"), "moduleId": .string(moduleID),
+            "version": .string("3.0.0"), "registryReleaseId": .string("records-1"),
+            "descriptorSha256": .string(String(repeating: "a", count: 64)),
+            "trust": .object(["revoked": .bool(true), "quarantined": .bool(false)]),
+        ])
+        XCTAssertThrowsError(try controller.stageVerified(
+            accountID: account, moduleId: moduleID, version: "3.0.0", releaseId: "records-1",
+            frontend: records, frontendSha256: WebGamePackage.digest(records),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest(version: "3.0.0"),
+            descriptor: XCTUnwrap(ModuleInstallDescriptor(json: revokedJSON))), "revoked release")
+        XCTAssertEqual(controller.active(accountID: account, moduleId: moduleID)?.releaseId, "records-1")
+
+        let plain = Data("""
+            {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","mpsVersion":"1.0","productId":"digital.modula.vault-notes","releaseVersion":"3.1.0","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"dashboard","root":{"type":"section","children":[{"type":"text","text":"Ready"}]}}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+            """.utf8)
+        let updated = try controller.installLocalPackage(
+            accountID: account, moduleId: moduleID, version: "3.1.0", releaseId: "records-2",
+            frontend: plain, hostManifest: manifest(version: "3.1.0"))
+        XCTAssertEqual(updated.hostManifest.collections, [], "no record surface, no invented collection")
+        let restored = try XCTUnwrap(controller.rollback(accountID: account, moduleId: moduleID, reason: "test"))
+        XCTAssertEqual(restored.releaseId, "records-1")
+        XCTAssertEqual(restored.hostManifest.collections, ["note", "folder", "tag"])
+
+        try controller.store.purgeAccount(account)
+        XCTAssertNil(controller.active(accountID: account, moduleId: moduleID))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: controller.store.moduleRoot(accountID: account, moduleId: moduleID).path))
+    }
+
     func testPackagePlanRequiresSignedIOSModuleDescriptor() throws {
         let digest = String(repeating: "a", count: 64)
         let statement = String(repeating: "b", count: 64)

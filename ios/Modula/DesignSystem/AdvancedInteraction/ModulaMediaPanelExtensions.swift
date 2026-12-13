@@ -367,6 +367,11 @@ final class PanelExtensionFeedStore {
     /// account's tabs, and concurrent refreshes resolve newest-wins instead
     /// of an older response resurrecting a just-disabled tab.
     @ObservationIgnored private var refreshGeneration = 0
+    /// Installation generation the current rows were fetched at. An install,
+    /// update, rollback or uninstall bumps the shared generation, so the
+    /// throttled panel path refetches on the next open instead of hiding a
+    /// new composer panel (or keeping a removed one) for up to a minute.
+    @ObservationIgnored private var fetchedInstallationGeneration: Int?
 
     /// Panel rows only, for the Extensions section.
     var panelContributions: [ModuleContribution] {
@@ -434,7 +439,9 @@ final class PanelExtensionFeedStore {
     /// Applies fetched rows: replaces exactly this store's previous
     /// registrations with the newly mapped ones. Hand-registered
     /// extensions are untouched. Testable without the network.
-    func apply(_ rows: [ModuleContribution]) {
+    func apply(_ rows: [ModuleContribution],
+               installationGeneration: Int = ModuleInstallationChanges.shared.generation) {
+        fetchedInstallationGeneration = installationGeneration
         contributions = rows
         let next = rows.compactMap(Self.panelExtension(from:))
         for id in fedIDs where !next.contains(where: { $0.id == id }) {
@@ -459,6 +466,9 @@ final class PanelExtensionFeedStore {
     func refresh(fetch: @MainActor () async throws -> [ModuleContribution]) async throws {
         refreshGeneration += 1
         let generation = refreshGeneration
+        // Captured before the fetch: an install landing mid-fetch leaves
+        // these rows known-stale, so the next panel open refetches.
+        let installationGeneration = ModuleInstallationChanges.shared.generation
         let rows: [ModuleContribution]
         do {
             rows = try await fetch()
@@ -467,7 +477,7 @@ final class PanelExtensionFeedStore {
             throw error
         }
         guard generation == refreshGeneration else { return }
-        apply(rows)
+        apply(rows, installationGeneration: installationGeneration)
     }
 
     /// Throttled refresh for panel opens (at most once a minute): the
@@ -477,7 +487,8 @@ final class PanelExtensionFeedStore {
     }
 
     func refreshIfNeeded(fetch: @MainActor () async throws -> [ModuleContribution]) async {
-        if let lastRefresh, Date().timeIntervalSince(lastRefresh) < 60 { return }
+        if let lastRefresh, Date().timeIntervalSince(lastRefresh) < 60,
+           fetchedInstallationGeneration == ModuleInstallationChanges.shared.generation { return }
         try? await refresh(fetch: fetch)
     }
 
@@ -489,5 +500,6 @@ final class PanelExtensionFeedStore {
         fedIDs = []
         contributions = []
         lastRefresh = nil
+        fetchedInstallationGeneration = nil
     }
 }

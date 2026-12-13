@@ -56,6 +56,58 @@ struct ProductUIDocument: Equatable, Sendable {
     var views: [JSONValue] { raw["views"]?.array ?? [] }
     var actions: [JSONValue] { raw["actions"]?.array ?? [] }
 
+    static func isValidRecordType(_ value: String) -> Bool {
+        value.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil
+    }
+
+    /// Record types the verified frontend itself declares, in declaration
+    /// order: view bindings, reference fields under each view root, then
+    /// actions. Invalid names are dropped, never repaired by guessing.
+    /// This is the truth activation stores, so a synthesised host manifest
+    /// (the Hub historically wrote a single generic collection) cannot make
+    /// a notes module query or write the wrong collection.
+    var declaredRecordTypes: [String] {
+        var types: [String] = []
+        func add(_ value: String?) {
+            guard let value, Self.isValidRecordType(value), !types.contains(value) else { return }
+            types.append(value)
+        }
+        func walk(_ node: JSONValue) {
+            add(node["field"]?["recordType"]?.string)
+            node["children"]?.array?.forEach(walk)
+        }
+        for view in views {
+            for binding in view["bindings"]?.array ?? [] { add(binding["recordType"]?.string) }
+            if let viewRoot = view["root"] { walk(viewRoot) }
+        }
+        for action in actions { add(action["recordType"]?.string) }
+        return types
+    }
+
+    var usesRecords: Bool {
+        views.contains { view in
+            (view["bindings"]?.array ?? []).contains { ($0["source"]?.string ?? "").hasPrefix("record.") }
+        } || actions.contains { action in
+            let family = action["family"]?.string ?? ""
+            return family.hasPrefix("record.") || family.hasPrefix("media.")
+        }
+    }
+
+    /// Collections to persist with the activated release. Explicit frontend
+    /// declarations always win. A frontend with no record surface gets no
+    /// collections. Only a legacy record frontend that declares no explicit
+    /// type keeps the (validated) host fallback it was installed with.
+    func activationCollections(fallback: [String]?) -> [String] {
+        let declared = declaredRecordTypes
+        if !declared.isEmpty { return declared }
+        guard usesRecords else { return [] }
+        var kept: [String] = []
+        for value in fallback ?? [] where Self.isValidRecordType(value) && !kept.contains(value) {
+            kept.append(value)
+        }
+        return kept
+    }
+
     func resource(id: String) -> ProductUIResource? {
         resources.first { $0.id == id }
     }
