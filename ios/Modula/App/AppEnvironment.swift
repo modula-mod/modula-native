@@ -286,11 +286,19 @@ final class AppEnvironment {
                 // departed identity's late load/rename/reveal never lands.
                 MolibooResidentCenter.shared.activate(accountID: accountID)
                 MolibooResidentWardrobeStore.shared.activate(accountID: accountID)
+                MolibooSoundSettingsStore.shared.activate(accountID: accountID)
+                // Bound synchronously and fail-closed: no legacy mascot
+                // cue sounds on the departed identity's Focus, or on an
+                // unconfirmed one, while the load below is in flight.
+                MolibooSoundFenceSession.shared.activate(accountID: accountID)
                 let client = self.client
                 Task { await MolibooResidentCenter.shared.load(client: client, accountID: accountID) }
+                Task { await MolibooSoundFenceSession.shared.load(client: client, accountID: accountID) }
             } else if account == nil {
                 MolibooResidentCenter.shared.resetForAccountChange()
                 MolibooResidentWardrobeStore.shared.resetForAccountChange()
+                MolibooSoundSettingsStore.shared.resetForAccountChange()
+                MolibooSoundFenceSession.shared.resetForAccountChange()
             }
         }
         ModulaBridge.shared.client = client
@@ -685,6 +693,8 @@ final class AppEnvironment {
         MolibooCareStore.shared.resetForAccountChange()
         MascotWardrobeStore.shared.resetForAccountChange()
         MolibooResidentWardrobeStore.shared.resetForAccountChange()
+        MolibooSoundSettingsStore.shared.resetForAccountChange()
+        MolibooSoundFenceSession.shared.resetForAccountChange()
         MascotProgressStore.shared.resetForAccountChange()
         CustomMascotStore.shared.resetForAccountChange()
         // Find 76: the VoiceTranscripts directory was purged below, but the

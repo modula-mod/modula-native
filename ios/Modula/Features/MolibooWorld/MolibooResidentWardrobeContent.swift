@@ -250,12 +250,20 @@ private extension ResidentWardrobeCategory {
 struct MolibooResidentWardrobeContent: View {
     let companion: MolibooGenesisCompanion
     var outfit: ResidentOutfit
-    var scene: ShellScene
+    var scene: MolibooHomeScene
     var forceReduceMotion = false
+    /// The Studio's resolved Focus / Do Not Disturb / Invisible
+    /// motion fence for the fitting figure.
+    var focusOrDND = false
+    /// The Studio session's full sound fence, unconfirmed included,
+    /// so the fitting figure's bounce is quiet until the server
+    /// Focus and Quiet Hours have both confirmed -- the motion
+    /// fence alone would drop exactly that.
+    var soundFences = MolibooSoundFences()
     var bounceToken = 0
     var onToggle: (MolibooWardrobePiece) -> Void = { _ in }
     var onApplyLook: (ResidentOutfit) -> Void = { _ in }
-    var onScene: (ShellScene) -> Void = { _ in }
+    var onScene: (MolibooHomeScene) -> Void = { _ in }
     var onNatural: () -> Void = {}
     var onSeeItMove: () -> Void = {}
 
@@ -381,13 +389,14 @@ struct MolibooResidentWardrobeContent: View {
         let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
         return ZStack(alignment: .top) {
             GeometryReader { geo in
-                Image(scene.molibooHomeAssetName)
+                Image(scene.assetName)
                     .resizable().interpolation(.high).scaledToFill()
                     .frame(width: geo.size.width, height: geo.size.height + 180)
                     .offset(y: -120)
                     .clipped()
             }
-            AliveMolibooResidentView(companion: companion, compact: true,
+            AliveMolibooResidentView(companion: companion, focusOrDND: focusOrDND,
+                                     soundFences: soundFences, compact: true,
                                      forceReduceMotion: forceReduceMotion,
                                      bounceToken: bounceToken,
                                      outfit: outfit, ambientLife: false)
@@ -657,46 +666,6 @@ struct MolibooResidentWardrobeContent: View {
     }
 
     private var sceneRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Scene").font(.headline).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 200 : 104), spacing: 12)],
-                      alignment: .leading, spacing: 12) {
-                ForEach([ShellScene.studio, .meadow, .library]) { choice in
-                    Button { onScene(choice) } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            GeometryReader { geo in
-                                Image(choice.molibooHomeAssetName)
-                                    .resizable().interpolation(.high).scaledToFill()
-                                    .frame(width: geo.size.width, height: geo.size.height + 60)
-                                    .offset(y: -36).clipped()
-                            }
-                            .frame(height: 92)
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(scene == choice ? Color.accentColor : .clear, lineWidth: 2.4))
-                            .overlay(alignment: .topTrailing) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.title3)
-                                    .foregroundStyle(Color.white, Color.accentColor)
-                                    .padding(6)
-                                    .opacity(scene == choice ? 1 : 0)
-                                    .accessibilityHidden(true)
-                            }
-                            HStack(spacing: 5) {
-                                Text(choice.title).font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary).lineLimit(1)
-                                Text("Current").font(.caption2.weight(.bold))
-                                    .foregroundStyle(Color.accentColor)
-                                    .opacity(scene == choice ? 1 : 0)
-                                    .accessibilityHidden(scene != choice)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("world.wardrobe.scene.\(choice.rawValue)")
-                    .accessibilityAddTraits(scene == choice ? [.isSelected] : [])
-                }
-            }
-        }
+        MolibooHomeScenePicker(scene: scene, onScene: onScene)
     }
 }

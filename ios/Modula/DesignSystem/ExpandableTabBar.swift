@@ -2107,6 +2107,11 @@ struct ExpandableTabBar: View {
         }
         Task {
             if await focusSession.applyReachability(kind) {
+                // The shared sound fence adopts the state the server
+                // just confirmed, so Invisible quiets every Moliboo
+                // cue now, not at the next account load.
+                MolibooSoundFenceSession.shared.adoptConfirmedFocus(
+                    focusSession.focus, accountID: app.auth.account?.accountId)
                 // Selection haptic on the confirmed change only
                 // (DESIGN §4.1): after the server confirmed, so a
                 // failed apply — menu stays open — stays silent.
