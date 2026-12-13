@@ -44,6 +44,20 @@ enum MolibooVoiceCue: String, CaseIterable, Sendable {
 /// under Reduce Motion, but nothing walks or laughs at them unasked there.
 enum MolibooSoundOrigin: Sendable { case direct, care, ambient }
 
+/// A World visit's posture, as sound may know it. The World's mode
+/// state starts at Companion for presentation only, so Companion
+/// alone can never say the visit was resolved -- a pending Focus
+/// pre-selection is in no stored mode, and the sound session's
+/// server read-backs run in their own task and may confirm first.
+/// Unresolved is therefore its own state, never a guessed
+/// Companion and never the fence session's nil (no visit at all,
+/// which resolves the stored posture): a sound that came from an
+/// unresolved visit stays quiet however confirmed the server is.
+enum MolibooVisitModeResolution: Equatable, Sendable {
+    case unresolved
+    case resolved(MolibooMode)
+}
+
 struct MolibooSoundFences: Equatable, Sendable {
     var focusOrDND = false
     var dozing = false
@@ -61,6 +75,15 @@ struct MolibooSoundFences: Equatable, Sendable {
     /// MolibooSoundFenceSession that confirmed both the server
     /// Focus and Quiet Hours read-backs ever clears it.
     var serverFocusUnconfirmed = true
+    /// This sound came from a World visit whose posture arrival has
+    /// not resolved yet. Confirmation alone does not clear it: the
+    /// server read-backs and the visit resolution race, and until
+    /// the posture is real the visit may be Focus. Kept apart from
+    /// focusOrDND, like the field above, so a motion surface is
+    /// never told a Focus state nobody resolved. Only a visit
+    /// surface sets it; a sound with no visit (the stored posture)
+    /// is judged by the rest of the fence alone.
+    var visitModeUnresolved = false
 
     /// This fence as the alive stage must judge it: the stage's own
     /// conditions only ever add quiet. Nothing a surface confirmed
@@ -87,7 +110,8 @@ enum MolibooSoundGate {
                             secondsSinceSameCue: TimeInterval?,
                             ambientProtected: Bool = false) -> Bool {
         guard enabled, volume > 0.001, fences.sceneActive, !fences.voiceOver,
-              !fences.serverFocusUnconfirmed else { return false }
+              !fences.serverFocusUnconfirmed,
+              !fences.visitModeUnresolved else { return false }
         // Focus and Do Not Disturb mean quiet, without exception.
         guard !fences.focusOrDND else { return false }
         // Falling asleep may sigh once; a dozing Moliboo makes no other sound.
@@ -355,7 +379,10 @@ enum MolibooSoundFenceResolver {
         return store.mode(forConversation: "world.\(registryID)") ?? store.homeDefault
     }
 
-    static func focusOrDND(mode: MolibooMode, serverFocus: PresenceFocus?,
+    /// A nil mode is an unresolved visit: it contributes no Focus
+    /// claim either way, and the fence's own unresolved field is
+    /// what keeps that visit quiet.
+    static func focusOrDND(mode: MolibooMode?, serverFocus: PresenceFocus?,
                            quietActive: Bool, known: Bool = false) -> Bool {
         known || mode == .focus || quietActive
             || serverFocus?.invisible == true
@@ -439,25 +466,40 @@ final class MolibooSoundFenceSession {
         focus = confirmed
     }
 
-    /// `mode` is a visit's own resolved posture when a surface has
-    /// one (the World, and a Studio it opened -- a pre-selection is
-    /// never in the stored mode); nil resolves the stored posture.
+    /// `visitMode` is a World visit's own resolution when a surface
+    /// came from one (the World, and the Studio or stickers it
+    /// opened -- a pre-selection is never in the stored mode):
+    /// resolved fences by that posture, unresolved stays quiet
+    /// without consulting a stored or guessed mode. Nil is no visit
+    /// at all and resolves the stored posture.
     /// `knownFocusOrDND` only ever adds quiet: a motion surface's
     /// local fallback can fence a sound, never confirm one.
-    func fences(registryID: String?, mode: MolibooMode? = nil,
+    func fences(registryID: String?, visitMode: MolibooVisitModeResolution? = nil,
                 knownFocusOrDND: Bool = false,
                 reduceMotion: Bool, sceneActive: Bool,
                 now: Date = Date()) -> MolibooSoundFences {
-        MolibooSoundFences(
+        let mode: MolibooMode?
+        let visitModeUnresolved: Bool
+        switch visitMode {
+        case .some(.resolved(let resolved)):
+            mode = resolved; visitModeUnresolved = false
+        case .some(.unresolved):
+            mode = nil; visitModeUnresolved = true
+        case nil:
+            mode = MolibooSoundFenceResolver.mode(registryID: registryID)
+            visitModeUnresolved = false
+        }
+        return MolibooSoundFences(
             focusOrDND: MolibooSoundFenceResolver.focusOrDND(
-                mode: mode ?? MolibooSoundFenceResolver.mode(registryID: registryID),
+                mode: mode,
                 serverFocus: focus,
                 quietActive: ModulaFocus.quietActive(now: now),
                 known: knownFocusOrDND),
             reduceMotion: reduceMotion,
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
             sceneActive: sceneActive,
-            serverFocusUnconfirmed: !serverConfirmed)
+            serverFocusUnconfirmed: !serverConfirmed,
+            visitModeUnresolved: visitModeUnresolved)
     }
 }
 

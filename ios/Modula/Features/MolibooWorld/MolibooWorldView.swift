@@ -183,6 +183,15 @@ struct MolibooWorldView: View {
     // default) and changed only by the user: the edge reel, the composer
     // mode mark, or an accepted suggestion. Presentation state only.
     @State private var currentMode: MolibooMode = .companion
+    /// Whether arrival has actually resolved this visit's posture.
+    /// The Companion above is a presentation starting point only:
+    /// until `applyVisit` lands, every World-origin sound is quiet,
+    /// even when the parallel sound session confirms the server
+    /// first -- the visit it has not resolved yet may be Focus.
+    @State private var visitModeResolved = false
+    private var visitModeResolution: MolibooVisitModeResolution {
+        visitModeResolved ? .resolved(currentMode) : .unresolved
+    }
     @State private var activePreSelection: MolibooStagePreSelection?
     @State private var modeSuggestion = MolibooModeSuggestionState()
     private let modeStore = MolibooModeStore()
@@ -310,12 +319,15 @@ struct MolibooWorldView: View {
         currentMode == .focus || focusKind == .doNotDisturb || focusKind == .invisible
     }
     /// The full fence every World stage sound is judged by: this
-    /// visit's posture and the session's server confirmation, with
-    /// the motion fence allowed only to add quiet. Before the
+    /// visit's resolution and the session's server confirmation,
+    /// with the motion fence allowed only to add quiet. Before the
     /// session confirms -- or when its load fails -- this is
-    /// unconfirmed however online the local fallback reads.
+    /// unconfirmed however online the local fallback reads, and
+    /// before arrival resolves the visit it is unresolved however
+    /// confirmed the session is: never the guessed Companion.
     private var aliveSoundFences: MolibooSoundFences {
-        soundFenceSession.fences(registryID: resident?.registryID, mode: currentMode,
+        soundFenceSession.fences(registryID: resident?.registryID,
+                                 visitMode: visitModeResolution,
                                  knownFocusOrDND: aliveFocusOrDND,
                                  reduceMotion: reduceMotion,
                                  sceneActive: scenePhase == .active)
@@ -533,6 +545,11 @@ struct MolibooWorldView: View {
             if !isShown { applyPendingStagePreSelectionOnReturn() }
         }
         .task {
+            // Every arrival re-earns its resolution, like the sound
+            // session re-earns its confirmation: quiet until this
+            // run's applyVisit, never sounding on a posture an
+            // earlier visit left standing.
+            visitModeResolved = false
             #if DEBUG
             if let k = MOL03DebugHarness.arg("-MOLWorldKind"), !didApplyDebugKind { didApplyDebugKind = true; preview = MolibooCataloguePreview(kindRaw: k) }
             if let y = MOL03DebugHarness.arg("-MOLWorldScrollY").flatMap(Double.init) {
@@ -589,6 +606,7 @@ struct MolibooWorldView: View {
                 applyVisit: { visit in
                     if let preSelection = visit.preSelection { activePreSelection = preSelection }
                     currentMode = visit.mode
+                    visitModeResolved = true
                 },
                 evaluateCelebration: { suppressed in
                     guard !showWelcome, route == nil else { return }
@@ -1269,7 +1287,7 @@ struct MolibooWorldView: View {
                     items: MolibooMode.edgeReelItems,
                     currentIndex: currentMode.edgeReelIndex, side: side,
                     haptics: modeReelHaptics,
-                    sounds: modeReelSounds && currentMode != .focus
+                    sounds: modeReelSounds && visitModeResolved && currentMode != .focus
                         && focusKind != .doNotDisturb && !stage.dozing,
                     panelOpen: $modeReelPanelOpen,
                     selectionTiming: .onRelease,
@@ -1561,7 +1579,7 @@ struct MolibooWorldView: View {
     @ViewBuilder private func destination(_ r: Route) -> some View {
         switch r {
         case .studio:
-            if let resident { MolibooResidentStudioView(resident: resident, knownFocusOrDND: aliveFocusOrDND, visitMode: currentMode) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
+            if let resident { MolibooResidentStudioView(resident: resident, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
         case .inventory:
             if let resident { MolibooBagView(resident: resident, client: app.client, outfit: residentOutfit, scene: residentScene, family: residentFamily) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "backpack") }
         case .photo:
@@ -1577,7 +1595,7 @@ struct MolibooWorldView: View {
     @ViewBuilder private func sectionSheet(_ s: Section) -> some View {
         switch s {
         case .stickers:
-            if let resident { MolibooStickerSheet(resident: resident, knownFocusOrDND: aliveFocusOrDND) { flash($0) } }
+            if let resident { MolibooStickerSheet(resident: resident, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution) { flash($0) } }
         case .home, .studio, .inventory: EmptyView()
         }
     }

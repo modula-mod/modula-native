@@ -357,7 +357,7 @@ final class MolibooVoiceScenesTests: XCTestCase {
         // fence whole and the stage merge cannot clear it.
         let world = MolibooSoundFenceSession()
         func worldFences() -> MolibooSoundFences {
-            world.fences(registryID: companion.registryID, mode: .companion,
+            world.fences(registryID: companion.registryID, visitMode: .resolved(.companion),
                          knownFocusOrDND: false, reduceMotion: false,
                          sceneActive: true)
         }
@@ -385,7 +385,8 @@ final class MolibooVoiceScenesTests: XCTestCase {
         // to survive, and the fitting stage preserves every field.
         let studio = MolibooSoundFenceSession()
         var studioFences = studio.fences(registryID: companion.registryID,
-                                         mode: .companion, knownFocusOrDND: false,
+                                         visitMode: .resolved(.companion),
+                                         knownFocusOrDND: false,
                                          reduceMotion: false, sceneActive: true)
         studioFences.voiceOver = true
         studioFences.lowPower = true
@@ -421,5 +422,100 @@ final class MolibooVoiceScenesTests: XCTestCase {
                       && held.lowPower && !held.sceneActive)
         XCTAssertFalse(held.serverFocusUnconfirmed)
         XCTAssertFalse(sounds(held))
+    }
+
+    @MainActor
+    func testConfirmedServerNeverSoundsAnUnresolvedVisit() async {
+        // The race this fences: the World's sound session loads in
+        // its own task and can confirm the server Focus and Quiet
+        // Hours before arrival resolves the visit's posture, whose
+        // presentation state still reads Companion. A pending Focus
+        // pre-selection is in no stored mode, so confirmed plus
+        // unresolved must be quiet -- on the stage, and in the
+        // Studio and stickers that visit opened.
+        let defaults = UserDefaults.standard
+        let keys = [QuietHoursWindow.enabledKey, QuietHoursWindow.startKey,
+                    QuietHoursWindow.endKey, QuietHoursWindow.manualActiveKey,
+                    QuietHoursWindow.manualUntilKey, QuietHoursWindow.timezoneKey,
+                    ModulaPreferences.Key.focusFilterActive]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+        }
+        defaults.set(false, forKey: ModulaPreferences.Key.focusFilterActive)
+        let session = MolibooSoundFenceSession()
+        await session.load(accountID: "a1") { _, path, _ in
+            if path == FocusSession.focusPath {
+                return .object(["invisible": .bool(false), "idlePinned": .bool(false),
+                                "effectiveStatus": .string("online")])
+            }
+            return .object([
+                "enabled": .bool(true), "categories": .object([:]),
+                "quietHours": .object([
+                    "enabled": .bool(false), "start": .string("22:00"),
+                    "end": .string("07:00"), "timezone": .string("UTC"),
+                    "manualActive": .bool(false), "manualUntil": .null,
+                    "activeNow": .bool(false), "effectiveEndsAt": .null]),
+                "version": .number(1),
+                "updatedAt": .string("2000-01-01T00:00:00.000Z")])
+        }
+        func fences(_ visitMode: MolibooVisitModeResolution) -> MolibooSoundFences {
+            session.fences(registryID: "MLB-GEN-730", visitMode: visitMode,
+                           knownFocusOrDND: false, reduceMotion: false,
+                           sceneActive: true)
+        }
+        func sounds(_ fences: MolibooSoundFences,
+                    _ origin: MolibooSoundOrigin = .direct) -> Bool {
+            MolibooSoundGate.shouldSound(cue: .boop, origin: origin, enabled: true,
+                                         volume: 0.8, fences: fences,
+                                         secondsSinceSameCue: nil)
+        }
+
+        let unresolved = fences(.unresolved)
+        XCTAssertFalse(unresolved.serverFocusUnconfirmed,
+                       "the server really did confirm first")
+        XCTAssertTrue(unresolved.visitModeUnresolved)
+        XCTAssertFalse(unresolved.focusOrDND,
+                       "motion is told no Focus state nobody resolved")
+        for origin in [MolibooSoundOrigin.direct, .care, .ambient] {
+            XCTAssertFalse(sounds(unresolved, origin),
+                           "confirmed plus unresolved is quiet")
+        }
+        XCTAssertFalse(sounds(unresolved.mergingStage(
+            quietHoursSignal: false, dozing: false, reduceMotion: false,
+            lowPower: false, sceneActive: true)),
+            "the stage merge cannot clear it")
+
+        let focus = fences(.resolved(.focus))
+        XCTAssertFalse(focus.visitModeUnresolved)
+        XCTAssertTrue(focus.focusOrDND, "the resolved Focus posture")
+        XCTAssertFalse(sounds(focus))
+        XCTAssertFalse(sounds(focus, .ambient))
+
+        let companion = fences(.resolved(.companion))
+        XCTAssertFalse(companion.visitModeUnresolved)
+        XCTAssertFalse(companion.focusOrDND)
+        XCTAssertTrue(sounds(companion),
+                      "a resolved Companion is audible, not quiet for good")
+
+        // The surfaces a visit opens carry the resolution itself:
+        // unresolved is passed as unresolved, never a Companion.
+        let resident = MolibooGenesisCompanion(
+            registryID: "MLB-GEN-730", instanceId: nil, characterID: nil,
+            characterNumber: nil, characterKey: nil, characterName: nil,
+            familyID: nil, familyLabel: nil, name: "Luna", bornAt: nil,
+            origin: nil, bond: nil, transferable: false, status: nil,
+            dna: nil, embeddedCertificate: nil, revealIsNew: nil)
+        XCTAssertEqual(MolibooResidentStudioView(
+            resident: resident, knownFocusOrDND: false,
+            visitMode: .unresolved).visitMode, .unresolved)
+        XCTAssertNil(MolibooResidentStudioView(resident: resident).visitMode,
+                     "a Settings door has no visit and keeps the stored posture")
+        XCTAssertEqual(MolibooStickerSheet(
+            resident: resident, knownFocusOrDND: false,
+            visitMode: .unresolved) { _ in }.visitMode, .unresolved)
     }
 }

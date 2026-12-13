@@ -431,15 +431,20 @@ struct MolibooCareSheet: View {
 /// catalogue art under the resident's name (A0 fix). Tap copies a PNG.
 struct MolibooStickerSheet: View {
     let resident: MolibooGenesisCompanion
-    /// The World's already-resolved visit fence, when it opened this.
+    /// The World's visit fence, when it opened this.
     var knownFocusOrDND = false
+    /// The World's visit resolution: the stickers are only ever
+    /// opened from a visit, so an unresolved one is passed as
+    /// unresolved -- never the presentation Companion, and never
+    /// the stored posture a pending pre-selection is not in.
+    var visitMode: MolibooVisitModeResolution
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var fenceSession = MolibooSoundFenceSession()
     let notify: (String) -> Void
     private var soundFences: MolibooSoundFences {
-        fenceSession.fences(registryID: resident.registryID,
+        fenceSession.fences(registryID: resident.registryID, visitMode: visitMode,
                             knownFocusOrDND: knownFocusOrDND,
                             reduceMotion: reduceMotion,
                             sceneActive: scenePhase == .active)
@@ -497,20 +502,22 @@ struct MolibooStickerSheet: View {
 /// preview cannot reach this view.
 struct MolibooResidentStudioView: View {
     let resident: MolibooGenesisCompanion
-    /// The World's already-resolved visit fence, when it opened this;
-    /// Settings doors resolve the stored posture and server Focus in
-    /// the fence session below.
+    /// The World's visit fence, when it opened this; Settings
+    /// doors resolve the stored posture and server Focus in the
+    /// fence session below.
     var knownFocusOrDND = false
-    /// The World's visit posture when it opened this; nil (a
-    /// Settings door) resolves the stored posture in the session.
-    var visitMode: MolibooMode?
+    /// The World's visit resolution when it opened this -- an
+    /// unresolved visit stays quiet here too, never the
+    /// presentation Companion; nil (a Settings door, no visit)
+    /// resolves the stored posture in the session.
+    var visitMode: MolibooVisitModeResolution?
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var fenceSession = MolibooSoundFenceSession()
     @State private var wardrobe = MolibooResidentWardrobeStore.shared
     private var soundFences: MolibooSoundFences {
-        fenceSession.fences(registryID: resident.registryID, mode: visitMode,
+        fenceSession.fences(registryID: resident.registryID, visitMode: visitMode,
                             knownFocusOrDND: knownFocusOrDND,
                             reduceMotion: reduceMotion,
                             sceneActive: scenePhase == .active)
