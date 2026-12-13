@@ -2109,13 +2109,13 @@ struct ProductHubView: View {
             // nothing about the shelf's width.
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.top, 10)
-            // The last section rests clear of the floating tab
-            // capsule by the shell's own measured chrome -- occupied
-            // height plus optical clearance, derived, not the old
-            // magic 72 -- so nothing is ever trapped under the glass
-            // at the end of the scroll. No blur band.
-            .padding(.bottom, shellChromeMetrics.occupiedBottomHeight
-                     + shellChromeMetrics.opticalClearance)
+            // Optical clearance only: RootView already reserves the
+            // shell's measured chrome height as bottom scroll content
+            // margin, so adding the occupied height here again would
+            // leave a second bar-height of empty scroll at the end.
+            // Content scrolls under the floating capsule; the last
+            // section still rests clear of it. No blur band.
+            .padding(.bottom, shellChromeMetrics.contentBottomInset)
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.modules)
         }
