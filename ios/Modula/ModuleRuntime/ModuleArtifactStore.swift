@@ -17,6 +17,9 @@ struct ModuleCachedRelease: Sendable {
     var gameSha256: String?
     var runtimeSha256: String?
     var modulePackageSha256: String?
+    /// A panel package digest, never overloaded onto the module field:
+    /// the two categories have different verifiers and surfaces.
+    var panelPackageSha256: String? = nil
     var hostManifest: ModuleManifest
     var descriptor: ModuleInstallDescriptor?
     var slot: ModuleCacheSlot
@@ -108,7 +111,8 @@ final class ModuleArtifactStore: @unchecked Sendable {
             moduleId: moduleId, version: version, releaseId: releaseId, accountID: accountID,
             frontendSha256: frontendSha256, frontendMediaType: mediaType,
             gameSha256: json["gameSha256"]?.string, runtimeSha256: json["runtimeSha256"]?.string,
-            modulePackageSha256: json["modulePackageSha256"]?.string, hostManifest: manifest,
+            modulePackageSha256: json["modulePackageSha256"]?.string,
+            panelPackageSha256: json["panelPackageSha256"]?.string, hostManifest: manifest,
             descriptor: descriptor, slot: slot, directory: directory
         )
     }
@@ -125,6 +129,11 @@ final class ModuleArtifactStore: @unchecked Sendable {
                 throw ModuleActivationError.digestMismatch("module package frontend")
             }
         }
+        if release.panelPackageSha256 != nil {
+            guard try verifiedPanelFrontend(for: release) == data else {
+                throw ModuleActivationError.digestMismatch("panel package frontend")
+            }
+        }
         return data
     }
 
@@ -133,13 +142,19 @@ final class ModuleArtifactStore: @unchecked Sendable {
                frontend: Data, frontendSha256: String, mediaType: String,
                hostManifest: ModuleManifest, descriptor: ModuleInstallDescriptor?,
                game: WebGamePackage? = nil, runtimeSha256: String? = nil,
-               modulePackage: ModuleContentPackage? = nil) throws {
+               modulePackage: ModuleContentPackage? = nil,
+               panelPackage: PanelContentPackage? = nil) throws {
         let expected = SHA256.hash(data: frontend).map { String(format: "%02x", $0) }.joined()
         guard expected == frontendSha256 else { throw ModuleActivationError.digestMismatch("frontend") }
         if let traversal = Self.unsafePath(in: frontend) { throw ModuleActivationError.pathTraversal(traversal) }
-        guard game == nil || modulePackage == nil else { throw ModuleActivationError.incompatible }
+        guard [game != nil, modulePackage != nil, panelPackage != nil].filter({ $0 }).count <= 1 else {
+            throw ModuleActivationError.incompatible
+        }
         if let modulePackage, modulePackage.frontend != frontend {
             throw ModuleActivationError.digestMismatch("module package frontend")
+        }
+        if let panelPackage, panelPackage.frontend != frontend {
+            throw ModuleActivationError.digestMismatch("panel package frontend")
         }
         let staged = slotURL(accountID: accountID, moduleId: moduleId, slot: .staged)
         if fileManager.fileExists(atPath: staged.path) {
@@ -157,6 +172,10 @@ final class ModuleArtifactStore: @unchecked Sendable {
             try atomicWrite(modulePackage.archive, to: staging.appendingPathComponent("module-content.tgz"))
             _ = try modulePackage.install(in: staging.appendingPathComponent("ModulePackage", isDirectory: true))
         }
+        if let panelPackage {
+            try atomicWrite(panelPackage.archive, to: staging.appendingPathComponent("panel-content.tgz"))
+            _ = try panelPackage.install(in: staging.appendingPathComponent("PanelPackage", isDirectory: true))
+        }
         var meta: [String: JSONValue] = [
             "moduleId": .string(moduleId),
             "version": .string(version),
@@ -169,6 +188,7 @@ final class ModuleArtifactStore: @unchecked Sendable {
         if let game { meta["gameSha256"] = .string(game.sha256) }
         if let runtimeSha256 { meta["runtimeSha256"] = .string(runtimeSha256) }
         if let modulePackage { meta["modulePackageSha256"] = .string(modulePackage.sha256) }
+        if let panelPackage { meta["panelPackageSha256"] = .string(panelPackage.sha256) }
         try atomicWrite(JSONEncoder().encode(JSONValue.object(meta)), to: staging.appendingPathComponent("release.json"))
         try fileManager.moveItem(at: staging, to: staged)
         var current = index(accountID: accountID, moduleId: moduleId)
@@ -195,17 +215,18 @@ final class ModuleArtifactStore: @unchecked Sendable {
     /// then the resource bytes must match the SHA-256 the frontend manifest
     /// itself declared for them. Any mismatch fails closed.
     func verifiedResourceData(for release: ModuleCachedRelease, resource: ProductUIResource) throws -> Data {
-        guard let packageSha256 = release.modulePackageSha256 else {
+        guard let packageSha256 = release.modulePackageSha256 ?? release.panelPackageSha256 else {
             throw WebGamePackageError.invalid("module package metadata")
         }
-        _ = try verifiedModuleFrontend(for: release)
+        let isPanel = release.modulePackageSha256 == nil
+        _ = try isPanel ? verifiedPanelFrontend(for: release) : verifiedModuleFrontend(for: release)
         let components = resource.path.split(separator: "/")
         guard !resource.path.hasPrefix("/"), !resource.path.contains("\\"),
               !components.isEmpty, components.allSatisfy({ $0 != ".." && $0 != "." }) else {
             throw WebGamePackageError.invalid("frontend resource path")
         }
         let url = release.directory
-            .appendingPathComponent("ModulePackage", isDirectory: true)
+            .appendingPathComponent(isPanel ? "PanelPackage" : "ModulePackage", isDirectory: true)
             .appendingPathComponent(packageSha256, isDirectory: true)
             .appendingPathComponent(resource.path)
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
@@ -226,6 +247,17 @@ final class ModuleArtifactStore: @unchecked Sendable {
         return try ModuleContentPackage.verifyInstalled(
             at: release.directory.appendingPathComponent("ModulePackage/\(digest)", isDirectory: true),
             archiveURL: release.directory.appendingPathComponent("module-content.tgz"),
+            expectedSha256: digest
+        )
+    }
+
+    func verifiedPanelFrontend(for release: ModuleCachedRelease) throws -> Data {
+        guard let digest = release.panelPackageSha256 else {
+            throw WebGamePackageError.invalid("panel package metadata")
+        }
+        return try PanelContentPackage.verifyInstalled(
+            at: release.directory.appendingPathComponent("PanelPackage/\(digest)", isDirectory: true),
+            archiveURL: release.directory.appendingPathComponent("panel-content.tgz"),
             expectedSha256: digest
         )
     }

@@ -1510,14 +1510,32 @@ extension AppEnvironment {
             return
         }
         let installed = catalogue.installations[id]?.version
+        if catalogue.product(id)?.productKind == "theme" {
+            let entry = catalogue.downloadedThemeEntry(id)
+            if let installed, entry?.release.version != installed, entry?.pending?.version != installed {
+                navigation.open(.productHub(.module(id, .overview)))
+                return
+            }
+            navigation.open(.settings(.appearance(.root)))
+            return
+        }
         let account = runtime.accountID ?? auth.account?.accountId
-        let cached = moduleActivation.active(accountID: account, moduleId: id)?.version
-        if let installed, cached != installed {
+        // Missing bytes, not merely a different version (B1): a panel
+        // without its panel package goes to its page, where the
+        // reviewed redownload lives, never to a refused surface.
+        let cached = moduleActivation.active(accountID: account, moduleId: id)
+        if let installed, ProductHubStore.needsReviewedRedownload(
+            productKind: catalogue.product(id)?.productKind,
+            installedVersion: installed, cached: cached) {
             navigation.open(.productHub(.module(id, .overview)))
             return
         }
         ProductHubRecents.note(id)
-        navigation.open(.module(id, localPath: nil))
+        if catalogue.product(id)?.productKind == "panel" {
+            navigation.openDownloadedPanel(id)
+        } else {
+            navigation.open(.module(id, localPath: nil))
+        }
     }
 }
 

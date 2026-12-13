@@ -27,7 +27,7 @@ struct ProductUIHostView: View {
         let runtime = ProductUIRuntime(
             document: document, session: session, initialPath: session.initialLocalPath
         )
-        if let release = session.cachedRelease, release.modulePackageSha256 != nil {
+        if let release = session.cachedRelease, release.modulePackageSha256 != nil || release.panelPackageSha256 != nil {
             let store = ModuleArtifactStore()
             runtime.resourceResolver = { resource in
                 try? store.verifiedResourceData(for: release, resource: resource)

@@ -440,7 +440,7 @@ struct PackageInstallPlan: Sendable {
                   let id = row["packageId"]?.string, seen.insert(id).inserted,
                   let version = row["version"]?.string, let releaseID = row["releaseId"]?.string,
                   let category = row["category"]?.string,
-                  ["module", "web-runtime", "game-content", "model-data", "asset-pack"].contains(category),
+                  ["module", "panel", "theme", "web-runtime", "game-content", "model-data", "asset-pack"].contains(category),
                   let sha256 = row["artifact"]?["sha256"]?.string, InstallDescriptorVerifier.isHex64(sha256),
                   let compressed = row["artifact"]?["compressedSizeBytes"]?.number,
                   let installed = row["artifact"]?["installedSizeEstimateBytes"]?.number,

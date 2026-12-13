@@ -48,6 +48,18 @@ struct RootView: View {
         .modulaSidebarContainer()
         // Gesture Navigation System: Profile slides in from the right over a dimmed Home.
         .modulaSpatialSurfaces()
+        // A downloaded panel: full-body, sliding up like the Modules
+        // panel it was chosen from — never a sheet or a push.
+        .overlay {
+            ZStack {
+                if let panelID = navigation.downloadedPanelID {
+                    DownloadedPanelSurface(panelID: panelID)
+                        .id(panelID)
+                        .transition(.move(edge: .bottom))
+                }
+            }
+            .animation(.snappy(duration: 0.32), value: navigation.downloadedPanelID)
+        }
         // Pull menu frost covers the entire screen (header, tab bar, Tools bar, edge rail).
         .overlay { ModulaPullOverlayHost() }
         // Liquid Glass post menu: above tabs and chrome so it can blur the whole screen.
@@ -187,6 +199,8 @@ struct RootView: View {
             }
         }
         .onChange(of: app.auth.account?.accountId) { _, _ in
+            // One identity per device: no panel survives an account change.
+            app.navigation.downloadedPanelID = nil
             Task {
                 guard app.auth.isSignedIn else { return }
                 await app.profile.loadIfNeeded(
@@ -764,5 +778,97 @@ extension EnvironmentValues {
     var modulaTabRoot: Bool {
         get { self[ModulaTabRootKey.self] }
         set { self[ModulaTabRootKey.self] = newValue }
+    }
+}
+
+
+/// An installed downloaded panel, full-body. Its own surface, not the
+/// immersive module host relabelled and not the composer insert feed:
+/// the verified declarative frontend renders through the Product UI
+/// renderer, and the session carries the same install gate, integrity
+/// and capability grant checks a module session does
+/// (`ModuleRuntimeController.prepare`). It is only ever opened for a
+/// panel that is actually installed, so there is no empty shelf; a
+/// release that stops verifying says so instead of rendering.
+struct DownloadedPanelSurface: View {
+    let panelID: String
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric private var textScale: Double = 1
+    @State private var session: ModuleSession?
+    @State private var prepared = false
+
+    private var palette: ModulaPalette { ModulaPalette.resolve(app.appearance, scheme: scheme) }
+    private var name: String { app.catalogue.product(panelID)?.name ?? session?.manifest.name ?? "Panel" }
+
+    private var environment: ModuleEnvironment {
+        ModuleEnvironment(colorScheme: scheme == .dark ? "dark" : "light", theme: app.appearance.theme.rawValue,
+                          darkStyle: app.appearance.darkStyle.rawValue, lightStyle: app.appearance.lightStyle.rawValue, oled: app.appearance.darkStyle == .oled && scheme == .dark,
+                          accent: app.appearance.liveAccentHex, fontFamily: app.appearance.fontFamily.rawValue,
+                          density: app.appearance.density.rawValue, motionPersonality: app.appearance.motion.rawValue,
+                          hapticIntensity: app.appearance.haptics.rawValue,
+                          contrastPreference: app.appearance.contrastTransparency == .higherContrast ? "higherContrast" : "standard",
+                          transparencyPreference: app.appearance.contrastTransparency == .reduceTransparency ? "reduceTransparency" : "standard",
+                          iconStyle: app.appearance.iconStyle.rawValue, interfaceShape: app.appearance.interfaceShape.rawValue,
+                          moduleBranding: app.appearance.moduleBranding.rawValue, reduceMotion: reduceMotion || ModulaPreferences.extraMotionReduction,
+                          textScale: textScale * app.appearance.textSize.scale)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let session, session.isValid,
+                   session.runtimeKind == .declarativeProductUI, let document = session.productUI {
+                    ProductUIHostView(session: session, document: document, hidesTabBar: false)
+                        .id(session.id)
+                } else if prepared {
+                    ContentUnavailableView {
+                        Label("\(name) can’t open", systemImage: "xmark.shield")
+                    } description: {
+                        Text(session?.error ?? "This panel’s verified release isn’t available on this iPhone. Review it in Product Hub.")
+                    } actions: {
+                        Button("View in Product Hub") {
+                            app.navigation.downloadedPanelID = nil
+                            app.navigation.open(.productHub(.module(panelID, .overview)))
+                        }
+                        Button("Close") { app.navigation.downloadedPanelID = nil }
+                    }
+                    .accessibilityIdentifier("panel.surface.unavailable")
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.canvas)
+            .navigationTitle(name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { app.navigation.downloadedPanelID = nil } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .accessibilityLabel("Close \(name)")
+                    .accessibilityIdentifier("panel.surface.close")
+                }
+            }
+        }
+        .background(palette.canvas.ignoresSafeArea())
+        .accessibilityIdentifier("panel.surface")
+        .onAppear {
+            guard !prepared else { return }
+            prepared = true
+            // Only a verified panel package may render here: a cached
+            // module or game release under this id is refused, whatever
+            // asked for the surface.
+            let account = app.runtime.accountID ?? app.auth.account?.accountId
+            guard app.catalogue.product(panelID)?.productKind == "panel",
+                  app.moduleActivation.active(accountID: account, moduleId: panelID)?.panelPackageSha256 != nil
+            else { return }
+            session = app.runtime.prepare(moduleID: panelID, environment: environment)
+        }
+        .onDisappear {
+            if let session { app.runtime.suspend(session) }
+        }
     }
 }
