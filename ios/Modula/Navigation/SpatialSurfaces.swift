@@ -713,7 +713,7 @@ struct FullBodyPanel<Content: View>: View {
 
     // MARK: Dismiss drag
 
-    private var dismissDrag: some Gesture {
+    private var dismissDrag: ModulaSimultaneousDrag {
         // UIKit simultaneous, never a SwiftUI DragGesture over the
         // panel's scroll view: on iOS 26 that starves the scroll pan
         // underneath it, identity posts included (2026-12-13 P0).

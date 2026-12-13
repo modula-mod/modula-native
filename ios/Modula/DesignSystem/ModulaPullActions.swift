@@ -276,7 +276,7 @@ struct ModulaPullActionsModifier: ViewModifier {
         }
     }
 
-    private var directionGesture: some Gesture {
+    private var directionGesture: ModulaSimultaneousDrag {
         // UIKit simultaneous, never a SwiftUI DragGesture on the scroll
         // view itself: on iOS 26 that starves the scroll pan it is
         // supposed to observe (2026-12-13 P0).
