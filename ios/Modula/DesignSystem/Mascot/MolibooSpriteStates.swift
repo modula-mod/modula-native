@@ -15,6 +15,7 @@ import Foundation
 
 enum MolibooSpriteState: String, CaseIterable, Equatable, Sendable {
     case idle, run, wave, jump, failed, waiting, review, sleep, tease, happy
+    case pokeHead, pokeBelly, pokeFeet, tickle, wakeStretch, dance, celebrate, munch, nuzzle, shakeDry
     // Look is not a clip: it is a direction, see `MolibooSpriteClips.look`.
     // Run left is run with facing -1, never a second table.
 
@@ -31,6 +32,15 @@ enum MolibooSpriteState: String, CaseIterable, Equatable, Sendable {
         case .sleep: "Resting"
         case .tease: "Teasing you, gently"
         case .happy: "Happy"
+        case .pokeHead, .pokeBelly: "Poked"
+        case .pokeFeet: "A little shy"
+        case .tickle: "Tickled"
+        case .wakeStretch: "Waking up"
+        case .dance: "Dancing"
+        case .celebrate: "Celebrating"
+        case .munch: "Eating"
+        case .nuzzle: "Cuddled"
+        case .shakeDry: "Shaking dry"
         }
     }
 }
@@ -177,14 +187,13 @@ enum MolibooSpriteClips {
             ], loops: true, stillIndex: 4)
 
         case .sleep:
-            // Four drawings over 3.6s. The breath is in the squash, the
-            // crest has given up, and there is no Zzz in the pose: an
-            // effect the stage may draw is not a body part.
             return .init(frames: [
-                f(0.95, sx: 1.06, sy: 0.925, tilt: 3, armL: -16, armR: -16, wing: -14, tail: -10, crest: 16, eyes: "sleepy", mouth: "small", gy: 0.7),
-                f(0.85, sx: 1.035, sy: 0.955, tilt: 4, armL: -13, armR: -13, wing: -11, tail: -7, crest: 13, eyes: "sleepy", mouth: "small", gy: 0.7),
-                f(0.95, sx: 1.02, sy: 0.97, tilt: 4, armL: -11, armR: -11, wing: -9, tail: -5, crest: 11, eyes: "sleepy", mouth: "small", gy: 0.7),
-                f(0.85, sx: 1.045, sy: 0.94, tilt: 3, armL: -14, armR: -14, wing: -12, tail: -8, crest: 14, eyes: "sleepy", mouth: "small", gy: 0.7),
+                f(0.70, sx: 1.065, sy: 0.915, tilt: 3, armL: -17, armR: -17, wing: -15, tail: -11, crest: 17, eyes: "sleepy", mouth: "small", gy: 0.7),
+                f(0.55, sx: 1.035, sy: 0.95, tilt: 4, armL: -13, armR: -13, wing: -11, tail: -8, crest: 18, eyes: "sleepy", mouth: "small", gy: 0.7),
+                f(0.65, sx: 1.01, sy: 0.978, tilt: 4, armL: -10, armR: -10, wing: -8, tail: -5, crest: 12, eyes: "sleepy", mouth: "small", gy: 0.7),
+                f(0.55, sx: 1.045, sy: 0.938, tilt: 3, armL: -14, armR: -14, wing: -12, tail: -9, crest: 10, eyes: "sleepy", mouth: "small", gy: 0.7),
+                f(0.60, sx: 0.995, sy: 0.995, tilt: 5, armL: -8, armR: -8, wing: -6, tail: -3, crest: 6, eyes: "sleepy", mouth: "open", gy: 0.7),
+                f(0.55, sx: 1.06, sy: 0.922, tilt: 3, armL: -16, armR: -16, wing: -14, tail: -10, crest: 15, eyes: "sleepy", mouth: "small", gy: 0.7),
             ], loops: true, stillIndex: 0)
 
         case .tease:
@@ -211,6 +220,123 @@ enum MolibooSpriteClips {
                 f(0.12, lift: 0.10, sx: 0.97, sy: 1.06, tilt: 3, armL: 84, armR: 108, leg: -0.4, wing: 30, tail: 14, crest: -12, eyes: "happy", mouth: "open"),
                 f(0.13, lift: 0.02, armL: 30, armR: 30, wing: 10, tail: 8, crest: -4, eyes: "happy", mouth: "open"),
             ], loops: true, stillIndex: 1)
+        case .pokeHead:
+            // Dip under the finger, crest flops late, pleased recovery. 0.62s.
+            return .init(frames: [
+                f(0.09, sx: 1.07, sy: 0.91, tilt: 3, armL: -12, armR: -12, wing: -10, tail: -8, crest: 20, eyes: "blink", mouth: "small"),
+                f(0.11, lift: 0.020, sx: 0.97, sy: 1.05, tilt: -3, armL: 26, armR: 26, wing: 14, tail: 10, crest: -14, eyes: "happy", mouth: "open"),
+                f(0.12, tilt: 2, armL: 14, armR: 14, wing: 6, tail: 6, crest: 10, eyes: "happy"),
+                f(0.14, lift: 0.008, sy: 1.015, tail: 4, crest: -5),
+                f(0.16),
+            ], loops: false, stillIndex: 1)
+
+        case .pokeBelly:
+            // The squash is the joke: belly in, arms fly out, wobble out. 0.70s.
+            return .init(frames: [
+                f(0.09, sx: 1.12, sy: 0.86, armL: 58, armR: 58, wing: 20, tail: -14, crest: 16, eyes: "blink", mouth: "open"),
+                f(0.11, lift: 0.045, sx: 0.94, sy: 1.09, tilt: -4, armL: 84, armR: 84, leg: 0.4, wing: 28, tail: 16, crest: -16, eyes: "happy", mouth: "open"),
+                f(0.12, sx: 1.06, sy: 0.93, tilt: 3, armL: 30, armR: 30, wing: 8, tail: -6, crest: 10, eyes: "happy", mouth: "open"),
+                f(0.13, lift: 0.012, sx: 0.985, sy: 1.025, armL: 16, armR: 16, tail: 8, crest: -6),
+                f(0.25, tail: 4),
+            ], loops: false, stillIndex: 1)
+
+        case .pokeFeet:
+            // Small startled hop, gaze down, shy settle. Cub feet are real;
+            // floaters get the same startle through dialect. 0.66s.
+            return .init(frames: [
+                f(0.09, sx: 1.05, sy: 0.94, armL: 20, armR: 20, crest: 10, mouth: "small", gy: 0.8),
+                f(0.12, lift: 0.09, sx: 0.96, sy: 1.07, armL: 66, armR: 66, leg: -0.7, wing: 24, tail: 14, crest: -14, mouth: "open", gy: 0.6),
+                f(0.12, sx: 1.07, sy: 0.92, armL: -10, armR: -10, wing: -10, tail: -8, crest: 14, eyes: "blink", mouth: "small", gy: 0.7),
+                f(0.15, tilt: 3, armL: 8, armR: 8, tail: 5, crest: 5, mouth: "small", gy: 0.7),
+                f(0.18, gy: 0.3),
+            ], loops: false, stillIndex: 3)
+
+        case .tickle:
+            // Faster and lower than happy: no big hops, arms flail, head shakes
+            // by tilt. One burst tap = one play; the fourth tap never gets here.
+            return .init(frames: [
+                f(0.09, sx: 1.08, sy: 0.91, tilt: -6, armL: 70, armR: 24, wing: 18, tail: -16, crest: 14, eyes: "happy", mouth: "open"),
+                f(0.09, lift: 0.035, sx: 0.96, sy: 1.06, tilt: 6, armL: 24, armR: 74, leg: 0.5, wing: 26, tail: 18, crest: -14, eyes: "happy", mouth: "open"),
+                f(0.09, sx: 1.08, sy: 0.91, tilt: -6, armL: 74, armR: 24, leg: -0.5, wing: 18, tail: -16, crest: 14, eyes: "happy", mouth: "open"),
+                f(0.10, lift: 0.040, sx: 0.96, sy: 1.06, tilt: 5, armL: 28, armR: 78, wing: 26, tail: 18, crest: -13, eyes: "happy", mouth: "open"),
+                f(0.13, sx: 1.04, sy: 0.95, armL: 34, armR: 34, tail: 8, crest: 8, eyes: "happy", mouth: "open"),
+                f(0.20, lift: 0.008, sy: 1.015, tail: 5, crest: -4),
+            ], loops: false, stillIndex: 1)
+
+        case .wakeStretch:
+            // Sleep shape, yawn (sleepy eyes + open mouth is the whole cue),
+            // stretch tall, shake it off, present. 1.55s, wake transition only.
+            return .init(frames: [
+                f(0.28, sx: 1.06, sy: 0.925, tilt: 3, armL: -16, armR: -16, wing: -14, tail: -10, crest: 16, eyes: "sleepy", mouth: "small", gy: 0.7),
+                f(0.34, sx: 1.03, sy: 0.96, tilt: -2, armL: -6, armR: 40, wing: -8, tail: -6, crest: 10, eyes: "sleepy", mouth: "open", gy: 0.4),
+                f(0.30, lift: 0.030, sx: 0.92, sy: 1.13, armL: 128, armR: 128, wing: 30, tail: 16, crest: -18, eyes: "blink", mouth: "open", gy: -0.6),
+                f(0.16, lift: 0.012, sx: 0.97, sy: 1.05, tilt: -5, armL: 90, armR: 60, wing: 18, tail: 12, crest: -8, eyes: "happy", mouth: "open"),
+                f(0.13, sx: 1.07, sy: 0.92, tilt: 4, armL: -8, armR: -8, wing: -10, tail: -8, crest: 14, eyes: "blink", mouth: "small"),
+                f(0.14, lift: 0.014, sy: 1.02, armL: 18, armR: 18, tail: 8, crest: -6),
+                f(0.20),
+            ], loops: false, stillIndex: 2)
+
+        case .dance:
+            // Eight counts, side to side, arms alternating, one narrow twirl
+            // frame (squash, not a faked back turn), finish pleased. Loops only
+            // while the reaction window stands; the stage ends it. 1.60s/cycle.
+            return .init(frames: [
+                f(0.20, sx: 1.05, sy: 0.95, tilt: -7, armL: 116, armR: 18, leg: 0.8, wing: 22, tail: -18, crest: 12, eyes: "happy", mouth: "open", gx: -0.5),
+                f(0.20, lift: 0.06, sx: 0.96, sy: 1.07, tilt: 0, armL: 60, armR: 60, leg: 0, wing: 30, tail: 8, crest: -14, eyes: "happy", mouth: "open"),
+                f(0.20, sx: 1.05, sy: 0.95, tilt: 7, armL: 18, armR: 116, leg: -0.8, wing: 22, tail: 18, crest: -12, eyes: "happy", mouth: "open", gx: 0.5),
+                f(0.20, lift: 0.06, sx: 0.96, sy: 1.07, armL: 60, armR: 60, wing: 30, tail: -8, crest: -14, eyes: "happy", mouth: "open"),
+                f(0.18, sx: 1.09, sy: 0.90, tilt: -6, armL: -14, armR: -14, wing: -14, tail: -12, crest: 16, eyes: "blink", mouth: "small"),
+                f(0.16, lift: 0.13, sx: 0.78, sy: 1.10, armL: 40, armR: 40, wing: 12, tail: 20, crest: -10, eyes: "happy", mouth: "open"),
+                f(0.20, lift: 0.10, sx: 0.97, sy: 1.06, tilt: 6, armL: 124, armR: 124, leg: 0.4, wing: 32, tail: 16, crest: -16, eyes: "happy", mouth: "open"),
+                f(0.26, sx: 1.04, sy: 0.96, armL: 30, armR: 30, tail: 10, crest: 6, eyes: "happy"),
+            ], loops: true, stillIndex: 6)
+
+        case .celebrate:
+            // Bigger than happy, and it ends: crouch, full jump, held apex,
+            // second smaller hop, present. 1.70s, milestone only.
+            return .init(frames: [
+                f(0.14, sx: 1.10, sy: 0.88, armL: -20, armR: -20, wing: -16, tail: -12, crest: 14, eyes: "blink", mouth: "small"),
+                f(0.10, lift: 0.14, sx: 0.93, sy: 1.12, armL: 70, armR: 70, leg: 0.5, wing: 32, tail: 18, crest: -18, mouth: "open", gy: -0.6),
+                f(0.24, lift: 0.34, sx: 0.98, sy: 1.04, tilt: -4, armL: 132, armR: 132, leg: 0.3, wing: 36, tail: 12, crest: 2, eyes: "happy", mouth: "open"),
+                f(0.12, lift: 0.18, sx: 0.97, sy: 1.06, tilt: 4, armL: 90, armR: 90, wing: 20, tail: -6, crest: 14, eyes: "happy", mouth: "open", gy: 0.5),
+                f(0.13, sx: 1.12, sy: 0.86, armL: -16, armR: -16, wing: -14, tail: -12, crest: 18, eyes: "blink", mouth: "small"),
+                f(0.16, lift: 0.12, sx: 0.97, sy: 1.06, armL: 108, armR: 84, leg: -0.4, wing: 30, tail: 14, crest: -12, eyes: "happy", mouth: "open"),
+                f(0.15, sx: 1.05, sy: 0.94, armL: 36, armR: 36, tail: 8, crest: 8, eyes: "happy"),
+                f(0.66, lift: 0.010, sy: 1.018, armL: 14, armR: 14, tail: 6, crest: -4, eyes: "happy"),
+            ], loops: false, stillIndex: 2)
+
+        case .munch:
+            // Chews are mouth swaps with cheek squash; no food is drawn. 1.20s.
+            return .init(frames: [
+                f(0.16, sx: 1.05, sy: 0.95, tilt: -3, armL: 22, armR: 22, tail: 8, crest: 8, eyes: "happy", mouth: "open", gy: 0.4),
+                f(0.16, sx: 1.08, sy: 0.93, tilt: 3, armL: 18, armR: 18, tail: 12, crest: 4, eyes: "happy", mouth: "small", gy: 0.4),
+                f(0.16, sx: 1.05, sy: 0.95, tilt: -3, armL: 22, armR: 22, tail: 8, crest: 8, eyes: "happy", mouth: "open", gy: 0.4),
+                f(0.16, sx: 1.08, sy: 0.93, tilt: 3, armL: 18, armR: 18, tail: 12, crest: 4, eyes: "blink", mouth: "small", gy: 0.4),
+                f(0.20, lift: 0.025, sx: 0.98, sy: 1.04, armL: 40, armR: 40, wing: 14, tail: 14, crest: -8, eyes: "happy", mouth: "open"),
+                f(0.36, tail: 6, crest: -3, eyes: "happy"),
+            ], loops: false, stillIndex: 0)
+
+        case .nuzzle:
+            // Lean in, eyes closed, slow sway. The quiet clip. 1.50s.
+            return .init(frames: [
+                f(0.30, sx: 1.03, sy: 0.97, tilt: 6, armL: -6, armR: 14, wing: -6, tail: 10, crest: 10, eyes: "happy", gy: 0.3),
+                f(0.36, sx: 1.05, sy: 0.955, tilt: 8, armL: -8, armR: 10, wing: -8, tail: 14, crest: 13, eyes: "sleepy", mouth: "small", gy: 0.4),
+                f(0.36, sx: 1.03, sy: 0.97, tilt: 5, armL: -6, armR: 14, wing: -6, tail: 10, crest: 9, eyes: "sleepy", gy: 0.3),
+                f(0.24, tilt: 2, armL: 8, armR: 8, tail: 7, crest: 4, eyes: "happy"),
+                f(0.24, tail: 5),
+            ], loops: false, stillIndex: 1)
+
+        case .shakeDry:
+            // Bath done: crouch, fast tilt shake, fluff back out. 0.95s.
+            return .init(frames: [
+                f(0.14, sx: 1.07, sy: 0.92, armL: -14, armR: -14, wing: -12, tail: -10, crest: 14, eyes: "blink", mouth: "small"),
+                f(0.08, sx: 1.04, sy: 0.95, tilt: -9, armL: 44, armR: 10, wing: 20, tail: -22, crest: 20, eyes: "blink", mouth: "small"),
+                f(0.08, sx: 1.04, sy: 0.95, tilt: 9, armL: 10, armR: 44, wing: 20, tail: 22, crest: -20, eyes: "blink", mouth: "small"),
+                f(0.08, sx: 1.04, sy: 0.95, tilt: -9, armL: 44, armR: 10, wing: 20, tail: -22, crest: 20, eyes: "blink", mouth: "small"),
+                f(0.08, sx: 1.04, sy: 0.95, tilt: 8, armL: 10, armR: 44, wing: 18, tail: 20, crest: -18, eyes: "blink", mouth: "small"),
+                f(0.16, lift: 0.035, sx: 1.10, sy: 1.04, armL: 56, armR: 56, wing: 28, tail: 14, crest: -12, eyes: "happy", mouth: "open"),
+                f(0.33, lift: 0.008, sy: 1.015, tail: 6, crest: -4, eyes: "happy"),
+            ], loops: false, stillIndex: 5)
         }
     }
 
@@ -237,8 +363,8 @@ enum MolibooSpriteClips {
             p.lift *= 1.5
             // Wings beat on the frame, not with the bob: two drawings.
             let beat: Double = switch state {
-            case .run, .jump, .happy: 30
-            case .wave, .tease: 18
+            case .run, .jump, .happy, .dance, .celebrate, .tickle: 30
+            case .wave, .tease, .pokeHead, .pokeBelly, .pokeFeet, .shakeDry, .wakeStretch: 18
             case .sleep, .failed: 0
             default: 9
             }
@@ -251,13 +377,15 @@ enum MolibooSpriteClips {
             p.armL = 0; p.armR = 0; p.legPhase = 0; p.tailDeg = 0
             p.lift *= 1.25
             switch state {
-            case .wave, .tease:
+            case .wave, .tease, .celebrate, .tickle, .pokeBelly, .wakeStretch:
                 p.wingDeg = gesture > 100 ? 30 : 8
                 p.tiltDeg += gesture > 100 ? -6 : 3
             case .review:
                 p.wingDeg = -10; p.tiltDeg *= 1.6   // fins tucked, thinking
-            case .run:
-                p.wingDeg = frameIndex % 2 == 0 ? 26 : -14  // sculling
+            case .run, .dance:
+                p.wingDeg = frameIndex % 2 == 0 ? 26 : -14  // sculling / fin dance
+            case .nuzzle, .munch:
+                p.wingDeg = -8
             case .sleep:
                 p.lift = -0.025; p.wingDeg = -14
             default:
@@ -273,13 +401,19 @@ enum MolibooSpriteClips {
             p.squashY = 1 + (p.squashY - 1) * 1.35
             p.squashX = 1 + (p.squashX - 1) * 1.2
             switch state {
-            case .wave, .tease:
+            case .wave, .tease, .celebrate, .pokeBelly, .wakeStretch:
                 p.tailDeg = gesture > 100 ? 22 : -14
                 p.tiltDeg += gesture > 100 ? -7 : 5
             case .review:
                 p.tailDeg = 10; p.tiltDeg *= 1.7
             case .run:
                 p.tailDeg = -24; p.tiltDeg += 4     // trail streams behind
+            case .dance:
+                p.tailDeg = frameIndex % 2 == 0 ? 22 : -22
+            case .tickle, .shakeDry:
+                p.tailDeg = p.tiltDeg > 0 ? -22 : 22
+            case .nuzzle:
+                p.tailDeg = 8
             case .sleep:
                 p.lift = -0.035; p.tailDeg = -6
             default:

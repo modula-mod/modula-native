@@ -928,6 +928,7 @@
 		E1213000000000000000000E /* MolibooDNAV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1213000000000000000000D /* MolibooDNAV2.swift */; };
 		F12130000000000000000007 /* MolibooSpriteAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12130000000000000000006 /* MolibooSpriteAdapter.swift */; };
 		F12130000000000000000011 /* MolibooSpriteWearables.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12130000000000000000010 /* MolibooSpriteWearables.swift */; };
+		F12130000000000000000013 /* MolibooSpriteWearableExpansion.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12130000000000000000012 /* MolibooSpriteWearableExpansion.swift */; };
 		F12130000000000000000005 /* MolibooSpriteAnchors.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12130000000000000000004 /* MolibooSpriteAnchors.swift */; };
 		F12130000000000000000003 /* MolibooSpriteStates.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12130000000000000000002 /* MolibooSpriteStates.swift */; };
 		F12130000000000000000001 /* MolibooSpriteRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12130000000000000000000 /* MolibooSpriteRenderer.swift */; };
@@ -1875,6 +1876,7 @@
 		E1213000000000000000000D /* MolibooDNAV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooDNAV2.swift; path = DesignSystem/Mascot/MolibooDNAV2.swift; sourceTree = "<group>"; };
 		F12130000000000000000006 /* MolibooSpriteAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooSpriteAdapter.swift; path = DesignSystem/Mascot/MolibooSpriteAdapter.swift; sourceTree = "<group>"; };
 		F12130000000000000000010 /* MolibooSpriteWearables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooSpriteWearables.swift; path = DesignSystem/Mascot/MolibooSpriteWearables.swift; sourceTree = "<group>"; };
+		F12130000000000000000012 /* MolibooSpriteWearableExpansion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooSpriteWearableExpansion.swift; path = DesignSystem/Mascot/MolibooSpriteWearableExpansion.swift; sourceTree = "<group>"; };
 		F12130000000000000000004 /* MolibooSpriteAnchors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooSpriteAnchors.swift; path = DesignSystem/Mascot/MolibooSpriteAnchors.swift; sourceTree = "<group>"; };
 		F12130000000000000000002 /* MolibooSpriteStates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooSpriteStates.swift; path = DesignSystem/Mascot/MolibooSpriteStates.swift; sourceTree = "<group>"; };
 		F12130000000000000000000 /* MolibooSpriteRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooSpriteRenderer.swift; path = DesignSystem/Mascot/MolibooSpriteRenderer.swift; sourceTree = "<group>"; };
@@ -2605,6 +2607,7 @@
 				E1213000000000000000000D /* MolibooDNAV2.swift */,
 				F12130000000000000000006 /* MolibooSpriteAdapter.swift */,
 				F12130000000000000000010 /* MolibooSpriteWearables.swift */,
+				F12130000000000000000012 /* MolibooSpriteWearableExpansion.swift */,
 				F12130000000000000000004 /* MolibooSpriteAnchors.swift */,
 				F12130000000000000000002 /* MolibooSpriteStates.swift */,
 				F12130000000000000000000 /* MolibooSpriteRenderer.swift */,
@@ -3821,6 +3824,7 @@
 				E1213000000000000000000E /* MolibooDNAV2.swift in Sources */,
 				F12130000000000000000007 /* MolibooSpriteAdapter.swift in Sources */,
 				F12130000000000000000011 /* MolibooSpriteWearables.swift in Sources */,
+				F12130000000000000000013 /* MolibooSpriteWearableExpansion.swift in Sources */,
 				F12130000000000000000005 /* MolibooSpriteAnchors.swift in Sources */,
 				F12130000000000000000003 /* MolibooSpriteStates.swift in Sources */,
 				F12130000000000000000001 /* MolibooSpriteRenderer.swift in Sources */,

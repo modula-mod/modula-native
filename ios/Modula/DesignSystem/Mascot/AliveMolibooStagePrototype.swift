@@ -198,6 +198,11 @@ struct AliveMolibooStagePrototypeView: View {
     /// loop local, so a fence change restarting the task continues
     /// the cycle instead of replaying the greeting jump every time.
     @State private var ambientIndex = 0
+    /// Sprite touch reaction (2026-12-13): rig springs never reached the
+    /// sprite, so a poke was invisible. Real signals and dozing outrank it.
+    @State private var spriteReaction: MolibooSpriteState?
+    @State private var spriteReactionStartedAt = Date()
+    @State private var spriteReactionUntil: Date?
 
     init(rig: MolibooRig, providedName: String? = nil, signal: AliveMolibooSignal = .none,
          focusOrDND: Bool = false, style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
@@ -288,6 +293,7 @@ struct AliveMolibooStagePrototypeView: View {
         .onChange(of: signal) { _, _ in
             movementStartedAt = Date()
             expressionStartedAt = Date()
+            spriteReaction = nil; spriteReactionUntil = nil
         }
         .onChange(of: roamingPermitted) { _, permitted in
             // Disabling the controls never stopped a journey already
@@ -298,7 +304,10 @@ struct AliveMolibooStagePrototypeView: View {
             // to travel to.
             if !permitted { settle() }
         }
-        .onChange(of: dozing) { _, isDozing in if isDozing { settle() } }
+                .onChange(of: dozing) { was, isDozing in
+            if isDozing { settle(); spriteReaction = nil; spriteReactionUntil = nil }
+            else if was, compact, !signal.isReal, !focusOrDND { react(.wakeStretch, for: 1.55) }
+        }
         .onChange(of: focusOrDND) { _, fenced in
             // The plan fences only teasing for Focus/DND, so roaming
             // still reads permitted and the handler above never fires:
@@ -468,7 +477,21 @@ struct AliveMolibooStagePrototypeView: View {
               let items = MolibooSpriteOutfit.resolve(outfit, family: identity.family)
         else { return nil }
         let look = MolibooSpriteAdapter.look(identity)
-        let state = MolibooSpriteAdapter.state(plan: plan, signal: signal, dozing: dozing)
+        if let spriteReaction, let spriteReactionUntil, spriteReactionUntil > date,
+           !signal.isReal, !dozing {
+            let still = plan.isStill || reduceMotion
+                || (lowPower && [.dance, .celebrate, .shakeDry, .wakeStretch].contains(spriteReaction))
+            return (look, MolibooSpriteClips.pose(
+                state: spriteReaction, family: look.family,
+                at: max(0, date.timeIntervalSince(spriteReactionStartedAt)),
+                facing: facing, tempo: personality.tempo,
+                reduceMotion: still, lowPower: lowPower), items)
+        }
+        var state = MolibooSpriteAdapter.state(plan: plan, signal: signal, dozing: dozing)
+        // Milestone: celebrate once, then present — never looping happy.
+        if case .milestone = signal {
+            state = date.timeIntervalSince(expressionStartedAt) < 1.7 ? .celebrate : .idle
+        }
         if state == .idle, !reduceMotion, hypot(gaze.x, gaze.y) > 0.45,
            let degrees = MolibooSpriteClips.lookDegrees(dx: gaze.x, dy: gaze.y) {
             var pose = MolibooSpriteClips.look(degrees: degrees, family: look.family)
@@ -611,6 +634,7 @@ struct AliveMolibooStagePrototypeView: View {
                 lastTickleAt = now
                 noteInteraction()
                 apply(AliveMolibooBehaviour.tickle(burstCount: tickleBurst), for: 1.2)
+                if tickleBurst < 4 { react(.tickle, for: 0.7) } else { spriteReaction = nil }
             }
             .onEnded { value in
                 guard hypot(value.translation.width, value.translation.height) < 10 else { return }
@@ -646,8 +670,11 @@ struct AliveMolibooStagePrototypeView: View {
                 tickleBurst += 1
                 lastTickleAt = now
                 apply(AliveMolibooBehaviour.tickle(burstCount: tickleBurst), for: 1.2)
+                if tickleBurst < 4 { react(.tickle, for: 0.7) } else { spriteReaction = nil }
             } else if let response = AliveMolibooBehaviour.poke(region: region) {
                 apply(response, for: 1.0)
+                react(region == "head" ? .pokeHead : region == "belly" ? .pokeBelly : .pokeFeet,
+                      for: 0.75)
             }
         } else if roamingPermitted {
             travel(toFraction: Double(point.x / max(size.width, 1)), fast: nil)
@@ -676,6 +703,12 @@ struct AliveMolibooStagePrototypeView: View {
             x: min(1, max(-1, Double(point.x - centre.x) / (figure * 1.4) * facing)),
             y: min(1, max(-1, Double(point.y - centre.y) / (figure * 1.4))))
         gazeChangedAt = Date()
+    }
+
+    private func react(_ state: MolibooSpriteState, for seconds: Double) {
+        spriteReaction = state
+        spriteReactionStartedAt = Date()
+        spriteReactionUntil = Date().addingTimeInterval(seconds)
     }
 
     private func apply(_ response: AliveMolibooBehaviour.TouchResponse, for seconds: Double) {

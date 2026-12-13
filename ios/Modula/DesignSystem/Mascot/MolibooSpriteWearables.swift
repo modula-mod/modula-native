@@ -128,32 +128,25 @@ enum MolibooSpriteWearablesCatalogue {
     /// and NOT resolved to a neighbour: an equipped one makes the
     /// no-drop gate keep the rig). Paper fan read as feather spikes,
     /// paper-trim capelet as a toothed ring, half-moon glasses slipped.
-    static let artPruned = ["duskpaper-fan-circlet", "duskpaper-capelet",
-                            "observatory-reading-glasses"]
+    // Fan and paper capelet were redrawn as real silhouettes in the
+    // expansion wave; the slipped half-moon glasses stay pruned.
+    static let artPruned = ["observatory-reading-glasses"]
 
     /// The 20 pruned Track C ids and the implemented item each collapses
     /// into at sprite size. A stored pruned id resolves, never dangles.
     static let legacyIDMap: [String: String] = [
         "observatory-velvet-circlet": "cinder-knit-headband",       // plain band
         "tidepool-pearl-cheeks": "duskpaper-star-freckles",         // cheek dots
-        "hedgerow-leaf-cheeks": "duskpaper-star-freckles",          // cheek dots
         "geargarden-tinkerer-spectacles": "prism-spectacles",       // round rims
         "hedgerow-mustard-scarf": "cinder-chunky-scarf",            // knit scarf
         "hedgerow-pocket-vest": "geargarden-work-vest",             // pocket vest
         "observatory-reading-vest": "geargarden-work-vest",         // button vest
         "prism-slate-capelet": "cinder-quilted-capelet",            // plain capelet
         "duskpaper-scroll-satchel": "hedgerow-seed-satchel",        // flap satchel
-        "geargarden-tool-roll": "tidepool-chart-case",              // slung tube
-        "duskpaper-ribbon-cape": "tidepool-wave-cape",              // plain cape
-        "cinder-ember-cape": "tidepool-wave-cape",                  // plain cape
-        "prism-slate-boots": "hedgerow-trail-boots",                // laced boot
         "geargarden-work-boots": "hedgerow-trail-boots",            // laced boot
         "cinder-hearth-slippers": "duskpaper-ribbon-slippers",      // slipper
-        "observatory-star-slippers": "duskpaper-ribbon-slippers",   // slipper
-        "tidepool-shell-bell": "observatory-moon-bell",             // tail bell
         "cinder-ember-ribbon": "hedgerow-acorn-ribbon",             // tail ribbon
         "honeycrumb-warm-motes": "cinder-embers",                   // warm dots
-        "geargarden-brass-sparks": "cinder-embers",                 // warm dots
     ]
 
     static func item(id: String) -> MolibooSpriteWearable? { items.first { $0.id == id } }
@@ -162,6 +155,11 @@ enum MolibooSpriteWearablesCatalogue {
     }
     static func items(family: String) -> [MolibooSpriteWearable] {
         items.filter { $0.families.contains(family) }
+    }
+    /// First wave + expansion, the fitted catalogue (resident ten apart).
+    static var allItems: [MolibooSpriteWearable] { items + MolibooSpriteWearableExpansion.items }
+    static func allItems(family: String) -> [MolibooSpriteWearable] {
+        allItems.filter { $0.families.contains(family) }
     }
 }
 
@@ -194,7 +192,8 @@ enum MolibooSpriteOutfit {
     }()
 
     static func wearable(id: String) -> MolibooSpriteWearable? {
-        resident[id] ?? MolibooSpriteWearablesCatalogue.resolved(id: id)
+        resident[id] ?? MolibooSpriteWearableExpansion.item(id: id)
+            ?? MolibooSpriteWearablesCatalogue.resolved(id: id)
     }
 
     /// Bare resolves to []. Any piece that cannot be drawn makes the
@@ -253,6 +252,9 @@ enum MolibooSpriteWearablePainter {
                 let head = w.shifted(y: ease)
                 ids([.head]).forEach { head.front($0.id) }
             }
+            MolibooSpriteWearableExpansion.draw(
+                layer: layer, itemIDs: worn.map(\.id), look: look, pose: pose,
+                anchors: anchors, u: u, in: c)
         }
     }
 
@@ -285,8 +287,25 @@ enum MolibooSpriteWearablePainter {
             return (s * 0.15 + ph * 0.10 + s * 0.02, -0.025 - max(0, ph) * 0.07)
         }
         var tailBand: (Double, Double) {
-            if look.family == "wisp" { return (0.20, -0.03) }
-            let a = pose.tailDeg * .pi / 180, x = 0.47, y = -0.355
+            // Variant-true anchors from the 2026-12-13 fit sheets: a
+            // curl-tail band floated off plume, pom and motes tails.
+            if look.family == "wisp" {
+                switch look.tail {
+                case "plume": return (0.22, -0.08)
+                case "pom": return (0.18, -0.06)
+                case "ribbon": return (0.14, -0.02)
+                case "motes": return (0.18, -0.04)
+                default: return (0.20, -0.03)
+                }
+            }
+            let anchor: (Double, Double) = switch look.tail {
+            case "plume": (0.46, -0.32)
+            case "pom": (0.46, -0.27)
+            case "ribbon": (0.50, -0.30)
+            case "motes": (0.40, -0.22)
+            default: (0.47, -0.355)
+            }
+            let a = pose.tailDeg * .pi / 180, x = anchor.0, y = anchor.1
             return (0.18 + (x - 0.18) * cos(a) - (y + 0.14) * sin(a),
                     -0.14 + (x - 0.18) * sin(a) + (y + 0.14) * cos(a))
         }

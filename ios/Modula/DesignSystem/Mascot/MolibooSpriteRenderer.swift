@@ -422,7 +422,7 @@ enum MolibooSpritePainter {
         func face(_ c: GraphicsContext) {
             let gy = pose.gazeY * 0.025, gx = pose.gazeX * 0.035
             for s in u < 44 ? [Double]() : [-1.0, 1.0] {   // blush, dropped at 32pt
-                c.fill(ellipse(s * 0.205, -0.44 + look.faceOffset, 0.045, 0.026, rot: s * -0.2),
+                c.fill(ellipse(s * 0.21, -0.44 + look.faceOffset, 0.058, 0.032, rot: s * -0.2),
                        with: .color(Color(red: 0.96, green: 0.55, blue: 0.52).opacity(0.75)))
             }
             for s in [-1.0, 1.0] {
@@ -438,15 +438,16 @@ enum MolibooSpritePainter {
                     c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.95, lineCap: .round))
                 default:
                     let eye: (Double, Double) = switch look.eyeClass {
-                    case "small": (0.032, 0.044)
-                    case "lidded": (0.048, 0.036)
-                    case "large": (0.052, 0.070)
-                    default: (0.042, 0.058)
+                    case "small": (0.037, 0.050)
+                    case "lidded": (0.054, 0.040)
+                    case "large": (0.060, 0.080)
+                    default: (0.049, 0.067)
                     }
                     let es = u < 44 ? 1.18 : 1.0
                     c.fill(ellipse(cx, cy, eye.0 * es, eye.1 * es), with: .color(ink))
                     if u >= 44 {
-                        c.fill(ellipse(cx - 0.014, cy - 0.020, 0.015, 0.018), with: .color(.white))
+                        c.fill(ellipse(cx - 0.016, cy - 0.024, 0.018, 0.022), with: .color(.white))
+                        c.fill(ellipse(cx + 0.014, cy + 0.022, 0.008, 0.010), with: .color(.white.opacity(0.85)))
                     }
                     if pose.eyes == "sad" {   // one worried brow, expression only
                         var p = Path(); p.move(to: pt(cx - s * 0.05, cy - 0.10))

@@ -156,7 +156,7 @@ final class MolibooSpriteStatesTests: XCTestCase {
         let c = MolibooSpriteWearablesCatalogue.self
         XCTAssertEqual(c.items.count, 57)          // 80 - 20 collapsed - 3 art-pruned
         XCTAssertEqual(Set(c.items.map(\.id)).count, 57)
-        XCTAssertEqual(c.legacyIDMap.count, 20)
+        XCTAssertEqual(c.legacyIDMap.count, 12)  // 8 restored as real silhouettes
         for (old, new) in c.legacyIDMap {
             XCTAssertNil(c.item(id: old), old)
             XCTAssertNotNil(c.item(id: new), new)
@@ -168,6 +168,21 @@ final class MolibooSpriteStatesTests: XCTestCase {
         XCTAssertFalse(c.items(family: "sprite").contains { $0.slot == .back })
         XCTAssertFalse(c.items(family: "orb").contains { [.hand, .feet, .tail].contains($0.slot) })
         XCTAssertTrue(c.items.filter { $0.slot == .feet }.allSatisfy { $0.families == ["cub"] })
+        // Expansion + district waves: 59 more, all family-true, no dupes.
+        XCTAssertEqual(c.allItems.count, 116)
+        XCTAssertEqual(Set(c.allItems.map(\.id)).count, 116)
+        XCTAssertTrue(c.allItems(family: "wisp").allSatisfy {
+            [.head, .face, .tail, .aura].contains($0.slot) })
+        XCTAssertFalse(c.allItems(family: "sprite").contains { $0.slot == .back })
+        XCTAssertFalse(c.allItems(family: "orb").contains { [.hand, .feet, .tail].contains($0.slot) })
+        for set in MolibooSpriteWearableExpansion.sets {
+            for id in set.itemIDs { XCTAssertNotNil(MolibooSpriteOutfit.wearable(id: id), id) }
+            XCTAssertLessThanOrEqual(set.itemIDs.count, 4, set.id)
+        }
+        for id in MolibooSpriteWearableExpansion.restoredIDs {
+            XCTAssertNotNil(c.allItems.first { $0.id == id }, id)
+            XCTAssertNil(c.legacyIDMap[id], id)
+        }
     }
 
     func testResidentTenRefitUnderOwnIDs() {
@@ -197,7 +212,7 @@ final class MolibooSpriteStatesTests: XCTestCase {
         XCTAssertNil(MolibooSpriteOutfit.resolve(
             outfit([.neck: "mosslight-flower-crown"]), family: "cub"))  // wrong slot
         XCTAssertNil(MolibooSpriteOutfit.resolve(
-            outfit([.body: "duskpaper-capelet"]), family: "cub"))       // art-pruned
+            outfit([.face: "observatory-reading-glasses"]), family: "cub"))  // art-pruned
         XCTAssertNil(MolibooSpriteOutfit.resolve(
             outfit([.feet: "hedgerow-trail-boots"]), family: "wisp"))
         // A collapsed Track C id resolves to its survivor; tail slot works.
