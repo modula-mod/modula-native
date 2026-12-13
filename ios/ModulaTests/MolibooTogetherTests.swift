@@ -232,4 +232,51 @@ final class MolibooTogetherTests: XCTestCase {
             XCTAssertEqual(frames[3].slots["eyeL"] ?? nil, "eyeNarrow", name)
         }
     }
+
+    /// The call site passes reachabilityKind(for:) directly and the
+    /// view shows a Focus row only for a non-nil kind, so a confirmed
+    /// offline read-back can never be dressed as Online Focus by the
+    /// session's .online fallback, and no read-back shows no row.
+    func testConfirmedOfflineShowsNoFocusRow() {
+        XCTAssertNil(ModulaFocus.reachabilityKind(for: .offline),
+                     "offline is no row, never Online Focus")
+        XCTAssertNil(ModulaFocus.reachabilityKind(for: nil),
+                     "no read-back is no row")
+        XCTAssertEqual(ModulaFocus.reachabilityKind(for: .online), .online)
+        XCTAssertEqual(ModulaFocus.reachabilityKind(for: .idle), .idle)
+        XCTAssertEqual(ModulaFocus.reachabilityKind(for: .invisible), .invisible)
+        // Every server status, pinned: only online may say so.
+        for status in [PresenceEffectiveStatus.idle, .offline, .invisible] {
+            XCTAssertNotEqual(ModulaFocus.reachabilityKind(for: status), .online, status.rawValue)
+        }
+    }
+
+    /// Play reuses Photo's body knowledge: only a resolved figure is
+    /// offered a turn, and an absent or still body is said plainly,
+    /// on screen and to VoiceOver, with no look claimed for it.
+    func testStageOffersATurnOnlyToABodyThatCanTakeOne() {
+        XCTAssertTrue(MolibooTogetherStageBody.alive.offersTurn(motionAllowed: true))
+        XCTAssertFalse(MolibooTogetherStageBody.alive.offersTurn(motionAllowed: false),
+                       "the fences still win")
+        for body in [MolibooTogetherStageBody.stillFigure, .none] {
+            XCTAssertFalse(body.offersTurn(motionAllowed: true))
+            XCTAssertFalse(body.offersTurn(motionAllowed: false))
+            XCTAssertNotNil(body.note, "said plainly, not an inert button")
+        }
+        XCTAssertNil(MolibooTogetherStageBody.alive.note)
+
+        XCTAssertEqual(
+            MolibooTogetherStageBody.alive.accessibilityLabel(
+                name: "Luna", sceneTitle: "Meadow", look: "in the look worn now"),
+            "Luna on the Meadow stage, in the look worn now")
+        let still = MolibooTogetherStageBody.stillFigure.accessibilityLabel(
+            name: "Luna", sceneTitle: "Meadow", look: "in the look worn now")
+        XCTAssertTrue(still.contains("still figure"), still)
+        XCTAssertTrue(still.contains("no alive rig"), still)
+        XCTAssertFalse(still.contains("look worn"), "the still figure is not dressed by the stage")
+        let empty = MolibooTogetherStageBody.none.accessibilityLabel(
+            name: "Luna", sceneTitle: "Meadow", look: "natural")
+        XCTAssertTrue(empty.contains("empty"), empty)
+        XCTAssertFalse(empty.contains("Luna"), "nobody is labelled on an empty stage")
+    }
 }

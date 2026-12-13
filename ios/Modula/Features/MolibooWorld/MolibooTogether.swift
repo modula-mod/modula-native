@@ -154,6 +154,49 @@ struct MolibooTogetherFences: Equatable, Sendable {
     var motionAllowed: Bool { !asksForNothing && !reduceMotion }
 }
 
+// MARK: - What is really on the stage
+
+/// The body the dress-rehearsal stage really holds, from the same
+/// knowledge Photo already has: a resolved figure (sprite or older
+/// rig) that can really move, the still plain DNA figure where no rig
+/// exists, and nothing at all without DNA. A turn is offered only to
+/// a body that can take one, and the stage never labels an absent or
+/// still resident as standing there ready to move.
+enum MolibooTogetherStageBody: Equatable, Sendable {
+    case alive, stillFigure, none
+
+    /// The bounce reaches only a resolved figure, so only that body
+    /// is ever offered the button — and only while motion is allowed.
+    func offersTurn(motionAllowed: Bool) -> Bool {
+        self == .alive && motionAllowed
+    }
+
+    /// Said plainly on screen where there is no turn to take, rather
+    /// than an inert button or a silent gap.
+    var note: String? {
+        switch self {
+        case .alive: nil
+        case .stillFigure:
+            "This body has no alive rig yet, so the figure stays still and there is no turn to take."
+        case .none:
+            "No figure has arrived from the server yet, so the stage is empty and there is no turn to take."
+        }
+    }
+
+    /// VoiceOver hears exactly what is drawn. The look is claimed
+    /// only for the alive figure, the one body the stage dresses.
+    func accessibilityLabel(name: String, sceneTitle: String, look: String) -> String {
+        switch self {
+        case .alive:
+            "\(name) on the \(sceneTitle) stage, \(look)"
+        case .stillFigure:
+            "The still figure of \(name) on the \(sceneTitle) stage — this body has no alive rig yet"
+        case .none:
+            "The \(sceneTitle) stage, empty — no figure has arrived from the server yet"
+        }
+    }
+}
+
 // MARK: - Light today, readable in every theme
 
 /// A plain sRGB triple, so contrast is a testable fact and not a hope.
@@ -443,9 +486,11 @@ struct MolibooTogetherView: View {
     let homeScene: ShellScene
     let life: MolibooLifeState
     let bonding: MolibooBondingState?
-    /// The server-confirmed Focus read-back only. Nil until one has
-    /// really loaded — a local fallback is never stated as how others
-    /// can reach you.
+    /// The server-confirmed Focus read-back only, mapped through
+    /// reachabilityKind at the call site. Nil with no read-back and
+    /// for a confirmed offline one alike, so neither shows a Focus
+    /// row — a local fallback is never stated as how others can
+    /// reach you, and offline is never dressed as Online Focus.
     let confirmedFocusKind: ModulaFocusKind?
     let fences: MolibooTogetherFences
     /// Called only when a picture has really been made, so care is
@@ -671,7 +716,10 @@ struct MolibooTogetherView: View {
     // MARK: Play
 
     private var play: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+        // Photo's own body knowledge: what the stage really holds
+        // decides the turn button, the note and the spoken label.
+        let stageBody = photoBody.stageBody
+        return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             Text("Dress rehearsal").font(.headline).accessibilityAddTraits(.isHeader)
             ZStack {
                 Image(scene.molibooHomeAssetName).resizable().scaledToFill()
@@ -687,12 +735,19 @@ struct MolibooTogetherView: View {
             .frame(maxWidth: .infinity)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
-            .accessibilityLabel("\(resident.displayName) on the \(scene.title) stage, \(lookWorn && !wornNames.isEmpty ? "in the look worn now" : "natural")")
+            .accessibilityLabel(stageBody.accessibilityLabel(
+                name: resident.displayName, sceneTitle: scene.title,
+                look: lookWorn && !wornNames.isEmpty ? "in the look worn now" : "natural"))
             lookAndSceneControls
-            if fences.motionAllowed {
+            if stageBody.offersTurn(motionAllowed: fences.motionAllowed) {
                 Button { bounceToken += 1 } label: { Label("Take a turn", systemImage: "hand.tap") }
                     .buttonStyle(.modulaPrimary)
                     .accessibilityIdentifier("world.together.runway.turn")
+            } else if let note = stageBody.note {
+                Text(note)
+                    .font(.caption).foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("world.together.runway.no-turn")
             }
             sparkleGame
         }
@@ -765,6 +820,17 @@ struct MolibooTogetherView: View {
         case rig(AliveMolibooResidentFigure)
         case plain
         case none
+
+        /// The same body as the Play stage holds it: sprite and rig
+        /// are both a resolved figure the bounce really reaches, the
+        /// plain figure stays still, and no DNA draws nothing.
+        var stageBody: MolibooTogetherStageBody {
+            switch self {
+            case .sprite, .rig: .alive
+            case .plain: .stillFigure
+            case .none: .none
+            }
+        }
     }
     private var photoBody: PhotoBody {
         guard let dna = resident.dna else { return .none }

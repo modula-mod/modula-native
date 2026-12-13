@@ -1572,11 +1572,17 @@ struct MolibooWorldView: View {
                 MolibooTogetherView(resident: resident, outfit: residentOutfit, family: residentFamily,
                                     homeScene: residentScene, life: care.life(for: careID),
                                     bonding: bondingStore?.state,
-                                    // Server-confirmed only: with no read-back
-                                    // loaded, Together shows no Focus row at
-                                    // all rather than the local fallback.
-                                    confirmedFocusKind: focusSession.focus != nil
-                                        ? focusSession.reachability : nil,
+                                    // Server-confirmed only, mapped directly:
+                                    // focusSession.reachability falls back to
+                                    // .online whenever reachabilityKind is
+                                    // nil, and nil covers a confirmed offline
+                                    // read-back as well as no read-back at
+                                    // all — so either way Together shows no
+                                    // Focus row rather than claiming Online
+                                    // Focus for someone the server says is
+                                    // offline.
+                                    confirmedFocusKind: ModulaFocus.reachabilityKind(
+                                        for: focusSession.focus?.effectiveStatus),
                                     // One resolved fence set, Home's own
                                     // rules: Invisible fences exactly as Do
                                     // Not Disturb does, and reduceMotion is
