@@ -21,7 +21,6 @@ struct MolibooSettingsView: View {
     @AppStorage(ModulaMascotSettings.commentsKey) private var comments = false
     @AppStorage(ModulaMascotSettings.otherKey) private var other = false
     @AppStorage(ModulaMascotSettings.homeCompanionKey) private var homeCompanion = true
-    @AppStorage(ModulaMascotSettings.soundsKey) private var sounds = true
     @AppStorage(ModulaMascotSettings.debugPremiumKey) private var debugPremium = false
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showOnProfile = true
     @AppStorage(MascotProfileSettings.useAsAvatarKey) private var asAvatar = false
@@ -314,7 +313,8 @@ struct MolibooSettingsView: View {
                 rowDivider
                 toggleRow("hand.tap.fill", .purple, "Haptics", "Little taps", $haptics, "moliboo.hub.haptics")
                 rowDivider
-                toggleRow("speaker.wave.2.fill", .green, "Moliboo sounds", "Follows the silent switch", $sounds, "moliboo.hub.sounds")
+                MolibooSoundSettingsRows(
+                    voice: MolibooVoice.derive(dna: residentState.companion?.dna))
                 #if DEBUG
                 rowDivider
                 toggleRow("crown.fill", .yellow, "Unlock Premium", "Debug: preview every cosmetic", $debugPremium, "moliboo.hub.debugPremium")

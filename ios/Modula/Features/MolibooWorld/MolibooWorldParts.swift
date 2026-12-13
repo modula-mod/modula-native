@@ -466,7 +466,10 @@ struct MolibooStickerSheet: View {
     @MainActor private func copy(_ m: MolibooEmotion) {
         let r = ImageRenderer(content: sticker(m).frame(width: 256, height: 256))
         r.scale = 2
-        if let img = r.uiImage { UIPasteboard.general.image = img; notify("\(m.label) sticker copied") }
+        if let img = r.uiImage {
+            UIPasteboard.general.image = img; notify("\(m.label) sticker copied")
+            MolibooSounds.play(.sticker, voice: MolibooVoice.derive(dna: resident.dna))
+        }
         else { notify("Couldn't make that sticker") }
     }
 }
@@ -491,10 +494,22 @@ struct MolibooResidentStudioView: View {
                     outfit: wardrobe.outfit(registryID: resident.registryID, family: family),
                     scene: wardrobe.scene(registryID: resident.registryID),
                     bounceToken: bounceToken,
-                    onToggle: { wardrobe.toggle(item: $0, registryID: resident.registryID, family: family) },
-                    onApplyLook: { wardrobe.apply(outfit: $0, registryID: resident.registryID, family: family) },
+                    onToggle: { item in
+                        let worn = wardrobe.outfit(registryID: resident.registryID, family: family)
+                            .items.values.contains(item.id)
+                        wardrobe.toggle(item: item, registryID: resident.registryID, family: family)
+                        MolibooSounds.play(worn ? .undress : .dress,
+                                           voice: MolibooVoice.derive(dna: resident.dna))
+                    },
+                    onApplyLook: {
+                        wardrobe.apply(outfit: $0, registryID: resident.registryID, family: family)
+                        MolibooSounds.play(.dress, voice: MolibooVoice.derive(dna: resident.dna))
+                    },
                     onScene: { wardrobe.setScene($0, registryID: resident.registryID) },
-                    onNatural: { wardrobe.clearItems(registryID: resident.registryID) },
+                    onNatural: {
+                        wardrobe.clearItems(registryID: resident.registryID)
+                        MolibooSounds.play(.undress, voice: MolibooVoice.derive(dna: resident.dna))
+                    },
                     onSeeItMove: { bounceToken += 1 })
                 MolibooGenesisCertificateEntry(characterID: resident.registryID)
             }
@@ -1001,7 +1016,7 @@ struct MolibooBagView: View {
     let resident: MolibooGenesisCompanion
     let client: GreenfieldClient
     let outfit: ResidentOutfit
-    let scene: ShellScene
+    let scene: MolibooHomeScene
     let family: String
     @State private var owned: [MolibooInventoryEntry]?
     @State private var loadFailed = false
@@ -1101,11 +1116,12 @@ struct MolibooBagView: View {
     private var scenes: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Scenes").font(.headline)
-            HStack(spacing: 12) {
-                ForEach([ShellScene.studio, .meadow, .library]) { choice in
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)],
+                      alignment: .leading, spacing: 12) {
+                ForEach(MolibooHomeScene.allCases) { choice in
                     VStack(alignment: .leading, spacing: 5) {
                         GeometryReader { geo in
-                            ShellSceneImage(scene: choice).scaledToFill()
+                            Image(choice.assetName).resizable().interpolation(.high).scaledToFill()
                                 .frame(width: geo.size.width, height: geo.size.height).clipped()
                         }
                         .frame(height: 68).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

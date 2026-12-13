@@ -73,7 +73,9 @@ final class MascotSound {
     static let shared = MascotSound()
     enum Cue: String, CaseIterable { case hop, pick, send, wake, tick, pop }
 
-    var enabled: Bool { UserDefaults.standard.object(forKey: ModulaMascotSettings.soundsKey) as? Bool ?? true }
+    /// One off switch for every Moliboo sound: the account-keyed voice
+    /// settings, which inherit the old device toggle on first activation.
+    var enabled: Bool { MolibooSoundSettingsStore.shared.settings.enabled }
 
     /// Synthesis lives in `ModulaSoundSynthesiser` (the design system's one
     /// engine); the mascot keeps its six cues, its own "Moliboo sounds" toggle

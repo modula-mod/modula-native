@@ -28,7 +28,7 @@ import UIKit
 ///    so its own bottom edge meets itself, extends below the seam.
 ///    Scene-matched by construction, and it never moves the ground.
 enum MolibooHomeSceneGeometry {
-    /// The three shipped home paintings are all 1120x2240.
+    /// Every home painting is 1120x2240.
     static let artHeightOverWidth: CGFloat = 2
     /// Stage and figure canvas, shared with the view below so the
     /// anchor can never drift from the layout it anchors to.
@@ -45,20 +45,12 @@ enum MolibooHomeSceneGeometry {
 
     /// The measured ground band of a scene's painting, as fractions
     /// of the art height, and where in it the being stands.
-    /// The resident store only ever offers these three scenes.
-    static func groundBand(_ scene: ShellScene) -> ClosedRange<CGFloat> {
-        switch scene {
-        case .studio: 0.746...0.923
-        case .library: 0.700...0.908
-        default: 0.460...0.905   // meadow clearing
-        }
+    /// Bands are measured on each painting in `MolibooHomeScene`.
+    static func groundBand(_ scene: MolibooHomeScene) -> ClosedRange<CGFloat> {
+        scene.groundBand
     }
-    static func standingFraction(_ scene: ShellScene) -> CGFloat {
-        switch scene {
-        case .studio: 0.82
-        case .library: 0.79
-        default: 0.70   // meadow
-        }
+    static func standingFraction(_ scene: MolibooHomeScene) -> CGFloat {
+        scene.standingFraction
     }
 
     struct Placement {
@@ -73,7 +65,7 @@ enum MolibooHomeSceneGeometry {
     }
 
     static func placement(container: CGSize, safeAreaTop: CGFloat,
-                          scene: ShellScene) -> Placement {
+                          scene: MolibooHomeScene) -> Placement {
         let stageTop = safeAreaTop + headerInsetHeight + sectionBarHeight
         let stage = CGRect(x: 0, y: stageTop, width: container.width,
                            height: stageHeight)
@@ -159,7 +151,7 @@ struct MolibooWorldView: View {
     private var residentOutfit: ResidentOutfit {
         resident.map { wardrobe.outfit(registryID: $0.registryID, family: residentFamily) } ?? .bare
     }
-    private var residentScene: ShellScene {
+    private var residentScene: MolibooHomeScene {
         resident.map { wardrobe.scene(registryID: $0.registryID) } ?? .studio
     }
     @State private var chat: MolibooChatModel?
@@ -864,16 +856,23 @@ struct MolibooWorldView: View {
             ZStack(alignment: .topLeading) {
                 Color(uiColor: .systemBackground)
                     .frame(width: geo.size.width, height: geo.size.height)
-                Image(residentScene.molibooHomeAssetName)
+                Image(residentScene.assetName)
                     .resizable().interpolation(.high)
                     .frame(width: place.extensionBelow.width,
                            height: place.extensionBelow.height)
                     .scaleEffect(x: 1, y: -1)
                     .offset(x: place.extensionBelow.minX, y: place.extensionBelow.minY)
-                Image(residentScene.molibooHomeAssetName)
+                Image(residentScene.assetName)
                     .resizable().interpolation(.high)
                     .frame(width: place.art.width, height: place.art.height)
                     .offset(x: place.art.minX, y: place.art.minY)
+                // The place's own air and the device's real time of
+                // day, under the DNA sky. One 12 fps Canvas, paused
+                // outright off screen, in Low Power and under Reduce
+                // Motion; the painting never moves, so nothing jumps.
+                MolibooSceneAmbience(scene: residentScene, period: period,
+                                     animating: motionAllowed && scrollY < 520)
+                    .frame(width: geo.size.width, height: geo.size.height)
                 if let dnaSky {
                     MolibooStageParticleField(sky: dnaSky)
                         .frame(width: geo.size.width, height: geo.size.height)

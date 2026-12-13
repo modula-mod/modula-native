@@ -51,10 +51,11 @@ final class MolibooResidentWardrobeStore {
         return ResidentOutfit(items: items).sanitised(family: family)
     }
 
-    func scene(registryID: String) -> ShellScene {
+    /// Raw values are the shipped ones for Studio, Meadow and Library,
+    /// so a home chosen before the new scenes is the same home after.
+    func scene(registryID: String) -> MolibooHomeScene {
         guard let raw = held(registryID)?.sceneID,
-              let scene = ShellScene(rawValue: raw),
-              [.studio, .meadow, .library].contains(scene) else { return .studio }
+              let scene = MolibooHomeScene(rawValue: raw) else { return .studio }
         return scene
     }
 
@@ -88,8 +89,8 @@ final class MolibooResidentWardrobeStore {
         persist()
     }
 
-    func setScene(_ scene: ShellScene, registryID: String) {
-        guard accountID != nil, [.studio, .meadow, .library].contains(scene) else { return }
+    func setScene(_ scene: MolibooHomeScene, registryID: String) {
+        guard accountID != nil else { return }
         var next = held(registryID) ?? Record(registryID: registryID)
         next.sceneID = scene.rawValue
         record = next
