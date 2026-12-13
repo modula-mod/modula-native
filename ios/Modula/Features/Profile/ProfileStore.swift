@@ -512,30 +512,43 @@ final class ProfileStore {
     }
 
     func beginEditing(from profile: ModulaProfile) {
-        // Keep an in-progress edit of the same profile (e.g. returning from the frames sheet).
-        if let current = editing.draft, editing.status == .dirty, current.expectedVersion == profile.version {
+        // Keep an in-progress edit of the SAME identity (e.g. returning
+        // from the frames sheet). Version alone was never identity: two
+        // accounts can share a version, and a draft must never cross.
+        if editing.profileID == profile.id, editing.draft != nil,
+           editing.status == .dirty || editing.status == .failed {
             return
         }
         var draft = ProfileEditDraft.from(profile)
         var status: ProfileEditingState.Status = .idle
-        // Restore an autosaved draft for this profile version (survives relaunch).
+        // Restore an autosaved draft for this identity version (survives relaunch).
         if let data = UserDefaults.standard.data(forKey: Self.draftKey(profile)),
            let saved = try? JSONDecoder().decode(AutosavedDraft.self, from: data),
            saved.version == profile.version {
             draft.displayName = saved.displayName
             draft.bio = saved.bio
-            draft.headline = saved.headline
+            draft.pronouns = saved.pronouns ?? draft.pronouns
+            draft.location = saved.location ?? draft.location
+            draft.website = saved.website ?? draft.website
+            if let visibility = saved.visibility {
+                draft.visibility = ProfileVisibility(parsing: visibility)
+            }
             if draft != .from(profile) { status = .dirty }
         }
         editingKey = Self.draftKey(profile)
-        editing = ProfileEditingState(draft: draft, status: status)
+        editing = ProfileEditingState(draft: draft, original: .from(profile), profileID: profile.id, status: status)
     }
 
     private struct AutosavedDraft: Codable {
         var version: Int?
         var displayName: String
         var bio: String
-        var headline: String
+        // Optional so a draft autosaved by an older build still decodes.
+        var headline: String?
+        var pronouns: String?
+        var location: String?
+        var website: String?
+        var visibility: String?
     }
 
     private var editingKey: String?
@@ -546,7 +559,11 @@ final class ProfileStore {
 
     private func autosaveDraft() {
         guard let key = editingKey, let draft = editing.draft else { return }
-        let saved = AutosavedDraft(version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio, headline: draft.headline)
+        let saved = AutosavedDraft(
+            version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio,
+            headline: nil, pronouns: draft.pronouns, location: draft.location,
+            website: draft.website, visibility: draft.visibility.rawValue
+        )
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: key)
         }
@@ -570,6 +587,7 @@ final class ProfileStore {
 
     func discardEditing() {
         clearAutosavedDraft()
+        editingKey = nil
         editing = ProfileEditingState()
     }
 
@@ -580,14 +598,21 @@ final class ProfileStore {
         draft.displayName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !draft.displayName.isEmpty else {
             editing.status = .failed
-            editing.error = "Display name is required."
+            editing.error = "Your name is required."
+            return false
+        }
+        guard ProfileWebsiteRule.isValid(draft.website) else {
+            editing.status = .failed
+            editing.error = "That website doesn’t look like a web address."
             return false
         }
         do {
-            let profile = try await repository.updateMe(draft)
+            let profile = try await repository.updateMe(draft, original: editing.original)
             editing.status = .saved
             clearAutosavedDraft()
             editing.draft = .from(profile)
+            editing.original = .from(profile)
+            editing.profileID = profile.id
             applyOwn(profile)
             HapticEngine.shared.play(.saveComplete)
             return true
@@ -598,7 +623,7 @@ final class ProfileStore {
             return false
         } catch {
             editing.status = .failed
-            editing.error = "Could not save profile."
+            editing.error = "Could not save identity."
             HapticEngine.shared.play(.failure)
             return false
         }
@@ -623,7 +648,7 @@ final class ProfileStore {
             }
             var draft = ProfileEditDraft.from(base)
             draft.displayName = trimmed
-            let profile = try await repository.updateMe(draft)
+            let profile = try await repository.updateMe(draft, original: .from(base))
             applyOwn(profile)
             return nil
         } catch let api as APIError {
@@ -648,6 +673,9 @@ final class ProfileStore {
         sessions = [:]
         actionError = nil
         visitorPreviewActive = false
+        // An unsaved identity draft belongs to the account that wrote it.
+        editing = ProfileEditingState()
+        editingKey = nil
     }
 
     func clearActionError() { actionError = nil }
@@ -706,7 +734,10 @@ final class ProfileStore {
     private func applyOwn(_ profile: ModulaProfile) {
         // Media mutations increment the same profile version as text edits.
         // Keep unsaved fields, but rebase their optimistic concurrency token.
-        editing.draft?.expectedVersion = profile.version
+        if editing.profileID == profile.id {
+            editing.draft?.expectedVersion = profile.version
+            editing.original?.expectedVersion = profile.version
+        }
         let key = sessionKey(.me, handleHint: profile.handle)
         var state = sessions[key] ?? ProfileSessionState()
         state.profile = profile
@@ -900,6 +931,10 @@ final class ProfileStore {
 
 struct ProfileEditingState: Equatable {
     var draft: ProfileEditDraft?
+    /// The identity as the server last gave it: dirty, revert and the
+    /// save payload all compare against this, never a sticky status.
+    var original: ProfileEditDraft?
+    var profileID: String?
     var status: Status = .idle
     var error: String?
 

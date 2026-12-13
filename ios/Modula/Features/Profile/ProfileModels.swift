@@ -320,6 +320,12 @@ struct ProfileEditDraft: Equatable, Sendable {
     var accent: ProfileAccent?
     var featuredModuleIDs: [String]
     var links: [ProfileLink]
+    /// Real Greenfield fields, edited as plain text. Location and website
+    /// are sent public: the API does not enforce per-field privacy, so the
+    /// editor must not offer a privacy choice it cannot keep.
+    var pronouns: String = ""
+    var location: String = ""
+    var website: String = ""
 
     static func from(_ profile: ModulaProfile) -> Self {
         Self(
@@ -330,7 +336,10 @@ struct ProfileEditDraft: Equatable, Sendable {
             expectedVersion: profile.version,
             accent: profile.presentation.accent,
             featuredModuleIDs: profile.featuredModuleIds,
-            links: profile.links
+            links: profile.links,
+            pronouns: profile.pronouns ?? "",
+            location: profile.location?.label ?? "",
+            website: profile.website?.url?.absoluteString ?? ""
         )
     }
 }
