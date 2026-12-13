@@ -2088,6 +2088,7 @@ struct ProductHubView: View {
                     .id(ProductHubScrollAnchors.topTarget)
                 sessionState
                 chrome(all, spine: spine, proxy: proxy)
+                handlesDoor
                 content(all, spinePresent: spine != nil, proxy: proxy)
             }
             // Full width, normal inset only (Andrei, 2026-12-12: "the
@@ -2575,8 +2576,20 @@ struct ProductHubView: View {
         .accessibilityIdentifier(identifier)
     }
 
+    /// Handles near the top of Discover (2026-12-13 visibility fix): it
+    /// was a quiet row at the very end of the shelf, so nobody found it.
+    /// Same real entry and screen as before, no new data and nothing for
+    /// sale; shown only on unfiltered Discover, and above the catalogue
+    /// so a loading or failed catalogue cannot hide it.
+    @ViewBuilder private var handlesDoor: some View {
+        if session.place == .discover, session.query.isEmpty, !session.isWaiting, session.kind == nil {
+            HandlesProductHubEntry()
+        }
+    }
+
     /// The real doors at the end of Discover: Gubic itself when games are in
-    /// view, Apps, Handles, and the work threshold. Quiet rows, not shelves.
+    /// view, Apps, and the work threshold. Quiet rows, not shelves.
+    /// Handles moved near the top of Discover (handlesDoor).
     /// Hub shape (Andrei, 2026-12-12): Developer Studio is the work door and
     /// Forge is reserved for the real submission pipeline; Mini Apps is a
     /// separate named door, not a district, until search, counts, detail
@@ -2599,7 +2612,6 @@ struct ProductHubView: View {
             }
             if session.kind == nil {
                 MiniAppsProductHubEntry()
-                HandlesProductHubEntry()
                 Button {
                     app.navigation.open(.developer(.studio))
                 } label: {
@@ -2719,13 +2731,17 @@ struct ProductHubView: View {
             VStack(spacing: 14) {
                 ModulaEmptyState(
                     title: "The Hub is empty",
-                    message: "Nothing is published right now. When the first products arrive, they will live here.",
+                    message: "Nothing is published right now. When the first products arrive, they will live here. Handles above is the place for names, and Developer Studio is where products are made.",
                     symbol: "shippingbox",
                     illustration: .builder)
                 Button("Try again") { Task { await reload() } }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("product-hub.empty.retry")
+                Button("Open Developer Studio") { app.navigation.open(.developer(.studio)) }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("product-hub.empty.studio")
             }
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("product-hub.empty")
