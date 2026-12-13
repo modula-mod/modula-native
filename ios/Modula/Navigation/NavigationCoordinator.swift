@@ -818,12 +818,15 @@ enum ShellTabBarMetrics {
 }
 
 /// One source of truth for content clearance around persistent shell chrome.
-/// RootView reserves `reservedBottomHeight` as real layout -- bottom
-/// padding on the TabView itself, so the tabs end where the resting bar
-/// begins. A `safeAreaInset` outside the TabView and scroll content
-/// margins were both tried and both left scroll views running full-bleed
-/// underneath the capsules (2026-12-11 and 2026-12-12 phone videos);
-/// screens add only the optical clearance, never the bar again.
+/// RootView applies `scrollBottomContentMargin` as bottom scroll content
+/// margins inside each tab stack: scroll views run full-bleed underneath
+/// the floating capsules (Andrei, 2026-12-13 -- no opaque background
+/// behind the tab bar) and only the END of each scroll is padded, so the
+/// last content rests clear of the glass. Padding the TabView itself was
+/// tried (309497e4) and clipped content where the chrome begins, leaving
+/// the root canvas as a solid slab behind the bar; a `safeAreaInset`
+/// outside the TabView does not propagate into the tabs' scroll views.
+/// Screens add only the optical clearance, never the bar again.
 struct ShellChromeMetrics: Equatable, Sendable {
     let bottomBarHeight: CGFloat
     let accessoryHeight: CGFloat
@@ -836,12 +839,21 @@ struct ShellChromeMetrics: Equatable, Sendable {
     /// this one; it does not grow when the pill appears.
     var occupiedBottomHeight: CGFloat { bottomBarHeight + accessoryHeight }
     /// Everything the resting chrome draws, pill included: what RootView
-    /// reserves below the tabs, and what anything floating over the shell
-    /// (the video tile, the right-edge strip) has to clear.
+    /// reserves as scroll content margin, and what anything floating
+    /// over the shell (the video tile, the right-edge strip) has to clear.
     var reservedBottomHeight: CGFloat { occupiedBottomHeight + actingAsPillHeight }
+    /// The bottom scroll content margin RootView applies inside each tab
+    /// stack. Visible chrome reserves its full resting height (pill
+    /// included) as empty scroll space only -- the scroll viewport is
+    /// never shrunk, so no canvas slab can appear behind the glass.
+    /// Hidden chrome (focused route, keyboard) reserves nothing.
+    func scrollBottomContentMargin(chromeVisible: Bool) -> CGFloat {
+        chromeVisible ? reservedBottomHeight : 0
+    }
     var contentBottomInset: CGFloat {
-        // RootView reserves the whole occupied region, so a screen adding
-        // the accessory height again would double-count it.
+        // RootView reserves the whole occupied region as scroll content
+        // margin, so a screen adding the accessory height again would
+        // double-count it.
         containerReservesOccupiedRegion ? opticalClearance : occupiedBottomHeight + opticalClearance
     }
 
