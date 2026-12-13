@@ -11,6 +11,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT" "$WORK/Scenes.xc
 cd "$ROOT"
 xcrun swiftc -parse-as-library -O -o "$APP/Contents/MacOS/ActualRender" \
   Tools/moliboo/actual-render/main.swift \
+  Tools/moliboo/actual-render/GeneratorSheets.swift \
+  ios/Modula/DesignSystem/Mascot/MolibooDNAV2.swift \
   ios/Modula/DesignSystem/Mascot/AliveMolibooStagePrototype.swift \
   ios/Modula/DesignSystem/Mascot/AliveMolibooWearables.swift \
   ios/Modula/DesignSystem/Mascot/MolibooRigEvaluator.swift \
@@ -29,4 +31,4 @@ printf '{"info":{"author":"xcode","version":1}}' > "$WORK/Scenes.xcassets/Conten
 xcrun actool "$WORK/Scenes.xcassets" --compile "$APP/Contents/Resources" \
   --platform macosx --minimum-deployment-target 14.0 \
   --output-partial-info-plist "$WORK/partial.plist" >/dev/null
-"$APP/Contents/MacOS/ActualRender" "$OUT"
+"$APP/Contents/MacOS/ActualRender" "$OUT" ${2:-}

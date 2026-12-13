@@ -148,6 +148,9 @@ struct ActualRender {
         render(Meadow(), to: "\(out)/02-dressed-green-meadow.png")
         render(Wardrobe(), to: "\(out)/03-wardrobe-content.png")
         render(ContactSheet(), to: "\(out)/04-family-contact-sheet.png")
+        if CommandLine.arguments.contains("generator") {
+            GeneratorSheets.run(out) { render($0, to: $1) }
+        }
     }
 
     @MainActor static func render(_ view: some View, to path: String) {

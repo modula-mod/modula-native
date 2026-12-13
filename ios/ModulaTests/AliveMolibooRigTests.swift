@@ -527,3 +527,72 @@ final class AliveMolibooRigTests: XCTestCase {
                        "floating hovers; its shadow does the ground")
     }
 }
+
+final class MolibooDNAV2Tests: XCTestCase {
+    func testCatalogueCountsAndUniqueIDs() {
+        let c = MolibooDNAV2Catalogue.self
+        XCTAssertEqual(c.bodyShapes.count, 25)
+        for f in ["puff", "orb", "wisp", "sprite", "cub"] {
+            XCTAssertEqual(c.bodyShapes.filter { $0.family == f }.count, 5, f)
+        }
+        XCTAssertEqual(c.eyes.count, 24); XCTAssertEqual(c.mouths.count, 24)
+        XCTAssertEqual(c.cheeks.count, 18); XCTAssertEqual(c.faceMarkings.count, 12)
+        XCTAssertEqual(c.brows.count, 10); XCTAssertEqual(c.patterns.count, 26)
+        XCTAssertEqual(c.ramps.count, 28); XCTAssertEqual(c.textures.count, 22)
+        XCTAssertEqual(c.postures.count, 12); XCTAssertEqual(c.motifs.count, 6)
+        for ids in [c.eyes.map(\.id), c.mouths.map(\.id), c.bodyShapes.map(\.id),
+                    c.ramps.map(\.id), c.patterns, c.textures.map(\.id), c.postures.map(\.id)] {
+            XCTAssertEqual(Set(ids).count, ids.count)
+        }
+        XCTAssertEqual(c.textures.filter { $0.families.contains("wisp") }.count, 10)
+        XCTAssertEqual(c.textures.filter { $0.families.contains("puff") }.count, 15)
+    }
+
+    private func dna(version: Int, eye: String = "eye_01_classic_bead",
+                     texture: String = "gouache", body: String = "puff",
+                     shape: String = "puff_mochi") throws -> MolibooGenesisDNA {
+        let json = """
+        {"version":\(version),"appearance":{"body":"\(body)","silhouette":"round","eyes":"round",
+        "palette":{"primary":"#6FA287","secondary":"#596C62","accent":"#E9B44C"},
+        "traits":{"motif":"petal","body_shape":"\(shape)","width_step":0,"height_step":0,
+        "eye_set":"\(eye)","mouth_set":"mouth_02_classic","cheek_set":"cheek_01_soft_round",
+        "face_marking":"face_01_clean","brow_style":"brow_02_long_arc","ramp":"mosslight",
+        "pattern":"plain_belly","texture":"\(texture)","posture":"attentive"}},"aptitudes":[]}
+        """
+        return MolibooGenesisDNA(json: try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+    }
+
+    func testV2DecodesAndV1StaysLegacy() throws {
+        let v2 = try dna(version: 2)
+        XCTAssertEqual(MolibooDNAV2Identity.resolve(family: "puff", traits: v2.v2Traits)?.shape.id, "puff_mochi")
+        XCTAssertTrue(MolibooDNAV2Identity.resolve(family: "puff", traits: v2.v2Traits)!.faceIsLegal)
+        // Unknown trait, wrong-family shape and illegal texture never invent.
+        XCTAssertNil(MolibooDNAV2Identity.resolve(family: "puff", traits: try dna(version: 2, eye: "eye_99_nope").v2Traits))
+        XCTAssertNil(MolibooDNAV2Identity.resolve(family: "puff", traits: try dna(version: 2, shape: "cub_mochi").v2Traits))
+        XCTAssertNil(MolibooDNAV2Identity.resolve(family: "wisp", traits: try dna(version: 2, texture: "short_fur", body: "wisp", shape: "wisp_drop").v2Traits))
+        let v1 = MolibooGenesisDNA(body: "puff", silhouette: "wide", eyes: "sparkle",
+                                   palettePrimary: "#63D67B", paletteSecondary: "#2E8B6B",
+                                   paletteAccent: "#F6CE5A", aptitudes: [])
+        XCTAssertNil(v1.version); XCTAssertNil(v1.v2Traits)
+        if let figure = AliveMolibooResidentFigure.resolve(dna: v1) {
+            XCTAssertNil(figure.style.identity)
+            XCTAssertEqual(figure.style.scaleX, 1.08); XCTAssertEqual(figure.style.scaleY, 0.94)
+            XCTAssertEqual(figure.style.eyeSet, "sparkle")
+        }
+    }
+
+    func testRampContrastFloors() throws {
+        func ratio(_ a: MolibooRGB, _ b: MolibooRGB) -> Double {
+            func lin(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            func lum(_ c: MolibooRGB) -> Double { 0.2126 * lin(c.red) + 0.7152 * lin(c.green) + 0.0722 * lin(c.blue) }
+            return (max(lum(a), lum(b)) + 0.05) / (min(lum(a), lum(b)) + 0.05)
+        }
+        for r in MolibooDNAV2Catalogue.ramps {
+            let mid = try XCTUnwrap(MolibooRGB(hex: r.mid))
+            XCTAssertGreaterThanOrEqual(ratio(try XCTUnwrap(MolibooRGB(hex: r.outline)), mid), 2.2, r.id)
+            XCTAssertGreaterThanOrEqual(ratio(try XCTUnwrap(MolibooRGB(hex: r.belly)), mid), 1.35, r.id)
+            let marking = ratio(try XCTUnwrap(MolibooRGB(hex: r.marking)), mid)
+            XCTAssertTrue((1.05...1.65).contains(marking), "\(r.id) marking \(marking)")
+        }
+    }
+}

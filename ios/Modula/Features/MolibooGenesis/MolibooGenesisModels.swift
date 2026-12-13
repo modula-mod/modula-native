@@ -216,6 +216,8 @@ struct MolibooGenesisDNA: Codable, Equatable, Sendable {
     var lineageFamily: String?
     var lineageOrigin: String?
     var generation: Int?
+    var version: Int? = nil
+    var v2Traits: MolibooDNAV2Traits? = nil
 }
 
 // MARK: - Canon fallback (§1, §14; display-only, server always wins)
@@ -313,6 +315,17 @@ extension MolibooGenesisDNA {
         self.lineageFamily = lineage?["family"]?.string
         self.lineageOrigin = lineage?["origin"]?.string
         self.generation = lineage?["generation"]?.int
+        self.version = json["version"]?.int
+        if let t = appearance?["traits"] {
+            self.v2Traits = MolibooDNAV2Traits(
+                motif: t["motif"]?.string, bodyShape: t["body_shape"]?.string,
+                widthStep: t["width_step"]?.int, heightStep: t["height_step"]?.int,
+                eyeSet: t["eye_set"]?.string, mouthSet: t["mouth_set"]?.string,
+                cheekSet: t["cheek_set"]?.string, faceMarking: t["face_marking"]?.string,
+                browStyle: t["brow_style"]?.string, ramp: t["ramp"]?.string,
+                pattern: t["pattern"]?.string, texture: t["texture"]?.string,
+                posture: t["posture"]?.string)
+        }
     }
 }
 
