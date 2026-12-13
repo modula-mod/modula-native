@@ -244,7 +244,7 @@ struct MolibooCollectionEntry: View {
                 }
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("All Moliboos").font(.subheadline.weight(.semibold))
-                    Text("\(MolibooRegistryStore.bundled?.characters.filter { $0.availability == \"released\" && $0.kind != nil }.count ?? 0) citizens to meet · personalities and moves")
+                    Text("\(MolibooDistricts.all().reduce(0) { $0 + $1.visibleCitizens.count }) citizens to meet · personalities and moves")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
