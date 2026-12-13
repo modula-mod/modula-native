@@ -324,7 +324,11 @@ extension MolibooGenesisDNA {
                 cheekSet: t["cheek_set"]?.string, faceMarking: t["face_marking"]?.string,
                 browStyle: t["brow_style"]?.string, ramp: t["ramp"]?.string,
                 pattern: t["pattern"]?.string, texture: t["texture"]?.string,
-                posture: t["posture"]?.string)
+                posture: t["posture"]?.string,
+                crest: t["crest"]?.string, ears: t["ears"]?.string,
+                wings: t["wings"]?.string, sideFeature: t["side_feature"]?.string,
+                tailTrail: t["tail_trail"]?.string,
+                featureScaleStep: t["feature_scale_step"]?.int)
         }
     }
 }

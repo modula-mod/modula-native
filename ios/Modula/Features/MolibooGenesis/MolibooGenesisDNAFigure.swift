@@ -52,7 +52,20 @@ struct MolibooGenesisDNAFigure: View {
         // renderer at a still pose when the family rig exists — Canvas,
         // no TimelineView — and the plain DNA drawing only for a body
         // with no rig yet, never a substitute being.
-        if let figure = AliveMolibooResidentFigure.resolve(dna: dna) {
+        if let figure = AliveMolibooResidentFigure.resolve(dna: dna),
+           let identity = figure.style.identity, expressionClip == nil,
+           let items = MolibooSpriteOutfit.resolve(outfit, family: identity.family) {
+            // DNA v2 still figure is the same sprite as the stage, dressed
+            // through the same no-drop gate; anything unresolvable falls
+            // through to the rig below, outfit intact.
+            MolibooSpriteDressedView(
+                look: MolibooSpriteAdapter.look(identity),
+                pose: smiling ? .rest : { var p = MolibooSpritePose.rest
+                                          p.gazeY = 0.7; p.tiltDeg = 3; return p }(),
+                itemIDs: items, drawsShadow: false)
+                .frame(width: size * 1.25, height: size * 1.25)
+                .accessibilityHidden(true)
+        } else if let figure = AliveMolibooResidentFigure.resolve(dna: dna) {
             Canvas { context, canvasSize in
                 let frame = MolibooRigEvaluator.evaluate(figure.rig, input: MolibooRigInput(
                     playing: [MolibooRigPlaying(clip: "idle", time: 0)]

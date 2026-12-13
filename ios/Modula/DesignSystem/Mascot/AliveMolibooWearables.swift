@@ -19,7 +19,7 @@ import SwiftUI
 // order, bounds or saved outfits.
 
 enum ResidentWearableSlot: String, CaseIterable, Codable, Sendable {
-    case head, face, neck, body, satchel, back, hand, feet, aura
+    case head, face, neck, body, satchel, back, hand, feet, tail, aura
 }
 
 /// The eight categories a person sees. Satchel and back share a rail but
@@ -47,7 +47,7 @@ enum ResidentWardrobeCategory: String, CaseIterable, Identifiable, Sendable {
         case .body: [.body]
         case .satchelAndBack: [.satchel, .back]
         case .hand: [.hand]
-        case .feetAndTail: [.feet]
+        case .feetAndTail: [.feet, .tail]
         case .auraAndScene: [.aura]
         }
     }
