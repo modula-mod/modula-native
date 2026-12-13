@@ -1276,7 +1276,10 @@ struct MolibooWorldView: View {
     /// previews and ticks; the posture changes once, on release
     /// (`ModulaEdgeReelSelectionTiming.onRelease`), so Focus, Do Not
     /// Disturb and dozing fences are never toggled by a finger passing
-    /// through, and the tick itself stays silent in all three.
+    /// through, and the tick itself is judged by the full
+    /// `aliveSoundFences` -- silent until the visit resolves and
+    /// the server confirms, and silent in Focus, Do Not Disturb,
+    /// Invisible and dozing alike.
     @ViewBuilder private var modeEdgeReel: some View {
         let side = ProductHubSpineSide(rawValue: modeReelSide) ?? .right
         if side != .off, shows("stage"), residentState.isResident, !showWelcome,
@@ -1287,8 +1290,8 @@ struct MolibooWorldView: View {
                     items: MolibooMode.edgeReelItems,
                     currentIndex: currentMode.edgeReelIndex, side: side,
                     haptics: modeReelHaptics,
-                    sounds: modeReelSounds && visitModeResolved && currentMode != .focus
-                        && focusKind != .doNotDisturb && !stage.dozing,
+                    sounds: modeReelSounds
+                        && aliveSoundFences.allowsModeReelTick(stageDozing: stage.dozing),
                     panelOpen: $modeReelPanelOpen,
                     selectionTiming: .onRelease,
                     accessibilityLabel: "Moliboo mode",

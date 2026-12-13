@@ -86,6 +86,34 @@ final class MolibooVoiceScenesTests: XCTestCase {
         XCTAssertFalse(ok(.boop, .direct, since: 0.05))
     }
 
+    func testModeReelTickReadsTheFullFence() {
+        // The edge reel's tick bypasses MolibooSounds, so its Bool
+        // is the full alive fence: a local Focus kind that reads
+        // online can never sound it past Quiet Hours, Invisible or
+        // a server that has not answered yet.
+        let clear = MolibooSoundFences(serverFocusUnconfirmed: false)
+        XCTAssertTrue(clear.allowsModeReelTick(stageDozing: false),
+                      "resolved, confirmed and awake may tick")
+        XCTAssertFalse(MolibooSoundFences(
+            serverFocusUnconfirmed: false,
+            visitModeUnresolved: true).allowsModeReelTick(stageDozing: false),
+            "an unresolved visit may yet be Focus")
+        XCTAssertFalse(MolibooSoundFences().allowsModeReelTick(stageDozing: false),
+                       "unconfirmed by default is quiet")
+        XCTAssertFalse(MolibooSoundFences(
+            serverFocusUnconfirmed: true).allowsModeReelTick(stageDozing: false),
+            "no server confirmation, no tick")
+        XCTAssertFalse(MolibooSoundFences(
+            focusOrDND: true,
+            serverFocusUnconfirmed: false).allowsModeReelTick(stageDozing: false),
+            "Focus, Do Not Disturb and Invisible share this fence")
+        XCTAssertFalse(MolibooSoundFences(
+            dozing: true,
+            serverFocusUnconfirmed: false).allowsModeReelTick(stageDozing: false))
+        XCTAssertFalse(clear.allowsModeReelTick(stageDozing: true),
+                       "the stage's dozing, which a session fence never carries")
+    }
+
     @MainActor
     func testSettingsAreAccountKeyedAndPurged() {
         let suite = "moliboo.voice.tests.\(UUID().uuidString)"

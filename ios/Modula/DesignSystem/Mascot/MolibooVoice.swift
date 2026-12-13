@@ -100,6 +100,24 @@ struct MolibooSoundFences: Equatable, Sendable {
         fences.sceneActive = fences.sceneActive && sceneActive
         return fences
     }
+
+    /// Whether the World mode edge reel may tick under this fence.
+    /// The reel's tick does not go through `MolibooSounds`, so it
+    /// must read the full fence a stage sound is judged by, never
+    /// the view's local Focus kind: once the server read-back
+    /// loads that kind is only online, idle or invisible, so it
+    /// can never exclude Quiet Hours / Do Not Disturb, and it
+    /// knows nothing of the session's confirmation. Resolved
+    /// visit, server confirmed, not `focusOrDND` (the visit Focus
+    /// posture, quiet hours and the Invisible mask together) and
+    /// not dozing -- the stage's dozing is passed in, because a
+    /// session fence never carries it. The person's reel-sounds
+    /// toggle stays at the call site, and the tick itself still
+    /// gates VoiceOver.
+    func allowsModeReelTick(stageDozing: Bool) -> Bool {
+        !visitModeUnresolved && !serverFocusUnconfirmed
+            && !focusOrDND && !dozing && !stageDozing
+    }
 }
 
 /// The one pure decision, tested without audio hardware.
