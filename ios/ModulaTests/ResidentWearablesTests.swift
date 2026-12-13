@@ -234,4 +234,64 @@ final class ResidentWearablesTests: XCTestCase {
             }
         }
     }
+
+    /// Accepted policy (2026-12-13): district sets free/earnable
+    /// in P0, citizen signature pieces earnable through World.
+    /// Wearing a server piece is not connected, so Studio fails
+    /// closed: only the ten resident pieces, by real body truth,
+    /// and the store refuses a district or signature piece outright
+    /// rather than inventing ownership or a free-for-all.
+    func testWardrobeFailsClosedToResidentPieces() throws {
+        let resident = Set(ResidentWearablesCatalogue.items.map(\.id))
+        XCTAssertEqual(resident.count, 10)
+        for family in ["cub", "puff", "orb", "wisp", "sprite"] {
+            let pieces = MolibooResidentWardrobeOffering.pieces(rigFamily: "cub", spriteFamily: family)
+            XCTAssertTrue(Set(pieces.map(\.id)).isSubset(of: resident), family)
+            XCTAssertEqual(Set(pieces.map(\.id)).count, pieces.count, "\(family) duplicates")
+            for piece in pieces {
+                XCTAssertNotNil(MolibooSpriteOutfit.resolve(
+                    ResidentOutfit(items: [piece.slot: piece.id]), family: family),
+                    "\(family) \(piece.id) must really draw")
+            }
+            for look in MolibooResidentWardrobeOffering.looks(rigFamily: "cub", spriteFamily: family) {
+                XCTAssertGreaterThanOrEqual(look.outfit.items.count, 2)
+                XCTAssertTrue(Set(look.outfit.items.values).isSubset(of: resident))
+                XCTAssertEqual(look.outfit, MolibooResidentWardrobeOffering.sanitised(
+                    look.outfit, rigFamily: "cub", spriteFamily: family))
+                XCTAssertFalse(look.line.isEmpty)
+            }
+        }
+        let orb = MolibooResidentWardrobeOffering.pieces(rigFamily: "floatingBlob", spriteFamily: "orb")
+        XCTAssertFalse(orb.contains { $0.id == "warm-hand-lantern" }, "fins, not paws")
+
+        let suite = "wearables-policy-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = MolibooResidentWardrobeStore(defaults: defaults)
+        store.activate(accountID: "a")
+        for id in ["storybook-tin-helm", "tideborn-coral-crown", "angels-halo"] {
+            store.toggle(piece: MolibooWardrobePiece(id: id, name: id, slot: .head, line: ""),
+                         registryID: "MLB-1", family: "cub", spriteFamily: "cub")
+            XCTAssertTrue(store.outfit(registryID: "MLB-1", family: "cub", spriteFamily: "cub").isBare,
+                          "\(id) is not wearable until server ownership is connected")
+        }
+        let crown = try XCTUnwrap(MolibooResidentWardrobeOffering.pieces(rigFamily: "cub", spriteFamily: "cub")
+            .first { $0.id == "mosslight-flower-crown" })
+        store.toggle(piece: crown, registryID: "MLB-1", family: "cub", spriteFamily: "cub")
+        XCTAssertEqual(store.outfit(registryID: "MLB-1", family: "cub", spriteFamily: "cub").items,
+                       [.head: "mosslight-flower-crown"])
+
+        // A look saved by an earlier development build: the piece
+        // this screen may not offer is never worn or claimed, and
+        // the resident piece beside it survives the read.
+        let oldSuite = "wearables-saved-test-\(UUID().uuidString)"
+        let oldDefaults = try XCTUnwrap(UserDefaults(suiteName: oldSuite))
+        defer { oldDefaults.removePersistentDomain(forName: oldSuite) }
+        oldDefaults.set(Data(#"{"registryID":"MLB-1","items":{"head":"storybook-tin-helm","aura":"firefly-aura"}}"#.utf8),
+                        forKey: MolibooResidentWardrobeStore.keyPrefix + "a")
+        let oldStore = MolibooResidentWardrobeStore(defaults: oldDefaults)
+        oldStore.activate(accountID: "a")
+        XCTAssertEqual(oldStore.outfit(registryID: "MLB-1", family: "cub", spriteFamily: "cub").items,
+                       [.aura: "firefly-aura"])
+    }
 }
