@@ -9,26 +9,21 @@ import SwiftUI
 // ever open, every gesture has a button equivalent, and views never attach their own
 // competing swipe handlers. Pure state + math: views read it and feed it drag values.
 
-/// Debug: on by default. Release: off unless switched on (Settings → Labs), matching GUBIC.
+/// The panel doctrine, in every build (Andrei, 2026-12-12): Modules is a
+/// full-body panel up from the bottom, Search a full-body panel down from
+/// the top, and identity a full-body panel from the right — in Release
+/// exactly as in Debug, never detented sheets or pushes by default.
+/// The Settings switch remains the person's own choice: only an explicit
+/// stored off turns gesture navigation off, an untouched switch is on.
 enum SpatialNavigationFeature {
     static let enabledKey = "dev.spatialNavigation.enabled"
 
-    /// Value used when the switch was never touched (Settings → Labs binds to the same key).
-    static var defaultValue: Bool {
-        #if DEBUG
-        return true
-        #else
-        return false
-        #endif
-    }
+    /// Value used when the switch was never touched (Settings binds to the same key).
+    static var defaultValue: Bool { true }
 
     static func enabled(defaults: UserDefaults = .standard) -> Bool {
         if ProcessInfo.processInfo.arguments.contains("--spatial-navigation-disabled") { return false }
-        #if DEBUG
-        return defaults.object(forKey: enabledKey) as? Bool ?? true
-        #else
-        return defaults.bool(forKey: enabledKey)
-        #endif
+        return defaults.object(forKey: enabledKey) as? Bool ?? defaultValue
     }
 }
 
@@ -516,19 +511,17 @@ enum FullBodyPanelMath {
 
 // MARK: - Layout tokens
 
-/// Sheet geometry from the spec: ~97–98 % width, an 8–12 pt Home strip, 28–36 pt corners.
+/// Identity panel geometry and the panels' shared motion. Identity joined
+/// the full-body doctrine on 2026-12-12: no Home strip, no floating-card
+/// corners, no vertical gap — the whole safe area, like Modules and Search.
 enum SpatialSheetMetrics {
-    static let gutter: CGFloat = 10
-    static let cornerRadius: CGFloat = 32
-    /// Small float gap below the status bar / island and above the home indicator (Andy t194u).
-    static let verticalGap: CGFloat = 9
     /// Wide enough to catch a casual thumb swipe from the right bezel (20 pt missed often).
     static let edgeActivationWidth: CGFloat = 28
     static let travelPadding: CGFloat = 36
 
     nonisolated static func sheetWidth(for total: CGFloat) -> CGFloat {
-        // The profile sheet covers 95% of the screen width. (The sidebar is a full-body panel now.)
-        max(total * 0.95, 0)
+        // Full-body: identity covers the whole safe width it is given.
+        max(total, 0)
     }
 
     /// Quick and crisp, no bounce at rest; same curve as the sidebar so both sheets feel alike.

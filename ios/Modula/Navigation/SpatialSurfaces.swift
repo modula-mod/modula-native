@@ -3,9 +3,10 @@ import SwiftUI
 
 // MARK: - Spatial surfaces: the Profile sheet from the right
 //
-// The existing profile, unchanged, presented as a near full-width sheet that slides in from
-// the right over a dimmed, lightly blurred Home. A 10 pt strip of Home stays visible on the
-// left; tap it, swipe right, press Escape or the close button to dismiss. Drags only drive
+// The existing identity, unchanged, presented as a full-body panel that slides in from
+// the right over a dimmed, lightly blurred Home (Andrei, 2026-12-12: identity is a
+// panel, not a floating card — no Home strip, corners or gap). Swipe right at the
+// root, press Escape or the close button to dismiss. Drags only drive
 // offset / opacity / blur (render properties), so tracking stays at display rate.
 
 /// Context for views rendered inside a spatial sheet.
@@ -38,7 +39,6 @@ struct SpatialSurfaceContainer<Content: View>: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.shellChromeMetrics) private var chromeMetrics
 
     /// Edge-swipe open (negative = finger moving left from the right edge).
@@ -68,7 +68,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
         GeometryReader { geometry in
             let insets = geometry.safeAreaInsets
             let fullWidth = geometry.size.width + insets.leading + insets.trailing
-            let width = SpatialSheetMetrics.sheetWidth(for: fullWidth)
+            let width = SpatialSheetMetrics.sheetWidth(for: geometry.size.width)
             let progress = currentProgress(presented: presented, width: width)
             let visible = presented || progress > 0.001
             let travel = width + SpatialSheetMetrics.travelPadding
@@ -131,8 +131,6 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 // re-add it: one dock, one coordinator.)
 
                 if visible, let target = shownTarget ?? spatial.profileTarget ?? (openDrag != 0 ? .me : nil) {
-                    scrim(progress: progress, width: width)
-                        .zIndex(2)
                     sheet(target: target, width: width, progress: progress)
                         .offset(x: reduceMotion ? 0 : (1 - progress) * travel)
                         .opacity(reduceMotion ? progress : 1)
@@ -173,24 +171,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
 
     // MARK: Pieces
 
-    private func scrim(progress: CGFloat, width: CGFloat) -> some View {
-        let base: Double = reduceTransparency ? 0.5 : (scheme == .dark ? 0.42 : 0.26)
-        return Color.black
-            .opacity(base * progress)
-            .contentShape(Rectangle())
-            .ignoresSafeArea()
-            .highPriorityGesture(closeGesture(width: width))
-            .simultaneousGesture(TapGesture().onEnded { close(haptic: true) })
-            .accessibilityLabel("Close profile")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("spatial.profile.scrim")
-            .accessibilityHidden(!spatial.isProfileOpen)
-    }
-
     private func sheet(target: SpatialProfileTarget, width: CGFloat, progress: CGFloat) -> some View {
         @Bindable var spatial = self.spatial
-        // Floating card: all four corners rounded, inset a little from the top and bottom safe areas.
-        let shape = RoundedRectangle(cornerRadius: SpatialSheetMetrics.cornerRadius, style: .continuous)
+        // Full-body: square to every safe-area edge, no card geometry.
+        let shape = Rectangle()
         return NavigationStack(path: $spatial.sheetPath) {
             ProfileView(userID: target.userID, section: target.section)
                 .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
@@ -209,14 +193,8 @@ struct SpatialSurfaceContainer<Content: View>: View {
         .frame(width: width)
         .frame(maxHeight: .infinity)
         .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency) }
-        .clipShape(shape)
-        .overlay(alignment: .leading) { grabber }
-        .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.2), radius: 24, x: -6, y: 0)
-        // In the container's safe area, like the panels: the gap is air
-        // below the Dynamic Island and above the home indicator, not a
-        // captured inset re-added and then refused (that pair cancelled
-        // out and parked the sheet under the status bar).
-        .padding(.vertical, SpatialSheetMetrics.verticalGap)
+        // In the container's safe area, like the other panels: one system
+        // inset, no captured number re-added, no gap of its own.
         // Root only: on a pushed screen a rightward swipe is the system Back gesture.
         .simultaneousGesture(closeGesture(width: width), including: spatial.sheetPath.isEmpty ? .all : .subviews)
         .accessibilityElement(children: .contain)
@@ -228,16 +206,6 @@ struct SpatialSurfaceContainer<Content: View>: View {
             close(haptic: true)
             return .handled
         }
-    }
-
-    /// Small vertical handle on the exposed edge: reads as "this slides".
-    private var grabber: some View {
-        Capsule()
-            .fill(Color.primary.opacity(0.18))
-            .frame(width: 4, height: 44)
-            .padding(.leading, ModulaSpacing.xxs)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 
     // MARK: State
