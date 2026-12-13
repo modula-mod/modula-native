@@ -57,6 +57,36 @@ struct E2EEHeader: Codable, Sendable {
     var ratchetPublic: Data
     var previousCounter: Int
     var counter: Int
+
+    /// The header term of the AES-256-GCM associated data, as one
+    /// explicitly canonical byte string:
+    /// `{"ratchetPublic":"<base64>","previousCounter":<n>,"counter":<n>}`
+    ///
+    /// This must NEVER go through JSONEncoder. Unsorted JSONEncoder
+    /// does not promise an object key order, and in execution it
+    /// really does vary: encoding one header repeatedly in one
+    /// process produced 3-5 distinct byte strings (key orders), so
+    /// the AD sealed by encrypt and the AD rebuilt by open differed
+    /// intermittently and GCM authentication failed on the very
+    /// first message of some sessions — the E2EE decryptionFailed
+    /// P0 (XCTEST-TRIAGE-1211, proven 2026-12-12 by looping the
+    /// exact session code with the AD bytes captured on both sides:
+    /// on every failure the sealed and opened AD were the same
+    /// header in different key orders). JSONEncoder also escapes
+    /// "/" in base64 by default, which no other implementation of
+    /// the design's header JSON does.
+    ///
+    /// The layout above is the design's header JSON pinned byte for
+    /// byte — the same bytes the independent Node reference in
+    /// Tools/pqxdh/generate_vectors.mjs produces, so the golden
+    /// first-message vector is unchanged. Base64 contains no quote
+    /// or backslash and the counters are decimal integers, so the
+    /// construction is unambiguous with no escaping rules at all.
+    /// One function, used by both encrypt and open; there is no
+    /// encoding-failure path and therefore no empty-AD fallback.
+    var canonicalAssociatedData: Data {
+        Data("{\"ratchetPublic\":\"\(ratchetPublic.base64EncodedString())\",\"previousCounter\":\(previousCounter),\"counter\":\(counter)}".utf8)
+    }
 }
 
 /// A sealed E2E message: header + AES-256-GCM combined ciphertext. This is
@@ -385,7 +415,7 @@ struct E2EESession: Codable, Sendable {
         let ratchetPublic = (try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: sendingRatchetPrivate)).publicKey.rawRepresentation
         let header = E2EEHeader(ratchetPublic: ratchetPublic, previousCounter: previousSendCounter, counter: sendCounter)
         sendCounter += 1
-        let headerData = (try? JSONEncoder().encode(header)) ?? Data()
+        let headerData = header.canonicalAssociatedData
         var authenticating = headerData
         if establishedVersion == 2, let prefix = pendingFirstSendADPrefix {
             // Design section 4.3: the first v2 message binds both
@@ -427,7 +457,7 @@ struct E2EESession: Codable, Sendable {
     }
 
     private static func open(_ message: E2EESealedMessage, messageKey: Data, adPrefix: Data?) throws -> Data {
-        let headerData = (try? JSONEncoder().encode(message.header)) ?? Data()
+        let headerData = message.header.canonicalAssociatedData
         let authenticating = adPrefix.map { $0 + headerData } ?? headerData
         do {
             let box = try AES.GCM.SealedBox(combined: message.ciphertext)

@@ -89,6 +89,53 @@ final class P14E2EETests: XCTestCase {
         XCTAssertEqual(try bob.decrypt(second), Data("Second message.".utf8))
     }
 
+    /// The E2EE P0 (2026-12-12): the header AD used to be
+    /// JSONEncoder().encode(header) with no pinned key order, and
+    /// unsorted JSONEncoder really does emit different orders for
+    /// the same header within one process, so GCM authentication
+    /// failed intermittently — some sessions could not open their
+    /// first message. Pin the canonical bytes exactly, including a
+    /// base64 public key containing "/" (which JSONEncoder escapes
+    /// and the design's header JSON does not).
+    func testCanonicalHeaderAssociatedDataIsPinnedByteForByte() {
+        let header = E2EEHeader(ratchetPublic: Data(repeating: 0xFF, count: 32), previousCounter: 3, counter: 7)
+        XCTAssertEqual(
+            String(data: header.canonicalAssociatedData, encoding: .utf8),
+            "{\"ratchetPublic\":\"//////////////////////////////////////////8=\",\"previousCounter\":3,\"counter\":7}"
+        )
+    }
+
+    /// Intermittency can never hide behind one lucky run again:
+    /// many fresh sessions, both directions and an out-of-order
+    /// delivery each. Under the old JSONEncoder AD a loop like this
+    /// failed roughly one session in a few hundred in a bare
+    /// process and far more often in the test process, where the
+    /// first encodes were the unstable ones.
+    func testManyFreshSessionsRoundTripWithoutIntermittentFailure() throws {
+        for iteration in 0..<100 {
+            var (alice, bob) = try establishedSessions()
+            let one = try alice.encrypt(Data("one \(iteration)".utf8))
+            let two = try alice.encrypt(Data("two \(iteration)".utf8))
+            XCTAssertEqual(try bob.decrypt(two), Data("two \(iteration)".utf8), "iteration \(iteration)")
+            XCTAssertEqual(try bob.decrypt(one), Data("one \(iteration)".utf8), "iteration \(iteration)")
+            let reply = try bob.encrypt(Data("reply \(iteration)".utf8))
+            XCTAssertEqual(try alice.decrypt(reply), Data("reply \(iteration)".utf8), "iteration \(iteration)")
+            let three = try alice.encrypt(Data("three \(iteration)".utf8))
+            XCTAssertEqual(try bob.decrypt(three), Data("three \(iteration)".utf8), "iteration \(iteration)")
+        }
+    }
+
+    /// A tampered header must fail authentication: the canonical AD
+    /// binds every header field, not just the ciphertext.
+    func testTamperedHeaderIsRejected() throws {
+        var (alice, bob) = try establishedSessions()
+        var sealed = try alice.encrypt(Data("Secret.".utf8))
+        sealed.header.previousCounter += 1
+        XCTAssertThrowsError(try bob.decrypt(sealed)) { error in
+            XCTAssertEqual(error as? E2EECryptoError, .decryptionFailed)
+        }
+    }
+
     func testTamperedCiphertextIsRejected() throws {
         var (alice, bob) = try establishedSessions()
         var sealed = try alice.encrypt(Data("Secret.".utf8))

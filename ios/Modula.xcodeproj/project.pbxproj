@@ -852,6 +852,7 @@
 		E2EE000000000000000021 /* P14E2EETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000022 /* P14E2EETests.swift */; };
 		E2EE000000000000000031 /* P14E2EEV2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000032 /* P14E2EEV2Tests.swift */; };
 		E2EE000000000000000041 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000042 /* Fixtures */; };
+		E2EE000000000000000043 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000042 /* Fixtures */; };
 		14BC7A7128DE3D7DB8DFC045 /* Round14Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F1FED414BC7A7128DE3D7D /* Round14Tests.swift */; };
 		AA5E0D1000000000000000B1 /* AuthPendingSignupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5E0D1000000000000000B2 /* AuthPendingSignupTests.swift */; };
 		V50100000000000000000003 /* ModuleVersionSwitchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = V40100000000000000000003 /* ModuleVersionSwitchTests.swift */; };
@@ -3064,6 +3065,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C10D00000000000000000001 /* ModulaPremium.storekit in Resources */,
+				E2EE000000000000000043 /* Fixtures in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
