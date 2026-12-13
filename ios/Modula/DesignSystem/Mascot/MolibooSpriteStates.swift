@@ -16,6 +16,7 @@ import Foundation
 enum MolibooSpriteState: String, CaseIterable, Equatable, Sendable {
     case idle, run, wave, jump, failed, waiting, review, sleep, tease, happy
     case pokeHead, pokeBelly, pokeFeet, tickle, wakeStretch, dance, celebrate, munch, nuzzle, shakeDry
+    case spin, yawn, sniff, bathBubbles
     // Look is not a clip: it is a direction, see `MolibooSpriteClips.look`.
     // Run left is run with facing -1, never a second table.
 
@@ -41,6 +42,10 @@ enum MolibooSpriteState: String, CaseIterable, Equatable, Sendable {
         case .munch: "Eating"
         case .nuzzle: "Cuddled"
         case .shakeDry: "Shaking dry"
+        case .spin: "Spinning"
+        case .yawn: "Yawning"
+        case .sniff: "Sniffing the air"
+        case .bathBubbles: "In the bubbles"
         }
     }
 }
@@ -337,6 +342,58 @@ enum MolibooSpriteClips {
                 f(0.16, lift: 0.035, sx: 1.10, sy: 1.04, armL: 56, armR: 56, wing: 28, tail: 14, crest: -12, eyes: "happy", mouth: "open"),
                 f(0.33, lift: 0.008, sy: 1.015, tail: 6, crest: -4, eyes: "happy"),
             ], loops: false, stillIndex: 5)
+
+        case .spin:
+            // A front-facing turn told honestly in squash: gather, narrow
+            // through the turn with arms out, open back up, land pleased.
+            // No back of the being is invented. 0.92s.
+            return .init(frames: [
+                f(0.12, sx: 1.08, sy: 0.91, tilt: -4, armL: -16, armR: 30, wing: -12, tail: -12, crest: 12, mouth: "small"),
+                f(0.10, lift: 0.07, sx: 0.78, sy: 1.06, tilt: 6, armL: 70, armR: 70, leg: 0.5, wing: 28, tail: 20, crest: -14, eyes: "happy", mouth: "open"),
+                f(0.09, lift: 0.14, sx: 0.46, sy: 1.09, armL: 92, armR: 92, leg: -0.4, wing: 34, tail: -20, crest: -8, eyes: "happy", mouth: "open"),
+                f(0.10, lift: 0.16, sx: 0.74, sy: 1.06, tilt: -6, armL: 76, armR: 76, leg: 0.4, wing: 28, tail: 18, crest: 6, eyes: "happy", mouth: "open"),
+                f(0.11, lift: 0.08, sx: 1.0, sy: 1.03, tilt: 4, armL: 104, armR: 104, wing: 24, tail: 12, crest: -10, eyes: "happy", mouth: "open"),
+                f(0.12, sx: 1.12, sy: 0.87, armL: -14, armR: -14, wing: -14, tail: -12, crest: 16, eyes: "blink", mouth: "small"),
+                f(0.28, lift: 0.012, sy: 1.02, armL: 24, armR: 24, tail: 8, crest: -5, eyes: "happy"),
+            ], loops: false, stillIndex: 4)
+
+        case .yawn:
+            // Mouth opens slowly, eyes close, a small shiver, settle. A
+            // yawn is ambient life, never a claim the being is asleep. 1.45s.
+            return .init(frames: [
+                f(0.24, sx: 1.02, sy: 0.98, tilt: 2, armL: 6, armR: 6, tail: 4, crest: 6, mouth: "small", gy: 0.3),
+                f(0.34, sx: 1.05, sy: 0.95, tilt: 3, armL: 34, armR: 10, wing: -8, tail: 6, crest: 12, eyes: "sleepy", mouth: "open", gy: 0.4),
+                f(0.30, sx: 1.07, sy: 0.93, tilt: 4, armL: 48, armR: 8, wing: -12, tail: 8, crest: 16, eyes: "blink", mouth: "open", gy: 0.4),
+                f(0.16, sx: 1.03, sy: 0.97, tilt: -2, armL: 18, armR: 18, tail: -6, crest: 8, eyes: "sleepy", mouth: "small"),
+                f(0.41, tail: 5, crest: 2),
+            ], loops: false, stillIndex: 2)
+
+        case .sniff:
+            // Nose up, two little sniffs toward something only it can
+            // smell, pleased. Curiosity, not a weather report. 1.05s.
+            return .init(frames: [
+                f(0.18, lift: 0.020, sy: 1.03, tilt: -6, armL: 14, armR: 14, tail: 10, crest: -8, mouth: "small", gx: 0.6, gy: -0.7),
+                f(0.12, lift: 0.035, sx: 0.98, sy: 1.05, tilt: -8, armL: 20, armR: 20, wing: 10, tail: 14, crest: -12, mouth: "small", gx: 0.7, gy: -0.85),
+                f(0.12, lift: 0.018, sy: 1.02, tilt: -5, armL: 14, armR: 14, tail: 10, crest: -6, mouth: "small", gx: 0.6, gy: -0.7),
+                f(0.12, lift: 0.038, sx: 0.98, sy: 1.05, tilt: -9, armL: 22, armR: 22, wing: 12, tail: 16, crest: -13, mouth: "small", gx: 0.7, gy: -0.85),
+                f(0.18, lift: 0.045, sx: 0.97, sy: 1.06, armL: 54, armR: 54, wing: 20, tail: 14, crest: -10, eyes: "happy", mouth: "open"),
+                f(0.33, tail: 7, crest: -3, eyes: "happy"),
+            ], loops: false, stillIndex: 1)
+
+        case .bathBubbles:
+            // Down into the bubbles (the stage draws them), splashes with
+            // both sides, then the shake dry inside the same clip. Only a
+            // completed bath care action may play it. 1.70s.
+            return .init(frames: [
+                f(0.18, sx: 1.08, sy: 0.89, armL: 30, armR: 30, wing: -10, tail: -8, crest: 12, eyes: "happy", mouth: "open", gy: 0.4),
+                f(0.14, sx: 1.10, sy: 0.87, tilt: -6, armL: 84, armR: 18, wing: 18, tail: -16, crest: 16, eyes: "happy", mouth: "open"),
+                f(0.14, sx: 1.10, sy: 0.87, tilt: 6, armL: 18, armR: 84, wing: 18, tail: 16, crest: -16, eyes: "happy", mouth: "open"),
+                f(0.14, sx: 1.08, sy: 0.89, tilt: -5, armL: 78, armR: 24, wing: 16, tail: -14, crest: 14, eyes: "blink", mouth: "open"),
+                f(0.09, sx: 1.04, sy: 0.95, tilt: -9, armL: 44, armR: 10, wing: 20, tail: -22, crest: 20, eyes: "blink", mouth: "small"),
+                f(0.09, sx: 1.04, sy: 0.95, tilt: 9, armL: 10, armR: 44, wing: 20, tail: 22, crest: -20, eyes: "blink", mouth: "small"),
+                f(0.18, lift: 0.040, sx: 1.10, sy: 1.04, armL: 60, armR: 60, wing: 28, tail: 14, crest: -12, eyes: "happy", mouth: "open"),
+                f(0.54, lift: 0.008, sy: 1.015, tail: 6, crest: -4, eyes: "happy"),
+            ], loops: false, stillIndex: 1)
         }
     }
 
@@ -363,7 +420,7 @@ enum MolibooSpriteClips {
             p.lift *= 1.5
             // Wings beat on the frame, not with the bob: two drawings.
             let beat: Double = switch state {
-            case .run, .jump, .happy, .dance, .celebrate, .tickle: 30
+            case .run, .jump, .happy, .dance, .celebrate, .tickle, .spin, .bathBubbles: 30
             case .wave, .tease, .pokeHead, .pokeBelly, .pokeFeet, .shakeDry, .wakeStretch: 18
             case .sleep, .failed: 0
             default: 9

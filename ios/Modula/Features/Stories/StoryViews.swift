@@ -227,11 +227,11 @@ struct StoryTray: View {
                     .accessibilityIdentifier(group.isOwn ? "home.story.own" : "home.story.\(group.id)")
                 }
                 // Nobody you follow has a story up: show people from your feed as dashed
-                // "suggested" rings (tap → profile) so the row isn't just "Your story".
+                // "suggested" rings (tap to their identity) so the row isn't just "Your story".
                 if !compact {
                     ForEach(suggestions) { author in
                         Button {
-                            app.navigation.push(.profile(author.id, .overview))
+                            app.navigation.push(.profile(author.routeID, .overview))
                             HapticEngine.shared.play(.navigation)
                         } label: {
                             trayCell(

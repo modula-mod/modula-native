@@ -38,6 +38,9 @@ struct ConversationParticipant: Hashable, Sendable, Identifiable {
         return String(displayName.prefix(2)).uppercased()
     }
 
+    /// Identity routes resolve handles, not account ids (story-tap fault, 2026-12-13).
+    var routeID: String { handle.isEmpty ? id : handle }
+
     var asAuthor: SocialAuthor {
         SocialAuthor(id: id, handle: handle, displayName: displayName, avatarURL: avatarURL, affiliations: affiliations)
     }

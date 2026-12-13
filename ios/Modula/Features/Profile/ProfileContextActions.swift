@@ -45,7 +45,7 @@ enum ProfileContextActions {
                 items.append(.init(id: "settings", title: "Identity Settings", systemImage: "gearshape"))
             }
             if capabilities.canEdit {
-                items.append(.init(id: "edit", title: "Edit Profile", systemImage: "pencil"))
+                items.append(.init(id: "edit", title: "Edit Identity", systemImage: "pencil"))
             }
             return ModulaContextMenuOrder.normalized(items)
         }
@@ -66,7 +66,7 @@ enum ProfileContextActions {
                 title: "Block",
                 systemImage: "hand.raised",
                 role: .destructive,
-                accessibilityLabel: "Block profile"
+                accessibilityLabel: "Block identity"
             ))
         }
         if capabilities.canReport {
@@ -75,7 +75,7 @@ enum ProfileContextActions {
                 title: "Report",
                 systemImage: "exclamationmark.bubble",
                 role: .destructive,
-                accessibilityLabel: "Report profile"
+                accessibilityLabel: "Report identity"
             ))
         }
         return ModulaContextMenuOrder.normalized(items)

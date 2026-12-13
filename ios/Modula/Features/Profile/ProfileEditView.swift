@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Edit Profile: a live, full-bleed preview of your real Profile header (tap the cover or
+/// Edit Identity: a live, full-bleed preview of your real Profile header (tap the cover or
 /// photo to change it) above glass section cards. Cancel / Save live in the nav bar.
 struct ProfileEditView: View {
     @Environment(AppEnvironment.self) private var app
@@ -44,7 +44,7 @@ struct ProfileEditView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     statusBanner
                     changesCard
-                    card("Profile") { identityRows }
+                    card("Identity") { identityRows }
                     card("About") { aboutRows }
                     card("Look") { lookRows }
                     if !(liveProfile?.links ?? []).isEmpty || customization.linksWritable {
@@ -85,7 +85,7 @@ struct ProfileEditView: View {
         .scrollDismissesKeyboard(.interactively)
         .ignoresSafeArea(edges: .top)
         .modulaCanvas()
-        .navigationTitle("Edit Profile")
+        .navigationTitle("Edit Identity")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         // Legibility plate for Cancel/Save over the cover image.
@@ -343,7 +343,7 @@ struct ProfileEditView: View {
         .padding(.vertical, 10)
         Divider()
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            Text("Who can see your profile")
+            Text("Who can see your identity")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             ModulaSegmentedControl("Visibility", selection: visibilityBinding, options: [ProfileVisibility.public, .followers, .private]) { $0.displayTitle }
@@ -435,7 +435,7 @@ struct ProfileEditView: View {
         if editing.status == .failed {
             ModulaNotice(
                 tone: .error,
-                message: editing.error ?? "Couldn’t save your profile. Try again.",
+                message: editing.error ?? "Couldn’t save your identity. Try again.",
                 actionTitle: "Try Again",
                 action: { save() }
             )
@@ -540,7 +540,7 @@ struct ProfileEditView: View {
     }
 
     private var mediaMenuTitle: String {
-        mediaMenu == .cover ? "Cover photo" : "Profile photo"
+        mediaMenu == .cover ? "Cover photo" : "Identity image"
     }
 
     private func hasMedia(_ kind: ProfileMediaKind) -> Bool {
@@ -572,9 +572,9 @@ struct ProfileEditView: View {
         switch kind {
         case .avatar:
             mediaViewer = ModulaMediaViewerItem(
-                title: "Profile photo",
+                title: "Identity image",
                 url: liveProfile.avatarURL,
-                accessibilityDescription: "\(liveProfile.displayName)'s profile photo"
+                accessibilityDescription: "\(liveProfile.displayName)'s identity image"
             )
         case .cover:
             guard liveProfile.coverURL != nil else { return }
