@@ -1221,7 +1221,7 @@ struct SettingsIdentityHero: View {
             .accessibilityLabel(handle.map { "\(displayName), \($0)" } ?? displayName)
 
             Button(action: onEdit) {
-                Label("Edit Profile", systemImage: "pencil")
+                Label("Edit Identity", systemImage: "pencil")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
@@ -1896,10 +1896,16 @@ struct CustomNavigationSettingsView: View {
             }
 
             if !more.isEmpty {
-                Section("More destinations") {
+                Section {
                     ForEach(more) { tab in
                         moreRow(tab, full: bar.count >= AppTab.maxBarCount)
                             .listRowBackground(CustomNavigationRowGlass())
+                    }
+                } header: {
+                    Text("More destinations")
+                } footer: {
+                    if bar.count >= AppTab.maxBarCount {
+                        Text("Your bar is full at \(AppTab.maxBarCount) tabs. Remove one above to add another.")
                     }
                 }
             }
@@ -1955,6 +1961,7 @@ struct CustomNavigationSettingsView: View {
     }
 
     private func presetGrid(bar: [AppTab]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             ForEach(TabBarPreset.allCases) { preset in
                 let active = bar == AppTab.sanitizedBar(preset.tabs)
@@ -1982,6 +1989,15 @@ struct CustomNavigationSettingsView: View {
                 .accessibilityAddTraits(active ? .isSelected : [])
                 .accessibilityIdentifier("custom-navigation.preset.\(preset.rawValue)")
             }
+        }
+        if !TabBarPreset.allCases.contains(where: { bar == AppTab.sanitizedBar($0.tabs) }) {
+            // No preset is selected because none matches: say so, rather
+            // than four identical cards implying no arrangement at all.
+            Label("Custom arrangement", systemImage: "checkmark")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("custom-navigation.preset.custom")
+        }
         }
     }
 
@@ -2052,7 +2068,10 @@ struct CustomNavigationSettingsView: View {
             }
             .buttonStyle(.borderless)
             .modulaGlass(in: Circle(), interactive: true)
+            .disabled(full)
+            .opacity(full ? 0.4 : 1)
             .accessibilityLabel("Add \(tab.title)")
+            .accessibilityHint(full ? "Your bar is full. Remove a tab first." : "")
             .accessibilityIdentifier("custom-navigation.add.\(tab.rawValue)")
             Button { editingTab = tab } label: {
                 HStack(spacing: 12) {
@@ -2401,6 +2420,7 @@ private struct CustomNavigationRowGlass: View {
 
 /// Live, non-interactive copy of the bottom bar for the Custom navigation page.
 private struct CustomNavigationPreviewBar: View {
+    @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
@@ -2408,13 +2428,14 @@ private struct CustomNavigationPreviewBar: View {
 
     var body: some View {
         let custom = TabBarCustomization.shared
+        HStack(spacing: ShellTabBarMetrics.capsuleGap) {
         HStack(spacing: 2) {
             ForEach(Array(tabs.enumerated()), id: \.element) { offset, tab in
                 let selected = offset == 0
                 VStack(spacing: 3) {
                     Image(systemName: custom.symbol(for: tab, selected: selected))
                         .font(.system(size: custom.showLabels ? 18 : 21, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(custom.tint(for: tab).color ?? (selected ? Color.primary : Color.secondary))
+                        .foregroundStyle(custom.tint(for: tab).color ?? (selected ? app.appearance.liveAccent : Color.secondary))
                         .contentTransition(motionPolicy.symbolContentTransition)
                     if custom.showLabels {
                         Text(tab.title)
@@ -2431,8 +2452,13 @@ private struct CustomNavigationPreviewBar: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .modulaGlass(in: Capsule(), interactive: false)
+        // The circle the footer promises, with the real identity image.
+        ModulaAvatar(initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
+                     url: app.profile.ownProfile?.avatarURL,
+                     size: ShellTabBarMetrics.identityDiameter(for: dynamicTypeSize))
+        }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Tab bar preview: \(tabs.map(\.title).joined(separator: ", "))")
+        .accessibilityLabel("Tab bar preview: \(tabs.map(\.title).joined(separator: ", ")), and your identity circle")
     }
 }
 

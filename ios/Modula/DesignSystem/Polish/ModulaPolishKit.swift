@@ -381,7 +381,7 @@ private struct PersonContextMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         content.contextMenu {
-            Button("View Profile", systemImage: "person.crop.circle", action: onOpen)
+            Button("View Identity", systemImage: "person.crop.circle", action: onOpen)
             Button(isFollowing ? "Unfollow" : "Follow", systemImage: isFollowing ? "person.badge.minus" : "person.badge.plus", action: onFollow)
             Button("Copy Handle", systemImage: "at") {
                 UIPasteboard.general.string = "@\(handle)"
@@ -408,7 +408,7 @@ private struct FollowCTA: ViewModifier {
 }
 
 extension View {
-    /// Long-press menu for a person cell: View Profile, Follow/Unfollow, Copy Handle.
+    /// Long-press menu for a person cell: View Identity, Follow/Unfollow, Copy Handle.
     func modulaPersonContextMenu(name: String, handle: String, isFollowing: Bool, onOpen: @escaping () -> Void, onFollow: @escaping () -> Void) -> some View {
         modifier(PersonContextMenu(name: name, handle: handle, isFollowing: isFollowing, onOpen: onOpen, onFollow: onFollow))
     }

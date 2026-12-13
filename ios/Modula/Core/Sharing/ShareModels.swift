@@ -73,7 +73,7 @@ enum SharePayload: Hashable, Sendable {
     var title: String {
         switch self {
         case .profile(_, let name, let handle, _):
-            return name ?? handle.map { "@\($0)" } ?? "Profile"
+            return name ?? handle.map { "@\($0)" } ?? "Identity"
         case .post(_, let author, let excerpt, _):
             if let excerpt, !excerpt.isEmpty { return ModulaRichText.plainText(excerpt) }
             return author.map { "Post by \($0)" } ?? "Post"
