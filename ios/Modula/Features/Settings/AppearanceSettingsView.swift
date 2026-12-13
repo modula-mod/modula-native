@@ -224,7 +224,9 @@ struct AppearanceSettingsView: View {
                         identifier: "appearance.canvas.light.\(style.rawValue)") {
                         animate {
                             store.lightStyle = style
-                            if store.theme != .system { store.theme = .light }
+                            // Tapping a canvas is the explicit choice: apply it now,
+                            // including from System. Nothing changes without this tap.
+                            store.theme = .light
                             previewPick = .light(style)
                             HapticEngine.shared.play(.selection)
                         }
@@ -241,14 +243,16 @@ struct AppearanceSettingsView: View {
                         identifier: "appearance.canvas.dark.\(style.rawValue)") {
                         animate {
                             store.darkStyle = style
-                            if store.theme != .system { store.theme = .dark }
+                            // Tapping a canvas is the explicit choice: apply it now,
+                            // including from System. Nothing changes without this tap.
+                            store.theme = .dark
                             previewPick = .dark(style)
                             HapticEngine.shared.play(.selection)
                         }
                     }
                 }
             }
-            Text("Standard is charcoal, Dim softer, OLED true black — they are three different canvases now. Choosing one switches Light or Dark to match; on System your iPhone still decides when, and the preview above shows the canvas you picked.")
+            Text("Standard is charcoal, Dim softer, OLED true black — they are three different canvases now. Tapping a canvas applies it straight away and switches Light or Dark to match, including from System. Tap System above any time to follow your iPhone again.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }

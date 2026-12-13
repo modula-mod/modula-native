@@ -2044,12 +2044,26 @@ struct ProductHubView: View {
     // off in Settings > Gestures; ambient audio means the silent switch
     // still wins (see ProductHubSpineTick).
     @AppStorage(ProductHubSpinePreferences.soundsKey) private var spineSounds = true
-    @State private var session: ProductHubSession
+    @State private var ownSession = ProductHubSession()
+    /// Only the tab's own Hub (featured) shares the session that
+    /// remembers where you left it; any other Hub gets its own, so it
+    /// can never mutate the Hub underneath or need restoring. This
+    /// must follow the route, not the first init: a tab root's
+    /// SwiftUI state survives root route changes, so a Hub first
+    /// mounted as Installed would otherwise keep that private
+    /// session when the root later becomes featured — and an explicit
+    /// reset of the shared session (What's New) would never reach it.
+    private var session: ProductHubSession { route == .featured ? .shared : ownSession }
     @State private var gubic: GubicStore?
     @State private var gubicAccount: String??
     @State private var isSearchPresented = false
     @State private var spinePanelOpen = false
-    @State private var appliedRoute = false
+    @State private var appliedRoute: ProductHubRoute?
+    /// Which shared Discover landing this mounted view has already
+    /// acted on (review 6319466392); baselined at mount, so only a
+    /// landing requested while it exists can move it, and only once.
+    @State private var discoverLanding = ProductHubDiscoverLandingTracker(
+        request: ProductHubSession.shared.discoverLandingRequest)
     /// Non-observable scroll observation (P1): frames arrive every
     /// scroll frame and invalidate nothing; the session is written
     /// only when a user scroll settles.
@@ -2060,10 +2074,6 @@ struct ProductHubView: View {
 
     init(route: ProductHubRoute) {
         self.route = route
-        // Only the tab's own Hub shares the session that remembers where you
-        // left it. A pushed Hub (Installed, a kind, search) gets its own, so
-        // it can never mutate the Hub underneath or need restoring.
-        _session = State(initialValue: route == .featured ? .shared : ProductHubSession())
     }
 
     private var items: [ProductHubItem] {
@@ -2088,6 +2098,7 @@ struct ProductHubView: View {
                     .id(ProductHubScrollAnchors.topTarget)
                 sessionState
                 chrome(all, spine: spine, proxy: proxy)
+                handlesDoor
                 content(all, spinePresent: spine != nil, proxy: proxy)
             }
             // Full width, normal inset only (Andrei, 2026-12-12: "the
@@ -2222,9 +2233,28 @@ struct ProductHubView: View {
         }
         .accessibilityIdentifier("product-hub")
         .modulaCanvas()
-        .onAppear { prepare() }
+        .onAppear {
+            prepare()
+            handlePendingDiscoverLanding(proxy: proxy)
+        }
+        // A tab root can change route under the same mounted view;
+        // the new route must be applied, not the first one kept. A
+        // landing requested while another route was showing (What's
+        // New bumps the shared session, then opens featured) is
+        // consumed here, after prepare() — and an ordinary route
+        // change with no new request consumes nothing.
+        .onChange(of: route) {
+            prepare()
+            handlePendingDiscoverLanding(proxy: proxy)
+        }
         // The panel never outlives the state it named.
         .onChange(of: session.place) { spinePanelOpen = false }
+        // The shared request directly, never the current session's:
+        // the session follows the route, so its counter changes on a
+        // plain session swap too (review 6319466392).
+        .onChange(of: ProductHubSession.shared.discoverLandingRequest) {
+            handlePendingDiscoverLanding(proxy: proxy)
+        }
         .onChange(of: session.kind) { spinePanelOpen = false }
         .onChange(of: session.query) { spinePanelOpen = false }
         .onChange(of: isSearchPresented) { spinePanelOpen = false }
@@ -2236,6 +2266,29 @@ struct ProductHubView: View {
     }
 
     // MARK: Per-district scroll anchors (POLISH-SELECTION P1)
+
+    /// An explicit unfiltered-Discover landing (What's New), acted
+    /// on once and only for featured: search and the district panel
+    /// close and the shelf returns to the top, where the Handles
+    /// door is. One frame for the cleared shelf to lay out first, no
+    /// scroll animation of its own. No new request — an ordinary
+    /// return to featured, a search route arriving — does nothing,
+    /// so the district anchor and the search field keep their say.
+    private func handlePendingDiscoverLanding(proxy: ScrollViewProxy) {
+        guard discoverLanding.consume(
+            request: ProductHubSession.shared.discoverLandingRequest,
+            route: route) else { return }
+        spinePanelOpen = false
+        isSearchPresented = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            var transaction = Transaction()
+            transaction.animation = nil
+            withTransaction(transaction) {
+                proxy.scrollTo(ProductHubScrollAnchors.topTarget, anchor: .top)
+            }
+        }
+    }
 
     /// One settled user scroll, recorded by item id. Anything else —
     /// a restore, a crossfade, an empty shelf — records nothing, so a
@@ -2575,8 +2628,20 @@ struct ProductHubView: View {
         .accessibilityIdentifier(identifier)
     }
 
+    /// Handles near the top of Discover (2026-12-13 visibility fix): it
+    /// was a quiet row at the very end of the shelf, so nobody found it.
+    /// Same real entry and screen as before, no new data and nothing for
+    /// sale; shown only on unfiltered Discover, and above the catalogue
+    /// so a loading or failed catalogue cannot hide it.
+    @ViewBuilder private var handlesDoor: some View {
+        if session.place == .discover, session.queryIsBlank, !session.isWaiting, session.kind == nil {
+            HandlesProductHubEntry()
+        }
+    }
+
     /// The real doors at the end of Discover: Gubic itself when games are in
-    /// view, Apps, Handles, and the work threshold. Quiet rows, not shelves.
+    /// view, Apps, and the work threshold. Quiet rows, not shelves.
+    /// Handles moved near the top of Discover (handlesDoor).
     /// Hub shape (Andrei, 2026-12-12): Developer Studio is the work door and
     /// Forge is reserved for the real submission pipeline; Mini Apps is a
     /// separate named door, not a district, until search, counts, detail
@@ -2586,7 +2651,7 @@ struct ProductHubView: View {
     /// kinds with real counts, and a handle is none of those — nothing there
     /// is a catalogue item, and nothing is for sale.
     @ViewBuilder private var doors: some View {
-        if session.place == .discover, session.query.isEmpty, !session.isWaiting {
+        if session.place == .discover, session.queryIsBlank, !session.isWaiting {
             if session.kind == "game", GubicFeature.enabled() {
                 NavigationLink {
                     GubicHubView(client: app.client)
@@ -2599,7 +2664,6 @@ struct ProductHubView: View {
             }
             if session.kind == nil {
                 MiniAppsProductHubEntry()
-                HandlesProductHubEntry()
                 Button {
                     app.navigation.open(.developer(.studio))
                 } label: {
@@ -2719,13 +2783,17 @@ struct ProductHubView: View {
             VStack(spacing: 14) {
                 ModulaEmptyState(
                     title: "The Hub is empty",
-                    message: "Nothing is published right now. When the first products arrive, they will live here.",
+                    message: "Nothing is published right now. When the first products arrive, they will live here. Handles above is the place for names, and Developer Studio is where products are made.",
                     symbol: "shippingbox",
                     illustration: .builder)
                 Button("Try again") { Task { await reload() } }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("product-hub.empty.retry")
+                Button("Open Developer Studio") { app.navigation.open(.developer(.studio)) }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("product-hub.empty.studio")
             }
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("product-hub.empty")
@@ -2748,12 +2816,15 @@ struct ProductHubView: View {
     /// route defines every layer (`ProductHubSession.apply`).
     private func prepare() {
         if session.adopt(accountID: app.auth.account?.accountId) {
-            appliedRoute = false
+            appliedRoute = nil
         }
         spineHintSeen = ProductHubSpineHintStore().isSeen(accountID: app.auth.account?.accountId)
-        guard !appliedRoute else { return }
-        appliedRoute = true
-        if session.apply(route) { isSearchPresented = true }
+        guard appliedRoute != route else { return }
+        appliedRoute = route
+        // apply() says whether this route wants the search field;
+        // a route that does not (featured included) closes one left
+        // presented by the route before it.
+        isSearchPresented = session.apply(route)
     }
 
     /// Gubic data for the unified list, respecting the existing feature
