@@ -150,6 +150,9 @@ struct MolibooResidentWardrobeContent: View {
     var outfit: ResidentOutfit
     var scene: MolibooHomeScene
     var forceReduceMotion = false
+    /// The Studio's resolved Focus / Do Not Disturb / Invisible
+    /// fence, so the fitting figure's bounce is quiet there too.
+    var focusOrDND = false
     var bounceToken = 0
     var onToggle: (ResidentWearableItem) -> Void = { _ in }
     var onApplyLook: (ResidentOutfit) -> Void = { _ in }
@@ -258,7 +261,7 @@ struct MolibooResidentWardrobeContent: View {
                     .offset(y: -120)
                     .clipped()
             }
-            AliveMolibooResidentView(companion: companion, compact: true,
+            AliveMolibooResidentView(companion: companion, focusOrDND: focusOrDND, compact: true,
                                      forceReduceMotion: forceReduceMotion,
                                      bounceToken: bounceToken,
                                      outfit: outfit, ambientLife: false)

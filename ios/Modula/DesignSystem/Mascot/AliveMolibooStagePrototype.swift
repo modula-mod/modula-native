@@ -421,7 +421,8 @@ struct AliveMolibooStagePrototypeView: View {
                     show(.smile, for: beat.expressionSeconds)
                 }
                 react(.wave, sound: false)   // never a sound on load
-            } else if let flourish = MolibooLife.flourish(index: ambientIndex, beat: beat) {
+            } else if let flourish = MolibooLife.flourish(index: ambientIndex, beat: beat,
+                                                          spriteCapable: spriteCapable) {
                 settle()
                 show(beat.expression, for: beat.expressionSeconds)
                 react(flourish, origin: .ambient)
@@ -496,7 +497,9 @@ struct AliveMolibooStagePrototypeView: View {
                         }
                         var effects = context
                         MolibooStageEffects.draw(
-                            state: signal.isReal || dozing ? nil : spriteReaction,
+                            state: signal.isReal || dozing ? nil
+                                : MolibooLife.drawnReaction(spriteReaction,
+                                                            spriteCapable: scene.sprite != nil),
                             startedAt: spriteReactionStartedAt, until: spriteReactionUntil,
                             at: timeline.date, centreFraction: scene.centreFraction,
                             size: size, largeFigure: compact,
@@ -777,6 +780,9 @@ struct AliveMolibooStagePrototypeView: View {
 
     private func react(_ state: MolibooSpriteState, cycles: Double = 1,
                        origin: MolibooSoundOrigin = .direct, sound audible: Bool = true) {
+        // No sprite figure, no sprite-only reaction: never a spin
+        // sound or sparkles around a rig that is standing still.
+        guard MolibooLife.mayReact(state, spriteCapable: spriteCapable) else { return }
         spriteReaction = state
         spriteReactionStartedAt = Date()
         // The window is the clip's real wall-clock length at this
@@ -839,13 +845,17 @@ struct AliveMolibooStagePrototypeView: View {
                 Button("Tease") { show(.tease, for: 1.0) }
                     .disabled(teasing == .off || focusOrDND || signal.isReal)
             }
-            HStack(spacing: 8) {
-                Button("Wave") { react(.wave) }
-                Button("Spin") { react(.spin) }
-                Button("Sniff") { react(.sniff) }
-                Button("Yawn") { react(.yawn) }
+            // Only a sprite figure can do these; a v1 or rig-held
+            // being is never offered buttons its body cannot answer.
+            if spriteCapable {
+                HStack(spacing: 8) {
+                    Button("Wave") { react(.wave) }
+                    Button("Spin") { react(.spin) }
+                    Button("Sniff") { react(.sniff) }
+                    Button("Yawn") { react(.yawn) }
+                }
+                .disabled(signal.isReal || dozing || focusOrDND)
             }
-            .disabled(signal.isReal || dozing || focusOrDND)
             #if canImport(UIKit)
             ModulaSegmentedControl("Teasing", selection: Binding(
                                        get: { teasing }, set: { teasingRaw = $0.rawValue }),

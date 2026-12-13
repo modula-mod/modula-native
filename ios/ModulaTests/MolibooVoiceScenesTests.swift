@@ -135,19 +135,23 @@ final class MolibooVoiceScenesTests: XCTestCase {
             let index = cycle * AliveMolibooAmbientScheduler.cycleLength + 6
             let beat = try XCTUnwrap(AliveMolibooAmbientScheduler.beat(
                 index: index, context: happy, dozing: false))
-            seen.append(try XCTUnwrap(MolibooLife.flourish(index: index, beat: beat)))
+            seen.append(try XCTUnwrap(MolibooLife.flourish(index: index, beat: beat,
+                                                           spriteCapable: true)))
+            // The same beat on a v1 or rig-held being stays the
+            // smiling rest: no spin, sniff or yawn without a sprite.
+            XCTAssertNil(MolibooLife.flourish(index: index, beat: beat, spriteCapable: false))
         }
         XCTAssertEqual(seen, [.spin, .sniff, .yawn])
         // No other beat, and no subdued face, ever flourishes.
         for index in 0..<24 where index % 8 != 6 {
             let beat = try XCTUnwrap(AliveMolibooAmbientScheduler.beat(
                 index: index, context: happy, dozing: false))
-            XCTAssertNil(MolibooLife.flourish(index: index, beat: beat), "\(index)")
+            XCTAssertNil(MolibooLife.flourish(index: index, beat: beat, spriteCapable: true), "\(index)")
         }
         for face in [AliveMolibooExpression.sleepy, .neutral, .shy] {
             let beat = try XCTUnwrap(AliveMolibooAmbientScheduler.beat(
                 index: 6, context: AliveMolibooContext(expression: face), dozing: false))
-            XCTAssertNil(MolibooLife.flourish(index: 6, beat: beat), "\(face)")
+            XCTAssertNil(MolibooLife.flourish(index: 6, beat: beat, spriteCapable: true), "\(face)")
         }
         // Silent states stay silent; a bath bubbles.
         XCTAssertNil(MolibooLife.cue(for: .sleep))
@@ -155,5 +159,55 @@ final class MolibooVoiceScenesTests: XCTestCase {
         XCTAssertNil(MolibooLife.cue(for: .failed))
         XCTAssertEqual(MolibooLife.cue(for: .bathBubbles), .bathBubbles)
         XCTAssertEqual(MolibooLife.cue(for: .tickle), .laugh)
+    }
+
+    func testSpriteOnlyReactionsNeverReachTheRig() {
+        for state in [MolibooSpriteState.wave, .spin, .sniff, .yawn] {
+            XCTAssertTrue(MolibooLife.requiresSpriteFigure(state), "\(state)")
+            XCTAssertFalse(MolibooLife.mayReact(state, spriteCapable: false), "\(state)")
+            XCTAssertTrue(MolibooLife.mayReact(state, spriteCapable: true), "\(state)")
+            // No sound is reached and no sparkle drawn for it either.
+            XCTAssertNil(MolibooLife.drawnReaction(state, spriteCapable: false), "\(state)")
+            XCTAssertEqual(MolibooLife.drawnReaction(state, spriteCapable: true), state)
+        }
+        // Care and touch keep their rig expression, springs and marks.
+        for state in [MolibooSpriteState.tickle, .pokeHead, .dance, .munch,
+                      .nuzzle, .bathBubbles, .wakeStretch] {
+            XCTAssertFalse(MolibooLife.requiresSpriteFigure(state), "\(state)")
+            XCTAssertEqual(MolibooLife.drawnReaction(state, spriteCapable: false), state)
+        }
+        XCTAssertNil(MolibooLife.drawnReaction(nil, spriteCapable: true))
+    }
+
+    func testOffStageFenceCoversFocusDNDAndInvisible() {
+        func fenced(mode: MolibooMode = .companion, server: PresenceFocus? = nil,
+                    quiet: Bool = false, known: Bool = false) -> Bool {
+            MolibooSoundFenceResolver.focusOrDND(mode: mode, serverFocus: server,
+                                                 quietActive: quiet, known: known)
+        }
+        XCTAssertFalse(fenced())
+        XCTAssertFalse(fenced(server: PresenceFocus(invisible: false, idlePinned: true,
+                                                    effectiveStatus: .idle)))
+        XCTAssertTrue(fenced(mode: .focus), "the Moliboo's own Focus posture")
+        XCTAssertTrue(fenced(quiet: true), "Do Not Disturb / quiet hours")
+        XCTAssertTrue(fenced(server: PresenceFocus(invisible: true, idlePinned: false,
+                                                   effectiveStatus: .invisible)),
+                      "the server Invisible mask")
+        XCTAssertTrue(fenced(server: PresenceFocus(invisible: false, idlePinned: false,
+                                                   effectiveStatus: .invisible)))
+        XCTAssertTrue(fenced(known: true), "the World's resolved visit fence")
+
+        // The stored posture: this being's World mode wins, else the
+        // home default, and another being's Focus never leaks in.
+        let suite = "moliboo.voice.fence.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = MolibooModeStore(defaults: defaults)
+        store.userChose(.focus, forConversation: "world.r1")
+        store.homeDefault = .companion
+        XCTAssertEqual(MolibooSoundFenceResolver.mode(registryID: "r1", store: store), .focus)
+        XCTAssertEqual(MolibooSoundFenceResolver.mode(registryID: "r2", store: store), .companion)
+        XCTAssertEqual(MolibooSoundFenceResolver.mode(registryID: nil, store: store), .companion)
+        XCTAssertEqual(MolibooSoundFenceResolver.mode(registryID: "", store: store), .companion)
     }
 }

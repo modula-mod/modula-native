@@ -311,6 +311,68 @@ final class MolibooSoundSettingsStore {
     }
 }
 
+// MARK: - The real Focus fence, off the stage
+
+/// What quiets a Moliboo sound away from the World stage: the
+/// Moliboo's own Focus posture, Do Not Disturb / quiet hours, and
+/// the server-confirmed Invisible mask. Pure, so it is tested
+/// without a network; `known` is a caller's already-resolved fence
+/// (the World's visit mode, which a stored mode cannot see).
+enum MolibooSoundFenceResolver {
+    /// The posture this being is in off stage: its World
+    /// conversation's remembered mode, else the home default -- the
+    /// same stores the stage visit resolves from.
+    static func mode(registryID: String?,
+                     store: MolibooModeStore = MolibooModeStore()) -> MolibooMode {
+        guard let registryID, !registryID.isEmpty else { return store.homeDefault }
+        return store.mode(forConversation: "world.\(registryID)") ?? store.homeDefault
+    }
+
+    static func focusOrDND(mode: MolibooMode, serverFocus: PresenceFocus?,
+                           quietActive: Bool, known: Bool = false) -> Bool {
+        known || mode == .focus || quietActive
+            || serverFocus?.invisible == true
+            || serverFocus?.effectiveStatus == .invisible
+    }
+}
+
+/// One surface's read of the server Focus state, for sound fences
+/// only. The same `FocusSession` the tab bar and the World load: a
+/// confirmed load mirrors the server Quiet Hours (Do Not Disturb)
+/// and carries the Invisible mask; a failure leaves the local truth
+/// standing, never a guessed state. Keyed by account, so nothing
+/// confirmed for one identity fences the next.
+@MainActor @Observable
+final class MolibooSoundFenceSession {
+    private let session = FocusSession()
+    private var accountID: String?
+
+    func load(client: GreenfieldClient, accountID: String?) async {
+        guard let accountID, !accountID.isEmpty else {
+            session.reset(); self.accountID = nil; return
+        }
+        if self.accountID != accountID { session.reset(); self.accountID = accountID }
+        session.transport = { @MainActor (method, path, body) in
+            try await client.authenticatedJSON(method, path: path, body: body)
+        }
+        await session.load()
+    }
+
+    func fences(registryID: String?, knownFocusOrDND: Bool = false,
+                reduceMotion: Bool, sceneActive: Bool,
+                now: Date = Date()) -> MolibooSoundFences {
+        MolibooSoundFences(
+            focusOrDND: MolibooSoundFenceResolver.focusOrDND(
+                mode: MolibooSoundFenceResolver.mode(registryID: registryID),
+                serverFocus: session.focus,
+                quietActive: session.quietActive(now: now),
+                known: knownFocusOrDND),
+            reduceMotion: reduceMotion,
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            sceneActive: sceneActive)
+    }
+}
+
 // MARK: - The service
 
 /// The one door every Moliboo sound goes through. The shared synthesiser
@@ -324,14 +386,18 @@ enum MolibooSounds {
     private static var lastAt: [MolibooVoiceCue: Date] = [:]
     private static var protectedUntil: Date?
 
+    /// Fences are required: there is no default that could quietly
+    /// bypass Focus, Do Not Disturb or Invisible. The stage passes
+    /// its own, every other surface a `MolibooSoundFenceSession`'s.
     static func play(_ cue: MolibooVoiceCue, voice: MolibooVoice?,
                      origin: MolibooSoundOrigin = .direct,
-                     fences: MolibooSoundFences = MolibooSoundFences(),
+                     fences: MolibooSoundFences,
                      travelSeconds: Double = 0, now: Date = Date()) {
         guard let voice else { return }
         var fences = fences
-        // Callers that know the server Focus read-back pass it in; the
-        // local Quiet Hours truth applies everywhere else too.
+        // The mirrored Quiet Hours truth is merged here too, so a
+        // fence resolved a moment before the window starts still
+        // cannot sound inside it.
         if ModulaFocus.quietActive(now: now) { fences.focusOrDND = true }
         fences.voiceOver = fences.voiceOver || UIAccessibility.isVoiceOverRunning
         let settings = MolibooSoundSettingsStore.shared.settings
@@ -358,7 +424,12 @@ enum MolibooSounds {
 /// The preview is the resident's own giggle or no button at all.
 struct MolibooSoundSettingsRows: View {
     var voice: MolibooVoice?
+    var registryID: String? = nil
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store = MolibooSoundSettingsStore.shared
+    @State private var fenceSession = MolibooSoundFenceSession()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -386,7 +457,14 @@ struct MolibooSoundSettingsRows: View {
                         .accessibilityHidden(true)
                     if let voice {
                         Button("Hear it") {
-                            MolibooSounds.play(.giggle, voice: voice)
+                            // The preview obeys the same fence as
+                            // every other sound: Focus, Do Not
+                            // Disturb and Invisible stay quiet.
+                            MolibooSounds.play(.giggle, voice: voice,
+                                               fences: fenceSession.fences(
+                                                   registryID: registryID,
+                                                   reduceMotion: reduceMotion,
+                                                   sceneActive: scenePhase == .active))
                         }
                         .font(.subheadline.weight(.semibold))
                         .accessibilityIdentifier("moliboo.hub.sounds.preview")
@@ -394,6 +472,9 @@ struct MolibooSoundSettingsRows: View {
                 }
                 .frame(minHeight: 44)
             }
+        }
+        .task(id: app.auth.account?.accountId) {
+            await fenceSession.load(client: app.client, accountID: app.auth.account?.accountId)
         }
     }
 }

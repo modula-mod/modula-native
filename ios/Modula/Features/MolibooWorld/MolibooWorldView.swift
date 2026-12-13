@@ -1535,7 +1535,7 @@ struct MolibooWorldView: View {
     @ViewBuilder private func destination(_ r: Route) -> some View {
         switch r {
         case .studio:
-            if let resident { MolibooResidentStudioView(resident: resident) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
+            if let resident { MolibooResidentStudioView(resident: resident, knownFocusOrDND: aliveFocusOrDND) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
         case .inventory:
             if let resident { MolibooBagView(resident: resident, client: app.client, outfit: residentOutfit, scene: residentScene, family: residentFamily) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "backpack") }
         case .photo:
@@ -1551,7 +1551,7 @@ struct MolibooWorldView: View {
     @ViewBuilder private func sectionSheet(_ s: Section) -> some View {
         switch s {
         case .stickers:
-            if let resident { MolibooStickerSheet(resident: resident) { flash($0) } }
+            if let resident { MolibooStickerSheet(resident: resident, knownFocusOrDND: aliveFocusOrDND) { flash($0) } }
         case .home, .studio, .inventory: EmptyView()
         }
     }

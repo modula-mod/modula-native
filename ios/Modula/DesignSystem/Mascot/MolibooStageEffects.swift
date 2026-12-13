@@ -12,10 +12,35 @@ import SwiftUI
 // sparkles for a spin, a dance or a real celebration.
 
 enum MolibooLife {
+    /// Clips only the sprite figure can draw. A v1 being, or one the
+    /// outfit no-drop gate keeps on the rig, has no spin, sniff, yawn
+    /// or wave in its body, so it must never sound or sparkle one
+    /// either. Care and touch reactions are not in this set: the rig
+    /// really wears their expression, springs and bounce.
+    static func requiresSpriteFigure(_ state: MolibooSpriteState) -> Bool {
+        [.wave, .spin, .sniff, .yawn].contains(state)
+    }
+
+    static func mayReact(_ state: MolibooSpriteState, spriteCapable: Bool) -> Bool {
+        spriteCapable || !requiresSpriteFigure(state)
+    }
+
+    /// The reaction effects may be drawn for, given the figure that
+    /// is actually on stage. A sprite-only reaction left over from a
+    /// figure change draws nothing.
+    static func drawnReaction(_ state: MolibooSpriteState?,
+                              spriteCapable: Bool) -> MolibooSpriteState? {
+        guard let state, mayReact(state, spriteCapable: spriteCapable) else { return nil }
+        return state
+    }
+
     /// Spin, sniff, yawn, in that order, once a cycle. Nil for every
-    /// other beat, including every subdued one.
-    static func flourish(index: Int, beat: AliveMolibooAmbientBeat) -> MolibooSpriteState? {
-        guard beat.movement == .rest, beat.expression == .smile else { return nil }
+    /// other beat, including every subdued one, and nil without a
+    /// sprite figure to draw it -- that beat stays the smiling rest
+    /// the scheduler allowed.
+    static func flourish(index: Int, beat: AliveMolibooAmbientBeat,
+                         spriteCapable: Bool) -> MolibooSpriteState? {
+        guard spriteCapable, beat.movement == .rest, beat.expression == .smile else { return nil }
         let cycle = AliveMolibooAmbientScheduler.cycleLength
         let step = ((index % cycle) + cycle) % cycle
         guard step == 6 else { return nil }

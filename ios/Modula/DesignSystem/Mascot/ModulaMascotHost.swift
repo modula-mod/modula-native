@@ -1274,7 +1274,10 @@ struct ComposerMascotSettingsSection: View {
     @AppStorage(ModulaMascotSettings.commentsKey) private var comments = false
     @AppStorage(ModulaMascotSettings.otherKey) private var other = false
     @AppStorage(ModulaMascotSettings.homeCompanionKey) private var homeCompanion = true
-    @AppStorage(ModulaMascotSettings.soundsKey) private var sounds = true
+    /// The one Moliboo sound switch: the account-keyed store every
+    /// sound reads (the old device key is only its first-activation
+    /// inheritance, never a second toggle).
+    @State private var soundStore = MolibooSoundSettingsStore.shared
     private var residentState: MolibooResidentState { MolibooResidentCenter.shared.state }
 
     // A0 fix 2: no catalogue grid, no hold-to-swap, no kind-key write.
@@ -1335,7 +1338,9 @@ struct ComposerMascotSettingsSection: View {
             MascotProfileSettingsSection()
         }
         Section {
-            Toggle("Moliboo sounds", isOn: $sounds)
+            Toggle("Moliboo sounds", isOn: Binding(
+                get: { soundStore.settings.enabled },
+                set: { soundStore.setEnabled($0) }))
         } footer: {
             Text("Short, quiet sounds that follow your silent switch.")
         }

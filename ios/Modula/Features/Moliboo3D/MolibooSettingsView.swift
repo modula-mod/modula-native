@@ -314,7 +314,8 @@ struct MolibooSettingsView: View {
                 toggleRow("hand.tap.fill", .purple, "Haptics", "Little taps", $haptics, "moliboo.hub.haptics")
                 rowDivider
                 MolibooSoundSettingsRows(
-                    voice: MolibooVoice.derive(dna: residentState.companion?.dna))
+                    voice: MolibooVoice.derive(dna: residentState.companion?.dna),
+                    registryID: residentState.companion?.registryID)
                 #if DEBUG
                 rowDivider
                 toggleRow("crown.fill", .yellow, "Unlock Premium", "Debug: preview every cosmetic", $debugPremium, "moliboo.hub.debugPremium")
