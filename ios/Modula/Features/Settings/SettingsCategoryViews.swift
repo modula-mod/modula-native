@@ -22,12 +22,17 @@ struct SettingsCapabilityUnavailableView: View {
 struct SettingsDestinationHost: View {
     let route: SettingsRoute
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.shellChromeMetrics) private var shellChromeMetrics
 
     var body: some View {
         destination
             .modulaSoftScrollEdge()
-            // Forms/Lists: keep the last row (and footers) clear of the tab bar and floating buttons.
-            .contentMargins(.bottom, SettingsInsets.bottom, for: .scrollContent)
+            // Forms/Lists: the shell metrics once -- dock, tab capsule,
+            // acting pill and optical clearance at the live text size.
+            // A fixed 120 pt here replaced RootView's real margin and
+            // was short whenever the accessory dock showed (122 pt of
+            // chrome before clearance), hiding the last row's label.
+            .contentMargins(.bottom, shellChromeMetrics.reservedBottomHeight + shellChromeMetrics.opticalClearance, for: .scrollContent)
             // Every Settings switch gives a light selection tick when flipped.
             .toggleStyle(SettingsHapticToggleStyle())
             .onAppear { SettingsRecents.record(route) }
