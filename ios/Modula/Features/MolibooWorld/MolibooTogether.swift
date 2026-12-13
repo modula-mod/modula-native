@@ -925,8 +925,9 @@ struct MolibooTogetherView: View {
                 Text("No figure has arrived from the server yet, so there is no picture to make.")
                     .font(.caption).foregroundStyle(palette.secondary)
             } else if let rendered {
+                // The app defines its own SharePreview view, so SwiftUI's is qualified.
                 ShareLink(item: Image(uiImage: rendered),
-                          preview: SharePreview(resident.displayName, image: Image(uiImage: rendered))) {
+                          preview: SwiftUI.SharePreview(resident.displayName, image: Image(uiImage: rendered))) {
                     Label("Save or share", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.modulaPrimary)
