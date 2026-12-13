@@ -228,7 +228,7 @@ struct ModulaPullActionsModifier: ViewModifier {
                     }
                 }
             }
-            .simultaneousGesture(directionGesture)
+            .gesture(directionGesture)
             .scrollClipDisabled()
             // The frost + chooser render at the app root (ModulaPullOverlayHost) so the blur
             // covers the whole screen — header, tab bar, Tools bar and edge rail included.
@@ -277,8 +277,10 @@ struct ModulaPullActionsModifier: ViewModifier {
     }
 
     private var directionGesture: some Gesture {
-        DragGesture(minimumDistance: 28, coordinateSpace: .local)
-            .onChanged { value in
+        // UIKit simultaneous, never a SwiftUI DragGesture on the scroll
+        // view itself: on iOS 26 that starves the scroll pan it is
+        // supposed to observe (2026-12-13 P0).
+        ModulaSimultaneousDrag(minimumDistance: 28, onChanged: { value in
                 guard !refreshing else { return }
                 guard atTop || pull > 24 else { return }
                 // Never claim a drag that began in the swipe-back edge.
@@ -290,14 +292,13 @@ struct ModulaPullActionsModifier: ViewModifier {
                     destination = next
                     HapticEngine.shared.play(.selection)
                 }
+        }, onEnded: { _ in
+            if !interacting, armed, pull >= commitDistance {
+                commit()
+            } else if !interacting {
+                reset()
             }
-            .onEnded { _ in
-                if !interacting, armed, pull >= commitDistance {
-                    commit()
-                } else if !interacting {
-                    reset()
-                }
-            }
+        })
     }
 
     private func commit() {

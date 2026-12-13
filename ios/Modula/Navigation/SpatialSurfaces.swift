@@ -619,7 +619,7 @@ struct FullBodyPanel<Content: View>: View {
                     // No allowsHitTesting(isOpen): stable while mounted,
                     // see the backdrop. The dismiss drag itself refuses a
                     // finger while the panel is not open.
-                    .simultaneousGesture(dismissDrag)
+                    .gesture(dismissDrag)
                     .accessibilityElement(children: .contain)
                     .accessibilityAddTraits(.isModal)
                     // Modal only while open: a panel on its way out (or
@@ -701,15 +701,24 @@ struct FullBodyPanel<Content: View>: View {
             // 700 ms, not 520: the spring's tail (and a slow
             // velocity-carrying settle) must finish, not be clipped.
             try? await Task.sleep(for: .milliseconds(700))
-            if generation == hideGeneration, !isOpen, progress == 0 { shown = false }
+            // Whatever a cancelled drag left in progress: a closed
+            // panel nobody is summoning unmounts, shield and all.
+            if generation == hideGeneration,
+               PostGestureArbitration.panelShouldHide(isOpen: isOpen, isSummonTracking: isSummonTracking) {
+                shown = false
+                if progress != 0 { progress = 0 }
+            }
         }
     }
 
     // MARK: Dismiss drag
 
     private var dismissDrag: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .onChanged { value in
+        // UIKit simultaneous, never a SwiftUI DragGesture over the
+        // panel's scroll view: on iOS 26 that starves the scroll pan
+        // underneath it, identity posts included (2026-12-13 P0).
+        // Cancellation arrives as an end, so a taken finger settles.
+        ModulaSimultaneousDrag(minimumDistance: 12, onChanged: { value in
                 if dragPhase == .idle { decide(value) }
                 guard dragPhase == .engaged else { return }
                 var transaction = Transaction()
@@ -719,8 +728,7 @@ struct FullBodyPanel<Content: View>: View {
                         translation: axis(value.translation) - dragAnchor,
                         distance: interactionDistance, edge: edge)
                 }
-            }
-            .onEnded { value in
+        }, onEnded: { value in
                 let engaged = dragPhase == .engaged
                 dragPhase = .idle
                 if engaged { onDragEngagedChange(false) }
@@ -743,7 +751,7 @@ struct FullBodyPanel<Content: View>: View {
                         close()
                     }
                 }
-            }
+        })
     }
 
     /// A gesture size along the panel's axis: x for the sidebar and
@@ -760,7 +768,7 @@ struct FullBodyPanel<Content: View>: View {
     /// use, so it is the panel's wherever it may start at all.
     /// A rejected drag is never reconsidered halfway through, so a scroll
     /// that reaches its edge does not turn into a dismiss under the finger.
-    private func decide(_ value: DragGesture.Value) {
+    private func decide(_ value: ModulaSimultaneousDrag.DragValue) {
         let dy = value.translation.height
         let dx = value.translation.width
         guard dismissDragAllowed(value.startLocation) else {

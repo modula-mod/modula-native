@@ -216,6 +216,10 @@ private struct ModulaReactionScrollLock: ViewModifier {
                             try? await Task.sleep(for: .seconds(10))
                             guard !Task.isCancelled else { return }
                             pickerPresented = false
+                            // Close the picker itself too, or the swipe
+                            // modifier keeps reading it as presented and
+                            // posts stay unswipeable after scroll returns.
+                            NotificationCenter.default.post(name: .modulaPostSwipeTookOver, object: nil)
                         }
                     } else {
                         lockWatchdog = nil
