@@ -344,6 +344,37 @@ final class VaultModulePackageTests: XCTestCase {
             atPath: controller.store.moduleRoot(accountID: account, moduleId: moduleID).path))
     }
 
+    /// Reference fields live under the view root, not on the view itself
+    /// (the CRM picker bug): nested root children are found in first-seen
+    /// order without duplicates, a legacy view with no root still walks,
+    /// and no view means no referenced types.
+    func testReferencedRecordTypesWalksViewRoot() {
+        func field(_ type: String) -> JSONValue {
+            .object(["type": .string("field"),
+                     "field": .object(["recordType": .string(type)])])
+        }
+        let crmShaped: JSONValue = .object([
+            "id": .string("deals-new"),
+            "field": .object(["recordType": .string("deal")]),
+            "root": .object([
+                "type": .string("section"),
+                "children": .array([
+                    .object(["type": .string("form"), "children": .array([
+                        field("contact"),
+                        .object(["type": .string("section"),
+                                 "children": .array([field("company")])]),
+                        field("contact"),
+                    ])]),
+                ]),
+            ]),
+        ])
+        XCTAssertEqual(ProductUILayout.referencedRecordTypes(in: crmShaped),
+                       ["contact", "company"])
+        let legacy: JSONValue = .object(["children": .array([field("company")])])
+        XCTAssertEqual(ProductUILayout.referencedRecordTypes(in: legacy), ["company"])
+        XCTAssertEqual(ProductUILayout.referencedRecordTypes(in: nil), [])
+    }
+
     func testPackagePlanRequiresSignedIOSModuleDescriptor() throws {
         let digest = String(repeating: "a", count: 64)
         let statement = String(repeating: "b", count: 64)
