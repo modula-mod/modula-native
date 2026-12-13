@@ -92,6 +92,32 @@ final class PostSystemTests: XCTestCase {
     }
 
     @MainActor
+    func testScrollBottomMarginReservesChromeWithoutShrinkingContent() {
+        // UI fix no.1 (2026-12-13): the chrome height is scroll content
+        // margin, never TabView padding, so content runs under the
+        // floating glass and no canvas slab can paint behind it. The
+        // view structure itself is a phone check; what is honestly
+        // testable here is the number RootView applies: the full
+        // resting chrome (accessory bar and acting-as pill included)
+        // while visible, exactly zero while hidden, at every text size.
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
+            let metrics = ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: size,
+                                                     accessoryVisible: true, actingAsPillVisible: true)
+            XCTAssertEqual(metrics.scrollBottomContentMargin(chromeVisible: true),
+                           metrics.reservedBottomHeight, "visible margin at \(size)")
+            XCTAssertGreaterThan(metrics.scrollBottomContentMargin(chromeVisible: true), 0)
+            XCTAssertEqual(metrics.scrollBottomContentMargin(chromeVisible: false), 0,
+                           "hidden chrome reserves nothing at \(size)")
+            // Screens keep adding optical clearance only.
+            XCTAssertEqual(metrics.contentBottomInset, metrics.opticalClearance)
+        }
+        // No accessory bar and no pill: just the capsule and its offset.
+        let plain = ShellChromeMetrics.resolve(policy: policy)
+        XCTAssertEqual(plain.scrollBottomContentMargin(chromeVisible: true), 68)
+    }
+
+    @MainActor
     func testChromeReservationGrowsWithDynamicType() {
         // The bar the metrics reserve is the bar the view draws, at every
         // text size — otherwise large type hides content under the glass.
