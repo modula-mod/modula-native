@@ -999,7 +999,10 @@ enum AccessoriesRegionLayout {
     /// screen: the fade and a strip of sharp app stay above it, and the
     /// tab bar it rises from stays below it.
     static func contentCap(containerHeight: CGFloat, bottomClearance: CGFloat) -> CGFloat {
-        max(160, containerHeight - bottomClearance - fadeHeight - minimumSharpApp)
+        // No floor: a 160 pt minimum exceeded a very short container
+        // (landscape, split view) and took the sharp strip with it.
+        // A short container gets a short scroll, never full screen.
+        max(0, containerHeight - bottomClearance - fadeHeight - minimumSharpApp)
     }
 
     static func visibleContentHeight(measured: CGFloat, containerHeight: CGFloat,
@@ -1035,16 +1038,28 @@ enum AccessoriesRegionLayout {
         return contexts.first
     }
 
+    /// The one truth condition for every catalogue claim in the
+    /// region -- counts and the installed rail alike. `loaded` alone
+    /// is not it: the store sets it when the catalogue lands, before
+    /// installations are fetched, so a user with installs could be
+    /// told "0 installed" in that window (and after a transient
+    /// installations failure). Signed in, catalogue loaded, and the
+    /// installations fetch itself actually succeeded.
+    static func catalogueKnown(loaded: Bool, installationsLoaded: Bool,
+                               signedIn: Bool) -> Bool {
+        loaded && installationsLoaded && signedIn
+    }
+
     /// One honest live line for a tile, or none. A count is said only
-    /// when the store behind it has actually loaded; zero drafts and an
-    /// unloaded catalogue say nothing rather than filler.
-    static func detail(actionID: String, catalogueLoaded: Bool, installedCount: Int,
+    /// when the store behind it is actually known; zero drafts and an
+    /// unknown catalogue say nothing rather than filler.
+    static func detail(actionID: String, catalogueKnown: Bool, installedCount: Int,
                        updateCount: Int, draftCount: Int) -> String? {
         switch actionID {
         case "installed":
-            return catalogueLoaded ? "\(installedCount) installed" : nil
+            return catalogueKnown ? "\(installedCount) installed" : nil
         case "updates":
-            guard catalogueLoaded else { return nil }
+            guard catalogueKnown else { return nil }
             if updateCount > 0 { return updateCount == 1 ? "1 available" : "\(updateCount) available" }
             return installedCount > 0 ? "Up to date" : nil
         case "drafts":
@@ -1145,10 +1160,27 @@ struct AccessoryBarPanel: View {
     private var installed: [CatalogueProduct] {
         app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.moduleId) }
     }
+    /// Counts and rail share this; see `AccessoriesRegionLayout.catalogueKnown`.
+    private var catalogueKnown: Bool {
+        AccessoriesRegionLayout.catalogueKnown(
+            loaded: app.catalogue.loaded,
+            installationsLoaded: app.catalogue.installationsLoaded,
+            signedIn: app.auth.isSignedIn)
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             frost
+            // The content's own ground absorbs taps: a gap between
+            // tiles is inside the region, not a close. Only the fade
+            // and the sharp app above it reach the host's catcher.
+            // The chrome is in front of this layer, so the capsule
+            // keeps its taps over the clearance below.
+            Color.clear
+                .frame(height: visibleContent + bottomClearance)
+                .contentShape(Rectangle())
+                .onTapGesture {}
+                .accessibilityHidden(true)
             // The composed block, low and tight above the capsule. It
             // arrives the full-body way: a modest rise, faded and
             // blurred, then sharp -- direction from the content, never
@@ -1168,6 +1200,11 @@ struct AccessoryBarPanel: View {
             .opacity(FullBodyPanelMath.contentOpacity(progress: progress))
         }
         .accessibilityElement(children: .contain)
+        // The full-body family's own containment: modal while open
+        // (the host hides it from the tree the moment it closes), so
+        // VoiceOver never wanders into the app under the frost or the
+        // tap catcher above it.
+        .accessibilityAddTraits(.isModal)
         .accessibilityLabel(contexts.map(\.title).joined(separator: ", "))
         .accessibilityIdentifier("tab.accessory.panel")
         .accessibilityAction(.escape) { onClose() }
@@ -1217,43 +1254,27 @@ struct AccessoryBarPanel: View {
     // MARK: Header -- one segmented pager, customise, close
 
     private var header: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            if contexts.count > 1 {
-                HStack(spacing: 2) {
-                    ForEach(contexts) { context in
-                        segment(context)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                // Three segments plus two 44 pt buttons in one row
+                // compress and truncate at accessibility sizes, so
+                // the buttons keep their row and the pager stacks
+                // full width under them. Same controls, no smaller
+                // text; the content scrolls inside the blur.
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    HStack(spacing: ModulaSpacing.xs) {
+                        Spacer(minLength: 4)
+                        headerButtons
                     }
+                    contextPager
                 }
-                .padding(3)
-                .modulaGlass(in: Capsule(), interactive: false)
-            } else if let only = contexts.first {
-                // One enabled context is not a pager: its name, plainly,
-                // in the same place the segments would be.
-                HStack(spacing: 6) {
-                    Image(systemName: only.symbol)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(accent)
-                    Text(only.title)
-                        .font(.subheadline.weight(.semibold))
+            } else {
+                HStack(spacing: ModulaSpacing.xs) {
+                    contextPager
+                    Spacer(minLength: 4)
+                    headerButtons
                 }
-                .padding(.horizontal, ModulaSpacing.sm)
-                .frame(minHeight: ModulaLayout.minimumTouch)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(only.title) context")
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("tab.accessory.panel.context.\(only.rawValue)")
             }
-            Spacer(minLength: 4)
-            roundButton(symbol: "slider.horizontal.3", label: "Custom navigation",
-                        identifier: "tab.accessory.panel.customise") {
-                // The real Settings route, registered and implemented
-                // (SettingsRegistry: appearance tabBar). The old card
-                // claimed no verified deep link existed; it does.
-                onAction { app.navigation.open(.settings(.appearance(.tabBar))) }
-            }
-            roundButton(symbol: "chevron.down", label: "Hide tools",
-                        identifier: "tab.accessory.panel.close", action: onClose)
-                .accessibilityFocused($headerFocused)
         }
         .contentShape(Rectangle())
         // High priority for the bar's reason: a flick commits at 14 pt,
@@ -1278,6 +1299,63 @@ struct AccessoryBarPanel: View {
         )
     }
 
+
+    @ViewBuilder
+    private var contextPager: some View {
+        if contexts.count > 1 {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 2) {
+                    ForEach(contexts) { context in
+                        segment(context)
+                    }
+                }
+                .padding(3)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large,
+                                                   style: .continuous),
+                             interactive: false)
+            } else {
+                HStack(spacing: 2) {
+                    ForEach(contexts) { context in
+                        segment(context)
+                    }
+                }
+                .padding(3)
+                .modulaGlass(in: Capsule(), interactive: false)
+            }
+        } else if let only = contexts.first {
+                // One enabled context is not a pager: its name, plainly,
+                // in the same place the segments would be.
+                HStack(spacing: 6) {
+                    Image(systemName: only.symbol)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(accent)
+                    Text(only.title)
+                        .font(.subheadline.weight(.semibold))
+                }
+                .padding(.horizontal, ModulaSpacing.sm)
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(only.title) context")
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("tab.accessory.panel.context.\(only.rawValue)")
+            }
+    }
+
+    private var headerButtons: some View {
+        HStack(spacing: ModulaSpacing.xs) {
+            roundButton(symbol: "slider.horizontal.3", label: "Custom navigation",
+                        identifier: "tab.accessory.panel.customise") {
+                // The real Settings route, registered and implemented
+                // (SettingsRegistry: appearance tabBar). The old card
+                // claimed no verified deep link existed; it does.
+                onAction { app.navigation.open(.settings(.appearance(.tabBar))) }
+            }
+            roundButton(symbol: "chevron.down", label: "Hide tools",
+                        identifier: "tab.accessory.panel.close", action: onClose)
+                .accessibilityFocused($headerFocused)
+        }
+    }
+
     private func segment(_ context: AccessoryBarContext) -> some View {
         let selected = context == current
         return Button {
@@ -1292,11 +1370,13 @@ struct AccessoryBarPanel: View {
                 Text(context.title)
                     .font(.subheadline.weight(selected ? .semibold : .medium))
                     .foregroundStyle(selected ? Color.primary : chrome.unselected)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.8)
             }
             .padding(.horizontal, ModulaSpacing.sm)
-            .frame(minHeight: ModulaLayout.minimumTouch - 6)
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil,
+                   minHeight: ModulaLayout.minimumTouch - 6,
+                   alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .center)
             .background {
                 if selected {
                     Capsule()
@@ -1333,23 +1413,26 @@ struct AccessoryBarPanel: View {
     @ViewBuilder
     private var page: some View {
         let items = ShellAccessoryActions.items(context: current, route: route, app: app)
+        let columns = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        let rows = stride(from: 0, to: items.count, by: columns).map {
+            Array(items[$0..<min($0 + columns, items.count)])
+        }
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            LazyVGrid(
-                columns: Array(
-                    repeating: GridItem(.flexible(), spacing: ModulaSpacing.sm),
-                    count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
-                alignment: .leading, spacing: ModulaSpacing.sm
-            ) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    tile(item)
-                        // An odd last tile takes the row rather than
-                        // leaving a hole beside it.
-                        .gridCellColumns(
-                            !dynamicTypeSize.isAccessibilitySize
-                                && items.count % 2 == 1 && index == items.count - 1 ? 2 : 1)
+            // Eager rows, never a LazyVGrid: there are at most four
+            // tiles, and the region's height IS this content's
+            // measured height -- a lazy grid inside a not-yet-sized
+            // scroll view realises and estimates, which is exactly
+            // how a first frame flashes or jumps. Eager rows measure
+            // true on the first layout. An odd last tile takes its
+            // row; one column at accessibility sizes.
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                    ForEach(row) { item in
+                        tile(item).frame(maxWidth: .infinity)
+                    }
                 }
             }
-            if current == .modules, !installed.isEmpty {
+            if current == .modules, catalogueKnown, !installed.isEmpty {
                 installedRail
             }
         }
@@ -1378,7 +1461,7 @@ struct AccessoryBarPanel: View {
     private func tile(_ item: ShellAccessoryActions.Item) -> some View {
         let detail = AccessoriesRegionLayout.detail(
             actionID: item.id,
-            catalogueLoaded: app.catalogue.loaded && app.auth.isSignedIn,
+            catalogueKnown: catalogueKnown,
             installedCount: installed.count,
             updateCount: installed.filter {
                 ProductHubCatalogue.hasUpdate($0, installations: app.catalogue.installations)
@@ -1436,7 +1519,9 @@ struct AccessoryBarPanel: View {
                     Button {
                         onAction {
                             app.openInstalledModule(product.moduleId)
-                            HapticEngine.shared.play(.navigation)
+                            if TabBarCustomization.shared.haptics {
+                                HapticEngine.shared.play(.navigation)
+                            }
                         }
                     } label: {
                         VStack(spacing: 5) {

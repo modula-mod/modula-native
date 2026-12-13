@@ -726,7 +726,7 @@ struct AccessoriesBlurLayer: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
-                if shown || isOpen, let snapshot {
+                if shown || isOpen, let shownSnapshot = snapshot {
                     if isOpen {
                         // The sharp app above the fade: tappable to close,
                         // never through to the content underneath. Clear,
@@ -740,14 +740,17 @@ struct AccessoriesBlurLayer: View {
                             .accessibilityAction { close() }
                     }
                     AccessoryBarPanel(
-                        route: snapshot.route, contexts: snapshot.contexts,
-                        current: snapshot.current,
+                        route: shownSnapshot.route, contexts: shownSnapshot.contexts,
+                        current: shownSnapshot.current,
                         bottomClearance: bottomClearance,
                         containerHeight: geometry.size.height,
                         bottomInset: geometry.safeAreaInsets.bottom,
                         progress: progress,
                         onSelectContext: { context in
                             store.accessoryContext = context
+                            // The @State, not the rendered copy above:
+                            // paging rewrites the snapshot the region
+                            // will close on.
                             if var updated = snapshot {
                                 updated.current = context
                                 snapshot = updated
@@ -764,6 +767,14 @@ struct AccessoriesBlurLayer: View {
                     // Modal only while open, like the full-body panels: a
                     // region on its way out must not hold the tree.
                     .accessibilityHidden(!isOpen)
+                    // And no finger either: the region stays mounted
+                    // for its 700 ms close over the destination, and
+                    // fading tiles, segments or the header drag must
+                    // never fire over the new screen. The clear
+                    // catcher above exists only while open, so a
+                    // closing region takes nothing at all and the
+                    // destination is live immediately.
+                    .allowsHitTesting(isOpen)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

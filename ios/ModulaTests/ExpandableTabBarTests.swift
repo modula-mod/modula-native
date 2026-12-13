@@ -490,7 +490,7 @@ final class ExpandableTabBarTests: XCTestCase {
         func detail(_ id: String, loaded: Bool = true, installed: Int = 0,
                     updates: Int = 0, drafts: Int = 0) -> String? {
             AccessoriesRegionLayout.detail(
-                actionID: id, catalogueLoaded: loaded, installedCount: installed,
+                actionID: id, catalogueKnown: loaded, installedCount: installed,
                 updateCount: updates, draftCount: drafts)
         }
         XCTAssertNil(detail("installed", loaded: false, installed: 3),
@@ -506,6 +506,37 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(detail("drafts", drafts: 4), "4 drafts")
         XCTAssertNil(detail("search", installed: 3, updates: 2, drafts: 4))
         XCTAssertNil(detail("hub", installed: 3))
+    }
+
+    func testAccessoriesCatalogueKnownNeedsInstallationsFetch() {
+        // The store sets `loaded` when the catalogue lands, before
+        // installations are fetched: that window must claim nothing.
+        XCTAssertFalse(AccessoriesRegionLayout.catalogueKnown(
+            loaded: true, installationsLoaded: false, signedIn: true),
+            "Catalogue loaded but installations not yet fetched is not known")
+        XCTAssertFalse(AccessoriesRegionLayout.catalogueKnown(
+            loaded: false, installationsLoaded: true, signedIn: true))
+        XCTAssertFalse(AccessoriesRegionLayout.catalogueKnown(
+            loaded: true, installationsLoaded: true, signedIn: false),
+            "Signed out claims no installations")
+        XCTAssertTrue(AccessoriesRegionLayout.catalogueKnown(
+            loaded: true, installationsLoaded: true, signedIn: true))
+    }
+
+    func testAccessoriesShortContainerKeepsSharpStrip() {
+        // Landscape/split: no 160 pt floor may take the sharp strip.
+        let cap = AccessoriesRegionLayout.contentCap(containerHeight: 320, bottomClearance: 74)
+        XCTAssertEqual(cap, 320 - 74 - AccessoriesRegionLayout.fadeHeight
+                       - AccessoriesRegionLayout.minimumSharpApp)
+        XCTAssertLessThan(cap, 160, "The old floor exceeded this container's share")
+        XCTAssertEqual(
+            AccessoriesRegionLayout.regionHeight(
+                contentHeight: cap, bottomClearance: 74, bottomInset: 0),
+            320 - AccessoriesRegionLayout.minimumSharpApp,
+            "Even capped in a short container, sharp app stays above")
+        XCTAssertEqual(AccessoriesRegionLayout.contentCap(
+            containerHeight: 120, bottomClearance: 74), 0,
+            "A degenerate container scrolls nothing rather than going full screen")
     }
 
     // MARK: Tab bar v2 PR2 — Spaces panel, Focus direct, gesture choice

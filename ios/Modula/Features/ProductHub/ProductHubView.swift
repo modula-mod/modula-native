@@ -139,6 +139,14 @@ final class ProductHubStore {
     }
     private(set) var loading = false
     private(set) var loaded = false
+    /// The installations fetch itself has actually succeeded at least
+    /// once for this account. `loaded` goes true as soon as the
+    /// catalogue lands, before installations are fetched, and a
+    /// transient installations failure keeps the previous (possibly
+    /// empty) set -- so neither can back a count. Only this can.
+    /// Cleared with the account; a later transient failure keeps the
+    /// last known set known rather than blinking counts away.
+    private(set) var installationsLoaded = false
     var error: String?
     /// First poll delay while the server settles a lifecycle change; later polls
     /// double it (capped at 2.4 s, so a full wait is ~31 s). Tests shorten it.
@@ -201,6 +209,7 @@ final class ProductHubStore {
             mergeLocalDevModules()
             loadReviewedGrants()
             restoreLocalDevelopmentInstallations()
+            installationsLoaded = true
             return
         }
         #endif
@@ -209,7 +218,9 @@ final class ProductHubStore {
             products = catalogue.products
             catalogueTruncated = catalogue.truncated
             loaded = true
-            installations = await Self.installations(client: client, previous: installations)
+            let fetched = await Self.installationsResult(client: client, previous: installations)
+            installations = fetched.installations
+            if let known = fetched.known { installationsLoaded = known }
             // The cheap part (products + installed IDs) is what the UI needs to
             // paint. Eligibility (descriptors + package plans) runs off the
             // critical path in the background; the launch gate stays fail-closed
@@ -274,6 +285,9 @@ final class ProductHubStore {
         // Keep `loaded` false: offline launch uses the verified local release,
         // while install/update and online revocation decisions still need the registry.
         loaded = false
+        // Verified offline games are not the account's installation
+        // list, so they back no count either.
+        installationsLoaded = false
     }
 
     /// Clears every account-derived in-memory field in one place, so sign-out
@@ -305,6 +319,7 @@ final class ProductHubStore {
         reviewedGrants = [:]
         loading = false
         loaded = false
+        installationsLoaded = false
         error = nil
         loadTask?.cancel()
         loadTask = nil
@@ -469,7 +484,9 @@ final class ProductHubStore {
     }
 
     func refreshInstallations() async {
-        installations = await Self.installations(client: client, previous: installations)
+        let fetched = await Self.installationsResult(client: client, previous: installations)
+        installations = fetched.installations
+        if let known = fetched.known { installationsLoaded = known }
         await refreshPackageEligibility(forceFresh: true)
         restoreLocalDevelopmentInstallations()
     }
@@ -752,14 +769,24 @@ final class ProductHubStore {
     /// Previously a failed fetch always kept the old set, so after signing out (or into
     /// another account) the hub still showed the previous account's modules as "Open".
     static func installations(client: GreenfieldClient, previous: [String: ModuleInstallation]) async -> [String: ModuleInstallation] {
-        guard await client.hasSession() else { return [:] }
+        await installationsResult(client: client, previous: previous).installations
+    }
+
+    /// The same fetch, saying whether the server actually answered.
+    /// `known` is true only on a successful installed-modules read,
+    /// false when the set was cleared without one (no session, a
+    /// rejected session -- an empty set that must not read as "0
+    /// installed"), and nil on a transient failure, which keeps the
+    /// previous set and whatever was already known about it.
+    static func installationsResult(client: GreenfieldClient, previous: [String: ModuleInstallation]) async -> (installations: [String: ModuleInstallation], known: Bool?) {
+        guard await client.hasSession() else { return ([:], false) }
         do {
             let items = try await client.installedModules()
-            return Dictionary(items.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
+            return (Dictionary(items.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first }), true)
         } catch APIError.unauthenticated, APIError.rejected(401, _), APIError.rejected(403, _), APIError.accountChanged {
-            return [:]
+            return ([:], false)
         } catch {
-            return previous
+            return (previous, nil)
         }
     }
 
