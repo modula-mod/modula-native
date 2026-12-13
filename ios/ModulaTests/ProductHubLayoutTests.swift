@@ -303,6 +303,32 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertFalse(session.adopt(accountID: "b"))
     }
 
+    @MainActor
+    func testExplicitDiscoverLandingClearsEveryLayer() {
+        // What's New promises unfiltered Discover; the featured route
+        // alone keeps the session as left (review 6319343759 #1).
+        let session = ProductHubSession()
+        session.apply(.collection(.comingSoon))
+        session.kind = "module"
+        session.query = "stale"
+        session.sort = .publisher
+        session.place = .yours
+        let requests = session.discoverLandingRequest
+        session.landUnfilteredDiscover()
+        XCTAssertEqual(session.place, .discover)
+        XCTAssertNil(session.kind)
+        XCTAssertTrue(session.query.isEmpty)
+        XCTAssertEqual(session.sort, .name)
+        XCTAssertFalse(session.waitingOnly)
+        XCTAssertFalse(session.hasFilters)
+        XCTAssertEqual(session.discoverLandingRequest, requests + 1)
+        // Whitespace is no query, so the doors agree with the empty state.
+        session.query = "   "
+        XCTAssertTrue(session.queryIsBlank)
+        session.query = " orbit "
+        XCTAssertFalse(session.queryIsBlank)
+    }
+
     // MARK: Review 6307658573 A — registry permission vocabulary
 
     func testRegistryPermissionsSayExactlyWhatTheHostAllows() {

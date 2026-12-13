@@ -2226,6 +2226,22 @@ struct ProductHubView: View {
         .onAppear { prepare() }
         // The panel never outlives the state it named.
         .onChange(of: session.place) { spinePanelOpen = false }
+        // An explicit unfiltered-Discover landing (What's New): search
+        // and the district panel close and the shelf returns to the
+        // top, where the Handles door is. One frame for the cleared
+        // shelf to lay out first, no scroll animation of its own.
+        .onChange(of: session.discoverLandingRequest) {
+            spinePanelOpen = false
+            isSearchPresented = false
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(16))
+                var transaction = Transaction()
+                transaction.animation = nil
+                withTransaction(transaction) {
+                    proxy.scrollTo(ProductHubScrollAnchors.topTarget, anchor: .top)
+                }
+            }
+        }
         .onChange(of: session.kind) { spinePanelOpen = false }
         .onChange(of: session.query) { spinePanelOpen = false }
         .onChange(of: isSearchPresented) { spinePanelOpen = false }
@@ -2582,7 +2598,7 @@ struct ProductHubView: View {
     /// sale; shown only on unfiltered Discover, and above the catalogue
     /// so a loading or failed catalogue cannot hide it.
     @ViewBuilder private var handlesDoor: some View {
-        if session.place == .discover, session.query.isEmpty, !session.isWaiting, session.kind == nil {
+        if session.place == .discover, session.queryIsBlank, !session.isWaiting, session.kind == nil {
             HandlesProductHubEntry()
         }
     }
@@ -2599,7 +2615,7 @@ struct ProductHubView: View {
     /// kinds with real counts, and a handle is none of those — nothing there
     /// is a catalogue item, and nothing is for sale.
     @ViewBuilder private var doors: some View {
-        if session.place == .discover, session.query.isEmpty, !session.isWaiting {
+        if session.place == .discover, session.queryIsBlank, !session.isWaiting {
             if session.kind == "game", GubicFeature.enabled() {
                 NavigationLink {
                     GubicHubView(client: app.client)

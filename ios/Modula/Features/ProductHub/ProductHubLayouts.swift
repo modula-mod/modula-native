@@ -76,6 +76,14 @@ final class ProductHubSession {
     /// resurrect when you come back.
     var waitingOnly = false
     var isWaiting: Bool { waitingOnly && place == .discover }
+    /// Whitespace is no query anywhere in the Hub: the catalogue, the
+    /// empty state and the doors must all agree, or an empty state can
+    /// point at a Handles door the spaces hid.
+    var queryIsBlank: Bool { query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Bumped by an explicit unfiltered-Discover landing (What's New),
+    /// so a Hub already mounted and scrolled down returns to the top
+    /// instead of merely changing filters underneath the person.
+    var discoverLandingRequest = 0
 
     /// Per-district scroll anchors, by item id (P1). Not rendered, so
     /// observation-ignored: writing one on scroll settle never recomputes
@@ -166,6 +174,22 @@ final class ProductHubSession {
             break
         }
         return false
+    }
+
+    /// The explicit "take me to Discover with no filters" act (What's
+    /// New's Handles row). The featured route alone deliberately keeps
+    /// wherever the tab was left, so a row promising unfiltered
+    /// Discover must say so here first: every layer cleared, that
+    /// district's scroll anchor dropped, and the view told to return
+    /// to the top. Other districts keep their anchors.
+    func landUnfilteredDiscover() {
+        place = .discover
+        kind = nil
+        query = ""
+        sort = .name
+        waitingOnly = false
+        scrollAnchors[scrollLocation] = nil
+        discoverLandingRequest += 1
     }
 
     func reset() {

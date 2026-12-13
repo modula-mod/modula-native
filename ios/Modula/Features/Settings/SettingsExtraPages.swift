@@ -85,7 +85,13 @@ struct WhatsNewSettingsHost: View {
                             app.navigation.open(.settings(.appearance(.root)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Handles, near the top", subtitle: "Product Hub, Discover with no filters — find a handle and see how rare its shape is. Handles can’t be bought or sold", symbol: "at.circle") {
+                        SettingsNavigationRow(title: "Handles, near the top", subtitle: "Product Hub, Discover with no filters — find a handle and, where the server provides it, see how rare its shape is. Handles can’t be bought or sold", symbol: "at.circle") {
+                            // The featured route keeps wherever the Hub
+                            // was left (Yours, a kind, a search, Coming
+                            // soon), so this explicit tap clears the
+                            // shared session to unfiltered Discover
+                            // first — the row must land where it says.
+                            ProductHubSession.shared.landUnfilteredDiscover()
                             app.navigation.open(.productHub(.collection(.featured)))
                         }
                         SettingsDivider()
@@ -100,15 +106,21 @@ struct WhatsNewSettingsHost: View {
                         SettingsNavigationRow(title: "Board", subtitle: "If the Focus timer widget is on your Board, starting it is the step that should put it on the Lock Screen", symbol: "square.grid.2x2") {
                             app.navigation.open(.board)
                         }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Your notification rules", subtitle: "Notifications, signed in — the corrections you made from Activity, viewable and deletable. Empty until you make one", symbol: "bell.badge") {
+                            app.navigation.open(.settings(.notifications(.root)))
+                        }
                     }
                 }
                 SettingsGroup(title: "When the moment comes", subtitle: "Real, but they only appear with the right content in front of you.") {
                     VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                         bullet("Gather images: a post with several photos, in Home or Discover")
-                        bullet("Share Safely: create a post, attach a still photo, then Share Safely to cover sensitive parts on this iPhone")
+                        bullet("Share Safely: create a post, attach a still photo, long-press it, then Share Safely to cover sensitive parts on this iPhone")
                         bullet("Live Text: open a still image that contains text and select the text in the viewer")
                         bullet("Identity panel: with Gesture Navigation on, Identity now fills the whole width with square edges")
                         bullet("Canvas-true blur: scroll content under a header — the grey wash should settle into your canvas colour")
+                        bullet("Notification reasons: new notifications in Activity carry their tier and a plain-language reason, and a long-press corrects them. Older notifications gain neither — no reason is invented for them")
+                        bullet("Gubic activity sharing: with Gubic on (on by default in Debug unless switched off; off in Release unless switched on) and signed in, Library — recently played and achievements are shared only if you turn them on, and an Invisible Focus hides your activity either way")
                     }
                     .padding(.vertical, ModulaSpacing.xs)
                 }
