@@ -95,11 +95,30 @@ struct AliveMolibooStagePrototypeView: View {
     var clipNames: [String: String] = [:]
     var words = AliveMolibooLocomotionWords.grounded
     var formLabel = "Grounded blob · Alive prototype"
-    /// Compact is the World stage figure alone: no card, no controls, no
-    /// ground of its own (the World sky is the ground), and the World
-    /// keeps its own taps. Play lives in the full stage.
+    /// Compact is the World stage figure alone: no card, no controls and
+    /// no ground of its own (the World sky is the ground). It is alive
+    /// there (2026-12-13): an ambient cycle, a smile to rest in, and
+    /// taps that poke, tickle or send it across the stage, alongside
+    /// the World's own ripple, speech and chat gestures. The full
+    /// stage keeps the explicit controls.
     var compact = false
     var forceReduceMotion = false
+    /// The expression to rest in when no beat or reaction is playing.
+    /// The World maps its real emotion here; the default is the smile
+    /// the stage figure had before the rig, never a neutral stare.
+    var restingExpression: AliveMolibooExpression = .smile
+    /// The World's gaze (-1...1: finger, composer, then idle drift),
+    /// when a caller has one. Nil keeps this stage's own touch gaze.
+    var externalGaze: Double?
+    /// The World's idle machine says the companion is dozing: sleepy,
+    /// no ambient life, no roaming.
+    var dozing = false
+    /// The World's transient reaction (care, a game, a feeling, a
+    /// surprise), already mapped to a rig expression, or nil.
+    var transientExpression: AliveMolibooExpression?
+    /// The World's bounce counter. A change is a real reaction (care
+    /// play/feed/dance, a game, a surprise) and plays the jump clip.
+    var bounceToken = 0
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
@@ -110,7 +129,7 @@ struct AliveMolibooStagePrototypeView: View {
     @AppStorage("moliboo.alive.teasing") private var teasingRaw = AliveMolibooTeasing.gentle.rawValue
     private var teasing: AliveMolibooTeasing { AliveMolibooTeasing(rawValue: teasingRaw) ?? .gentle }
     @State private var movement: AliveMolibooMovement = .rest
-    @State private var expression: AliveMolibooExpression = .neutral
+    @State private var expression: AliveMolibooExpression = .smile
     @State private var movementStartedAt = Date()
     @State private var expressionStartedAt = Date()
     @State private var expressionUntil: Date?
@@ -124,13 +143,22 @@ struct AliveMolibooStagePrototypeView: View {
     @State private var tickleBurst = 0
     @State private var lastTickleAt: Date?
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// Unanswered ambient teases this visit. Any real interaction
+    /// resets it; the policy only ever stops, never escalates.
+    @State private var ignoredTeases = 0
+    /// Ambient life yields to the person: no beat starts within a few
+    /// seconds of a tap, a care reaction or a bounce.
+    @State private var lastInteractionAt: Date?
 
     init(rig: MolibooRig, providedName: String? = nil, signal: AliveMolibooSignal = .none,
          focusOrDND: Bool = false, style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
          personality: MolibooRigPersonality = .neutral, clipNames: [String: String] = [:],
          words: AliveMolibooLocomotionWords = .grounded,
          formLabel: String = "Grounded blob · Alive prototype",
-         compact: Bool = false, forceReduceMotion: Bool = false) {
+         compact: Bool = false, forceReduceMotion: Bool = false,
+         restingExpression: AliveMolibooExpression = .smile,
+         externalGaze: Double? = nil, dozing: Bool = false,
+         transientExpression: AliveMolibooExpression? = nil, bounceToken: Int = 0) {
         self.rig = rig
         self.providedName = providedName
         self.signal = signal
@@ -142,6 +170,11 @@ struct AliveMolibooStagePrototypeView: View {
         self.formLabel = formLabel
         self.compact = compact
         self.forceReduceMotion = forceReduceMotion
+        self.restingExpression = restingExpression
+        self.externalGaze = externalGaze
+        self.dozing = dozing
+        self.transientExpression = transientExpression
+        self.bounceToken = bounceToken
     }
 
     private var name: String { AliveMolibooNaming.displayName(provided: providedName) }
@@ -151,16 +184,25 @@ struct AliveMolibooStagePrototypeView: View {
     /// movement), so a real signal, Reduce Motion, Low Power, or any
     /// fence the plan gains later all answer here in one place.
     private var roamingPermitted: Bool {
-        AliveMolibooBehaviour.plan(AliveMolibooContext(
-            movement: .walk, signal: signal, teasing: teasing,
-            focusOrDND: focusOrDND, reduceMotion: reduceMotion,
-            lowPower: lowPower, words: words)).allowsRoaming
+        !dozing && AliveMolibooBehaviour.plan(
+            behaviourContext(movement: .walk, expression: restingExpression)).allowsRoaming
+    }
+
+    /// The one context every plan and scheduler decision here reads,
+    /// so a fence can never be honoured in one place and missed in
+    /// another. Teasing and the ignored count included.
+    private func behaviourContext(movement: AliveMolibooMovement,
+                                  expression: AliveMolibooExpression) -> AliveMolibooContext {
+        AliveMolibooContext(
+            movement: movement, expression: expression, signal: signal,
+            teasing: teasing, ignoredTeases: ignoredTeases, focusOrDND: focusOrDND,
+            reduceMotion: reduceMotion, lowPower: lowPower, words: words)
     }
 
     var body: some View {
         Group {
             if compact {
-                stage.allowsHitTesting(false)
+                stage
             } else {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -192,6 +234,87 @@ struct AliveMolibooStagePrototypeView: View {
             // to travel to.
             if !permitted { settle() }
         }
+        .onChange(of: dozing) { _, isDozing in if isDozing { settle() } }
+        .onChange(of: transientExpression) { _, reaction in
+            // The World's real reaction, worn by the rig instead of
+            // discarded. The plan still fences it (quiet, work and a
+            // milestone outrank it; Reduce Motion holds it as a pose).
+            guard compact, let reaction else { return }
+            lastInteractionAt = Date()
+            show(reaction, for: 2.5)
+        }
+        .onChange(of: bounceToken) { _, _ in
+            guard compact, !dozing, !signal.isReal else { return }
+            lastInteractionAt = Date()
+            ignoredTeases = 0
+            settle()
+            movement = .jump
+            movementStartedAt = Date()
+        }
+        .task { await runAmbient() }
+    }
+
+    // MARK: - Ambient life (compact World stage)
+
+    /// Plays the pure scheduler's cycle while the World stage is on
+    /// screen. Every fence is re-read before every beat, so quiet
+    /// hours, Focus, dozing, Reduce Motion, Low Power, work, a blocked
+    /// chat or a celebration stop ambient life within a second and the
+    /// plan's own state stands. A beat never interrupts the person:
+    /// taps and care reactions hold the cycle for a few seconds.
+    private func runAmbient() async {
+        guard compact else { return }
+        #if DEBUG
+        // The same hook that silences the World's launch wake, so UI
+        // snapshots never race the greeting jump.
+        if ProcessInfo.processInfo.arguments.contains("-MOLWorldNoLaunchWake") { return }
+        #endif
+        var index = 0
+        while !Task.isCancelled {
+            if scenePhase != .active {
+                try? await Task.sleep(for: .seconds(1))
+                continue
+            }
+            if let lastInteractionAt, Date().timeIntervalSince(lastInteractionAt) < 4 {
+                try? await Task.sleep(for: .seconds(0.5))
+                continue
+            }
+            guard let beat = AliveMolibooAmbientScheduler.beat(
+                index: index,
+                context: behaviourContext(movement: .rest, expression: restingExpression),
+                dozing: dozing) else {
+                try? await Task.sleep(for: .seconds(1))
+                continue
+            }
+            let beatStartedAt = Date()
+            applyAmbient(beat)
+            index += 1
+            try? await Task.sleep(for: .seconds(beat.holdSeconds))
+            // A tease nobody answered counts once, after it has been
+            // seen. Gentle then stops teasing this visit; any tap or
+            // care reaction resets the count.
+            if beat.expression == .tease,
+               lastInteractionAt.map({ $0 <= beatStartedAt }) ?? true {
+                ignoredTeases += 1
+            }
+        }
+    }
+
+    private func applyAmbient(_ beat: AliveMolibooAmbientBeat) {
+        switch beat.movement {
+        case .walk, .run:
+            if let target = beat.targetFraction {
+                travel(toFraction: target, fast: beat.movement == .run,
+                       duration: beat.travelSeconds)
+            }
+        case .jump:
+            settle()
+            movement = .jump
+            movementStartedAt = Date()
+        case .rest:
+            settle()
+        }
+        show(beat.expression, for: beat.expressionSeconds)
     }
 
     // MARK: - Stage
@@ -226,7 +349,10 @@ struct AliveMolibooStagePrototypeView: View {
                         .padding(12) }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .gesture(touchGesture(scene: scene, size: geometry.size))
+                // Compact taps run alongside the World's own gestures
+                // and the scroll view; the full stage keeps its drag.
+                .gesture(compact ? nil : touchGesture(scene: scene, size: geometry.size))
+                .simultaneousGesture(compact ? compactTap(scene: scene, size: geometry.size) : nil)
             }
         }
         .frame(height: compact ? nil : 330)
@@ -248,11 +374,11 @@ struct AliveMolibooStagePrototypeView: View {
         if movement == .jump, date.timeIntervalSince(movementStartedAt) > 0.85 {
             effectiveMovement = .rest
         }
-        let effectiveExpression = (expressionUntil.map { date > $0 } ?? false) ? .neutral : expression
-        let plan = AliveMolibooBehaviour.plan(AliveMolibooContext(
-            movement: effectiveMovement, expression: effectiveExpression, signal: signal,
-            teasing: teasing, focusOrDND: focusOrDND,
-            reduceMotion: reduceMotion, lowPower: lowPower, words: words))
+        let effectiveExpression = (expressionUntil.map { date > $0 } ?? false)
+            ? (dozing ? .sleepy : restingExpression) : expression
+        let plan = AliveMolibooBehaviour.plan(
+            behaviourContext(movement: dozing ? .rest : effectiveMovement,
+                             expression: effectiveExpression))
 
         // The plan speaks one vocabulary; this family answers in its own
         // clips. A clip the rig does not carry is dropped by the
@@ -270,7 +396,12 @@ struct AliveMolibooStagePrototypeView: View {
                     index == 0 ? movementStartedAt : expressionStartedAt)))
             }
         }
-        let gaze = smoothedGaze(at: date)
+        // The World's gaze wins where it exists (a finger near the
+        // figure, the composer, the idle drift); undo the facing flip
+        // so it looks the way the person is, not its mirror.
+        let gaze = externalGaze.map {
+            MolibooRigPoint(x: min(1, max(-1, $0)) * facing, y: 0)
+        } ?? smoothedGaze(at: date)
         let frame = MolibooRigEvaluator.evaluate(rig, input: MolibooRigInput(
             playing: playing,
             personality: personality.patch,
@@ -328,23 +459,57 @@ struct AliveMolibooStagePrototypeView: View {
                 if let lastTickleAt, now.timeIntervalSince(lastTickleAt) > 2.5 { tickleBurst = 0 }
                 tickleBurst += 1
                 lastTickleAt = now
+                noteInteraction()
                 apply(AliveMolibooBehaviour.tickle(burstCount: tickleBurst), for: 1.2)
             }
             .onEnded { value in
                 guard hypot(value.translation.width, value.translation.height) < 10 else { return }
-                if let region = region(at: value.location, scene: scene, size: size),
-                   let response = AliveMolibooBehaviour.poke(region: region) {
-                    apply(response, for: 1.0)
-                } else if roamingPermitted {
-                    travel(toFraction: Double(value.location.x / max(size.width, 1)),
-                           fast: nil)
-                }
+                handleTap(at: value.location, scene: scene, size: size, bellyTickles: false)
             }
     }
 
+    /// A tap on the compact World stage. Simultaneous, so the World's
+    /// ripple, speech, double-tap-to-chat and long-press all keep
+    /// working and the page still scrolls.
+    private func compactTap(scene: Scene, size: CGSize) -> some Gesture {
+        SpatialTapGesture().onEnded { value in
+            handleTap(at: value.location, scene: scene, size: size, bellyTickles: true)
+        }
+    }
+
+    private func noteInteraction() {
+        lastInteractionAt = Date()
+        ignoredTeases = 0
+    }
+
+    /// Tap the figure and it answers from the part touched — on the
+    /// World stage a belly tap tickles (and, kindly, enough is enough
+    /// by the fourth); tap empty stage and it goes there, when the
+    /// plan allows roaming at all.
+    private func handleTap(at point: CGPoint, scene: Scene, size: CGSize, bellyTickles: Bool) {
+        noteInteraction()
+        look(toward: point, in: size, from: scene)
+        if let region = region(at: point, scene: scene, size: size) {
+            if bellyTickles, region == "belly" {
+                let now = Date()
+                if let lastTickleAt, now.timeIntervalSince(lastTickleAt) > 2.5 { tickleBurst = 0 }
+                tickleBurst += 1
+                lastTickleAt = now
+                apply(AliveMolibooBehaviour.tickle(burstCount: tickleBurst), for: 1.2)
+            } else if let response = AliveMolibooBehaviour.poke(region: region) {
+                apply(response, for: 1.0)
+            }
+        } else if roamingPermitted {
+            travel(toFraction: Double(point.x / max(size.width, 1)), fast: nil)
+        }
+    }
+
     private func region(at point: CGPoint, scene: Scene, size: CGSize) -> String? {
-        let figure = AliveMolibooRigRenderer.figureSize(in: size)
-        let centre = AliveMolibooRigRenderer.centre(in: size, fraction: scene.centreFraction)
+        // The figure as drawn: compact draws it larger, and hit
+        // testing the smaller size missed the body the person tapped.
+        let figure = AliveMolibooRigRenderer.figureSize(in: size, largeFigure: compact)
+        let centre = AliveMolibooRigRenderer.centre(in: size, fraction: scene.centreFraction,
+                                                    largeFigure: compact)
         // Undo the facing flip so the rig is hit in its own coordinates.
         let rigPoint = MolibooRigPoint(
             x: Double(point.x - centre.x) / figure * facing,
@@ -353,8 +518,9 @@ struct AliveMolibooStagePrototypeView: View {
     }
 
     private func look(toward point: CGPoint, in size: CGSize, from scene: Scene) {
-        let centre = AliveMolibooRigRenderer.centre(in: size, fraction: scene.centreFraction)
-        let figure = AliveMolibooRigRenderer.figureSize(in: size)
+        let centre = AliveMolibooRigRenderer.centre(in: size, fraction: scene.centreFraction,
+                                                    largeFigure: compact)
+        let figure = AliveMolibooRigRenderer.figureSize(in: size, largeFigure: compact)
         gazeFrom = scene.gaze
         gazeTo = MolibooRigPoint(
             x: min(1, max(-1, Double(point.x - centre.x) / (figure * 1.4) * facing)),
@@ -370,19 +536,23 @@ struct AliveMolibooStagePrototypeView: View {
         impulseAt = Date()
     }
 
-    private func travel(toFraction destination: Double, fast: Bool?) {
-        // The plan decides, not the caller: no control or gesture can
-        // start a journey the plan forbids.
+    private func travel(toFraction destination: Double, fast: Bool?, duration: Double? = nil) {
+        // The plan decides, not the caller: no control, gesture or
+        // ambient beat can start a journey the plan forbids.
         guard roamingPermitted else { return }
         let now = Date()
         let start = journey.fraction(at: now)
-        let target = min(0.82, max(0.18, destination))
+        // Compact travel stays inside the scheduler's bounds, clear of
+        // the canvas edges and the World's mode rail; the full stage
+        // is the figure's own room.
+        let bounds = compact ? AliveMolibooAmbientScheduler.stageBounds : 0.18...0.82
+        let target = min(bounds.upperBound, max(bounds.lowerBound, destination))
         let distance = abs(target - start)
         guard distance > 0.02 else { return }
         let running = fast ?? (distance > 0.38)
         facing = target >= start ? 1 : -1
         journey.begin(toFraction: target, at: now,
-                      duration: distance / (running ? 0.42 : 0.18))
+                      duration: duration ?? distance / (running ? 0.42 : 0.18))
         movementStartedAt = now
         movement = running ? .run : .walk
     }
@@ -436,7 +606,11 @@ struct AliveMolibooStagePrototypeView: View {
 /// shapes; an unknown ref draws nothing rather than a placeholder being.
 enum AliveMolibooRigRenderer {
     static func figureSize(in size: CGSize, largeFigure: Bool = false) -> Double {
-        largeFigure ? Double(min(size.width * 0.76, size.height * 0.82))
+        // Large leaves headroom for the jump arc (the body rises about
+        // a quarter of the figure) and room to travel: at the old size
+        // a jump clipped the head at the canvas edge and a run had
+        // nowhere to go, which is part of why the stage read as still.
+        largeFigure ? Double(min(size.width * 0.58, size.height * 0.68))
                     : Double(min(size.width * 0.46, size.height * 0.62))
     }
 
@@ -462,12 +636,15 @@ enum AliveMolibooRigRenderer {
                                                width: size.width * 0.88, height: size.height * 0.13)),
                         with: .color(Color(red: 0.72, green: 0.84, blue: 0.68).opacity(0.75)))
         }
-        let lift = drawsGround ? max(0, 0.06 - (frame.world["body"]?.y ?? 0.06)) : 0
+        let lift = max(0, 0.06 - (frame.world["body"]?.y ?? 0.06))
         let shadowWidth = figure * (0.78 - min(lift, 0.4) * 0.7)
         ground.fill(Path(ellipseIn: CGRect(
                         x: centre.x - CGFloat(shadowWidth / 2), y: size.height * 0.845,
                         width: CGFloat(shadowWidth), height: CGFloat(figure * 0.09))),
-                    with: .color(.black.opacity(drawsGround ? 0.18 - min(lift, 0.4) * 0.2 : 0)))
+                    // The shadow travels with the figure on every
+                    // stage; only the ground itself is the full
+                    // stage's own.
+                    with: .color(.black.opacity(0.18 - min(lift, 0.4) * 0.2)))
 
         let parts = Dictionary((rig.parts ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         let slots = (rig.slots ?? []).enumerated().sorted {
@@ -726,6 +903,11 @@ struct AliveMolibooResidentView: View {
     var focusOrDND = false
     var compact = false
     var forceReduceMotion = false
+    var restingExpression: AliveMolibooExpression = .smile
+    var externalGaze: Double?
+    var dozing = false
+    var transientExpression: AliveMolibooExpression?
+    var bounceToken = 0
 
     var body: some View {
         if let figure = AliveMolibooResidentFigure.resolve(dna: companion.dna) {
@@ -734,7 +916,10 @@ struct AliveMolibooResidentView: View {
                 signal: signal, focusOrDND: focusOrDND, style: figure.style,
                 personality: figure.personality, clipNames: figure.clipNames,
                 words: figure.words, formLabel: figure.formLabel,
-                compact: compact, forceReduceMotion: forceReduceMotion)
+                compact: compact, forceReduceMotion: forceReduceMotion,
+                restingExpression: restingExpression, externalGaze: externalGaze,
+                dozing: dozing, transientExpression: transientExpression,
+                bounceToken: bounceToken)
         } else if let dna = companion.dna {
             VStack(spacing: 8) {
                 MolibooGenesisDNAFigure(dna: dna, size: compact ? 190 : 180)

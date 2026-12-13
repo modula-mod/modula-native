@@ -176,8 +176,9 @@ struct MolibooWorldView: View {
     /// hours, verified the same way celebrations are suppressed), then a
     /// presented real milestone by its idempotency key, then the chat run
     /// actually in flight, then a failed or unavailable chat. No care
-    /// mood, streak or clock is dressed up as work, sleep or celebration:
-    /// with no signal the figure is simply here with you.
+    /// mood, streak or clock is dressed up as work, sleep or celebration.
+    /// With no signal the figure is alive on its stage (the ambient
+    /// cycle in the rig view); a signal stops that cycle and stands.
     private var aliveSignal: AliveMolibooSignal {
         if focusKind == .doNotDisturb || focusSession.quietActive(now: Date()) { return .quietHours }
         if let presented = celebrationStore?.presented { return .milestone(id: presented.idempotencyKey) }
@@ -391,7 +392,9 @@ struct MolibooWorldView: View {
                         if let resident {
                             AliveMolibooResidentView(companion: resident, signal: aliveSignal,
                                                      focusOrDND: aliveFocusOrDND,
-                                                     forceReduceMotion: forceReduceMotion)
+                                                     forceReduceMotion: forceReduceMotion,
+                                                     restingExpression: emotion.aliveExpression,
+                                                     dozing: stage.dozing)
                                 .accessibilityIdentifier("world.alive.play")
                         }
                     }
@@ -596,19 +599,33 @@ struct MolibooWorldView: View {
             .background { stageBackdrop }
             .overlay {
                 ZStack {
-                    Ellipse()
-                        .fill(Color.primary.opacity(0.10))
-                        .frame(width: 140, height: 26)
-                        .blur(radius: reduceMotion ? 0 : 8)
-                        .offset(y: 108)
-                        .allowsHitTesting(false)
+                    // The rig draws its own shadow and it travels with
+                    // the figure; a fixed ellipse would be left behind.
+                    if resident?.dna == nil {
+                        Ellipse()
+                            .fill(Color.primary.opacity(0.10))
+                            .frame(width: 140, height: 26)
+                            .blur(radius: reduceMotion ? 0 : 8)
+                            .offset(y: 108)
+                            .allowsHitTesting(false)
+                    }
                     Group {
                         if let resident, resident.dna != nil {
                             // A3: the resident's own family rig, or the
                             // static DNA figure for a body with no rig yet.
+                            // The World's own life goes in with it: the
+                            // real emotion to rest in, the gaze (finger,
+                            // composer, idle drift), dozing from the idle
+                            // machine, and care/game reactions as the
+                            // transient expression and the bounce counter.
                             AliveMolibooResidentView(companion: resident, signal: aliveSignal,
                                                      focusOrDND: aliveFocusOrDND, compact: true,
-                                                     forceReduceMotion: forceReduceMotion)
+                                                     forceReduceMotion: forceReduceMotion,
+                                                     restingExpression: emotion.aliveExpression,
+                                                     externalGaze: stageGaze,
+                                                     dozing: stage.dozing,
+                                                     transientExpression: stage.transient?.aliveExpression,
+                                                     bounceToken: stage.bounceToken)
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: "pawprint.fill").font(.system(size: 56)).foregroundStyle(.secondary)
@@ -617,12 +634,15 @@ struct MolibooWorldView: View {
                             }
                         }
                     }
-                        .frame(width: 248, height: 248)
+                        // The whole stage, not a 248pt square: a run needs
+                        // somewhere to run to.
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 248)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: stageGaze)
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
                         // bounds, so they ran into the 248pt square's edges. Pad, apply, un-pad.
                         .padding(Self.waveRoom)
-                        .molibooRipple(trigger: rippleTick, origin: CGPoint(x: 124 + Self.waveRoom, y: 130 + Self.waveRoom))
+                        .molibooRipple(trigger: rippleTick, origin: CGPoint(x: stageWidth / 2 + Self.waveRoom, y: 130 + Self.waveRoom))
                         .molibooJoyPulse(trigger: joyPulseTick, tint: stageAccent)
                         .padding(-Self.waveRoom)
                         .opacity(showWelcome ? 0 : 1)
@@ -635,7 +655,7 @@ struct MolibooWorldView: View {
                         .onLongPressGesture(minimumDuration: 0.5) { showSwitcher = true }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(displayName), \(emotion.label)")
-                        .accessibilityHint(residentState.isResident ? "Tap to say hello, double-tap to chat, hold to preview the catalogue. Play together is under At home." : "Hold to preview the catalogue")
+                        .accessibilityHint(residentState.isResident ? "Tap your Moliboo to poke or tickle it, tap the stage to send it there, double-tap to chat, hold to preview the catalogue." : "Hold to preview the catalogue")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("world.stage")
                         .matchedTransitionSource(id: "world.hero", in: zoomNS)
@@ -669,6 +689,22 @@ struct MolibooWorldView: View {
                                     animates: motionAllowed) { userSelectedMode($0) }
                         .padding(.trailing, 2)
                         .accessibilityIdentifier("world.mode.rail")
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                // Play lives on the stage it plays on, not under the
+                // hero and the At home facts where nobody found it.
+                if !showWelcome, residentState.isResident {
+                    Button { showAlivePlay = true } label: {
+                        Label("Play together", systemImage: "hand.tap")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .modulaGlass(in: Capsule(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(12)
+                    .accessibilityIdentifier("world.stage.play")
+                    .accessibilityHint("Opens the stage where \(displayName) can move, be poked and tickled. Teasing can be turned off there.")
                 }
             }
             .padding(.vertical, ModulaSpacing.md)
@@ -884,14 +920,6 @@ struct MolibooWorldView: View {
             Text("A mode is a posture, never a different Moliboo: name, face, colours and certificate stay exactly as they are.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if residentState.isResident {
-                Button { showAlivePlay = true } label: {
-                    Label("Play together", systemImage: "hand.tap")
-                }
-                .buttonStyle(.modulaSecondary)
-                .accessibilityIdentifier("world.home.play")
-                .accessibilityHint("Opens the stage where \(displayName) can move, be poked and tickled. Teasing can be turned off there.")
-            }
             MolibooGenesisCertificateEntry(characterID: careID)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1514,6 +1542,23 @@ struct MolibooWorldView: View {
             .accessibilityIdentifier("world.state").accessibilityLabel(v)
     }
     #endif
+}
+
+extension MolibooEmotion {
+    /// This emotion in the alive rig's expression vocabulary. Only
+    /// clips the art actually carries: calm and happy wear the smile
+    /// the stage figure always had, excited laughs, sleepy and low
+    /// energy rest, and curious, thinking and lonely stay neutral —
+    /// there is no curious or thinking face yet, and no sad-face
+    /// punishment ever.
+    var aliveExpression: AliveMolibooExpression {
+        switch self {
+        case .calm, .happy: .smile
+        case .excited: .laugh
+        case .sleepy, .tired: .sleepy
+        case .curious, .thinking, .sad: .neutral
+        }
+    }
 }
 
 /// Short-lived stage reactions + idle settling. The stage is "awake" (animating) for a while after any
