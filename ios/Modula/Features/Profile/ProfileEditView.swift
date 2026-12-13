@@ -59,6 +59,7 @@ struct ProfileEditView: View {
                     ModulaSkeletonProfileHeader()
                 } else {
                     previewHeader
+                        .disabled(editing.status == .saving)
 
                     VStack(alignment: .leading, spacing: 30) {
                         identityEditor
@@ -120,7 +121,7 @@ struct ProfileEditView: View {
                 }
                 // Plain toolbar button = system Liquid Glass, black/white like Cancel (never accent).
                 .tint(.primary)
-                .disabled(!canSave && editing.status != .saving)
+                .disabled(!canSave)
                 .animation(spring, value: canSave)
                 .accessibilityIdentifier("profile.edit.save")
                 .accessibilityLabel(editing.status == .saving ? "Saving" : "Save")

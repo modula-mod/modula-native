@@ -592,7 +592,7 @@ final class ProfileStore {
     }
 
     func saveEdits() async -> Bool {
-        guard var draft = editing.draft else { return false }
+        guard editing.status != .saving, var draft = editing.draft else { return false }
         editing.status = .saving
         editing.error = nil
         draft.displayName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
