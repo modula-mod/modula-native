@@ -286,6 +286,95 @@ final class VaultModulePackageTests: XCTestCase {
         ))
     }
 
+
+    /// Downloadable vertical slice at the native seam: the verified
+    /// frontend, not a synthesised Hub manifest, decides record types;
+    /// tampered and revoked updates leave the active release alone; a
+    /// record-free update carries no invented collection; rollback restores
+    /// the explicit types; purge removes the account bytes.
+    @MainActor
+    func testExplicitRecordTypesSurviveActivationUpdateRollbackAndPurge() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("record-types-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let account = "record-types-account"
+        let records = Data("""
+            {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","mpsVersion":"1.0","productId":"digital.modula.vault-notes","releaseVersion":"3.0.0","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"collection","title":"Notes","bindings":[{"id":"notes","source":"record.query","recordType":"note"},{"id":"folders","source":"record.query","recordType":"folder"}],"root":{"type":"section","children":[{"type":"recordList","binding":"notes"},{"type":"field","id":"tagPicker","field":{"recordType":"tag"}}]}}],"actions":[{"id":"createNote","family":"record.create","label":"New","recordType":"note"},{"id":"bad","family":"record.create","label":"Bad","recordType":"Bad_Type"}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+            """.utf8)
+        // manifest(version:) is the synthesised shape: a single generic collection.
+        let active = try controller.installLocalPackage(
+            accountID: account, moduleId: moduleID, version: "3.0.0", releaseId: "records-1",
+            frontend: records, hostManifest: manifest(version: "3.0.0"))
+        XCTAssertEqual(active.hostManifest.collections, ["note", "folder", "tag"])
+        XCTAssertEqual(controller.active(accountID: account, moduleId: moduleID)?.hostManifest.collections,
+                       ["note", "folder", "tag"], "explicit types must persist, not only return")
+
+        XCTAssertThrowsError(try controller.stageVerified(
+            accountID: account, moduleId: moduleID, version: "3.0.0", releaseId: "tampered",
+            frontend: records, frontendSha256: String(repeating: "0", count: 64),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest(version: "3.0.0"),
+            descriptor: nil), "tampered digest")
+        let revokedJSON: JSONValue = .object([
+            "descriptorVersion": .string("1.0.0"), "moduleId": .string(moduleID),
+            "version": .string("3.0.0"), "registryReleaseId": .string("records-1"),
+            "descriptorSha256": .string(String(repeating: "a", count: 64)),
+            "trust": .object(["revoked": .bool(true), "quarantined": .bool(false)]),
+        ])
+        XCTAssertThrowsError(try controller.stageVerified(
+            accountID: account, moduleId: moduleID, version: "3.0.0", releaseId: "records-1",
+            frontend: records, frontendSha256: WebGamePackage.digest(records),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest(version: "3.0.0"),
+            descriptor: XCTUnwrap(ModuleInstallDescriptor(json: revokedJSON))), "revoked release")
+        XCTAssertEqual(controller.active(accountID: account, moduleId: moduleID)?.releaseId, "records-1")
+
+        let plain = Data("""
+            {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","mpsVersion":"1.0","productId":"digital.modula.vault-notes","releaseVersion":"3.1.0","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"dashboard","root":{"type":"section","children":[{"type":"text","text":"Ready"}]}}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+            """.utf8)
+        let updated = try controller.installLocalPackage(
+            accountID: account, moduleId: moduleID, version: "3.1.0", releaseId: "records-2",
+            frontend: plain, hostManifest: manifest(version: "3.1.0"))
+        XCTAssertEqual(updated.hostManifest.collections, [], "no record surface, no invented collection")
+        let restored = try XCTUnwrap(controller.rollback(accountID: account, moduleId: moduleID, reason: "test"))
+        XCTAssertEqual(restored.releaseId, "records-1")
+        XCTAssertEqual(restored.hostManifest.collections, ["note", "folder", "tag"])
+
+        try controller.store.purgeAccount(account)
+        XCTAssertNil(controller.active(accountID: account, moduleId: moduleID))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: controller.store.moduleRoot(accountID: account, moduleId: moduleID).path))
+    }
+
+    /// Reference fields live under the view root, not on the view itself
+    /// (the CRM picker bug): nested root children are found in first-seen
+    /// order without duplicates, a legacy view with no root still walks,
+    /// and no view means no referenced types.
+    func testReferencedRecordTypesWalksViewRoot() {
+        func field(_ type: String) -> JSONValue {
+            .object(["type": .string("field"),
+                     "field": .object(["recordType": .string(type)])])
+        }
+        let crmShaped: JSONValue = .object([
+            "id": .string("deals-new"),
+            "field": .object(["recordType": .string("deal")]),
+            "root": .object([
+                "type": .string("section"),
+                "children": .array([
+                    .object(["type": .string("form"), "children": .array([
+                        field("contact"),
+                        .object(["type": .string("section"),
+                                 "children": .array([field("company")])]),
+                        field("contact"),
+                    ])]),
+                ]),
+            ]),
+        ])
+        XCTAssertEqual(ProductUILayout.referencedRecordTypes(in: crmShaped),
+                       ["contact", "company"])
+        let legacy: JSONValue = .object(["children": .array([field("company")])])
+        XCTAssertEqual(ProductUILayout.referencedRecordTypes(in: legacy), ["company"])
+        XCTAssertEqual(ProductUILayout.referencedRecordTypes(in: nil), [])
+    }
+
     func testPackagePlanRequiresSignedIOSModuleDescriptor() throws {
         let digest = String(repeating: "a", count: 64)
         let statement = String(repeating: "b", count: 64)
@@ -5972,5 +6061,129 @@ final class InMailPlainTextLinksTests: XCTestCase {
     func testPlainTextIsUnchanged() {
         let text = "*not markup* https://example.com/a.  Next line"
         XCTAssertEqual(String(InMailPlainTextLinks.attributed(text).characters), text)
+    }
+}
+
+final class UtilityPanelHostTests: XCTestCase {
+    func testBoundedArithmeticAndConversions() {
+        XCTAssertEqual(UtilityPanelLogic.calculate(2, "+", 3), 5)
+        XCTAssertNil(UtilityPanelLogic.calculate(1, "÷", 0))
+        XCTAssertNil(UtilityPanelLogic.calculate(1, "eval", 1))
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "km", to: "m"), 1_000)
+        XCTAssertEqual(UtilityPanelLogic.convert(0, from: "°C", to: "°F"), 32)
+        XCTAssertNil(UtilityPanelLogic.convert(.greatestFiniteMagnitude, from: "°C", to: "°F"))
+        XCTAssertNil(UtilityPanelLogic.convert(1, from: "km", to: "kg"))
+        XCTAssertEqual(UtilityPanelLogic.clock(61), "01:01")
+        // Huge results stay bounded and parseable, and history drops whole
+        // oldest lines rather than truncating one at the state cap.
+        XCTAssertLessThan(UtilityPanelLogic.format(1e308).count, 24)
+        XCTAssertNotNil(Double(UtilityPanelLogic.format(1e308)))
+        let long = (0..<10).map { String(repeating: "\($0)", count: 80) }.joined(separator: "\n")
+        let history = UtilityPanelLogic.history(adding: "1 + 1 = 2", to: long)
+        XCTAssertLessThanOrEqual(history.count, 500)
+        XCTAssertTrue(history.hasPrefix("1 + 1 = 2\n"))
+        XCTAssertTrue(history.split(separator: "\n").dropFirst().allSatisfy { $0.count == 80 })
+    }
+
+    func testPrivateStateIsScopedAndPurgedWithAccount() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = UtilityPanelStateStore(accountID: "a", moduleID: "timer", cacheRoot: root)
+        store.update(["timer.end": "123"], current: [:])
+        XCTAssertEqual(store.load()["timer.end"], "123")
+        XCTAssertTrue(UtilityPanelStateStore(accountID: "b", moduleID: "timer", cacheRoot: root).load().isEmpty)
+        XCTAssertTrue(UtilityPanelStateStore(accountID: nil, moduleID: "timer", cacheRoot: root).load().isEmpty)
+        try ModuleArtifactStore(root: root).purgeAllAccounts()
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    /// Two utilities alive at once hold stale snapshots; a merge-on-save
+    /// must never let the second write delete the first's state.
+    func testSiblingUtilitiesDoNotClobberEachOther() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let timer = UtilityPanelStateStore(accountID: "a", moduleID: "m", cacheRoot: root)
+        let calc = UtilityPanelStateStore(accountID: "a", moduleID: "m", cacheRoot: root)
+        let timerSnapshot = timer.load()
+        let calcSnapshot = calc.load()
+        timer.update(["timer.end": "999"], current: timerSnapshot)
+        let merged = calc.update(["calc.history": "1 + 1 = 2"], current: calcSnapshot)
+        XCTAssertEqual(merged["timer.end"], "999")
+        XCTAssertEqual(timer.load(), ["timer.end": "999", "calc.history": "1 + 1 = 2"])
+        // A nil change deletes only its own key.
+        timer.update(["timer.end": nil], current: timerSnapshot)
+        XCTAssertEqual(timer.load(), ["calc.history": "1 + 1 = 2"])
+        // Over the 64-key cap the just-written key survives, deterministically.
+        var many: [String: String?] = [:]
+        for index in 0..<70 { many[String(format: "k%02d", index)] = "v" }
+        timer.update(many, current: [:])
+        let after = timer.update(["zz.end": "1"], current: [:])
+        XCTAssertEqual(after.count, 64)
+        XCTAssertEqual(after["zz.end"], "1")
+        XCTAssertEqual(timer.load(), after)
+    }
+
+    /// The server validator's contract, enforced again at parse: a package
+    /// that never passed ingest gets no softer host.
+    func testUtilityParseIsFailClosed() throws {
+        func frontend(children: [[String: Any]], states: [String: Any]? = nil,
+                      capabilities: [String] = ["ui.utilityTimer@1", "ui.utilityCalculator@1", "ui.utilityConverter@1"]) throws -> Data {
+            var view: [String: Any] = ["id": "home", "kind": "dashboard",
+                                       "root": ["type": "section", "children": children]]
+            if let states { view["states"] = states }
+            return try JSONSerialization.data(withJSONObject: [
+                "schema": "modula.frontend.1.0", "frontendSchemaVersion": "1.0.0",
+                "productId": "p", "releaseVersion": "1.0.0", "entry": "home",
+                "accessibility": ["declaration": "host-baseline-with-product-semantics",
+                                  "screenReader": true, "scalableText": true,
+                                  "keyboardNavigation": true, "reduceMotion": true],
+                "capabilities": ["required": capabilities], "views": [view],
+            ])
+        }
+        func parse(_ data: Data) throws -> ProductUIDocument {
+            try ProductUIDocument.parse(data: data, productId: "p", version: "1.0.0")
+        }
+        let timer: [String: Any] = ["id": "timer", "type": "utilityTimer", "text": "Timer", "presets": [60, 300]]
+        let calc: [String: Any] = ["id": "calc", "type": "utilityCalculator", "text": "Calculator",
+                                   "accessibility": ["label": "Calculator", "role": "group"]]
+        let conv: [String: Any] = ["id": "conv", "type": "utilityConverter", "category": "length"]
+        XCTAssertNoThrow(try parse(frontend(children: [timer, calc, conv])))
+        XCTAssertNoThrow(try parse(frontend(children: [], states: ["empty": timer])))
+
+        func with(_ node: [String: Any], _ key: String, _ value: Any) -> [String: Any] {
+            var copy = node; copy[key] = value; return copy
+        }
+        let rejected: [(String, [[String: Any]])] = [
+            ("duplicate id", [timer, with(calc, "id", "timer")]),
+            ("17 utilities", (0..<17).map { ["id": "u\($0)", "type": "utilityTimer"] }),
+            ("per-record template", [["type": "recordList", "children": [timer]]]),
+            ("list template", [["type": "list", "children": [timer]]]),
+            ("fallback is walked", [["type": "section", "fallback": with(timer, "presets", [999_999])]]),
+            ("presets not an array", [with(timer, "presets", "60")]),
+            ("empty presets", [with(timer, "presets", [Int]())]),
+            ("fractional preset", [with(timer, "presets", [1.5])]),
+            ("duplicate presets", [with(timer, "presets", [60, 60])]),
+            ("smuggled formula", [with(calc, "formula", "1+1")]),
+            ("smuggled factor", [with(conv, "factor", 2)]),
+            ("smuggled children", [with(timer, "children", [[String: Any]]())]),
+            ("presets on a calculator", [with(calc, "presets", [60])]),
+            ("category on a timer", [with(timer, "category", "length")]),
+            ("currency category", [with(conv, "category", "currency")]),
+            ("text is an object", [with(timer, "text", ["en": "Timer"])]),
+            ("text too long", [with(timer, "text", String(repeating: "x", count: 121))]),
+            ("accessibility tree", [with(timer, "accessibility", ["label": "T", "tree": ["deep": true]])]),
+            ("accessibility label too long", [with(timer, "accessibility", ["label": String(repeating: "x", count: 201)])]),
+            ("unknown utility kind", [["id": "x", "type": "utilityClock"]]),
+            ("unsafe id", [with(timer, "id", "../timer")]),
+        ]
+        for (name, children) in rejected {
+            XCTAssertThrowsError(try parse(frontend(children: children)), name) { error in
+                guard case ProductUIDocument.ParseError.invalidUtility = error else {
+                    return XCTFail("\(name): wrong error \(error)")
+                }
+            }
+        }
+        // Document-wide: a state cannot reuse a root id, and an undeclared
+        // capability is rejected however well-formed the node is.
+        XCTAssertThrowsError(try parse(frontend(children: [timer], states: ["empty": timer])))
+        XCTAssertThrowsError(try parse(frontend(children: [timer], capabilities: [])))
     }
 }

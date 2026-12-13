@@ -255,6 +255,22 @@ struct CatalogueProduct: Codable, Sendable, Identifiable, Hashable {
     var trustLevel: String? = nil
     /// Registry art for the latest published version (`presentation` on list items).
     var presentation: CataloguePresentation? = nil
+    /// Server trust for the release this row names (`trustSummary` on list
+    /// items). Absent on older servers and placeholders; absence never
+    /// invents a revocation, and presence is never ignored.
+    var trustSummary: TrustSummary? = nil
+    struct TrustSummary: Codable, Sendable, Hashable {
+        let revoked: Bool?
+        let quarantined: Bool?
+        let verified: Bool?
+    }
+    var latestRevoked: Bool { trustSummary?.revoked == true }
+    var latestQuarantined: Bool { trustSummary?.quarantined == true }
+    /// What may be offered as a download or an update. The server already
+    /// sets `installable` from verified trust; checking the trust summary
+    /// too keeps an inconsistent row fail-closed instead of offering a
+    /// revoked or quarantined release.
+    var downloadable: Bool { installable && !latestRevoked && !latestQuarantined }
     struct Installability: Codable, Sendable, Hashable { let status: String; let reasonCode: String?; let reason: String? }
 }
 

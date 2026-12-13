@@ -454,7 +454,7 @@ enum ProductHubCatalogue {
     /// installed. Placeholder rows stay reachable only where the label says
     /// what they are.
     static func browsable(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
-        products.filter { $0.installable || installed.contains($0.id) }
+        products.filter { $0.downloadable || installed.contains($0.id) }
     }
 
     static func installedProducts(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
@@ -462,14 +462,17 @@ enum ProductHubCatalogue {
     }
 
     static func discoverable(_ products: [CatalogueProduct], installed: Set<String>) -> [CatalogueProduct] {
-        products.filter { $0.installable && !installed.contains($0.id) }
+        products.filter { $0.downloadable && !installed.contains($0.id) }
     }
 
     /// The one update definition, shared by the Hub, the detail page and
-    /// the Modules Dock: both versions published and the registry version
-    /// newer.
+    /// the Modules Dock: both versions published, the registry version
+    /// newer, and that release actually downloadable. A newer release
+    /// that was revoked, quarantined or never verified is not an update
+    /// offer; the installed version simply stays yours.
     static func hasUpdate(_ product: CatalogueProduct, installations: [String: ModuleInstallation]) -> Bool {
-        guard let current = installations[product.id]?.version, let latest = product.latestVersion else { return false }
+        guard product.downloadable,
+              let current = installations[product.id]?.version, let latest = product.latestVersion else { return false }
         return ModuleVersion.isOlder(current, than: latest)
     }
 
@@ -551,7 +554,7 @@ enum ProductHubCatalogue {
                 state = .yours
             } else if let game, game.availability != "available" {
                 state = .notAvailable(gameUnavailableReason(game.availability))
-            } else if product.installable {
+            } else if product.downloadable {
                 state = .available
             } else {
                 state = .notAvailable(unavailableReason(product))
@@ -612,9 +615,13 @@ enum ProductHubCatalogue {
 
     /// Plain words for the server's installability, never its reason codes.
     static func unavailableReason(_ product: CatalogueProduct) -> String {
-        switch product.installability?.status.lowercased() {
-        case "coming_soon", "comingsoon": "Coming soon"
+        if product.latestRevoked { return "Revoked" }
+        if product.latestQuarantined { return "Temporarily unavailable" }
+        return switch product.installability?.status.lowercased() {
+        case "coming_soon", "coming-soon", "comingsoon": "Coming soon"
         case "quarantined": "Temporarily unavailable"
+        case "revoked": "Revoked"
+        case "incompatible": "Not compatible with this version of Modula"
         default:
             product.status.lowercased() == "planned" ? "Coming soon" : "Not available yet"
         }

@@ -37,6 +37,9 @@ struct ProductUIDocument: Equatable, Sendable {
         "recordBoard": "ui.recordBoard@1",
         "commandMenu": "ui.commandMenu@1",
         "canvas": "ui.canvas@1",
+        "utilityTimer": "ui.utilityTimer@1",
+        "utilityCalculator": "ui.utilityCalculator@1",
+        "utilityConverter": "ui.utilityConverter@1",
     ]
 
     let productId: String
@@ -55,6 +58,58 @@ struct ProductUIDocument: Equatable, Sendable {
     var routes: [JSONValue] { raw["routes"]?.array ?? [] }
     var views: [JSONValue] { raw["views"]?.array ?? [] }
     var actions: [JSONValue] { raw["actions"]?.array ?? [] }
+
+    static func isValidRecordType(_ value: String) -> Bool {
+        value.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil
+    }
+
+    /// Record types the verified frontend itself declares, in declaration
+    /// order: view bindings, reference fields under each view root, then
+    /// actions. Invalid names are dropped, never repaired by guessing.
+    /// This is the truth activation stores, so a synthesised host manifest
+    /// (the Hub historically wrote a single generic collection) cannot make
+    /// a notes module query or write the wrong collection.
+    var declaredRecordTypes: [String] {
+        var types: [String] = []
+        func add(_ value: String?) {
+            guard let value, Self.isValidRecordType(value), !types.contains(value) else { return }
+            types.append(value)
+        }
+        func walk(_ node: JSONValue) {
+            add(node["field"]?["recordType"]?.string)
+            node["children"]?.array?.forEach(walk)
+        }
+        for view in views {
+            for binding in view["bindings"]?.array ?? [] { add(binding["recordType"]?.string) }
+            if let viewRoot = view["root"] { walk(viewRoot) }
+        }
+        for action in actions { add(action["recordType"]?.string) }
+        return types
+    }
+
+    var usesRecords: Bool {
+        views.contains { view in
+            (view["bindings"]?.array ?? []).contains { ($0["source"]?.string ?? "").hasPrefix("record.") }
+        } || actions.contains { action in
+            let family = action["family"]?.string ?? ""
+            return family.hasPrefix("record.") || family.hasPrefix("media.")
+        }
+    }
+
+    /// Collections to persist with the activated release. Explicit frontend
+    /// declarations always win. A frontend with no record surface gets no
+    /// collections. Only a legacy record frontend that declares no explicit
+    /// type keeps the (validated) host fallback it was installed with.
+    func activationCollections(fallback: [String]?) -> [String] {
+        let declared = declaredRecordTypes
+        if !declared.isEmpty { return declared }
+        guard usesRecords else { return [] }
+        var kept: [String] = []
+        for value in fallback ?? [] where Self.isValidRecordType(value) && !kept.contains(value) {
+            kept.append(value)
+        }
+        return kept
+    }
 
     func resource(id: String) -> ProductUIResource? {
         resources.first { $0.id == id }
@@ -114,6 +169,7 @@ struct ProductUIDocument: Equatable, Sendable {
         case missingEntry
         case unsupportedSchema
         case missingAccessibility
+        case invalidUtility(String)
 
         var errorDescription: String? {
             switch self {
@@ -124,6 +180,7 @@ struct ProductUIDocument: Equatable, Sendable {
             case .missingEntry: "The module frontend is missing its entry view."
             case .unsupportedSchema: "This module frontend uses an unsupported Product UI schema."
             case .missingAccessibility: "The module frontend is missing the host accessibility baseline."
+            case .invalidUtility(let id): "The utility panel \(id) is not valid."
             }
         }
     }
@@ -157,6 +214,84 @@ struct ProductUIDocument: Equatable, Sendable {
                   let path = item["path"]?.string, !path.isEmpty,
                   let sha256 = item["sha256"]?.string, sha256.count == 64 else { return nil }
             return ProductUIResource(id: id, path: path, sha256: sha256, alt: item["alt"]?.string)
+        }
+        // Utility panels are bounded declarations, never programs. This is
+        // the server validator's contract enforced again, fail closed, so
+        // a package that never passed ingest gets no softer host: a known
+        // kind, a closed key set, typed and bounded text/accessibility,
+        // kind-correct options in range, its capability declared, and no
+        // children, actions, bindings or formulas smuggled inside. Ids are
+        // private-state keys, so they are unique across the whole frontend
+        // (roots, states and fallbacks), at most 16 utilities total (16 x 3
+        // state keys stays inside the 64-key state file), and a utility is
+        // never a per-record template, where one declaration would render
+        // one state-sharing instance per record. Anything else fails the
+        // whole frontend rather than rendering a guess.
+        let declared = Set(required + optional)
+        let utilityCapabilities = [
+            "utilityTimer": "ui.utilityTimer@1",
+            "utilityCalculator": "ui.utilityCalculator@1",
+            "utilityConverter": "ui.utilityConverter@1",
+        ]
+        var utilityIds: Set<String> = []
+        var utilityCount = 0
+        func boundedString(_ value: JSONValue?, max: Int) -> Bool {
+            // UTF-16 length, matching the server's string length exactly.
+            guard let text = value?.string else { return false }
+            return (1...max).contains(text.utf16.count)
+        }
+        func checkUtility(_ node: JSONValue, inTemplate: Bool) throws {
+            let type = node["type"]?.string ?? ""
+            if type.hasPrefix("utility") {
+                utilityCount += 1
+                let id = node["id"]?.string ?? ""
+                guard case .object(let fields) = node,
+                      let capability = utilityCapabilities[type],
+                      !inTemplate, utilityCount <= 16,
+                      Set(fields.keys).isSubset(of: ["id", "type", "text", "accessibility", "presets", "category"]),
+                      id.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil,
+                      !utilityIds.contains(id),
+                      declared.contains(capability),
+                      fields["text"] == nil || boundedString(fields["text"], max: 120)
+                else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
+                if let accessibility = fields["accessibility"] {
+                    guard case .object(let semantics) = accessibility,
+                          Set(semantics.keys).isSubset(of: ["label", "role"]),
+                          semantics["label"] == nil || boundedString(semantics["label"], max: 200),
+                          semantics["role"] == nil || boundedString(semantics["role"], max: 32)
+                    else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
+                }
+                if type == "utilityTimer" {
+                    guard fields["category"] == nil else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
+                    if let declaredPresets = fields["presets"] {
+                        guard let presets = declaredPresets.array,
+                              (1...8).contains(presets.count) else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
+                        let seconds = presets.compactMap(\.number)
+                        guard seconds.count == presets.count,
+                              Set(seconds).count == seconds.count,
+                              seconds.allSatisfy({ $0 == $0.rounded() && $0 >= 1 && $0 <= 86_400 })
+                        else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
+                    }
+                } else {
+                    guard fields["presets"] == nil else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
+                    if type == "utilityConverter" {
+                        guard ["length", "mass", "temperature"].contains(node["category"]?.string ?? "")
+                        else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
+                    } else {
+                        guard fields["category"] == nil else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
+                    }
+                }
+                utilityIds.insert(id)
+            }
+            let childTemplate = inTemplate || ["recordList", "list"].contains(type)
+            for child in node["children"]?.array ?? [] { try checkUtility(child, inTemplate: childTemplate) }
+            if let fallback = node["fallback"] { try checkUtility(fallback, inTemplate: inTemplate) }
+        }
+        for view in raw["views"]?.array ?? [] {
+            if let root = view["root"] { try checkUtility(root, inTemplate: false) }
+            if case .object(let states)? = view["states"] {
+                for state in states.values { try checkUtility(state, inTemplate: false) }
+            }
         }
         return ProductUIDocument(
             productId: productId,

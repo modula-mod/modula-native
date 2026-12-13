@@ -19,6 +19,48 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertEqual(updates.map(\.moduleId), [notes.moduleId])
     }
 
+    func testRevokedQuarantinedOrUnverifiedLatestIsNeverAnUpdateOrDownload() {
+        var revoked = product("revoked", name: "Revoked", installable: true, version: "2.0.0")
+        revoked.trustSummary = .init(revoked: true, quarantined: false, verified: false)
+        var quarantined = product("held", name: "Held", installable: true, version: "2.0.0")
+        quarantined.trustSummary = .init(revoked: false, quarantined: true, verified: false)
+        let unverified = product("unverified", name: "Unverified", installable: false, version: "2.0.0")
+        let installations = Dictionary(uniqueKeysWithValues: [revoked, quarantined, unverified].map {
+            ($0.id, ModuleInstallation(moduleId: $0.id, status: "enabled", version: "1.0.0"))
+        })
+        for candidate in [revoked, quarantined, unverified] {
+            XCTAssertFalse(ProductHubCatalogue.hasUpdate(candidate, installations: installations),
+                           "a newer release that cannot be downloaded is not an update")
+            let detail = ModuleDetailPresentation(product: candidate, installation: installations[candidate.id],
+                                                  operation: nil, bundled: false, bundledVersion: nil)
+            XCTAssertFalse(detail.updateAvailable)
+            XCTAssertEqual(detail.primaryAction, .open, "the installed version stays yours")
+        }
+        let items = ProductHubCatalogue.items(products: [revoked, quarantined], games: [],
+                                              installations: [:], libraryIDs: [])
+        XCTAssertEqual(items[0].state, .notAvailable("Revoked"))
+        XCTAssertEqual(items[1].state, .notAvailable("Temporarily unavailable"))
+        XCTAssertTrue(ProductHubCatalogue.discoverable([revoked, quarantined, unverified], installed: []).isEmpty)
+    }
+
+    func testNotInstallableIsNotComingSoon() {
+        let unavailable = product("gone", name: "Gone", installable: false, version: "1.0.0")
+        let detail = ModuleDetailPresentation(product: unavailable, installation: nil,
+                                              operation: nil, bundled: false, bundledVersion: nil)
+        XCTAssertEqual(detail.primaryAction, .notAvailable)
+        XCTAssertEqual(ProductHubCatalogue.unavailableReason(unavailable), "Not available yet")
+        let incompatible = CatalogueProduct(
+            moduleId: "future", productKind: "module", name: "Future", description: "",
+            publisherId: "modula", publisherName: "Modula", latestVersion: "1.0.0",
+            status: "published", installable: false, platforms: ["ios"], betaClassification: nil,
+            installability: .init(status: "incompatible", reasonCode: nil, reason: nil))
+        XCTAssertEqual(ModuleDetailPresentation(product: incompatible, installation: nil,
+                                                operation: nil, bundled: false,
+                                                bundledVersion: nil).primaryAction, .incompatible)
+        XCTAssertEqual(ProductHubCatalogue.unavailableReason(incompatible),
+                       "Not compatible with this version of Modula")
+    }
+
     func testPurposesComeOnlyFromCatalogueKinds() {
         let products = [
             product("a", name: "A", kind: "module"),
