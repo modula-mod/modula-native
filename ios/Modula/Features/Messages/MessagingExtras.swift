@@ -324,7 +324,7 @@ enum ChatTranscriptExporter {
             let body: String
             if message.isDeleted { body = "(unsent)" }
             else if message.kind == .voice { body = "(voice note)" }
-            else { body = message.body.text }
+            else { body = MessagePreviewText.humanText(message.body.text) }
             lines.append("[\(formatter.string(from: message.sentAt))] \(who): \(body)")
         }
         return lines.joined(separator: "\n")

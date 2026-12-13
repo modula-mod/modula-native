@@ -151,6 +151,27 @@ enum MolibooDistricts {
         }
     }
 
+    /// The citizens who live nearest this one, in the same open
+    /// district only: nearest catalogue number first, number as the
+    /// tie-break, never the citizen themselves and never a draft.
+    /// A neighbour is a place fact, not a host, mentor or story.
+    static func neighbours(of citizen: MolibooRegistryCharacter,
+                           in districts: [MolibooDistrict],
+                           limit: Int = 6) -> [MolibooRegistryCharacter] {
+        guard limit > 0,
+              let district = districts.first(where: { $0.id == citizen.familyId }),
+              district.isOpen,
+              district.visibleCitizens.contains(where: { $0.id == citizen.id })
+        else { return [] }
+        return Array(district.visibleCitizens
+            .filter { $0.id != citizen.id }
+            .sorted {
+                let a = abs($0.number - citizen.number), b = abs($1.number - citizen.number)
+                return a == b ? $0.number < $1.number : a < b
+            }
+            .prefix(limit))
+    }
+
     /// Referential truth for tests and any future data change: every
     /// registry citizen in exactly one district, nobody in the wrong
     /// family, no draft district open, no visible citizen without real

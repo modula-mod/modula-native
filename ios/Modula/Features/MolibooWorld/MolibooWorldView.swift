@@ -1400,20 +1400,7 @@ struct MolibooWorldView: View {
                 .accessibilityIdentifier("world.goals.open").accessibilityHint("Opens your goals")
             }
             .padding(.top, ModulaSpacing.xs)
-            Button { showGoalsSheet = true } label: {
-                HStack(spacing: ModulaSpacing.sm) {
-                    Image(systemName: "target")
-                    Text("Goals you set, tracked together — progress, streaks and deadlines from your real goals.")
-                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(ModulaSpacing.sm)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("world.goals.card")
+            MolibooGoalsSummaryCard(client: app.client, goalsSheetOpen: showGoalsSheet) { showGoalsSheet = true }
             Text("Activities").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooActionGrid(life: life, asleep: careState.asleep, columns: 4) { performAction($0) }
             Button { route = .together } label: {

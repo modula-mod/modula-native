@@ -1009,8 +1009,28 @@ final class DraftStore {
                     merged.append(localInMail(from: server, localID: local.id, preserving: local))
                 }
             }
-            for server in serverDrafts where !seen.contains(server.id) && !suppressed.contains(server.id) {
-                merged.append(localInMail(from: server, localID: server.id, preserving: nil))
+            // First wins on a duplicate server id, as in byID above:
+            // two copies of one draft must not both materialise, let
+            // alone both take the primary identity below.
+            var unseenIDs: Set<String> = []
+            let unseen = serverDrafts.filter {
+                !seen.contains($0.id) && !suppressed.contains($0.id) && unseenIDs.insert($0.id).inserted
+            }
+            // The composer resumes "inmail-primary". A draft restored
+            // from the server alone (sign-out purge, second device)
+            // used to materialise under its server id, so the composer
+            // never found it and the restore looked lost. When no local
+            // primary survives, the most recently edited unseen draft
+            // takes that identity; the rest keep their server ids.
+            let primaryServerID = merged.contains { $0.id == "inmail-primary" }
+                ? nil
+                : unseen.max { $0.updatedAt < $1.updatedAt }?.id
+            for server in unseen {
+                merged.append(localInMail(
+                    from: server,
+                    localID: server.id == primaryServerID ? "inmail-primary" : server.id,
+                    preserving: nil
+                ))
             }
             inMails = merged
             _ = persist()

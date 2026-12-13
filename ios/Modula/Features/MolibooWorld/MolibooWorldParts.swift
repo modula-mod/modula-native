@@ -428,11 +428,36 @@ struct MolibooCareSheet: View {
 }
 
 /// Stickers of the RESIDENT, drawn from their server DNA — never
-/// catalogue art under the resident's name (A0 fix). Tap copies a PNG.
+/// catalogue art under the resident's name (A0 fix). They wear the
+/// look saved on this iPhone, exactly as Studio and the photo show
+/// them, and each sticker says its word in a caption: the still
+/// figure has no curious or thinking face yet, so no face is claimed
+/// that the art does not carry. Tap copies a full-size PNG (the old
+/// copy rendered the 84 pt grid figure inside a 256 pt frame, so the
+/// pasted sticker was a small being in a large empty square).
 struct MolibooStickerSheet: View {
     let resident: MolibooGenesisCompanion
     let notify: (String) -> Void
+    @State private var wardrobe = MolibooResidentWardrobeStore.shared
     private let moods: [MolibooEmotion] = [.happy, .excited, .curious, .calm, .sleepy, .sad]
+
+    private var outfit: ResidentOutfit {
+        wardrobe.outfit(registryID: resident.registryID,
+                        family: AliveMolibooResidentFigure.resolve(dna: resident.dna)?.rig.family ?? "")
+    }
+
+    nonisolated static func caption(_ mood: MolibooEmotion) -> String {
+        switch mood {
+        case .happy: "Yay!"
+        case .excited: "Wow!"
+        case .curious: "Hmm?"
+        case .calm: "Cosy"
+        case .thinking: "Thinking"
+        case .sleepy, .tired: "zzz"
+        case .sad: "Hug?"
+        }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -442,13 +467,20 @@ struct MolibooStickerSheet: View {
                     } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                             ForEach(moods, id: \.self) { m in
-                                Button { copy(m) } label: { sticker(m).frame(width: 96, height: 96) }
-                                    .buttonStyle(MolibooSpringPressStyle())
-                                    .accessibilityLabel("\(resident.displayName) \(m.label) sticker")
-                                    .accessibilityIdentifier("stickers.\(m.rawValue)")
+                                Button { copy(m) } label: {
+                                    VStack(spacing: ModulaSpacing.xxs) {
+                                        sticker(m, size: 96)
+                                        Text(m.label).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                                    }
+                                }
+                                .buttonStyle(MolibooSpringPressStyle())
+                                .accessibilityLabel("\(resident.displayName) \(m.label) sticker")
+                                .accessibilityIdentifier("stickers.\(m.rawValue)")
                             }
                         }
-                        Text("Tap a sticker to copy it, then paste it in any chat.").font(.footnote).foregroundStyle(.secondary)
+                        Text("Tap a sticker to copy it, then paste it in any chat. They wear the look saved on this iPhone.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding()
@@ -456,15 +488,26 @@ struct MolibooStickerSheet: View {
             .navigationTitle("\(resident.displayName) stickers").navigationBarTitleDisplayMode(.inline)
         }
     }
-    @ViewBuilder private func sticker(_ m: MolibooEmotion) -> some View {
-        ZStack(alignment: .bottomTrailing) {
-            if let dna = resident.dna { MolibooGenesisDNAFigure(dna: dna, size: 84, smiling: m != .sleepy && m != .sad) }
-            Image(systemName: m.symbol).font(.headline).foregroundStyle(Color(uiColor: .systemBackground))
-                .padding(6).background(Color.primary, in: Circle())
+
+    @ViewBuilder private func sticker(_ m: MolibooEmotion, size: CGFloat) -> some View {
+        ZStack(alignment: .bottom) {
+            if let dna = resident.dna {
+                MolibooGenesisDNAFigure(dna: dna, size: size * 0.70,
+                                        smiling: m != .sleepy && m != .sad, outfit: outfit)
+            }
+            Text(Self.caption(m))
+                .font(.system(size: size * 0.13, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color(uiColor: .systemBackground))
+                .padding(.horizontal, size * 0.07).padding(.vertical, size * 0.02)
+                .background(Color.primary, in: Capsule())
+                .overlay(Capsule().stroke(Color.white, lineWidth: size * 0.018))
+                .rotationEffect(.degrees(-6))
         }
+        .frame(width: size, height: size)
     }
+
     @MainActor private func copy(_ m: MolibooEmotion) {
-        let r = ImageRenderer(content: sticker(m).frame(width: 256, height: 256))
+        let r = ImageRenderer(content: sticker(m, size: 256))
         r.scale = 2
         if let img = r.uiImage { UIPasteboard.general.image = img; notify("\(m.label) sticker copied") }
         else { notify("Couldn't make that sticker") }
@@ -1031,7 +1074,10 @@ struct MolibooBagView: View {
                         }
                     }
                 }
-                if shelf == "All" || shelf == "Wardrobe" { wardrobe }
+                if shelf == "All" || shelf == "Wardrobe" {
+                    wardrobe
+                    MolibooServerWardrobeCatalogueView(client: client)
+                }
                 if shelf == "All" || shelf == "Scrolls" {
                     emptyShelf("Scrolls", symbol: "scroll",
                                "No scrolls held. When the server issues one, it will be here with its real name and use.")
@@ -1147,5 +1193,236 @@ struct MolibooBagView: View {
                 Text(line).font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+// MARK: - Server wardrobe catalogue (server #477, read-only)
+//
+// The pieces that really exist on the server: free, earnable through
+// one named quest, or already owned by this account. No prices, no
+// rarity, no checkout and no equip button — wearing a server piece
+// on the Genesis resident has no canonical server path yet, and the
+// shelf says that instead of dressing anyone locally and calling it
+// owned. Until the route is deployed it answers routeNotFound and
+// this says "not on the live server yet", never an empty catalogue.
+
+struct MolibooServerWardrobeCatalogueView: View {
+    let client: GreenfieldClient
+    @State private var items: [MolibooWardrobeCatalogueItem]?
+    @State private var questTitles: [String: String] = [:]
+    @State private var notDeployed = false
+    @State private var loadFailed = false
+    @State private var filter = "All"
+    private let filters = ["All", "Free", "Earnable", "Owned"]
+
+    private var shown: [MolibooWardrobeCatalogueItem] {
+        (items ?? []).filter { filter == "All" || $0.stateLabel == filter }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Server wardrobe").font(.headline)
+            if notDeployed {
+                Text("The server wardrobe catalogue is not on the live server yet, so no pieces are shown rather than invented.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if loadFailed {
+                Text("The server wardrobe could not be loaded.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Try again") { Task { await load() } }
+                    .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                    .accessibilityIdentifier("world.inventory.catalogue.retry")
+            } else if let items {
+                if items.isEmpty {
+                    Text("The server catalogue holds no pieces yet.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(filters, id: \.self) { name in
+                                Button(name) { filter = name }
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 14).frame(minHeight: 40)
+                                    .background(filter == name ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06), in: Capsule())
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(filter == name ? [.isSelected] : [])
+                                    .accessibilityIdentifier("world.inventory.catalogue.filter.\(name.lowercased())")
+                            }
+                        }
+                    }
+                    .modulaHorizontalRail()
+                    Text("\(shown.count) of \(items.count) pieces · read-only. Wearing a server piece on your Moliboo is not connected yet, so nothing here changes their look.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if shown.isEmpty {
+                        Text("No \(filter.lowercased()) pieces.").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], alignment: .leading, spacing: 10) {
+                            ForEach(shown) { item in cell(item) }
+                        }
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .accessibilityIdentifier("world.inventory.catalogue")
+        .task { if items == nil, !notDeployed { await load() } }
+    }
+
+    private func load() async {
+        loadFailed = false
+        do {
+            items = try await MolibooGameAPI(client: client).wardrobeCatalogue()
+            // Quest names are a courtesy read: a failure leaves the
+            // honest generic line, never a guessed quest.
+            if let quests = try? await MolibooGameAPI(client: client).quests() {
+                questTitles = Dictionary(quests.map { ($0.questId, $0.title) },
+                                         uniquingKeysWith: { first, _ in first })
+            }
+        } catch APIError.routeNotFound {
+            notDeployed = true
+        } catch {
+            loadFailed = true
+        }
+    }
+
+    private func cell(_ item: MolibooWardrobeCatalogueItem) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Image(systemName: item.wearableSlot?.symbol ?? "tshirt.fill").font(.title2)
+                .frame(maxWidth: .infinity).frame(height: 52)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Text(item.name).font(.caption.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text([item.stateLabel, item.wearableSlot?.title].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption2).foregroundStyle(.secondary)
+            if item.state == "earnable" {
+                Text(item.unlockQuestId.flatMap { questTitles[$0] }.map { "Earn it: \($0)" }
+                     ?? "Earned through its own quest")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !item.palette.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(Array(item.palette.prefix(4).enumerated()), id: \.offset) { _, hex in
+                        Circle().fill(Color(genesisHex: hex)).frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+        }
+        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("world.inventory.catalogue.\(item.itemId)")
+    }
+}
+
+// MARK: - Your goals, from the goals domain
+//
+// The home card used to be static copy about goals. It now reads the
+// shipped goals domain (the same list the greeting and celebrations
+// read): how many goals are active and the one that needs attention
+// first, with the server's own progress percent, deadline and streak
+// copied, never recomputed. A failed read is a failed read, an empty
+// list is an invitation, and neither invents a goal.
+
+enum MolibooGoalsSummary {
+    /// The goal to show: earliest deadline first (overdue before
+    /// upcoming), then the furthest along, then title and id so the
+    /// choice is deterministic.
+    static func focus(_ goals: [GoalDto]) -> GoalDto? {
+        goals.filter { $0.status == .active }.sorted { a, b in
+            switch (a.deadline, b.deadline) {
+            case let (x?, y?) where x != y: return x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: break
+            }
+            if a.progressPercent != b.progressPercent { return a.progressPercent > b.progressPercent }
+            return a.title == b.title ? a.id < b.id : a.title < b.title
+        }.first
+    }
+
+    static func countLine(active: Int, hasMore: Bool) -> String {
+        "\(active)\(hasMore ? "+" : "") active goal\(active == 1 && !hasMore ? "" : "s")"
+    }
+}
+
+struct MolibooGoalsSummaryCard: View {
+    let client: GreenfieldClient
+    /// True while the goals sheet is open; the card reloads when it
+    /// closes, so progress recorded there is what home shows.
+    var goalsSheetOpen: Bool = false
+    let action: () -> Void
+    @State private var page: GoalPage?
+    @State private var loadFailed = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: ModulaSpacing.sm) {
+                Image(systemName: "target").accessibilityHidden(true)
+                content
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(ModulaSpacing.sm)
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .accessibilityIdentifier("world.goals.card")
+        .task(id: goalsSheetOpen) {
+            guard !goalsSheetOpen else { return }
+            do {
+                page = try await client.listGoals(filter: .active, limit: 50)
+                loadFailed = false
+            } catch {
+                if page == nil { loadFailed = true }
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let page, let goal = MolibooGoalsSummary.focus(page.items) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(MolibooGoalsSummary.countLine(active: page.items.count, hasMore: page.hasMore))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(goal.title).font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                ProgressView(value: Double(min(max(goal.progressPercent, 0), 100)), total: 100)
+                Text(detail(goal)).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if page != nil {
+            Text("No active goals yet. Set one together — progress, streaks and deadlines will be real.")
+                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if loadFailed {
+            Text("Your goals could not be loaded. Tap to open Goals.")
+                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+        } else {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Loading your goals…").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func detail(_ goal: GoalDto) -> String {
+        var parts = ["\(goal.progressPercent)%"]
+        if let deadline = goal.deadline {
+            parts.append(deadline < Date()
+                         ? "deadline was \(deadline.formatted(date: .abbreviated, time: .omitted))"
+                         : "by \(deadline.formatted(date: .abbreviated, time: .omitted))")
+        }
+        if goal.streakCurrentDays > 0 {
+            parts.append("\(goal.streakCurrentDays)-day streak")
+        }
+        return parts.joined(separator: " · ")
     }
 }
