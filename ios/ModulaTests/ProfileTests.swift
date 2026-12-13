@@ -565,3 +565,52 @@ final class MessageTimelineTests: XCTestCase {
         XCTAssertNil(MessageTimeline.status(for: .failed))
     }
 }
+
+final class VideoFaults1213Tests: XCTestCase {
+    func testIdentityRoutesAreHandleFirstEverywhere() {
+        // 2026-12-13 video: a story tap passed the account id where the
+        // identity endpoint resolves handles, landing on not found.
+        let author = SocialAuthor(id: "account-1", handle: "modula.digital", displayName: "Andrei", avatarURL: nil)
+        XCTAssertEqual(author.routeID, "modula.digital")
+        XCTAssertEqual(ProfileIdentity.resolving(routeUserID: author.routeID), .handle("modula.digital"))
+        XCTAssertEqual(SocialAuthor(id: "a", handle: "", displayName: "A", avatarURL: nil).routeID, "a")
+        XCTAssertEqual(ConversationParticipant(id: "account-2", handle: "nicola", displayName: "Nicola", avatarURL: nil).routeID, "nicola")
+        XCTAssertEqual(ConversationParticipant(id: "a", handle: "", displayName: "A", avatarURL: nil).routeID, "a")
+        XCTAssertEqual(ActivityActor(id: "account-3", handle: "ana", displayName: "Ana", avatarURL: nil).routeID, "ana")
+        XCTAssertEqual(ActivitySubject(kind: .profile, id: "account-4", title: nil, handle: "sam").routeID, "sam")
+        XCTAssertEqual(ActivitySubject(kind: .profile, id: "account-4", title: nil).routeID, "account-4")
+    }
+
+    func testSharePeopleRowReservesLoadedHeight() {
+        // One height empty or loaded, growing with type, never shrinking.
+        let sizes: [DynamicTypeSize] = [.large, .xLarge, .xxLarge, .xxxLarge, .accessibility1, .accessibility5]
+        let heights = sizes.map { ShareSheetLayout.peopleHeight(dynamicTypeSize: $0) }
+        XCTAssertEqual(heights, heights.sorted())
+        XCTAssertGreaterThanOrEqual(heights[0], 58 + 6 + 32)
+    }
+
+    @MainActor
+    func testDockAndTabReservedOnceWithClearance() {
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility1] {
+            let m = ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: size, accessoryVisible: true)
+            // Tab capsule + offset + dock + gap, exactly once; screens
+            // that override the margin add only optical clearance to it.
+            XCTAssertEqual(m.reservedBottomHeight,
+                           ShellTabBarMetrics.barHeight(for: size) + ShellTabBarMetrics.bottomOffset
+                               + ShellTabBarMetrics.accessoryBarHeight(for: size) + ShellTabBarMetrics.accessoryGap)
+            XCTAssertEqual(m.contentBottomInset, m.opticalClearance)
+            XCTAssertGreaterThan(m.reservedBottomHeight + m.opticalClearance, m.reservedBottomHeight)
+        }
+        // The old fixed Settings margin was short of the docked chrome.
+        let large = ShellChromeMetrics.resolve(policy: policy, accessoryVisible: true)
+        XCTAssertGreaterThan(large.reservedBottomHeight + large.opticalClearance, 120)
+    }
+
+    func testOneIdentityMenuKeepsEveryRealAction() {
+        let other = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(isOwn: false), isOwn: false)
+        XCTAssertEqual((other.row + other.sections.flatMap { $0 }).map(\.id),
+                       ["share", "copy-link", "mute", "block", "report"])
+        XCTAssertTrue((other.row + other.sections.flatMap { $0 }).allSatisfy { !$0.title.contains("Profile") })
+    }
+}

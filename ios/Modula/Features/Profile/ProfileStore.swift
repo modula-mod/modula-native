@@ -166,7 +166,7 @@ final class ProfileStore {
             if hasContent {
                 state.loadState = .loaded
                 sessions[key] = state
-                actionError = "Profile could not be refreshed."
+                actionError = "Identity could not be refreshed."
             } else {
                 state.loadState = .notFound
                 state.profile = nil
@@ -192,13 +192,13 @@ final class ProfileStore {
             }
         } catch {
             // Pull-to-refresh used to cancel its own request (the refresh task is torn down
-            // when the view re-renders), which surfaced as a bogus "Unable to load profile."
+            // when the view re-renders), which surfaced as a bogus "Unable to load identity."
             // Cancellation and transient failures over cached content are silent.
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
             #if DEBUG
             print("[Profile] refresh failed (\(cancelled ? "cancelled" : "error")): \(error)")
             #endif
-            let message = "Unable to load profile."
+            let message = "Unable to load identity."
             if hasContent || cancelled {
                 state.loadState = hasContent ? .loaded : .idle
                 sessions[key] = state
@@ -425,7 +425,7 @@ final class ProfileStore {
             sessions[key] = state
             HapticEngine.shared.play(.mediumImpact)
         } catch {
-            actionError = "Could not block this profile."
+            actionError = "Could not block this identity."
             HapticEngine.shared.play(.failure)
         }
     }
@@ -437,7 +437,7 @@ final class ProfileStore {
             try await repository.mute(profileID: profile.id)
             HapticEngine.shared.play(.mediumImpact)
         } catch {
-            actionError = "Could not mute this profile."
+            actionError = "Could not mute this identity."
             HapticEngine.shared.play(.failure)
         }
     }
@@ -451,7 +451,7 @@ final class ProfileStore {
             HapticEngine.shared.play(.mediumImpact)
             return true
         } catch {
-            actionError = "Could not mute this profile."
+            actionError = "Could not mute this identity."
             HapticEngine.shared.play(.failure)
             return false
         }
@@ -478,7 +478,7 @@ final class ProfileStore {
             HapticEngine.shared.play(.mediumImpact)
             return true
         } catch {
-            actionError = "Could not block this profile."
+            actionError = "Could not block this identity."
             HapticEngine.shared.play(.failure)
             return false
         }
@@ -518,7 +518,7 @@ final class ProfileStore {
         }
         var draft = ProfileEditDraft.from(profile)
         var status: ProfileEditingState.Status = .idle
-        // Restore an autosaved draft for this profile version (survives relaunch).
+        // Restore an autosaved draft for this identity version (survives relaunch).
         if let data = UserDefaults.standard.data(forKey: Self.draftKey(profile)),
            let saved = try? JSONDecoder().decode(AutosavedDraft.self, from: data),
            saved.version == profile.version {
@@ -598,7 +598,7 @@ final class ProfileStore {
             return false
         } catch {
             editing.status = .failed
-            editing.error = "Could not save profile."
+            editing.error = "Could not save identity."
             HapticEngine.shared.play(.failure)
             return false
         }

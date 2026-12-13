@@ -181,8 +181,11 @@ struct HomeView: View {
             }
         }
         .overlay(alignment: .bottom) {
+            // Companion rests with the hero only: once the feed is what
+            // fills the screen it steps away, so it can never cover a
+            // post action (2026-12-13 video: bookmark under the Moliboo).
             if visibleSections.contains(.moliboo) {
-                HomeMascotCompanion(hidden: commentsPost != nil || editingHome)
+                HomeMascotCompanion(hidden: commentsPost != nil || editingHome || feedSwitcherCollapsed)
                     .padding(.horizontal, 8)
                     .frame(height: 260)
                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -3692,14 +3695,18 @@ private extension View {
     /// screen while shrinking.
     @ViewBuilder
     func modulaPinnedTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        // One full-width backdrop on every OS (2026-12-13 video: the
+        // iOS 26 safeAreaBar had none, so the centred Following pill
+        // floated bare over post text passing underneath). The bar
+        // content is centred in a full-width strip; the shared edge
+        // blur holds through it and fades below.
+        let strip = bar()
+            .frame(maxWidth: .infinity)
+            .background { ModulaEdgeBlur(edge: .top, solid: 0.65).padding(.bottom, -ModulaEdgeBlur.restingFade) }
         if #available(iOS 26.0, *) {
-            let content = bar()
-            self.safeAreaBar(edge: .top, spacing: 0) { content }
+            self.safeAreaBar(edge: .top, spacing: 0) { strip }
         } else {
-            let content = bar()
-            self.safeAreaInset(edge: .top, spacing: 0) {
-                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
-            }
+            self.safeAreaInset(edge: .top, spacing: 0) { strip }
         }
     }
 }

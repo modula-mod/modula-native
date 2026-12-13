@@ -78,6 +78,14 @@ struct ActivitySubject: Hashable, Sendable {
     let kind: ActivitySubjectKind
     let id: String
     let title: String?
+    /// Handle when the payload carries one. Identity routes resolve
+    /// handles; an account id alone landed on Identity not found.
+    var handle: String? = nil
+
+    var routeID: String {
+        guard let handle, !handle.isEmpty else { return id }
+        return handle
+    }
 }
 
 struct ActivityPreview: Hashable, Sendable {

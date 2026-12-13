@@ -407,11 +407,13 @@ enum ActivityPayloadDecoder {
             return ActivitySubject(kind: .module, id: moduleId, title: value["preview"]?.string)
         }
         if let profileId = value["profileId"]?.string ?? value["targetAccountId"]?.string {
-            return ActivitySubject(kind: .profile, id: profileId, title: nil)
+            return ActivitySubject(kind: .profile, id: profileId, title: nil,
+                                   handle: value["profileHandle"]?.string ?? value["targetHandle"]?.string ?? value["handle"]?.string)
         }
         if let subject = value["subject"], let id = subject["id"]?.string {
             let kind = ActivitySubjectKind(rawValue: subject["kind"]?.string ?? subject["type"]?.string ?? "system") ?? .system
-            return ActivitySubject(kind: kind, id: id, title: subject["title"]?.string)
+            return ActivitySubject(kind: kind, id: id, title: subject["title"]?.string,
+                                   handle: subject["handle"]?.string ?? subject["primaryHandle"]?.string)
         }
         return nil
     }
@@ -426,7 +428,7 @@ enum ActivityPayloadDecoder {
         if let subject {
             switch subject.kind {
             case .post, .comment: return .post(subject.id)
-            case .profile: return .profile(subject.id)
+            case .profile: return .profile(subject.routeID)
             case .module: return .module(subject.id)
             case .request: return .activityRequests
             case .team, .system: break
@@ -435,9 +437,9 @@ enum ActivityPayloadDecoder {
         if let postId = value["postId"]?.string { return .post(postId) }
         if let moduleId = value["moduleId"]?.string { return .module(moduleId) }
         if kind == .follow || kind == .followAccepted, let actor {
-            return .profile(actor.id)
+            return .profile(actor.routeID)
         }
-        if let actor, kind == .mention { return .profile(actor.id) }
+        if let actor, kind == .mention { return .profile(actor.routeID) }
         return .none
     }
 

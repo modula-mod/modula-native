@@ -128,7 +128,7 @@ struct MolibooWorldView: View {
             }
         }
     }
-    enum Route: Hashable { case studio, inventory, photo, preview(String), districts, cards, settings }
+    enum Route: Hashable { case studio, inventory, photo, together, preview(String), districts, cards, settings }
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
@@ -1489,6 +1489,23 @@ struct MolibooWorldView: View {
             MolibooGoalsSummaryCard(client: app.client, goalsSheetOpen: showGoalsSheet) { showGoalsSheet = true }
             Text("Activities").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooActionGrid(life: life, asleep: careState.asleep, columns: 4) { performAction($0) }
+            Button { route = .together } label: {
+                HStack(spacing: ModulaSpacing.sm) {
+                    Image(systemName: "heart.circle.fill")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Together").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        Text("Your day noticed, tiny rituals, keepsakes, dress rehearsal and a photo.")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(ModulaSpacing.sm)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("world.together.open")
             Text("Mini-games").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooGamesRow { game = $0 }
             Text("How are you feeling?").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
@@ -1532,6 +1549,14 @@ struct MolibooWorldView: View {
 
     /// Runs a care action through the shared store and shows the pet's reaction (pose, pulse, speech, haptic).
     private func performAction(_ a: MolibooCareAction) {
+        // Opening a camera is not care done: photo records nothing,
+        // celebrates nothing and logs no moment here. A picture really
+        // made in Together records the action at that moment.
+        if a == .photo {
+            if residentState.isResident { route = .photo }
+            else { flash("Your Moliboo is not here yet.") }
+            return
+        }
         switch care.perform(a, for: careID, name: displayName) {
         case .done(let line):
             // Only a completed local action is recorded server-side, and
@@ -1554,7 +1579,6 @@ struct MolibooWorldView: View {
             }
             stage.react(a == .nap ? (careState.asleep ? .sleepy : .happy) : a.reaction, allowed: motionAllowed)
             say(line)
-            if a == .photo { route = .photo }
         case .blocked(let why):
             HapticEngine.shared.play(.warning)
             flash(why)
@@ -1616,6 +1640,40 @@ struct MolibooWorldView: View {
             if let resident { MolibooResidentPhotoView(resident: resident) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
         case .preview(let id):
             if let kind = ModulaMascotKind(rawValue: id) { MolibooCharacterDetailView(kind: kind) } else { ContentUnavailableView("Not yet available", systemImage: "sparkles") }
+        case .together:
+            if let resident {
+                MolibooTogetherView(resident: resident, outfit: residentOutfit, family: residentFamily,
+                                    homeScene: residentScene, life: care.life(for: careID),
+                                    bonding: bondingStore?.state,
+                                    // Server-confirmed only, mapped directly:
+                                    // focusSession.reachability falls back to
+                                    // .online whenever reachabilityKind is
+                                    // nil, and nil covers a confirmed offline
+                                    // read-back as well as no read-back at
+                                    // all — so either way Together shows no
+                                    // Focus row rather than claiming Online
+                                    // Focus for someone the server says is
+                                    // offline.
+                                    confirmedFocusKind: ModulaFocus.reachabilityKind(
+                                        for: focusSession.focus?.effectiveStatus),
+                                    // One resolved fence set, Home's own
+                                    // rules: Invisible fences exactly as Do
+                                    // Not Disturb does, and reduceMotion is
+                                    // the system setting or the in-app choice.
+                                    fences: MolibooTogetherFences(
+                                        quiet: focusKind == .doNotDisturb
+                                            || focusKind == .invisible
+                                            || focusSession.quietActive(now: Date()),
+                                        focusPosture: currentMode == .focus,
+                                        resting: stage.dozing || careState.asleep,
+                                        reduceMotion: reduceMotion),
+                                    onPhotoMade: {
+                                        _ = care.perform(.photo, for: careID, name: displayName)
+                                    })
+                    // A resident change can never leave a previous
+                    // figure, picture or game standing.
+                    .id(resident.registryID)
+            } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "heart") }
         case .districts: MolibooDistrictsView(resident: resident)
         case .cards: MolibooCardsHomeView()
         case .settings: MolibooSettingsView()
