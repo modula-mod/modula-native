@@ -403,11 +403,17 @@ final class CommandExecutionTests: XCTestCase {
         )
         XCTAssertEqual(presented, .composer(.post))
 
+        navigation.spatialEnabledOverride = true
         XCTAssertEqual(
             CommandExecutor.perform(.searchStart(query: "andrei"), navigation: navigation, present: present),
             .executed
         )
-        XCTAssertEqual(navigation.currentRoute, .search(.root("andrei")))
+        // Search opens the full-body panel over the current route with
+        // the query handed off; it never pushes (doctrine).
+        XCTAssertTrue(navigation.spatial.isSearchOpen)
+        XCTAssertEqual(navigation.spatialSearchRoute, .root("andrei"))
+        XCTAssertEqual(navigation.currentRoute, .home("following"))
+        navigation.close()
 
         XCTAssertEqual(
             CommandExecutor.perform(.settingsOpen(.appearance(.root)), navigation: navigation, present: present),

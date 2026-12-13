@@ -742,9 +742,16 @@ final class AppEnvironment {
     /// On landing with PR #511, these two removals fold into that PR's
     /// central `AccountScopedDefaultsPurge` lists.
     private func purgeAccountScopedFiles() {
-        for domain: PrivateFileStore.Domain in [.drafts, .draftMedia, .collections, .molibooOwnership] {
+        for domain: PrivateFileStore.Domain in [.drafts, .draftMedia, .molibooOwnership] {
             try? PrivateFileStore(domain: domain).removeAllFiles()
         }
+        // Collections are not in the loop above: their writes are
+        // serialised by the store's persist gate, so the deletion has
+        // to go through that gate too — deleting the domain from
+        // outside it could be undone by a failing write in flight
+        // restoring the previous bytes it read before the purge
+        // (PR #727 review B1b).
+        collections.purgeFilesForAccountChange()
         try? moduleActivation.store.purgeAllAccounts()
         // Downloaded themes are the departing identity's installs: bytes,
         // applied state and the in-memory palette all go, so the next

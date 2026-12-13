@@ -9,6 +9,7 @@ struct ProfileView: View {
     @Environment(\.trailingInteractionInset) private var trailingInteractionInset
     @Environment(\.leadingInteractionInset) private var leadingInteractionInset
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
+    @Environment(\.spatialSheetContext) private var spatialSheet
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var profileTypeSize
     @State private var headerProgress: CGFloat = 0
@@ -61,6 +62,12 @@ struct ProfileView: View {
     private var identity: ProfileIdentity {
         .resolving(routeUserID: userID)
     }
+
+    /// The identity panel's root and nowhere else: there the page is
+    /// clear over the shared frost and its sticky header frosts in that
+    /// material. Pushed, in its tab, or inside another panel it is the
+    /// canvas page it always was.
+    private var isIdentityPanelRoot: Bool { spatialSheet?.isIdentityPanelRoot == true }
 
     private var accountHandle: String? {
         app.auth.account?.primaryHandle
@@ -330,9 +337,17 @@ struct ProfileView: View {
                         .modulaScrollsToTopOnReselect(.profile)
                     // Crash fix (30 Nov logs): type-erased so the chrome's concrete view type stays shallow.
                     AnyView(content)
-                        .padding(.top, -(ProfileFullBleedMetrics.windowSafeAreaTop + 44))
-                        // Clear the tab bar + home indicator so the last post never hides under chrome.
-                        .padding(.bottom, shellChromeMetrics.contentBottomInset + 64)
+                        // One bottom inset, from the metrics: in a tab
+                        // RootView already reserves the whole floating
+                        // chrome as scroll margin, so this is only the
+                        // optical clearance its contract asks screens
+                        // for; in the panel, which covers the chrome, it
+                        // is that same clearance above the home
+                        // indicator. The old +64 here plus a 96 pt bottom
+                        // content margin counted the bar twice more and,
+                        // by setting its own margin, also replaced
+                        // RootView's real one.
+                        .padding(.bottom, shellChromeMetrics.contentBottomInset)
                 }
             }
             .modulaSoftScrollEdge()
@@ -365,11 +380,18 @@ struct ProfileView: View {
                     offset: context.geometry.contentOffset.y + context.geometry.contentInsets.top
                 )
             }
-            // Spinner sits below the header (not in the status bar): content is pulled up
-            // by the same amount it's inset, so the cover still bleeds to the top edge.
-            .contentMargins(.top, ProfileFullBleedMetrics.windowSafeAreaTop + 44, for: .scrollContent)
-            // Last post clears the floating tab bar.
-            .contentMargins(.bottom, 96, for: .scrollContent)
+            // No top content margin, and no negative padding cancelling
+            // one (Andrei's 2026-12-13 video): that pair put the refresh
+            // control in the inset band the full-bleed cover was drawn
+            // over, so the cover stretched across the spinner and, at
+            // the trigger, the control's inset change dropped the cover
+            // a safe area for a few frames -- the flat grey band, then a
+            // snap back, with no spinner ever seen. The cover rests at
+            // the scroll view's true top (`ignoresSafeArea` below), a
+            // pull reveals the system spinner's band continuously above
+            // a bounded cover stretch, and nothing re-anchors at the
+            // threshold. The bottom margin is RootView's in a tab and
+            // nobody's in the panel; this page sets neither.
             .refreshable {
                 // Own task so the refresh control tearing down can't cancel the request.
                 await Task { await refreshCurrent() }.value
@@ -395,22 +417,12 @@ struct ProfileView: View {
             }
             #endif
 
-            // One progressive top blur for the whole page: strongest at the very top, fading to
-            // clear, identical at rest and while scrolling. When the tabs pin it simply grows to
-            // sit under them; the tabs are drawn above it, crisp on their own glass.
-            ModulaEdgeBlur(
-                edge: .top,
-                extendsIntoSafeArea: false,
-                solid: 0.45,
-                reduceTransparency: navReduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
-            )
-            .frame(height: ProfileFullBleedMetrics.windowSafeAreaTop + 44
-                    + (shelfPinned ? ModulaEdgeBlur.pinnedShelfExtent : ModulaEdgeBlur.restingFade))
-            // The cover bleeds to the top edge at rest: the blur only fades in once the cover's
-            // bottom scrolls up under the header (Andy t195u).
-            .opacity(shelfPinned ? 1 : topBlurOpacity)
-            .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.2), value: shelfPinned)
-
+            // One progressive top blur for the whole page: held at full
+            // strength through everything the header occupies, then
+            // fading to clear below it. When the tabs pin it simply grows
+            // to sit under them; the tabs are drawn above it, crisp on
+            // their own glass.
+            headerBlur
             if shelfPinned, let profile {
                 shelfBar(profile, floating: true)
                     .padding(.top, ProfileFullBleedMetrics.windowSafeAreaTop + 44)
@@ -427,7 +439,7 @@ struct ProfileView: View {
         // the two copies coincide exactly (both tops at windowSafeAreaTop + 44).
         .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.2), value: shelfPinned)
         .ignoresSafeArea(edges: .top)
-        .modulaCanvas()
+        .modifier(ProfileRootBackgroundModifier(clear: isIdentityPanelRoot))
         .environment(\.profileAccentColor, profile?.presentation.accent?.color)
         .modulaImmersiveSystemNavigation()
         .modulaSpatialSheetClose()
@@ -503,11 +515,53 @@ struct ProfileView: View {
         }
     }
 
+    /// The sticky header's backdrop. Two surfaces, one geometry: on the
+    /// canvas page the shared edge blur settling into the canvas; at the
+    /// identity panel's root the panel's own frost, ramp-masked the way
+    /// the Accessories region masks it -- a canvas edge blur there would
+    /// settle to a near-opaque canvas slab over the frost, worst on OLED
+    /// and the tinted themes. Either way the hold covers the safe area,
+    /// the bar and the pinned shelf when it is there, so nothing scrolling
+    /// under the sticky name stays legible through it, and the fade is
+    /// only the strip below. Reduce Transparency is opaque in both.
+    private var headerBlur: some View {
+        let header = ProfileFullBleedMetrics.windowSafeAreaTop + 44
+        let protectedHeight = header + (shelfPinned ? 54 : 0)
+        let totalHeight = header + (shelfPinned ? ModulaEdgeBlur.pinnedShelfExtent
+                                                : ModulaEdgeBlur.restingFade)
+        let solid = ProfileScrollMath.headerSolidFraction(protectedHeight: protectedHeight,
+                                                          totalHeight: totalHeight)
+        let reduceTransparency = navReduceTransparency
+            || app.appearance.contrastTransparency == .reduceTransparency
+        return Group {
+            if isIdentityPanelRoot {
+                let stops = ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.materialStops(), solid: solid)
+                FullBodyPanelBackdrop(reduceTransparency: reduceTransparency)
+                    .mask {
+                        LinearGradient(
+                            stops: stops.map { Gradient.Stop(color: .black.opacity($0.opacity),
+                                                             location: $0.location) },
+                            startPoint: .top, endPoint: .bottom)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else {
+                ModulaEdgeBlur(edge: .top, extendsIntoSafeArea: false, solid: solid,
+                               reduceTransparency: reduceTransparency)
+            }
+        }
+        .frame(height: totalHeight)
+        // The cover bleeds to the top edge at rest: the blur only fades in once the cover's
+        // bottom scrolls up under the header (Andy t195u).
+        .opacity(shelfPinned ? 1 : topBlurOpacity)
+        .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.2), value: shelfPinned)
+    }
+
     /// 0 at rest (cover fully visible) → 1 over a short 24 pt range once the cover's bottom
     /// reaches the bottom of the header bar.
     private var topBlurOpacity: CGFloat {
         let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
-        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: false)
+        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: profileTypeSize.isAccessibilitySize)
         let start = cover - (safeTop + 44)
         return min(max((scrollOffset - start) / 24, 0), 1)
     }
@@ -516,7 +570,7 @@ struct ProfileView: View {
     /// no geometry, so the avatar can't leave its notch.
     private var heroAvatarOpacity: Double {
         let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
-        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: false)
+        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: profileTypeSize.isAccessibilitySize)
         let avatar = ProfileIdentityMetrics.avatarSize(sizeClass: sizeClass)
         let avatarTop = cover - ProfileIdentityMetrics.overlap(avatarSize: avatar)
         let start = avatarTop - (safeTop + 44)
@@ -526,7 +580,7 @@ struct ProfileView: View {
     /// Offset past which `navBarProgress` is fully 1 (nothing above it changes the header).
     private var navBarBandEnd: CGFloat {
         let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
-        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: false)
+        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: profileTypeSize.isAccessibilitySize)
         let avatar = ProfileIdentityMetrics.avatarSize(sizeClass: sizeClass)
         return cover + 24 + 0 * avatar - (safeTop + 44) + 36
     }
@@ -536,7 +590,7 @@ struct ProfileView: View {
         // The big name sits just under the avatar, below the cover. Only once it has
         // scrolled up under the header bar does the compact avatar + name fade in.
         let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
-        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: false)
+        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: profileTypeSize.isAccessibilitySize)
         let avatar = ProfileIdentityMetrics.avatarSize(sizeClass: sizeClass)
         // Name now sits beside the avatar, just under the cover edge.
         let nameY = cover + 24 + 0 * avatar
@@ -839,9 +893,8 @@ struct ProfileView: View {
                 coverColour: profile.coverColour,
                 tint: heroTint,
                 scrollProgress: headerProgress,
-                // This scroll view insets its content by the header (contentMargins) and pulls it
-                // back up, so at rest the cover sits at -(safeTop + 44) in `.scrollView` space.
-                scrollRestOffset: ProfileFullBleedMetrics.windowSafeAreaTop + 44,
+                // At rest the cover sits at the scroll view's true top,
+                // so its resting offset is the default 0.
                 pocketCenterX: ModulaLayout.contentInset + avatarSize / 2,
                 pocketRadius: ProfileIdentityMetrics.carveRadius(avatarSize: avatarSize),
                 onTap: { openCoverViewer(profile) },
@@ -1193,9 +1246,11 @@ struct ProfileView: View {
             if pinned != shelfPinned { shelfPinned = pinned }
         }
         .opacity(floating || !shelfPinned ? 1 : 0)
-        // No manual pin offset: the LazyVStack's pinned section header already rests at the
-        // scroll view's top content margin (status bar + 44, i.e. right under the top bar).
-        // The old offset was added on top of that, which parked the tabs ~100pt too low.
+        // No manual pin offset, and no top content margin for the pinned
+        // section header to rest at: this copy only reports its real
+        // position and hides at the pin line, where the floating copy
+        // above the scroll view takes over at status bar + 44. Where the
+        // invisible pinned header itself parks cannot move either copy.
         .zIndex(1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.tabs")
@@ -2642,6 +2697,27 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
 
 
 
+
+/// The identity page's own background: the canvas everywhere, except
+/// the identity panel's root, where it paints nothing so the shared
+/// panel frost shows between the cover and the cards. The scroll
+/// content background is hidden in both, and the soft scroll edge is
+/// asked for in both, so clear is a colour decision, never a second
+/// scroll configuration.
+private struct ProfileRootBackgroundModifier: ViewModifier {
+    let clear: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if clear {
+            content
+                .scrollContentBackground(.hidden)
+                .modulaSoftScrollEdge()
+        } else {
+            content.modulaCanvas()
+        }
+    }
+}
 
 /// The system top scroll-edge blur also covered the pinned tabs (they sit right under the
 /// bar); Profile draws its own strip behind the bar + tabs instead.

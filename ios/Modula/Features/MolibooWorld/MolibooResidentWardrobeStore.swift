@@ -42,13 +42,14 @@ final class MolibooResidentWardrobeStore {
         record.flatMap { $0.registryID == registryID ? $0 : nil }
     }
 
-    func outfit(registryID: String, family: String) -> ResidentOutfit {
+    func outfit(registryID: String, family: String, spriteFamily: String? = nil) -> ResidentOutfit {
         guard let held = held(registryID) else { return .bare }
         var items: [ResidentWearableSlot: String] = [:]
         for (slot, id) in held.items {
             if let slot = ResidentWearableSlot(rawValue: slot) { items[slot] = id }
         }
-        return ResidentOutfit(items: items).sanitised(family: family)
+        return MolibooResidentWardrobeOffering.sanitised(
+            ResidentOutfit(items: items), rigFamily: family, spriteFamily: spriteFamily)
     }
 
     /// Raw values are the shipped ones for Studio, Meadow and Library,
@@ -71,13 +72,33 @@ final class MolibooResidentWardrobeStore {
         persist()
     }
 
+    /// Toggle one offered piece, whichever renderer draws it. The
+    /// piece must be in the catalogue this body is really offered, so
+    /// a stale card can never save boots onto a wisp.
+    func toggle(piece: MolibooWardrobePiece, registryID: String, family: String,
+                spriteFamily: String? = nil) {
+        guard accountID != nil,
+              MolibooResidentWardrobeOffering.pieces(rigFamily: family, spriteFamily: spriteFamily)
+                .contains(piece) else { return }
+        var next = held(registryID) ?? Record(registryID: registryID)
+        if next.items[piece.slot.rawValue] == piece.id {
+            next.items[piece.slot.rawValue] = nil
+        } else {
+            next.items[piece.slot.rawValue] = piece.id
+        }
+        record = next
+        persist()
+    }
+
     /// Wear a whole look at once. Sanitised here again, so a stale or
     /// lying preset can never put boots on a wisp.
-    func apply(outfit: ResidentOutfit, registryID: String, family: String) {
+    func apply(outfit: ResidentOutfit, registryID: String, family: String,
+               spriteFamily: String? = nil) {
         guard accountID != nil else { return }
         var next = held(registryID) ?? Record(registryID: registryID)
         next.items = Dictionary(uniqueKeysWithValues:
-            outfit.sanitised(family: family).items.map { ($0.key.rawValue, $0.value) })
+            MolibooResidentWardrobeOffering.sanitised(outfit, rigFamily: family, spriteFamily: spriteFamily)
+                .items.map { ($0.key.rawValue, $0.value) })
         record = next
         persist()
     }

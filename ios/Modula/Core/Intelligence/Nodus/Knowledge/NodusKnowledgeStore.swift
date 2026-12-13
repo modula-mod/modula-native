@@ -152,7 +152,10 @@ actor NodusKnowledgeStore {
             ))
         }
         if !state.collections.contains(where: { $0.id == Self.myKnowledgeCollectionID }) {
-            let now = Date()
+            // Whole seconds: the file is ISO8601, which drops fractional
+            // seconds, so a fractional seed never equalled itself after
+            // a relaunch.
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
             state.collections.append(NodusKnowledgeCollection(
                 id: Self.myKnowledgeCollectionID, name: "My Knowledge", kind: .user,
                 createdAt: now, updatedAt: now, version: nil, sourceCommit: nil,

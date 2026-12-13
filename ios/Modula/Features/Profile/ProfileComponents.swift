@@ -3,6 +3,53 @@ import UIKit
 
 // MARK: - Cover
 
+/// The identity page's scroll maths, pure so the pull and the sticky
+/// header can be held by tests instead of by a phone video alone
+/// (Andrei, 2026-12-13: long pulls ballooned the cover, no spinner was
+/// ever visible, a flat grey band flashed at the refresh threshold, and
+/// the handle ghosted through the sticky name).
+enum ProfileScrollMath {
+    /// How much of a pull the cover itself takes as stretch. The panels'
+    /// rubber band, reused: the first points give, then it stiffens, and
+    /// it never reaches `FullBodyPanelMath.rubberBandLimit`, however far
+    /// the finger goes. The cover used to take the whole pull one for one,
+    /// which is why it ballooned and painted over the refresh spinner
+    /// that lived in the band it was covering.
+    static func coverStretch(pull: CGFloat, reduceMotion: Bool) -> CGFloat {
+        guard !reduceMotion else { return 0 }
+        return FullBodyPanelMath.rubberBandedOvershoot(max(0, pull))
+    }
+
+    /// Bottom-anchored cover scale for a pull: exactly 1 at rest and
+    /// under Reduce Motion, bounded however hard the pull.
+    static func coverScale(pull: CGFloat, coverHeight: CGFloat, reduceMotion: Bool) -> CGFloat {
+        guard coverHeight > 0 else { return 1 }
+        return (coverHeight + coverStretch(pull: pull, reduceMotion: reduceMotion)) / coverHeight
+    }
+
+    /// The band a pull reveals above the cover, where the system refresh
+    /// spinner sits. It grows continuously with the finger from nothing
+    /// -- there is no threshold at which a band can suddenly appear,
+    /// which was the filmed grey flash: the old scroll view inset its
+    /// content by the header and pulled it back up by the same amount,
+    /// and the refresh control's own inset change re-anchored the cover
+    /// below the safe area for a few frames.
+    static func refreshBand(pull: CGFloat, reduceMotion: Bool) -> CGFloat {
+        max(0, pull) - coverStretch(pull: pull, reduceMotion: reduceMotion)
+    }
+
+    /// Fraction of the top blur held at full strength: everything the
+    /// header actually occupies, so the ramp only starts below it. This
+    /// was a fixed 0.45 of a height that includes the safe area, so the
+    /// blur was already decaying through the title band and the handle
+    /// scrolled legibly through the sticky name. Capped where the shared
+    /// ramp caps its hold, so a fade below always remains.
+    static func headerSolidFraction(protectedHeight: CGFloat, totalHeight: CGFloat) -> CGFloat {
+        guard totalHeight > 0 else { return 0 }
+        return min(max(protectedHeight / totalHeight, 0), 0.95)
+    }
+}
+
 struct ProfileCover: View {
     let coverURL: URL?
     let coverColour: String?
@@ -10,10 +57,9 @@ struct ProfileCover: View {
     var tint: Color? = nil
     var scrollProgress: CGFloat = 0
     var safeAreaTop: CGFloat = ProfileFullBleedMetrics.windowSafeAreaTop
-    /// Cover's resting minY in `.scrollView` space is `-scrollRestOffset` (0 for plain scroll
-    /// views like Edit Profile; header height when the scroll view uses top contentMargins).
-    /// Without it the parallax treated "at rest" as "scrolled" and slid the image down,
-    /// leaving a black strip above the cover.
+    /// Cover's resting minY in `.scrollView` space is `-scrollRestOffset`. The identity
+    /// page rests the cover at the scroll view's true top and passes 0, as does
+    /// every other host today; the offset remains for a host that really insets its content.
     var scrollRestOffset: CGFloat = 0
     var pocketCenterX: CGFloat? = nil
     var pocketRadius: CGFloat? = nil
@@ -114,13 +160,14 @@ struct ProfileCover: View {
             }
             .frame(width: width, height: coverHeight + stretch, alignment: .top)
             // Parallax: the hero drifts at ~40% of the scroll speed while the page scrolls up.
-            // Only the image layer moves: on pull-down it stretches up from its bottom edge
-            // (filling the gap above), on scroll-up it drifts at ~40% speed. The notch mask and
-            // the avatar sitting in it are untouched, so the avatar never scales or shifts.
+            // Only the image layer moves: on pull-down it stretches a bounded amount up from
+            // its bottom edge and the rest of the pull reveals the refresh band above it, on
+            // scroll-up it drifts at ~40% speed. The notch mask and the avatar sitting in it
+            // are untouched, so the avatar never scales or shifts.
             .visualEffect { [reduceMotion, coverHeight, scrollRestOffset] content, proxy in
                 let minY = proxy.frame(in: .scrollView).minY + scrollRestOffset
-                let pull = max(0, minY)
-                let scale = coverHeight > 0 ? (coverHeight + pull) / coverHeight : 1
+                let scale = ProfileScrollMath.coverScale(pull: max(0, minY), coverHeight: coverHeight,
+                                                         reduceMotion: reduceMotion)
                 return content
                     .scaleEffect(x: scale, y: scale, anchor: .bottom)
                     .offset(y: reduceMotion || minY >= 0 ? 0 : -minY * 0.4)
@@ -149,8 +196,9 @@ struct ProfileCover: View {
             }
         }
         .frame(height: coverHeight)
-        // Stretchy header: on pull-down the cover scales from its bottom edge to fill the gap
-        // (no blank strip). On scroll-up it stays sharp until it slides under the header bar,
+        // Stretchy header: on pull-down the cover scales a bounded amount from its bottom
+        // edge, revealing the spinner's band above it rather than painting over it.
+        // On scroll-up it stays sharp until it slides under the header bar,
         // then blurs progressively.
         .visualEffect { [reduceMotion, coverHeight, safeAreaTop, scrollRestOffset] content, proxy in
             let minY = proxy.frame(in: .scrollView).minY + scrollRestOffset

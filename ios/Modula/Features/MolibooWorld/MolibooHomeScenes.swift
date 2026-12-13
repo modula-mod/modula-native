@@ -214,14 +214,17 @@ struct MolibooSceneAmbience: View {
 struct MolibooHomeScenePicker: View {
     let scene: MolibooHomeScene
     let onScene: (MolibooHomeScene) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Scene").font(.headline)
+            Text("Scene").font(.headline).accessibilityAddTraits(.isHeader)
             Text("Where your Moliboo lives. Free, and you can change it any time.")
                 .font(.caption).foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
-                                GridItem(.flexible(), spacing: 12)],
+            LazyVGrid(columns: dynamicTypeSize.isAccessibilitySize
+                        ? [GridItem(.flexible(), spacing: 12)]
+                        : [GridItem(.flexible(), spacing: 12),
+                           GridItem(.flexible(), spacing: 12)],
                       alignment: .leading, spacing: 12) {
                 ForEach(MolibooHomeScene.allCases) { choice in
                     Button { onScene(choice) } label: {
@@ -237,24 +240,23 @@ struct MolibooHomeScenePicker: View {
                             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .stroke(scene == choice ? Color.accentColor : .clear, lineWidth: 2.4))
                             .overlay(alignment: .topTrailing) {
-                                if scene == choice {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.title3)
-                                        .foregroundStyle(Color.white, Color.accentColor)
-                                        .padding(6)
-                                        .accessibilityHidden(true)
-                                }
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(Color.white, Color.accentColor)
+                                    .padding(6)
+                                    .opacity(scene == choice ? 1 : 0)
+                                    .accessibilityHidden(true)
                             }
                             HStack(spacing: 5) {
                                 Text(choice.title).font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary).lineLimit(1)
-                                if scene == choice {
-                                    Text("Current").font(.caption2.weight(.bold))
-                                        .foregroundStyle(Color.accentColor)
-                                }
+                                Text("Current").font(.caption2.weight(.bold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .opacity(scene == choice ? 1 : 0)
+                                    .accessibilityHidden(scene != choice)
                             }
                             Text(choice.line).font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(2).frame(height: 30, alignment: .topLeading)
+                                .lineLimit(2, reservesSpace: true)
                         }
                     }
                     .buttonStyle(.plain)
