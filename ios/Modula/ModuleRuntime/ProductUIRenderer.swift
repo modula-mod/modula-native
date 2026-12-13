@@ -1545,37 +1545,72 @@ enum UtilityPanelLogic {
         return result.isFinite ? result : nil
     }
 
-    /// Shell-owned conversion table. Packages choose a category only; they
-    /// cannot supply factors, so a package cannot ship wrong arithmetic.
+    /// Canonical shell-owned converter categories. ProductUIDocument
+    /// admits exactly this list, so parser and renderer cannot drift.
+    /// The server ingest validator must carry the same list (separate
+    /// repo); packages choose a category only and cannot supply factors,
+    /// so a package cannot ship wrong arithmetic.
+    static let converterCategories = [
+        "length", "mass", "temperature", "volume", "area", "speed",
+        "time", "data", "pressure", "energy", "power", "angle",
+    ]
+
+    /// Linear tables: unit -> exact factor to the category base unit
+    /// (m, kg, L, m\u{00B2}, m/s, s, B, Pa, J, W, degree). Definitions, not
+    /// approximations: international foot/mile/pound, US gallon
+    /// (231 cubic inches), nautical mile, standard atmosphere, standard
+    /// gravity for psi and mechanical horsepower, thermochemical calorie,
+    /// SI decimal and IEC binary data units. Symbols are unique across
+    /// categories, so a unit pair belongs to at most one table.
+    private static let converterTables: [String: [(String, Double)]] = [
+        "length": [("m", 1), ("km", 1_000), ("cm", 0.01), ("mi", 1_609.344), ("ft", 0.3048)],
+        "mass": [("kg", 1), ("g", 0.001), ("lb", 0.45359237)],
+        "volume": [("L", 1), ("mL", 0.001), ("m\u{00B3}", 1_000),
+                   ("US gal", 3.785411784), ("US fl oz", 3.785411784 / 128)],
+        "area": [("m\u{00B2}", 1), ("km\u{00B2}", 1_000_000), ("ha", 10_000),
+                 ("acre", 43_560 * 0.3048 * 0.3048), ("ft\u{00B2}", 0.3048 * 0.3048)],
+        "speed": [("m/s", 1), ("km/h", 1_000.0 / 3_600), ("mph", 1_609.344 / 3_600),
+                  ("kn", 1_852.0 / 3_600)],
+        "time": [("s", 1), ("min", 60), ("h", 3_600), ("day", 86_400), ("week", 604_800)],
+        "data": [("B", 1), ("kB", 1_000), ("MB", 1_000_000), ("GB", 1_000_000_000),
+                 ("TB", 1_000_000_000_000), ("KiB", 1_024), ("MiB", 1_048_576),
+                 ("GiB", 1_073_741_824), ("TiB", 1_099_511_627_776)],
+        "pressure": [("Pa", 1), ("kPa", 1_000), ("MPa", 1_000_000), ("bar", 100_000),
+                     ("atm", 101_325), ("psi", 0.45359237 * 9.80665 / (0.0254 * 0.0254))],
+        "energy": [("J", 1), ("kJ", 1_000), ("cal", 4.184), ("kcal", 4_184), ("kWh", 3_600_000)],
+        "power": [("W", 1), ("kW", 1_000), ("MW", 1_000_000),
+                  ("hp (mech)", 550 * 0.3048 * 0.45359237 * 9.80665)],
+        "angle": [("\u{00B0}", 1), ("rad", 180 / Double.pi), ("grad", 0.9), ("turn", 360)],
+    ]
+
     static func units(for category: String) -> [String] {
-        switch category {
-        case "length": ["m", "km", "cm", "mi", "ft"]
-        case "mass": ["kg", "g", "lb"]
-        case "temperature": ["°C", "°F"]
-        default: []
-        }
+        if category == "temperature" { return ["\u{00B0}C", "\u{00B0}F"] }
+        return converterTables[category]?.map { $0.0 } ?? []
     }
 
     static func convert(_ value: Double, from: String, to: String) -> Double? {
         guard value.isFinite else { return nil }
-        if from == to { return value }
-        if from == "°C", to == "°F" {
-            let result = value * 9 / 5 + 32
+        if from == "\u{00B0}C" || from == "\u{00B0}F" || to == "\u{00B0}C" || to == "\u{00B0}F" {
+            if from == to { return value }
+            if from == "\u{00B0}C", to == "\u{00B0}F" {
+                let result = value * 9 / 5 + 32
+                return result.isFinite ? result : nil
+            }
+            if from == "\u{00B0}F", to == "\u{00B0}C" {
+                let result = (value - 32) * 5 / 9
+                return result.isFinite ? result : nil
+            }
+            return nil
+        }
+        // Both units must live in one table; unknown and cross-category
+        // pairs fail closed, including an unknown unit converted to itself.
+        for table in converterTables.values {
+            guard let source = table.first(where: { $0.0 == from })?.1 else { continue }
+            guard let target = table.first(where: { $0.0 == to })?.1 else { return nil }
+            let result = value * source / target
             return result.isFinite ? result : nil
         }
-        if from == "°F", to == "°C" {
-            let result = (value - 32) * 5 / 9
-            return result.isFinite ? result : nil
-        }
-        let factors: [String: Double] = [
-            "m": 1, "km": 1_000, "cm": 0.01, "mi": 1_609.344, "ft": 0.3048,
-            "kg": 1, "g": 0.001, "lb": 0.45359237,
-        ]
-        let length: Set<String> = ["m", "km", "cm", "mi", "ft"]
-        guard let source = factors[from], let target = factors[to],
-              length.contains(from) == length.contains(to) else { return nil }
-        let result = value * source / target
-        return result.isFinite ? result : nil
+        return nil
     }
 
     /// Bounded and always parseable back with `Double(_:)`: 12 significant

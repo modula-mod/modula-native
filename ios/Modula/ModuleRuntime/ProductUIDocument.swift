@@ -275,7 +275,7 @@ struct ProductUIDocument: Equatable, Sendable {
                 } else {
                     guard fields["presets"] == nil else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
                     if type == "utilityConverter" {
-                        guard ["length", "mass", "temperature"].contains(node["category"]?.string ?? "")
+                        guard UtilityPanelLogic.converterCategories.contains(node["category"]?.string ?? "")
                         else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
                     } else {
                         guard fields["category"] == nil else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }

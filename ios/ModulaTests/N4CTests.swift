@@ -6073,6 +6073,29 @@ final class UtilityPanelHostTests: XCTestCase {
         XCTAssertEqual(UtilityPanelLogic.convert(0, from: "°C", to: "°F"), 32)
         XCTAssertNil(UtilityPanelLogic.convert(.greatestFiniteMagnitude, from: "°C", to: "°F"))
         XCTAssertNil(UtilityPanelLogic.convert(1, from: "km", to: "kg"))
+        // Every admitted category renders units, symbols never repeat
+        // across categories, and definitions hold exactly.
+        XCTAssertEqual(UtilityPanelLogic.converterCategories.count, 12)
+        let allUnits = UtilityPanelLogic.converterCategories.flatMap { UtilityPanelLogic.units(for: $0) }
+        XCTAssertTrue(UtilityPanelLogic.converterCategories.allSatisfy { !UtilityPanelLogic.units(for: $0).isEmpty })
+        XCTAssertEqual(Set(allUnits).count, allUnits.count)
+        XCTAssertTrue(UtilityPanelLogic.units(for: "currency").isEmpty)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "US gal", to: "US fl oz") ?? 0, 128, accuracy: 1e-9)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "ha", to: "m\u{00B2}"), 10_000)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "acre", to: "ft\u{00B2}") ?? 0, 43_560, accuracy: 1e-6)
+        XCTAssertEqual(UtilityPanelLogic.convert(36, from: "km/h", to: "m/s") ?? 0, 10, accuracy: 1e-12)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "week", to: "day"), 7)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "GiB", to: "B"), 1_073_741_824)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "GB", to: "B"), 1_000_000_000)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "atm", to: "Pa"), 101_325)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "kWh", to: "kJ"), 3_600)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "hp (mech)", to: "W") ?? 0,
+                       745.6998715822702, accuracy: 1e-9)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "turn", to: "\u{00B0}"), 360)
+        XCTAssertEqual(UtilityPanelLogic.convert(Double.pi, from: "rad", to: "\u{00B0}") ?? 0, 180, accuracy: 1e-12)
+        XCTAssertNil(UtilityPanelLogic.convert(1, from: "L", to: "m\u{00B2}"))
+        XCTAssertNil(UtilityPanelLogic.convert(1, from: "unknown", to: "unknown"))
+        XCTAssertNil(UtilityPanelLogic.convert(.greatestFiniteMagnitude, from: "TB", to: "B"))
         XCTAssertEqual(UtilityPanelLogic.clock(61), "01:01")
         // Huge results stay bounded and parseable, and history drops whole
         // oldest lines rather than truncating one at the state cap.
@@ -6147,6 +6170,10 @@ final class UtilityPanelHostTests: XCTestCase {
         let conv: [String: Any] = ["id": "conv", "type": "utilityConverter", "category": "length"]
         XCTAssertNoThrow(try parse(frontend(children: [timer, calc, conv])))
         XCTAssertNoThrow(try parse(frontend(children: [], states: ["empty": timer])))
+        for category in UtilityPanelLogic.converterCategories {
+            var node = conv; node["category"] = category
+            XCTAssertNoThrow(try parse(frontend(children: [node])), category)
+        }
 
         func with(_ node: [String: Any], _ key: String, _ value: Any) -> [String: Any] {
             var copy = node; copy[key] = value; return copy
