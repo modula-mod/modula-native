@@ -12,11 +12,11 @@ final class ResidentWearablesTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         return try Data(contentsOf: repo.appending(path: path))
     }
-    private func rig(_ name: String) throws -> MolibooRig {
+    private func loadRig(_ name: String) throws -> MolibooRig {
         try MolibooRig.decode(repoFile("Tools/moliboo/rig/examples/\(name).rig.json"))
     }
     private func rigs() throws -> [MolibooRig] {
-        try ["floating-blob", "sprite-winged", "wisp-drop", "cub"].map(rig)
+        try ["floating-blob", "sprite-winged", "wisp-drop", "cub"].map(loadRig)
     }
     private func fullOutfit(_ family: String) -> ResidentOutfit {
         var items: [ResidentWearableSlot: String] = [:]
@@ -89,7 +89,7 @@ final class ResidentWearablesTests: XCTestCase {
     }
 
     func testAnchorMathsAndSilhouette() throws {
-        let rig = try rig("floating-blob")
+        let rig = try loadRig("floating-blob")
         let frame = MolibooRigEvaluator.evaluate(rig)
         var style = AliveMolibooFigureStyle(); style.scaleX = 1.08; style.scaleY = 0.94
         let head = try XCTUnwrap(ResidentWearableAnchors.world("headTop", rig: rig, frame: frame, style: style))
@@ -99,7 +99,7 @@ final class ResidentWearablesTests: XCTestCase {
                      "a floater has no foot bone to draw on")
         XCTAssertNotNil(ResidentWearableAnchors.world("handR", rig: rig, frame: frame, style: style))
         XCTAssertNotNil(ResidentWearableAnchors.world("waist", rig: rig, frame: frame, style: style))
-        let wisp = try rig("wisp-drop")
+        let wisp = try loadRig("wisp-drop")
         XCTAssertFalse((wisp.anchors ?? []).contains { $0.id.hasPrefix("hand") })
     }
 
