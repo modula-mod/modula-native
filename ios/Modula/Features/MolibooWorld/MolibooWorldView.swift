@@ -1,6 +1,27 @@
 import SwiftUI
 import UIKit
 
+/// Where the painted home art sits in its container, as pure numbers.
+///
+/// The art is taller than the screen and lifted, so its clear rug or
+/// clearing lands where the being stands. The lift is measured from
+/// the container's TOP, and the extra height is greater than the
+/// lift, so the art covers the container at every height: it starts
+/// `lift` points above the top and ends `overscan - lift` points
+/// below the bottom. The first cut put the taller image in a centred
+/// stack, which split the extra height between both ends and left
+/// the art ending 90pt above the bottom of a portrait iPhone
+/// (review 6321090676); the view below is top-leading and uses this
+/// frame exactly, so coverage does not depend on stack centring.
+enum MolibooHomeSceneGeometry {
+    static let lift: CGFloat = 260
+    static let overscan: CGFloat = 340
+    static func imageFrame(container: CGSize) -> CGRect {
+        CGRect(x: 0, y: -lift, width: container.width,
+               height: container.height + overscan)
+    }
+}
+
 /// MOL-03 Living World: the Moliboo home. Sits inside Modula's real navigation (Settings → Moliboo / modula://moliboo);
 /// its own floating nav is a section switcher, not a second tab bar. Character data comes from the shared registry,
 /// selection is the existing mascot kind key, care state is `MolibooCareStore`, Studio/Wardrobe are the Living Studio.
@@ -42,6 +63,7 @@ struct MolibooWorldView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
     /// Catalogue preview is LOCAL state only (A0 fix): no AppStorage,
     /// no kind key, nothing a resident surface can read.
     @State private var preview: MolibooCataloguePreview?
@@ -538,11 +560,34 @@ struct MolibooWorldView: View {
 
     // MARK: Header
 
+    /// The wordmark over painted art. In light themes the accent
+    /// letterforms read on all three scenes as they are. In dark
+    /// themes the wordmark is the original pastel artwork, and the
+    /// scenes do not go dark with the theme -- cream Studio shelves,
+    /// pale Meadow sky, lavender Library window -- so pastel sat on
+    /// pastel once the header blur went (review 6321090676). It gets
+    /// its own deep capsule instead: one floating mark, the same
+    /// width the bare 28pt logo had, no top strip and no blur back.
+    /// The buttons beside it keep the shared glass, which already
+    /// answers the scheme.
+    @ViewBuilder private var homeWordmark: some View {
+        if colorScheme == .dark {
+            MoliboosWordmark(height: 24, onDark: true)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Color(red: 0.07, green: 0.09, blue: 0.16).opacity(0.84),
+                            in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+        } else {
+            MoliboosWordmark(height: 28)
+        }
+    }
+
     private var header: some View {
         ModulaGlassGroup(spacing: 10) {
             ZStack {
                 // 28 pt keeps the centred logo clear of the 44 pt back / sparkle / more buttons on every iPhone width.
-                MoliboosWordmark(height: 28)
+                homeWordmark
                     .accessibilityIdentifier("world.logo")
                 HStack(spacing: 10) {
                     MolibooWorldBackButton()
@@ -641,7 +686,8 @@ struct MolibooWorldView: View {
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
                         // bounds, so they ran into the 248pt square's edges. Pad, apply, un-pad.
                         .padding(Self.waveRoom)
-                        .molibooRipple(trigger: rippleTick, origin: CGPoint(x: stageWidth / 2 + Self.waveRoom, y: 130 + Self.waveRoom))
+                        // 158, not the old 130: the same point on the figure, scaled from the 248pt square to the 300pt stage.
+                        .molibooRipple(trigger: rippleTick, origin: CGPoint(x: stageWidth / 2 + Self.waveRoom, y: 158 + Self.waveRoom))
                         .molibooJoyPulse(trigger: joyPulseTick, tint: stageAccent)
                         .padding(-Self.waveRoom)
                         .opacity(showWelcome ? 0 : 1)
@@ -719,26 +765,36 @@ struct MolibooWorldView: View {
     /// dimming compose on top exactly as they did on the card.
     private var homeSceneBleed: some View {
         GeometryReader { geo in
-            ZStack {
+            // Top-leading, and every layer sized outright: a centred
+            // stack would split the art's extra height between both
+            // ends and bare the bottom (MolibooHomeSceneGeometry).
+            let art = MolibooHomeSceneGeometry.imageFrame(container: geo.size)
+            ZStack(alignment: .topLeading) {
                 Color(uiColor: .systemBackground)
+                    .frame(width: geo.size.width, height: geo.size.height)
                 Image(residentScene.molibooHomeAssetName)
                     .resizable().interpolation(.high).scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height + 340)
-                    .offset(y: -260)
-                if let dnaSky { MolibooStageParticleField(sky: dnaSky) }
+                    .frame(width: art.width, height: art.height)
+                    .offset(y: art.minY)
+                if let dnaSky {
+                    MolibooStageParticleField(sky: dnaSky)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
                 // Care reflection (§1.2/§1.3): a companion whose care
                 // has lapsed sits in a little dimmer light — at most
                 // ~8 points of black, never a grey punishment world.
                 if careProfile.stageDimAmount > 0 {
                     Color.black.opacity(careProfile.stageDimAmount)
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
                 // Presence S3 (§2.1): Focus dims the home a step, on
                 // top of any care dimming — the two truths compose.
                 if modeEffects.stageDimAmount > 0 {
                     Color.black.opacity(modeEffects.stageDimAmount)
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()
         }
         .ignoresSafeArea()

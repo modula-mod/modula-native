@@ -320,7 +320,11 @@ struct MolibooDistrictsContent: View {
     private var districtTiles: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
+                // The All tile is fixed pastel, so its mark is fixed
+                // ink; the district tiles are a translucent accent
+                // over the theme and keep the primary colour.
                 districtTile(title: "All", accent: Color(red: 0.98, green: 0.89, blue: 0.86),
+                             icon: Color(red: 0.10, green: 0.16, blue: 0.28),
                              count: open.reduce(0) { $0 + $1.visibleCitizens.count },
                              selected: filterID == nil) { filterID = nil }
                     .accessibilityIdentifier("world.districts.filter.all")
@@ -336,12 +340,12 @@ struct MolibooDistrictsContent: View {
         }
     }
 
-    private func districtTile(title: String, accent: Color, count: Int,
+    private func districtTile(title: String, accent: Color, icon: Color = .primary, count: Int,
                               selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Image(systemName: "map").font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(icon)
                     .frame(width: 58, height: 52)
                     .background(accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)

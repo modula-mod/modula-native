@@ -64,25 +64,57 @@ enum MolibooWardrobeBrowse {
     }
 
     /// The looks this body can actually wear, at least two pieces each.
+    /// The line under a look is built from the SANITISED pieces, in
+    /// preset order, never written for the full preset: a wisp's
+    /// Garden is flowers and fireflies, and no capelet it cannot
+    /// wear is ever promised to it (review 6321090676).
     static func looks(family: String) -> [MolibooWardrobeLook] {
-        let presets: [(String, String, String, [ResidentWearableSlot: String])] = [
-            ("explorer", "Explorer", "Scarf, satchel and a warm light",
-             [.neck: "teal-explorer-scarf", .satchel: "compass-satchel",
-              .hand: "warm-hand-lantern", .feet: "cub-explorer-boots"]),
-            ("starlight", "Starlight", "A moon circlet and fireflies",
-             [.head: "lantern-moon-circlet", .back: "starlight-cape", .aura: "firefly-aura"]),
-            ("garden", "Garden", "Flowers and a cream capelet",
-             [.head: "mosslight-flower-crown", .body: "cream-capelet", .aura: "firefly-aura"]),
-            ("reader", "Reader", "Brass glasses, ready for the library",
-             [.face: "round-brass-glasses", .body: "cream-capelet", .satchel: "compass-satchel"]),
+        // Each piece carries the words it contributes to the line,
+        // so a piece the fit table refused takes its words with it.
+        let presets: [(String, String, [(ResidentWearableSlot, String, String)])] = [
+            ("explorer", "Explorer",
+             [(.neck, "teal-explorer-scarf", "a scarf"),
+              (.satchel, "compass-satchel", "a satchel"),
+              (.hand, "warm-hand-lantern", "a warm light"),
+              (.feet, "cub-explorer-boots", "boots")]),
+            ("starlight", "Starlight",
+             [(.head, "lantern-moon-circlet", "a moon circlet"),
+              (.back, "starlight-cape", "a starlight cape"),
+              (.aura, "firefly-aura", "fireflies")]),
+            ("garden", "Garden",
+             [(.head, "mosslight-flower-crown", "flowers"),
+              (.body, "cream-capelet", "a cream capelet"),
+              (.aura, "firefly-aura", "fireflies")]),
+            ("reader", "Reader",
+             [(.face, "round-brass-glasses", "brass glasses"),
+              (.body, "cream-capelet", "a cream capelet"),
+              (.satchel, "compass-satchel", "a satchel")]),
         ]
-        return presets.compactMap { id, title, line, items in
-            let outfit = ResidentOutfit(items: items).sanitised(family: family)
+        return presets.compactMap { id, title, pieces in
+            let outfit = ResidentOutfit(
+                items: Dictionary(uniqueKeysWithValues: pieces.map { ($0.0, $0.1) }))
+                .sanitised(family: family)
             guard outfit.items.count >= 2 else { return nil }
-            return MolibooWardrobeLook(id: id, title: title, line: line, outfit: outfit)
+            let words = pieces.filter { outfit.items[$0.0] == $0.1 }.map { $0.2 }
+            return MolibooWardrobeLook(id: id, title: title,
+                                       line: line(words), outfit: outfit)
         }
     }
+
+    /// "Flowers and fireflies", "A scarf, a satchel and a warm light".
+    private static func line(_ words: [String]) -> String {
+        guard let last = words.last else { return "" }
+        let joined = words.count == 1 ? last
+            : words.dropLast().joined(separator: ", ") + " and " + last
+        return joined.prefix(1).uppercased() + joined.dropFirst()
+    }
 }
+
+/// The ink for anything drawn on the fixed pastel shelves and white
+/// chips below. Those surfaces do not follow the theme, so their
+/// marks must not either: a primary-colour icon is white in a dark
+/// theme and vanished on near-white pastel (review 6321090676).
+private let pastelInk = Color(red: 0.10, green: 0.16, blue: 0.28)
 
 private extension ResidentWardrobeCategory {
     /// A soft tile per place on the body. Colour is the shelf, never
@@ -354,7 +386,7 @@ struct MolibooResidentWardrobeContent: View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Image(systemName: symbol).font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(pastelInk)
                     .frame(width: 58, height: 52)
                     .background(tint, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -382,6 +414,7 @@ struct MolibooResidentWardrobeContent: View {
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(width: 36, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Clear search")
@@ -423,11 +456,15 @@ struct MolibooResidentWardrobeContent: View {
                         dna: dna, size: 96,
                         outfit: ResidentOutfit(items: [item.slot: item.id]))
                         .frame(maxWidth: .infinity).frame(height: 112)
+                    // Fixed both ways, like the shelf under it: dark
+                    // ink on white, or white on the ink when worn.
+                    // Secondary text on white was light on light in
+                    // a dark theme.
                     Text(worn ? "Worn" : "Free")
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(.white.opacity(0.88), in: Capsule())
-                        .foregroundStyle(worn ? Color.accentColor : .secondary)
+                        .background(worn ? pastelInk : Color.white.opacity(0.92), in: Capsule())
+                        .foregroundStyle(worn ? Color.white : pastelInk)
                         .padding(8)
                 }
                 .frame(height: 116)

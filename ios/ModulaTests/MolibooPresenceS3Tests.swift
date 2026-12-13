@@ -347,4 +347,26 @@ final class MolibooPresenceS3Tests: XCTestCase {
         XCTAssertEqual(seen.last, .companion)
         XCTAssertEqual(Set(seen.dropLast()), Set(MolibooMode.allCases))
     }
+    /// The full-bleed home art covers its container at every height
+    /// (review 6321090676): lifted from the top so the rug sits where
+    /// the being stands, and taller than the lift, so no portrait
+    /// iPhone gets a system-background strip under the scene. The
+    /// centred first cut ended the art 90pt above the bottom.
+    func testHomeSceneArtCoversEveryPortraitHeight() {
+        for size in [CGSize(width: 375, height: 667), CGSize(width: 393, height: 852),
+                     CGSize(width: 430, height: 932), CGSize(width: 320, height: 568),
+                     CGSize(width: 820, height: 1180)] {
+            let art = MolibooHomeSceneGeometry.imageFrame(container: size)
+            XCTAssertEqual(art.minX, 0)
+            XCTAssertEqual(art.width, size.width)
+            XCTAssertLessThanOrEqual(art.minY, 0, "art starts at or above the top")
+            XCTAssertGreaterThanOrEqual(art.maxY, size.height,
+                                        "art reaches the bottom at \(size)")
+            XCTAssertTrue(art.contains(CGRect(origin: .zero, size: size)),
+                          "the whole container is painted at \(size)")
+        }
+        XCTAssertGreaterThan(MolibooHomeSceneGeometry.overscan,
+                             MolibooHomeSceneGeometry.lift,
+                             "extra height beyond the lift is what covers the bottom")
+    }
 }
