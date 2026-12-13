@@ -97,31 +97,62 @@ final class SpatialNavigationTests: XCTestCase {
         }
     }
 
-    // MARK: Horizontal settle
+    // MARK: Identity, the same panel from the right
 
-    func testHorizontalSettleUsesProjectedEndForFlicks() {
-        XCTAssertTrue(SpatialNavigationCoordinator.settlesOpen(progress: 0.2, predicted: 0.9))
-        XCTAssertFalse(SpatialNavigationCoordinator.settlesOpen(progress: 0.8, predicted: 0.1))
-        XCTAssertTrue(SpatialNavigationCoordinator.settlesOpen(progress: 0.6, predicted: 0.65))
-        XCTAssertFalse(SpatialNavigationCoordinator.settlesOpen(progress: 0.4, predicted: 0.45))
+    func testIdentityIsTheSharedPanelFromTheTrailingEdge() {
+        // Andrei, 2026-12-13: identity slid in opaque over a sharp Home
+        // while the sidebar, Modules and Search frosted the app in place.
+        // Trailing is the sidebar's exact mirror in the one shared math,
+        // never a second motion and never the sidebar's direction.
+        XCTAssertTrue(FullBodyPanelEdge.trailing.isHorizontal)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 1, edge: .trailing), 0)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0, edge: .trailing), 64)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0.5, edge: .trailing), 32)
+        for progress in [CGFloat(0), 0.25, 0.5, 0.8, 1, 1.03] {
+            XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: progress, edge: .trailing),
+                           -FullBodyPanelMath.contentOffset(progress: progress, edge: .leading),
+                           accuracy: 0.001, "Trailing mirrors leading at \(progress)")
+        }
+        // Dragged right 200 of 800 is a quarter out; dragged left past
+        // settled only rubber-bands.
+        XCTAssertEqual(FullBodyPanelMath.dismissProgress(translation: 200, distance: 800, edge: .trailing), 0.75)
+        XCTAssertGreaterThan(FullBodyPanelMath.dismissProgress(translation: -120, distance: 800, edge: .trailing), 1)
+        for translation in [CGFloat(-120), 0, 80, 200, 800, 1200] {
+            XCTAssertEqual(FullBodyPanelMath.dismissProgress(translation: translation, distance: 800, edge: .trailing),
+                           FullBodyPanelMath.dismissProgress(translation: -translation, distance: 800, edge: .leading),
+                           accuracy: 0.001, "Dismiss mirrors at \(translation)")
+        }
+        // A rightward flick closes from almost settled, a leftward summon
+        // flick opens from almost nothing.
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.95, velocity: 900, edge: .trailing, startingOpen: true))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.05, velocity: -900, edge: .trailing, startingOpen: false))
+        XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: 800, distance: 800, edge: .trailing), -1)
+        XCTAssertEqual(FullBodyPanelMath.progressVelocity(velocity: -800, distance: 800, edge: .trailing), 1)
+        // The frost is the shared progress itself, in both directions:
+        // half-dragged in and half-dragged back out are the same half.
+        XCTAssertEqual(FullBodyPanelMath.backdropOpacity(progress: 0.5), 0.5)
+        XCTAssertEqual(FullBodyPanelMath.backdropOpacity(
+            progress: FullBodyPanelMath.dismissProgress(translation: 400, distance: 800, edge: .trailing)), 0.5)
     }
 
-    func testProgressFromTrailingAndLeadingEdges() {
-        // Profile: finger moves left from the right edge.
-        XCTAssertEqual(SpatialNavigationCoordinator.progress(translation: -200, width: 400, startOpen: false, fromTrailing: true), 0.5, accuracy: 0.001)
-        // Dismissing: finger moves right.
-        XCTAssertEqual(SpatialNavigationCoordinator.progress(translation: 100, width: 400, startOpen: true, fromTrailing: true), 0.75, accuracy: 0.001)
-        // Sidebar: finger moves right from the left edge. Clamped.
-        XCTAssertEqual(SpatialNavigationCoordinator.progress(translation: 900, width: 400, startOpen: false, fromTrailing: false), 1)
-        XCTAssertEqual(SpatialNavigationCoordinator.progress(translation: 50, width: 0, startOpen: false, fromTrailing: false), 0)
-    }
-
-    func testIdentityPanelIsFullBody() {
-        // Andrei, 2026-12-12: identity is a full-body panel like Modules
-        // and Search — the whole safe width, no Home strip.
-        XCTAssertEqual(SpatialSheetMetrics.sheetWidth(for: 402), 402)
-        XCTAssertEqual(SpatialSheetMetrics.sheetWidth(for: 0), 0)
-        XCTAssertEqual(SpatialSheetMetrics.sheetWidth(for: -10), 0)
+    func testIdentitySummonTracksAndCancelsUnderTheFinger() {
+        // Anchored at the gesture's 8 pt minimum, leftward for identity
+        // and rightward for the sidebar, the same progress either way.
+        XCTAssertEqual(FullBodyPanelMath.summonProgress(translation: -108, distance: 200, edge: .trailing), 0.5)
+        XCTAssertEqual(FullBodyPanelMath.summonProgress(translation: 108, distance: 200, edge: .leading), 0.5)
+        XCTAssertEqual(FullBodyPanelMath.summonProgress(translation: -8, distance: 200, edge: .trailing), 0)
+        XCTAssertEqual(FullBodyPanelMath.summonProgress(translation: -900, distance: 200, edge: .trailing), 1)
+        // Dragged back to the edge, or the wrong way entirely, is
+        // honestly closed -- the summon cancels instead of parking.
+        XCTAssertEqual(FullBodyPanelMath.summonProgress(translation: 0, distance: 200, edge: .trailing), 0)
+        XCTAssertEqual(FullBodyPanelMath.summonProgress(translation: 120, distance: 200, edge: .trailing), 0)
+        XCTAssertEqual(FullBodyPanelMath.summonProgress(translation: -120, distance: 0, edge: .trailing), 0)
+        // Let go gently short of the rule falls closed; a settled panel
+        // dragged a little out and let go gently comes back open.
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.15, velocity: 0, edge: .trailing, startingOpen: false))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.3, velocity: 0, edge: .trailing, startingOpen: false))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.8, velocity: 0, edge: .trailing, startingOpen: true))
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.7, velocity: 0, edge: .trailing, startingOpen: true))
     }
 
     // MARK: Gesture arbitration
@@ -960,5 +991,78 @@ final class NavigationArrivalTests: XCTestCase {
         navigation.close()
         XCTAssertEqual(navigation.path(for: .home), [.post("p1", .root)],
                        "With nothing open, close still pops one screen")
+    }
+}
+
+/// Identity pull-to-refresh and sticky-header maths (Andrei's 2026-12-13
+/// video: ballooning cover, invisible spinner, a grey band flashing at
+/// the threshold, the handle ghosting through the sticky name).
+final class ProfileScrollMathTests: XCTestCase {
+    func testCoverRestsUnstretchedAndPullStretchIsBounded() {
+        XCTAssertEqual(ProfileScrollMath.coverScale(pull: 0, coverHeight: 315, reduceMotion: false), 1)
+        XCTAssertEqual(ProfileScrollMath.refreshBand(pull: 0, reduceMotion: false), 0)
+        // 120 pt of pull stretches the cover 24 pt and reveals 96 pt of
+        // spinner band; the old one-for-one stretch revealed nothing.
+        XCTAssertEqual(ProfileScrollMath.coverStretch(pull: 120, reduceMotion: false), 24, accuracy: 0.001)
+        XCTAssertEqual(ProfileScrollMath.refreshBand(pull: 120, reduceMotion: false), 96, accuracy: 0.001)
+        // However hard the pull, stretch never reaches the rubber-band
+        // limit and the scale stays a slight zoom, not a balloon.
+        XCTAssertLessThan(ProfileScrollMath.coverStretch(pull: 10_000, reduceMotion: false),
+                          FullBodyPanelMath.rubberBandLimit)
+        XCTAssertLessThan(ProfileScrollMath.coverScale(pull: 10_000, coverHeight: 315, reduceMotion: false),
+                          (315 + FullBodyPanelMath.rubberBandLimit) / 315)
+        XCTAssertEqual(ProfileScrollMath.coverScale(pull: 120, coverHeight: 0, reduceMotion: false), 1)
+        // Scrolled up is not a pull.
+        XCTAssertEqual(ProfileScrollMath.coverScale(pull: -200, coverHeight: 315, reduceMotion: false), 1)
+        XCTAssertEqual(ProfileScrollMath.refreshBand(pull: -200, reduceMotion: false), 0)
+    }
+
+    func testRefreshBandGrowsContinuouslyWithNoThresholdJump() {
+        // The filmed band appeared a safe area tall in one frame at the
+        // trigger and snapped away. Here every point of finger reveals
+        // less than a point of band, at every pull, trigger included.
+        var previous = ProfileScrollMath.refreshBand(pull: 0, reduceMotion: false)
+        for pull in stride(from: CGFloat(1), through: 300, by: 1) {
+            let band = ProfileScrollMath.refreshBand(pull: pull, reduceMotion: false)
+            XCTAssertGreaterThan(band, previous, "Band grows at \(pull)")
+            XCTAssertLessThan(band - previous, 1, "No jump at \(pull)")
+            previous = band
+        }
+    }
+
+    func testReduceMotionNeverStretchesTheCover() {
+        XCTAssertEqual(ProfileScrollMath.coverScale(pull: 200, coverHeight: 315, reduceMotion: true), 1)
+        XCTAssertEqual(ProfileScrollMath.coverStretch(pull: 200, reduceMotion: true), 0)
+        XCTAssertEqual(ProfileScrollMath.refreshBand(pull: 200, reduceMotion: true), 200)
+    }
+
+    func testStickyHeaderBlurHoldsThroughTheWholeHeader() {
+        // Safe area 59 + bar 44, fade 34 below: the hold is the header
+        // itself, not the old fixed 0.45 that was already decaying
+        // through the title band.
+        let resting = ProfileScrollMath.headerSolidFraction(protectedHeight: 103, totalHeight: 137)
+        XCTAssertEqual(resting, 103 / 137, accuracy: 0.001)
+        XCTAssertGreaterThan(resting, 0.45)
+        // Shelf pinned: safe area + bar + shelf held, only the strip
+        // below the shelf fades.
+        XCTAssertEqual(ProfileScrollMath.headerSolidFraction(protectedHeight: 157, totalHeight: 187),
+                       157 / 187, accuracy: 0.001)
+        // A fade always remains, and nonsense heights hold nothing.
+        XCTAssertEqual(ProfileScrollMath.headerSolidFraction(protectedHeight: 200, totalHeight: 200), 0.95)
+        XCTAssertEqual(ProfileScrollMath.headerSolidFraction(protectedHeight: 103, totalHeight: 0), 0)
+        XCTAssertEqual(ProfileScrollMath.headerSolidFraction(protectedHeight: -10, totalHeight: 137), 0)
+    }
+
+    func testIdentityBottomInsetIsCountedOnce() {
+        // In a tab RootView reserves the chrome, so the page adds only
+        // optical clearance; where no container reserves it, the metrics
+        // hand over the chrome plus that clearance. Either way the page
+        // adds this one number -- no +64, no 96 pt margin of its own.
+        let reserved = ShellChromeMetrics(bottomBarHeight: 70, accessoryHeight: 50,
+                                          containerReservesOccupiedRegion: true, opticalClearance: 16)
+        XCTAssertEqual(reserved.contentBottomInset, 16)
+        let unreserved = ShellChromeMetrics(bottomBarHeight: 70, accessoryHeight: 50,
+                                            containerReservesOccupiedRegion: false, opticalClearance: 16)
+        XCTAssertEqual(unreserved.contentBottomInset, 136)
     }
 }

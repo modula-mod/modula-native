@@ -35,14 +35,55 @@ struct ModulaLocalSticker: Hashable, Identifiable {
         return ModulaSticker(id: token, packID: "local.\(kind.rawValue)", emoji: emoji, label: label)
     }
 
-    private static let regex = try! NSRegularExpression(pattern: #"\{\{sticker:(anim|mascot|emoji|sprout):([^}\s]{1,40})\}\}"#)
+    /// A visible sticker token this build can draw, or one it cannot.
+    /// The unavailable case keeps the exact token: a chat can say so
+    /// honestly, and an edit of that message can carry it back out
+    /// unchanged instead of silently deleting a newer client's sticker.
+    enum ParsedItem: Equatable {
+        case sticker(ModulaLocalSticker)
+        case unavailable(String)
+    }
 
-    /// Pulls sticker tokens out of comment text; returns them plus the remaining text.
+    struct Parsed: Equatable {
+        let items: [ParsedItem]
+        let text: String
+        var stickers: [ModulaLocalSticker] {
+            items.compactMap { if case .sticker(let sticker) = $0 { sticker } else { nil } }
+        }
+        var unavailableTokens: [String] {
+            items.compactMap { if case .unavailable(let token) = $0 { token } else { nil } }
+        }
+    }
+
+    // Any kind, not only the four this build knows: an unknown kind used
+    // to fall through the old regex and reach bubbles and previews as the
+    // raw {{sticker:...}} token, and an unknown id in a known kind was
+    // stripped with nothing in its place.
+    private static let regex = try! NSRegularExpression(pattern: #"\{\{sticker:([A-Za-z0-9_-]{1,32}):([^\}\s]{1,80})\}\}"#)
+
+    private static func visibleMatches(in text: String, hidden: [NSRange]) -> [(range: NSRange, item: ParsedItem)] {
+        let ns = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            .filter { m in !hidden.contains { NSIntersectionRange($0, m.range).length > 0 } }
+            .map { m in
+                let value = ns.substring(with: m.range(at: 2))
+                let sticker = Kind(rawValue: ns.substring(with: m.range(at: 1))).flatMap { kind -> ModulaLocalSticker? in
+                    if kind == .mascot && ModulaMascotKind(rawValue: value) == nil { return nil }
+                    if kind == .anim && ModulaAnimatedSticker.Style(rawValue: value) == nil { return nil }
+                    if kind == .sprout && SproutStickerPack.sticker(id: value) == nil { return nil }
+                    return ModulaLocalSticker(kind: kind, value: value)
+                }
+                return (m.range, sticker.map(ParsedItem.sticker) ?? .unavailable(ns.substring(with: m.range)))
+            }
+    }
+
+    /// Pulls sticker tokens out of text; returns them (known and
+    /// unavailable, in order) plus the remaining text.
     ///
     /// Find 253a B2: a token touching an unrevealed spoiler or details
-    /// body is not a sticker here. The emoji value accepts up to 40
-    /// arbitrary non-space characters and the sticker row renders it as
-    /// large text, so extracting `||{{sticker:emoji:ending-secret}}||`
+    /// body is not a sticker here. The emoji value accepts arbitrary
+    /// non-space characters and the sticker row renders it as
+    /// large text, so extracting a hidden emoji token
     /// showed the secret before any reveal, in comments and messages
     /// alike. Such a token stays in the remaining source instead: the
     /// redacting renderer hides it with the rest of its run, and a
@@ -50,33 +91,39 @@ struct ModulaLocalSticker: Hashable, Identifiable {
     /// token, not artwork). Crossing a hidden boundary counts as
     /// touching it. Visible tokens, including one after a hidden run,
     /// are extracted exactly as before.
-    static func extract(_ text: String) -> (stickers: [ModulaLocalSticker], text: String) {
-        guard text.contains("{{sticker:") else { return ([], text) }
-        let ns = text as NSString
+    static func parse(_ text: String) -> Parsed {
+        guard text.contains("{{sticker:") else { return Parsed(items: [], text: text) }
         let hidden = ModulaMarkup.hiddenContentRanges(in: text)
-        var stickers: [ModulaLocalSticker] = []
-        var removable: [NSRange] = []
-        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        where !hidden.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
-            // Unknown or cut-off visible tokens are still stripped, as
-            // they always were; only recognised ones become stickers.
-            removable.append(m.range)
-            guard let kind = Kind(rawValue: ns.substring(with: m.range(at: 1))) else { continue }
-            let value = ns.substring(with: m.range(at: 2))
-            if kind == .mascot && ModulaMascotKind(rawValue: value) == nil { continue }
-            if kind == .anim && ModulaAnimatedSticker.Style(rawValue: value) == nil { continue }
-            if kind == .sprout && SproutStickerPack.sticker(id: value) == nil { continue }
-            stickers.append(ModulaLocalSticker(kind: kind, value: value))
-        }
+        let matches = visibleMatches(in: text, hidden: hidden)
         let result = NSMutableString(string: text)
-        for range in removable.reversed() {
+        for match in matches.reversed() {
             // Beside a hidden run a removed token leaves a space, never
             // nothing: emptying a details summary or joining two marker
             // halves would stop the run being recognised at all and the
             // renderer would show its body as literal text.
-            result.replaceCharacters(in: range, with: hidden.isEmpty ? "" : " ")
+            result.replaceCharacters(in: match.range, with: hidden.isEmpty ? "" : " ")
         }
-        return (stickers, (result as String).trimmingCharacters(in: .whitespacesAndNewlines))
+        return Parsed(items: matches.map(\.item),
+                      text: (result as String).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    static func extract(_ text: String) -> (stickers: [ModulaLocalSticker], text: String) {
+        let parsed = parse(text)
+        return (parsed.stickers, parsed.text)
+    }
+
+    /// The same words with every visible token said in plain language,
+    /// for copy, share, speech and export. Hidden tokens stay in their
+    /// source, exactly as in parse, so a spoiler is never decoded here.
+    static func replacingVisibleTokens(in text: String) -> String {
+        guard text.contains("{{sticker:") else { return text }
+        let result = NSMutableString(string: text)
+        for match in visibleMatches(in: text, hidden: ModulaMarkup.hiddenContentRanges(in: text)).reversed() {
+            let label: String
+            switch match.item { case .sticker: label = "[Sticker]"; case .unavailable: label = "[Sticker unavailable]" }
+            result.replaceCharacters(in: match.range, with: label)
+        }
+        return result as String
     }
 
     static func from(_ sticker: ModulaSticker) -> ModulaLocalSticker? {
@@ -113,6 +160,62 @@ struct ModulaLocalStickerRow: View {
                 ModulaLocalStickerView(sticker: sticker, size: 96)
                     .accessibilityLabel("\(sticker.label) sticker")
             }
+        }
+    }
+}
+
+/// A sticker this build has no artwork for (a newer pack or kind).
+/// Said plainly, never the raw token and never invented artwork.
+struct ModulaUnavailableStickerView: View {
+    var size: CGFloat = 96
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "questionmark.square.dashed")
+                .font(.system(size: size * 0.28))
+            Text("Sticker unavailable")
+                .font(.caption2)
+                .multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.secondary)
+        .frame(width: size, height: size)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Sticker unavailable")
+        .accessibilityIdentifier("messages.sticker.unavailable")
+    }
+}
+
+/// The unavailable stickers of one message, bounded like the known
+/// row: a received message can carry any number of unknown tokens,
+/// so at most four tiles are ever drawn and the rest are said as a
+/// count. Previews and VoiceOver keep the full count.
+struct ModulaUnavailableStickerRow: View {
+    let count: Int
+
+    static let maxTiles = 4
+    static func tileCount(for count: Int) -> Int { min(max(count, 0), maxTiles) }
+    static func remainder(for count: Int) -> Int { max(count - maxTiles, 0) }
+    static func label(for count: Int) -> String {
+        count == 1 ? "Sticker unavailable" : "\(count) stickers unavailable"
+    }
+
+    var body: some View {
+        if count > 0 {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: ModulaSpacing.xs) {
+                    ForEach(0..<Self.tileCount(for: count), id: \.self) { _ in
+                        ModulaUnavailableStickerView(size: count == 1 ? 96 : 64)
+                    }
+                }
+                if Self.remainder(for: count) > 0 {
+                    Text("+\(Self.remainder(for: count)) more")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("messages.sticker.unavailableMore")
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Self.label(for: count))
         }
     }
 }

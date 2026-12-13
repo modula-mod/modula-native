@@ -22,7 +22,7 @@ final class Round9Tests: XCTestCase {
         XCTAssertFalse(ids.contains("react"), "React lives on the bar, not the card")
         // Essentials stay on the first screen.
         XCTAssertEqual(result.primary.map(\.id), ["reply", "copy", "forward", "pinMessage", "star", "delete"])
-        XCTAssertEqual(result.more.map(\.id), ["selectText", "translate", "speak", "remind", "shareMessage"])
+        XCTAssertEqual(result.more.map(\.id), ["selectText", "translate", "speak", "remind", "shareMessage", "edit"])
         // 6 essentials + More — short enough to fit on a phone without clipping.
         XCTAssertEqual(result.layoutCount, 7)
         XCTAssertLessThan(result.layoutCount, 12)

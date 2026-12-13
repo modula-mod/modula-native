@@ -238,10 +238,10 @@ final class ModulaAnimatedImageCache {
 private struct ModulaAnimatedImageView: UIViewRepresentable {
     let image: UIImage?
     var animates: Bool
+    var contentMode: UIView.ContentMode = .scaleAspectFill
 
     func makeUIView(context: Context) -> UIImageView {
         let view = UIImageView()
-        view.contentMode = .scaleAspectFill
         view.clipsToBounds = true
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -249,6 +249,7 @@ private struct ModulaAnimatedImageView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIImageView, context: Context) {
+        view.contentMode = contentMode
         if animates || image?.images == nil {
             view.image = image
         } else {
@@ -257,23 +258,62 @@ private struct ModulaAnimatedImageView: UIViewRepresentable {
     }
 }
 
-/// Remote image that animates GIFs (paused under Reduce Motion).
-struct ModulaAnimatedRemoteImage: View {
-    let url: URL
-    @State private var image: UIImage?
+/// A decoded image that animates when it has frames (paused under
+/// Reduce Motion), at the caller's content mode: grids fill, a chat
+/// bubble fits the whole GIF inside its bounds.
+struct ModulaAnimatedImage: View {
+    let image: UIImage
+    var contentMode: UIView.ContentMode = .scaleAspectFill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ModulaAnimatedImageView(image: image, animates: !reduceMotion, contentMode: contentMode)
+    }
+}
+
+enum ModulaAnimatedImagePhase {
+    case loading
+    case success(UIImage)
+    case failure
+}
+
+/// Loads one animated remote image and says how it went, for the
+/// surfaces that need the decoded size or an honest failure state
+/// instead of a grey box. A new URL starts again from loading, and a
+/// cancelled load never lands over its replacement.
+struct ModulaAnimatedRemoteImagePhase<Content: View>: View {
+    let url: URL
+    @ViewBuilder let content: (ModulaAnimatedImagePhase) -> Content
+    @State private var phase: ModulaAnimatedImagePhase = .loading
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        ZStack {
-            Color.primary.opacity(0.06)
-            if let image {
-                ModulaAnimatedImageView(image: image, animates: !reduceMotion)
+        content(phase)
+            .task(id: url) {
+                phase = .loading
+                if let cached = ModulaAnimatedImageCache.shared.image(for: url) {
+                    phase = .success(cached)
+                    return
+                }
+                let image = await ModulaAnimatedImageCache.shared.load(url, client: app.client)
+                guard !Task.isCancelled else { return }
+                phase = image.map(ModulaAnimatedImagePhase.success) ?? .failure
             }
-        }
-        .task(id: url) {
-            image = ModulaAnimatedImageCache.shared.image(for: url)
-            if image == nil { image = await ModulaAnimatedImageCache.shared.load(url, client: app.client) }
+    }
+}
+
+/// Remote image that animates GIFs (paused under Reduce Motion).
+struct ModulaAnimatedRemoteImage: View {
+    let url: URL
+
+    var body: some View {
+        ModulaAnimatedRemoteImagePhase(url: url) { phase in
+            ZStack {
+                Color.primary.opacity(0.06)
+                if case .success(let image) = phase {
+                    ModulaAnimatedImage(image: image)
+                }
+            }
         }
     }
 }
