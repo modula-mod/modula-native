@@ -193,7 +193,7 @@ struct FeedDetailView: View {
             app.navigation.presented = .universalShare(.content(.init(
                 kind: .feed, title: feed.title,
                 subtitle: feed.description.isEmpty ? nil : feed.description,
-                url: ModulaShareLink.feed(feed.id), access: .link))))
+                url: ModulaShareLink.feed(feed.id), access: .link)))
             HapticEngine.shared.play(.selection)
         } label: {
             Label("Share", systemImage: "square.and.arrow.up")
