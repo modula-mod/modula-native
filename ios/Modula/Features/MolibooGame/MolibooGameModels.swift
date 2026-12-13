@@ -235,3 +235,63 @@ enum MolibooGameCharacterID {
         return String(lowered).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
     }
 }
+
+// MARK: - Server wardrobe catalogue (server #477, read-only P0)
+
+/// One row of `GET /v1/moliboos/wardrobe/catalogue`
+/// (`modula.moliboo.wardrobe-catalogue.v1`): an active, wearable,
+/// unrevoked free or earnable cosmetic that really exists on the
+/// server. There is deliberately no price, rarity, supply, checkout,
+/// grant or equip field to decode, because the contract sends none.
+/// A bonded Personal Moliboo is never a catalogue item.
+struct MolibooWardrobeCatalogueItem: Codable, Hashable, Sendable, Identifiable {
+    let schema: String
+    let catalogueId: String
+    let itemId: String
+    let name: String
+    let slot: String
+    let family: String?
+    let setId: String?
+    let iconKey: String
+    let palette: [String]
+    /// `free` or `earnable` only.
+    let access: String
+    /// `free`, `earnable`, or `owned` for the caller's own inventory.
+    let state: String
+    /// The direct exact-piece quest for an earnable piece, never a pool.
+    let unlockQuestId: String?
+    let metadataHash: String
+    let metadataHashAlgorithm: String
+
+    var id: String { catalogueId }
+    var wearableSlot: MolibooWearableSlot? { MolibooWearableSlot(rawValue: slot) }
+    var stateLabel: String {
+        switch state {
+        case "owned": "Owned"
+        case "earnable": "Earnable"
+        default: "Free"
+        }
+    }
+}
+
+struct MolibooWardrobeCatalogue: Codable, Sendable {
+    static let schemaVersion = "modula.moliboo.wardrobe-catalogue.v1"
+    static let itemSchemaVersion = "modula.moliboo.wardrobe-item.v1"
+    let schema: String
+    let items: [MolibooWardrobeCatalogueItem]
+
+    /// Fail closed on a contract this build does not know, and drop
+    /// any row that is not exactly a free/earnable cosmetic with a
+    /// state the contract defines. A premium, priced or malformed row
+    /// can never reach a surface through here.
+    var sanitisedItems: [MolibooWardrobeCatalogueItem]? {
+        guard schema == Self.schemaVersion else { return nil }
+        return items.filter {
+            $0.schema == Self.itemSchemaVersion
+                && ["free", "earnable"].contains($0.access)
+                && ["free", "earnable", "owned"].contains($0.state)
+                && $0.metadataHashAlgorithm == "sha256"
+                && !$0.itemId.isEmpty && !$0.name.isEmpty
+        }
+    }
+}
