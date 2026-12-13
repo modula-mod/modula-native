@@ -279,4 +279,27 @@ final class MolibooTogetherTests: XCTestCase {
         XCTAssertTrue(empty.contains("empty"), empty)
         XCTAssertFalse(empty.contains("Luna"), "nobody is labelled on an empty stage")
     }
+
+    /// Photo draws the figure only where DNA exists, so its label
+    /// branches on the same body: no DNA is the empty scene naming
+    /// nobody, while a drawn figure keeps its label.
+    func testPhotoLabelsNobodyInAnEmptyScene() {
+        let empty = MolibooTogetherStageBody.none.photoAccessibilityLabel(
+            name: "Luna", sceneTitle: "Meadow", poseSpoken: "smiling")
+        XCTAssertEqual(empty,
+                       "The Meadow, empty — no figure has arrived from the server yet")
+        XCTAssertFalse(empty.contains("Luna"), "nobody is labelled in an empty scene")
+        XCTAssertEqual(
+            MolibooTogetherStageBody.alive.photoAccessibilityLabel(
+                name: "Luna", sceneTitle: "Meadow", poseSpoken: "smiling"),
+            "Luna, smiling, in the Meadow")
+        XCTAssertEqual(
+            MolibooTogetherStageBody.alive.photoAccessibilityLabel(
+                name: "Luna", sceneTitle: "Meadow", poseSpoken: nil),
+            "Luna in the Meadow")
+        XCTAssertEqual(
+            MolibooTogetherStageBody.stillFigure.photoAccessibilityLabel(
+                name: "Luna", sceneTitle: "Meadow", poseSpoken: "smiling"),
+            "Luna in the Meadow", "the still figure takes no pose")
+    }
 }

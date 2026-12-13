@@ -195,6 +195,22 @@ enum MolibooTogetherStageBody: Equatable, Sendable {
             "The \(sceneTitle) stage, empty — no figure has arrived from the server yet"
         }
     }
+
+    /// Photo hears the same body. Without DNA the picture draws the
+    /// scene alone, so nobody is named in it; a drawn figure keeps
+    /// its label, and a pose is claimed only for the alive body that
+    /// can really take one.
+    func photoAccessibilityLabel(name: String, sceneTitle: String,
+                                 poseSpoken: String?) -> String {
+        switch self {
+        case .alive:
+            poseSpoken.map { "\(name), \($0), in the \(sceneTitle)" } ?? "\(name) in the \(sceneTitle)"
+        case .stillFigure:
+            "\(name) in the \(sceneTitle)"
+        case .none:
+            "The \(sceneTitle), empty — no figure has arrived from the server yet"
+        }
+    }
 }
 
 // MARK: - Light today, readable in every theme
@@ -889,9 +905,9 @@ struct MolibooTogetherView: View {
                 .frame(maxWidth: .infinity)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
-                .accessibilityLabel(chosen.map {
-                    "\(resident.displayName), \($0.spoken), in the \(scene.title)"
-                } ?? "\(resident.displayName) in the \(scene.title)")
+                .accessibilityLabel(body.stageBody.photoAccessibilityLabel(
+                    name: resident.displayName, sceneTitle: scene.title,
+                    poseSpoken: chosen?.spoken))
             if let chosen {
                 Picker("Pose", selection: Binding(
                     get: { chosen },
