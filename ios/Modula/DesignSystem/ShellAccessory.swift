@@ -1137,7 +1137,6 @@ struct AccessoryBarPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @AccessibilityFocusState private var headerFocused: Bool
-    @Namespace private var segmentThumb
     /// Measured composed content, rounded and guarded: the region's
     /// height is this number, never a screen fraction.
     @State private var measuredContent: CGFloat = 0
@@ -1269,9 +1268,12 @@ struct AccessoryBarPanel: View {
                     contextPager
                 }
             } else {
+                // No spacer: the pager shares whatever width the round
+                // buttons leave (the one-context name stretches the
+                // same way), so a narrow phone gives the segments the
+                // points a spacer would have held empty.
                 HStack(spacing: ModulaSpacing.xs) {
                     contextPager
-                    Spacer(minLength: 4)
                     headerButtons
                 }
             }
@@ -1303,24 +1305,31 @@ struct AccessoryBarPanel: View {
     @ViewBuilder
     private var contextPager: some View {
         if contexts.count > 1 {
+            // THE segmented control, not a header of its own: the
+            // sliding thumb, glass track, Reduce Motion and VoiceOver
+            // traits are the shared ones every tab row uses. Only the
+            // selected context carries its symbol, as this header
+            // always drew it, and the per-context identifiers are the
+            // ones the panel shipped with. The selection haptic stays
+            // the bar's -- onSelectContext gates it by the Custom
+            // navigation choice and the paging drag fires the same
+            // one. At accessibility sizes it stacks full width (the
+            // header already gives it its own row), so no context
+            // scrolls out of reach under the header drag.
+            let control = ModulaSegmentedControl(
+                segments: contexts.map { context in
+                    ModulaSegmentedControl<AccessoryBarContext>.Segment(
+                        id: context, title: context.title,
+                        systemImage: context == current ? context.symbol : nil)
+                },
+                selection: Binding(get: { current }, set: { onSelectContext($0) }),
+                accessibilityLabel: "Accessories context",
+                identifier: { "tab.accessory.panel.context.\($0.rawValue)" })
+                .withoutSelectionHaptic()
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 2) {
-                    ForEach(contexts) { context in
-                        segment(context)
-                    }
-                }
-                .padding(3)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large,
-                                                   style: .continuous),
-                             interactive: false)
+                control.stacked()
             } else {
-                HStack(spacing: 2) {
-                    ForEach(contexts) { context in
-                        segment(context)
-                    }
-                }
-                .padding(3)
-                .modulaGlass(in: Capsule(), interactive: false)
+                control
             }
         } else if let only = contexts.first {
                 // One enabled context is not a pager: its name, plainly,
@@ -1333,7 +1342,8 @@ struct AccessoryBarPanel: View {
                         .font(.subheadline.weight(.semibold))
                 }
                 .padding(.horizontal, ModulaSpacing.sm)
-                .frame(minHeight: ModulaLayout.minimumTouch)
+                .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch,
+                       alignment: .leading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(only.title) context")
                 .accessibilityAddTraits(.isHeader)
@@ -1354,42 +1364,6 @@ struct AccessoryBarPanel: View {
                         identifier: "tab.accessory.panel.close", action: onClose)
                 .accessibilityFocused($headerFocused)
         }
-    }
-
-    private func segment(_ context: AccessoryBarContext) -> some View {
-        let selected = context == current
-        return Button {
-            onSelectContext(context)
-        } label: {
-            HStack(spacing: 5) {
-                if selected {
-                    Image(systemName: context.symbol)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(accent)
-                }
-                Text(context.title)
-                    .font(.subheadline.weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? Color.primary : chrome.unselected)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.8)
-            }
-            .padding(.horizontal, ModulaSpacing.sm)
-            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil,
-                   minHeight: ModulaLayout.minimumTouch - 6,
-                   alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .center)
-            .background {
-                if selected {
-                    Capsule()
-                        .fill(chrome.softCircle)
-                        .matchedGeometryEffect(id: "accessories-segment", in: segmentThumb)
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
-        .accessibilityLabel("\(context.title) context")
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityIdentifier("tab.accessory.panel.context.\(context.rawValue)")
     }
 
     private func roundButton(symbol: String, label: String, identifier: String,

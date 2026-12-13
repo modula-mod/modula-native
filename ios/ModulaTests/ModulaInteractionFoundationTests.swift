@@ -222,6 +222,25 @@ final class ModulaInteractionFoundationTests: XCTestCase {
         XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: true), 44)
     }
 
+    func testSegmentedControlDefaultsToRowWithItsOwnHaptic() {
+        let control = ModulaSegmentedControl("Tabs", selection: .constant("a"), segments: [("a", "A"), ("b", "B")])
+        XCTAssertFalse(control.isStacked, "The row is the default for every existing caller")
+        XCTAssertTrue(control.playsSelectionHaptic, "The control's own tick is the default")
+    }
+
+    func testStackedAndHapticOptOutsKeepSegmentsSelectionAndTrack() {
+        // The Accessories header at accessibility sizes: stacked so no
+        // context scrolls away, and the bar owns the gated haptic.
+        let control = ModulaSegmentedControl("Tabs", selection: .constant("a"),
+                                             segments: [("a", "A"), ("b", "B")])
+            .stacked().withoutSelectionHaptic()
+        XCTAssertTrue(control.isStacked)
+        XCTAssertFalse(control.playsSelectionHaptic)
+        XCTAssertTrue(control.showsTrack)
+        XCTAssertEqual(control.segments.map(\.id), ["a", "b"])
+        XCTAssertEqual(control.selection, "a")
+    }
+
     // MARK: - Find 81: composed haptic textures
 
     func testEveryTextureIsShortBoundedAndOrdered() {
