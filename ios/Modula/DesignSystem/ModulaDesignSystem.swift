@@ -419,13 +419,35 @@ struct ModulaPalette: Equatable {
                     tertiary: t.textTertiary, onAccent: t.onAccent, success: t.success, warning: t.warning, danger: t.danger)
     }
 
+    /// A validated downloadable theme in this leaf's scheme. Only the
+    /// semantic tokens come from the package: separators and the
+    /// success/warning/danger semantics stay the shell's, so a theme can
+    /// never skin away a warning or a destructive action. The edge blur
+    /// reads this palette, so it settles into the theme canvas exactly as
+    /// it does for a built-in canvas.
+    static func resolve(downloaded: DownloadedTheme, scheme: ColorScheme,
+                        increasedContrast: Bool = false) -> Self {
+        let t = scheme == .dark ? downloaded.dark : downloaded.light
+        let shell = themeColors(scheme: scheme, light: .standard, dark: .standard)
+        return Self(canvas: Color(hex: t.canvas), surface: Color(hex: t.surface),
+                    elevated: Color(hex: t.elevated), primary: Color(hex: t.textPrimary),
+                    secondary: Color(hex: increasedContrast ? t.textSecondaryHighContrast : t.textSecondary),
+                    separator: increasedContrast ? shell.separatorHighContrast : shell.separator,
+                    accent: Color(hex: downloaded.accent), tertiary: Color(hex: t.textTertiary),
+                    onAccent: Color(hex: downloaded.onAccent),
+                    success: shell.success, warning: shell.warning, danger: shell.danger)
+    }
+
     /// Picks the generated theme for the current scheme / canvas. Accent stays user-selectable.
     @MainActor static func theme(_ store: AppearanceStore, scheme: ColorScheme) -> GeneratedDesignContract.ThemeColors {
         themeColors(scheme: scheme, light: store.lightStyle, dark: store.darkStyle)
     }
 
     @MainActor static func resolve(_ store: AppearanceStore, scheme: ColorScheme, increasedContrast: Bool = false) -> Self {
-        resolve(scheme: scheme, light: store.lightStyle, dark: store.darkStyle,
+        if let downloaded = store.appliedDownloadedTheme {
+            return resolve(downloaded: downloaded, scheme: scheme, increasedContrast: increasedContrast)
+        }
+        return resolve(scheme: scheme, light: store.lightStyle, dark: store.darkStyle,
                 accent: store.liveAccent, increasedContrast: increasedContrast)
     }
 }
@@ -442,6 +464,9 @@ struct ModulaPaletteSelection: Equatable {
     var light: AppearanceStore.LightStyle
     var dark: AppearanceStore.DarkStyle
     var accent: Color
+    /// The applied downloadable theme, when one is applied. It carries
+    /// both schemes, so the leaf still resolves by its own scheme alone.
+    var downloaded: DownloadedTheme?
 
     /// Scheme-correct fallback for a root nobody injected (a preview, a
     /// test, a window installed before the live store registered):
@@ -452,11 +477,13 @@ struct ModulaPaletteSelection: Equatable {
         accent: GeneratedDesignContract.accentDefaultColor)
 
     @MainActor init(store: AppearanceStore) {
-        self.init(light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent)
+        self.init(light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent,
+                  downloaded: store.appliedDownloadedTheme)
     }
 
-    init(light: AppearanceStore.LightStyle, dark: AppearanceStore.DarkStyle, accent: Color) {
-        self.light = light; self.dark = dark; self.accent = accent
+    init(light: AppearanceStore.LightStyle, dark: AppearanceStore.DarkStyle, accent: Color,
+         downloaded: DownloadedTheme? = nil) {
+        self.light = light; self.dark = dark; self.accent = accent; self.downloaded = downloaded
     }
 
     /// Pure, so the tests pin exactly what a forced-scheme leaf draws.
@@ -464,9 +491,13 @@ struct ModulaPaletteSelection: Equatable {
     /// Modula's own Appearance choice) picks the high-contrast tokens.
     func palette(scheme: ColorScheme, systemContrast: ColorSchemeContrast = .standard,
                  inApp: AppearanceStore.ContrastTransparency = .standard) -> ModulaPalette {
-        ModulaPalette.resolve(
+        let increased = systemContrast == .increased || inApp == .higherContrast
+        if let downloaded {
+            return ModulaPalette.resolve(downloaded: downloaded, scheme: scheme, increasedContrast: increased)
+        }
+        return ModulaPalette.resolve(
             scheme: scheme, light: light, dark: dark, accent: accent,
-            increasedContrast: systemContrast == .increased || inApp == .higherContrast)
+            increasedContrast: increased)
     }
 }
 

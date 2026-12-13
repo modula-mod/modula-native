@@ -1,0 +1,34 @@
+{
+  "schema": "modula.theme.1",
+  "id": "digital.modula.themes.violet-hour",
+  "version": "1.0.0",
+  "themeAPI": 1,
+  "name": {
+    "en-GB": "Violet Hour",
+    "ro": "Ora violetă"
+  },
+  "summary": {
+    "en-GB": "Dusk violet, calm in both schemes.",
+    "ro": "Violet de amurg, calm în ambele scheme."
+  },
+  "accent": "#7560C4",
+  "onAccent": "#FFFFFF",
+  "light": {
+    "canvas": "#F2EFFA",
+    "surface": "#FFFFFF",
+    "elevated": "#E2DBF2",
+    "textPrimary": "#1D1730",
+    "textSecondary": "#50466E",
+    "textSecondaryHighContrast": "#362D52",
+    "textTertiary": "#625782"
+  },
+  "dark": {
+    "canvas": "#151020",
+    "surface": "#1F1830",
+    "elevated": "#2A2142",
+    "textPrimary": "#F0EBFA",
+    "textSecondary": "#C9BEE3",
+    "textSecondaryHighContrast": "#E2D9F4",
+    "textTertiary": "#A99AC7"
+  }
+}

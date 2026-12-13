@@ -34,6 +34,8 @@ struct AppearanceSettingsView: View {
     /// other scheme right now, and the preview still has to show the
     /// canvas the person just picked.
     @State private var previewPick: CanvasPick?
+    /// Why a theme action was refused, in words.
+    @State private var downloadedThemeRefusal: String?
 
     private enum CanvasPick: Equatable {
         case light(AppearanceStore.LightStyle)
@@ -71,6 +73,7 @@ struct AppearanceSettingsView: View {
                     .accessibilityIdentifier("appearance.live-preview")
 
                 themeSection(store)
+                downloadedThemeSection(store)
                 accentSection(store)
                 brandingSection(store)
                 navigationSection(store)
@@ -223,6 +226,9 @@ struct AppearanceSettingsView: View {
                         selected: store.lightStyle == style,
                         identifier: "appearance.canvas.light.\(style.rawValue)") {
                         animate {
+                            // A built-in canvas tap is the explicit choice
+                            // to leave a downloaded theme.
+                            themeAction { try store.applyDownloadedTheme(id: nil) }
                             store.lightStyle = style
                             // Tapping a canvas is the explicit choice: apply it now,
                             // including from System. Nothing changes without this tap.
@@ -242,6 +248,7 @@ struct AppearanceSettingsView: View {
                         selected: store.darkStyle == style,
                         identifier: "appearance.canvas.dark.\(style.rawValue)") {
                         animate {
+                            themeAction { try store.applyDownloadedTheme(id: nil) }
                             store.darkStyle = style
                             // Tapping a canvas is the explicit choice: apply it now,
                             // including from System. Nothing changes without this tap.
@@ -255,6 +262,58 @@ struct AppearanceSettingsView: View {
             Text("Standard is charcoal, Dim softer, OLED true black — they are three different canvases now. Tapping a canvas applies it straight away and switches Light or Dark to match, including from System. Tap System above any time to follow your iPhone again.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    /// Installed downloadable themes. Absent entirely when none are
+    /// installed — no empty shelf and no catalogue claim here; installing
+    /// is the Product Hub's job once theme distribution exists.
+    @ViewBuilder
+    private func downloadedThemeSection(_ store: AppearanceStore) -> some View {
+        if !store.downloadedThemeEntries.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Downloaded themes").font(.headline)
+                ForEach(store.downloadedThemeEntries) { entry in
+                    let applied = store.appliedDownloadedTheme?.id == entry.id
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.theme.displayName).font(.subheadline.weight(.semibold))
+                                Text(entry.isRevoked ? "Revoked — this release can no longer run."
+                                     : "\(entry.theme.displaySummary) Version \(entry.theme.version).")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if applied {
+                                Button("Use built-in") { themeAction { try store.applyDownloadedTheme(id: nil) } }
+                                    .font(.subheadline.weight(.semibold))
+                            } else if !entry.isRevoked {
+                                Button("Apply") { themeAction { try store.applyDownloadedTheme(id: entry.id) } }
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                        }
+                        HStack(spacing: 16) {
+                            if entry.hasPrevious {
+                                Button("Previous version") { themeAction { try store.rollbackDownloadedTheme(id: entry.id) } }
+                                    .font(.footnote)
+                            }
+                            Button("Remove", role: .destructive) { themeAction { try store.removeDownloadedTheme(id: entry.id) } }
+                                .font(.footnote)
+                        }
+                    }
+                    .accessibilityIdentifier("appearance.downloaded-theme.\(entry.id)")
+                }
+                if let downloadedThemeRefusal {
+                    Text(downloadedThemeRefusal).font(.footnote).foregroundStyle(.red)
+                }
+                Text("A downloaded theme changes colours only, and its accent is in use while it is applied. Tapping a built-in canvas above leaves it. Warnings, destructive actions, text size and your accessibility settings stay Modula's.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func themeAction(_ action: () throws -> Void) {
+        do { try action(); downloadedThemeRefusal = nil }
+        catch { downloadedThemeRefusal = (error as? LocalizedError)?.errorDescription ?? "That did not work." }
     }
 
     private func select(_ store: AppearanceStore, theme: AppearanceStore.Theme) {
@@ -568,12 +627,19 @@ struct AppearanceLivePreview: View {
 
     private var store: AppearanceStore { app.appearance }
     private var palette: ModulaPalette {
-        ModulaPalette.resolve(scheme: scheme, light: lightStyle ?? store.lightStyle,
+        let increased = systemContrast == .increased || store.contrastTransparency == .higherContrast
+        // The preview is the real colours: an applied downloaded theme
+        // is what the phone is showing, in the previewed scheme.
+        if let downloaded = store.appliedDownloadedTheme {
+            return ModulaPalette.resolve(downloaded: downloaded, scheme: scheme, increasedContrast: increased)
+        }
+        return ModulaPalette.resolve(scheme: scheme, light: lightStyle ?? store.lightStyle,
                               dark: darkStyle ?? store.darkStyle, accent: store.liveAccent,
-                              increasedContrast: systemContrast == .increased || store.contrastTransparency == .higherContrast)
+                              increasedContrast: increased)
     }
     private var canvasTitle: String {
-        scheme == .dark ? (darkStyle ?? store.darkStyle).title : (lightStyle ?? store.lightStyle).title
+        store.appliedDownloadedTheme?.displayName
+            ?? (scheme == .dark ? (darkStyle ?? store.darkStyle).title : (lightStyle ?? store.lightStyle).title)
     }
     private var radius: CGFloat {
         switch store.interfaceShape { case .soft: 22; case .balanced: 17; case .precise: 10 }

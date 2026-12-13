@@ -544,4 +544,131 @@ final class ModulaPaletteRootTests: XCTestCase {
         let composer = try source("Modula/DesignSystem/AdvancedInteraction/ModulaComposerMediaPanel.swift")
         XCTAssertTrue(composer.contains(".modulaCustomScrollEdge(.top)"), "emoji pinned header")
     }
+
+    // MARK: - Downloadable themes
+
+    private func themeJSON(version: String = "1.0.0") -> String {
+        """
+        {"schema":"modula.theme.1","id":"digital.modula.themes.north-sea","version":"\(version)","themeAPI":1,
+         "name":{"en-GB":"North Sea","ro":"Marea Nordului"},
+         "summary":{"en-GB":"Deep teal water and sea-glass light."},
+         "accent":"#2E7D8A","onAccent":"#FFFFFF",
+         "light":{"canvas":"#EEF5F6","surface":"#FFFFFF","elevated":"#DCEAEC","textPrimary":"#10242A","textSecondary":"#3E5A61","textSecondaryHighContrast":"#243E45","textTertiary":"#506C73"},
+         "dark":{"canvas":"#0C1B20","surface":"#14282F","elevated":"#1D363F","textPrimary":"#EAF5F7","textSecondary":"#B9D2D8","textSecondaryHighContrast":"#D8E9ED","textTertiary":"#93B3BB"}}
+        """
+    }
+
+    private func temporaryThemeStore() -> DownloadedThemeStore {
+        DownloadedThemeStore(root: FileManager.default.temporaryDirectory
+            .appendingPathComponent("themes-\(UUID().uuidString)", isDirectory: true))
+    }
+
+    @discardableResult
+    private func installTheme(_ store: DownloadedThemeStore, version: String = "1.0.0") throws -> Data {
+        let data = Data(themeJSON(version: version).utf8)
+        try store.install(data: data, expectedSHA256: DownloadedThemeStore.sha256(data),
+                          expectedID: "digital.modula.themes.north-sea", expectedVersion: version,
+                          trustVerified: true, revoked: false)
+        return data
+    }
+
+    func testThemeValidatorAcceptsTheFirstPackageAndFailsClosedOnBadTokens() throws {
+        let theme = try DownloadedThemeValidator.decode(Data(themeJSON().utf8))
+        XCTAssertEqual(theme.displayName, "North Sea")
+        XCTAssertEqual(theme.dark.canvas, "#0C1B20")
+        // Unknown token (a theme may never repaint danger), unreadable
+        // text, a dark "light" canvas, a weak onAccent, a future API.
+        for bad in [
+            themeJSON().replacingOccurrences(of: "\"textTertiary\":\"#506C73\"",
+                                             with: "\"textTertiary\":\"#506C73\",\"danger\":\"#00FF00\""),
+            themeJSON().replacingOccurrences(of: "#EAF5F7", with: "#223333"),
+            themeJSON().replacingOccurrences(of: "#EEF5F6", with: "#101418"),
+            themeJSON().replacingOccurrences(of: "\"onAccent\":\"#FFFFFF\"", with: "\"onAccent\":\"#2E7D8A\""),
+            themeJSON().replacingOccurrences(of: "\"themeAPI\":1", with: "\"themeAPI\":2"),
+            themeJSON().replacingOccurrences(of: "#2E7D8A", with: "#2E7D8A80"),
+        ] {
+            XCTAssertThrowsError(try DownloadedThemeValidator.decode(Data(bad.utf8)), bad)
+        }
+    }
+
+    func testThemeInstallRequiresVerifiedExactBytes() throws {
+        let store = temporaryThemeStore()
+        let data = Data(themeJSON().utf8)
+        let digest = DownloadedThemeStore.sha256(data)
+        for (sha, id, version, trusted, revoked) in [
+            (digest, "digital.modula.themes.north-sea", "1.0.0", false, false),
+            (digest, "digital.modula.themes.north-sea", "1.0.0", true, true),
+            (String(repeating: "0", count: 64), "digital.modula.themes.north-sea", "1.0.0", true, false),
+            (digest, "digital.modula.themes.other", "1.0.0", true, false),
+            (digest, "digital.modula.themes.north-sea", "9.9.9", true, false),
+        ] {
+            XCTAssertThrowsError(try store.install(
+                data: data, expectedSHA256: sha, expectedID: id, expectedVersion: version,
+                trustVerified: trusted, revoked: revoked))
+        }
+        XCTAssertTrue(store.entries().isEmpty)
+        XCTAssertNil(store.applied())
+    }
+
+    func testThemeUpdateRollbackRevocationRemoveAndTamper() throws {
+        let store = temporaryThemeStore()
+        let id = "digital.modula.themes.north-sea"
+        let v1 = try installTheme(store)
+        try store.apply(id: id)
+        XCTAssertEqual(store.applied()?.version, "1.0.0")
+        try installTheme(store, version: "1.1.0")
+        XCTAssertEqual(store.applied()?.version, "1.1.0")
+        XCTAssertEqual(try store.rollback(id: id).version, "1.0.0")
+        XCTAssertEqual(store.applied()?.version, "1.0.0")
+        // Revocation stops it running and it can never reapply or reinstall.
+        try store.revoke(id: id, sha256: DownloadedThemeStore.sha256(v1))
+        XCTAssertNil(store.applied())
+        XCTAssertThrowsError(try store.apply(id: id))
+        XCTAssertThrowsError(try installTheme(store))
+        try store.remove(id: id)
+        XCTAssertTrue(store.entries().isEmpty)
+
+        // Tampered bytes on disk resolve to no theme, never to a guess.
+        try installTheme(store, version: "1.1.0")
+        try store.apply(id: id)
+        let files = FileManager.default.enumerator(at: store.root, includingPropertiesForKeys: nil)!
+            .compactMap { $0 as? URL }.filter { $0.lastPathComponent == "theme.json" }
+        XCTAssertEqual(files.count, 1)
+        try Data(themeJSON(version: "1.1.0").replacingOccurrences(of: "#0C1B20", with: "#0C1B21").utf8)
+            .write(to: files[0])
+        XCTAssertNil(store.applied())
+        XCTAssertTrue(store.entries().isEmpty)
+    }
+
+    func testAppliedThemeOwnsThePaletteAndBlurButNotSemantics() throws {
+        let defaults = UserDefaults(suiteName: "appearance.themes.\(UUID().uuidString)")!
+        let store = AppearanceStore(defaults: defaults, downloadedThemeStore: temporaryThemeStore())
+        store.lightStyle = .paper; store.darkStyle = .oled
+        let data = Data(themeJSON().utf8)
+        try store.installDownloadedTheme(
+            data: data, expectedSHA256: DownloadedThemeStore.sha256(data),
+            expectedID: "digital.modula.themes.north-sea", expectedVersion: "1.0.0",
+            trustVerified: true, revoked: false)
+        // Installing does not apply: built-ins until the person chooses.
+        XCTAssertEqual(AppearanceStore.hex(from: ModulaPalette.resolve(store, scheme: .dark).canvas), "#000000")
+        try store.applyDownloadedTheme(id: "digital.modula.themes.north-sea")
+        let selection = ModulaPaletteSelection(store: store)
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark).canvas), "#0C1B20")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light).canvas), "#EEF5F6")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark, inApp: .higherContrast).secondary), "#D8E9ED")
+        XCTAssertEqual(store.liveAccentHex, "#2E7D8A")
+        // The progressive blur settles into the theme canvas, and danger
+        // is still the shell's.
+        let dark = selection.palette(scheme: .dark)
+        XCTAssertEqual(ModulaEdgeBlurBase.canvas.color(in: dark), dark.canvas)
+        XCTAssertEqual(dark.danger, GeneratedDesignContract.Theme.dark.danger)
+        XCTAssertEqual(dark.success, GeneratedDesignContract.Theme.dark.success)
+        // Reset returns to the built-in canvases without deleting the theme.
+        store.reset()
+        XCTAssertNil(store.appliedDownloadedTheme)
+        XCTAssertEqual(store.downloadedThemeEntries.count, 1)
+        XCTAssertEqual(AppearanceStore.hex(from: ModulaPalette.resolve(store, scheme: .dark).canvas), "#16181D")
+        store.clearDownloadedThemesForAccountChange()
+        XCTAssertTrue(store.downloadedThemeEntries.isEmpty)
+    }
 }

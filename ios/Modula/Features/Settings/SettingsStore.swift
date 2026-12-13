@@ -103,6 +103,12 @@ final class AppearanceStore {
     /// where it shows and which real contexts it carries, in order.
     /// Same store (and same scoping) as the tab set it sits beside.
     var accessoryBar: AccessoryBarCustomization { didSet { save() } }
+    /// Installed downloadable themes and the applied one, if any. Bytes
+    /// live in DownloadedThemeStore (re-verified on every load), never in
+    /// this snapshot; nil applied means the eight built-in canvases.
+    let downloadedThemeStore: DownloadedThemeStore
+    var appliedDownloadedTheme: DownloadedTheme?
+    var downloadedThemeEntries: [DownloadedThemeStore.Entry] = []
 
     var colorScheme: ColorScheme? { switch theme { case .system: nil; case .light: .light; case .dark: .dark } }
     /// Named swatch, or the wheel colour when one is stored. This is the one
@@ -110,7 +116,9 @@ final class AppearanceStore {
     /// module environment alike. Modules used to be handed `accent.hex`, the
     /// named swatch, so a wheel colour showed everywhere except inside them.
     var liveAccentHex: String {
-        customAccentHex.flatMap(Self.normalizedHex) ?? accent.hex
+        // An applied theme owns the accent while it is applied: its accent
+        // was validated against its own canvases, a wheel colour was not.
+        appliedDownloadedTheme?.accent ?? customAccentHex.flatMap(Self.normalizedHex) ?? accent.hex
     }
     var liveAccent: Color { Color(hex: liveAccentHex) }
     var accentTitle: String { customAccentHex == nil ? accent.title : "Custom" }
@@ -205,7 +213,7 @@ final class AppearanceStore {
     }
     enum LegacyAppearance: String, CaseIterable, Codable { case system, light, dark, oled }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, downloadedThemeStore: DownloadedThemeStore = DownloadedThemeStore()) {
         self.defaults = defaults
         let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
         theme = saved?.theme ?? .system
@@ -229,6 +237,9 @@ final class AppearanceStore {
         edgePicker = saved?.edgePicker ?? .default
         tabBar = AppTab.sanitizedBar((saved?.tabBar ?? []).compactMap(AppTab.init(rawValue:)))
         accessoryBar = (saved?.accessoryBar ?? .default).sanitized
+        self.downloadedThemeStore = downloadedThemeStore
+        appliedDownloadedTheme = downloadedThemeStore.applied()
+        downloadedThemeEntries = downloadedThemeStore.entries()
         if saved == nil, let legacy = LegacyAppearance(rawValue: defaults.string(forKey: "modula.native.appearance.v1") ?? "") { appearance = legacy }
     }
 
@@ -245,6 +256,10 @@ final class AppearanceStore {
         // The dials that live outside this snapshot are Appearance too:
         // glass intensity, effects, media grid and centre-wide layouts.
         // "Restore defaults" used to leave every one of them where it was.
+        // Defaults are the built-in canvases; installed themes stay
+        // installed, just no longer applied.
+        try? downloadedThemeStore.apply(id: nil)
+        refreshDownloadedThemes()
         defaults.removeObject(forKey: ModulaGlassIntensity.storageKey)
         defaults.removeObject(forKey: ModulaEffectsIntensity.storageKey)
         defaults.removeObject(forKey: ModulaGridSize.storageKey)
@@ -264,6 +279,55 @@ final class AppearanceStore {
     func resetEdgePicker() {
         edgePicker = .default
         flushPendingSave()
+    }
+
+    // MARK: Downloadable themes
+
+    func refreshDownloadedThemes() {
+        appliedDownloadedTheme = downloadedThemeStore.applied()
+        downloadedThemeEntries = downloadedThemeStore.entries()
+    }
+
+    /// The one install entry point, for the Hub path once server theme
+    /// distribution exists: only registry-verified bytes, exact digest and
+    /// id/version, never a revoked release. Installing does not apply.
+    @discardableResult
+    func installDownloadedTheme(data: Data, expectedSHA256: String, expectedID: String,
+                                expectedVersion: String, trustVerified: Bool, revoked: Bool) throws -> DownloadedTheme {
+        let theme = try downloadedThemeStore.install(
+            data: data, expectedSHA256: expectedSHA256, expectedID: expectedID,
+            expectedVersion: expectedVersion, trustVerified: trustVerified, revoked: revoked)
+        refreshDownloadedThemes()
+        return theme
+    }
+
+    func applyDownloadedTheme(id: String?) throws {
+        try downloadedThemeStore.apply(id: id)
+        refreshDownloadedThemes()
+    }
+
+    func rollbackDownloadedTheme(id: String) throws {
+        try downloadedThemeStore.rollback(id: id)
+        refreshDownloadedThemes()
+    }
+
+    func removeDownloadedTheme(id: String) throws {
+        try downloadedThemeStore.remove(id: id)
+        refreshDownloadedThemes()
+    }
+
+    /// A registry revocation: the release stops running at once and the
+    /// built-in canvas takes over.
+    func revokeDownloadedTheme(id: String, sha256: String) throws {
+        try downloadedThemeStore.revoke(id: id, sha256: sha256)
+        refreshDownloadedThemes()
+    }
+
+    /// One identity per device: installed themes go with the account.
+    func clearDownloadedThemesForAccountChange() {
+        try? downloadedThemeStore.purge()
+        appliedDownloadedTheme = nil
+        downloadedThemeEntries = []
     }
 
     /// Coalesces the per-`didSet` writes: flipping accent → tab bar → density
