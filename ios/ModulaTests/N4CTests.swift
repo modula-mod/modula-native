@@ -6604,6 +6604,7 @@ final class PanelThemePackageTests: XCTestCase {
         return (store, controller, server, root)
     }
 
+    @MainActor
     private func stagePanelCache(_ controller: ModuleActivationController, version: String,
                                  panelPackage: Bool = false,
                                  modulePackage: Bool = false) throws {
