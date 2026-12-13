@@ -234,4 +234,53 @@ final class ResidentWearablesTests: XCTestCase {
             }
         }
     }
+
+    /// Andrei 2026-12-13 19:32: the full fitted catalogue in Studio.
+    /// 168 unique ids across every sprite family, each family offered
+    /// only what its body can wear, a v1 rig only its ten, and a saved
+    /// sprite piece survives the store instead of being sanitised away.
+    func testFullFittedWardrobeIsOfferedHonestly() throws {
+        let families = ["cub", "puff", "orb", "wisp", "sprite"]
+        var union = Set<String>()
+        for family in families {
+            let pieces = MolibooWardrobeCatalogue.pieces(rigFamily: "cub", spriteFamily: family)
+            XCTAssertEqual(Set(pieces.map(\.id)).count, pieces.count, "\(family) duplicates")
+            XCTAssertGreaterThan(pieces.count, 30, "\(family) is a real wardrobe")
+            union.formUnion(pieces.map(\.id))
+            for piece in pieces {
+                XCTAssertNotNil(MolibooSpriteOutfit.resolve(
+                    ResidentOutfit(items: [piece.slot: piece.id]), family: family),
+                    "\(family) \(piece.id) must really draw")
+            }
+            for look in MolibooWardrobeCatalogue.looks(rigFamily: "cub", spriteFamily: family) {
+                XCTAssertGreaterThanOrEqual(look.outfit.items.count, 2)
+                XCTAssertEqual(look.outfit, MolibooWardrobeCatalogue.sanitised(
+                    look.outfit, rigFamily: "cub", spriteFamily: family))
+                XCTAssertFalse(look.line.isEmpty)
+            }
+        }
+        XCTAssertEqual(union.count, 168)
+        let wisp = MolibooWardrobeCatalogue.pieces(rigFamily: "wispDrop", spriteFamily: "wisp")
+        XCTAssertTrue(wisp.allSatisfy { ![.feet, .hand, .neck, .body, .satchel, .back].contains($0.slot) })
+        let orb = MolibooWardrobeCatalogue.pieces(rigFamily: "floatingBlob", spriteFamily: "orb")
+        XCTAssertFalse(orb.contains { $0.id == "warm-hand-lantern" }, "fins, not paws")
+        XCTAssertEqual(MolibooWardrobeCatalogue.pieces(rigFamily: "cub", spriteFamily: nil).count,
+                       ResidentWearablesCatalogue.items(family: "cub").count,
+                       "a v1 rig is never offered art it cannot draw")
+        XCTAssertTrue(MolibooWardrobeBrowse.shown(
+            wisp, query: "boots", sort: .catalogue, wornIDs: []).isEmpty)
+
+        let suite = "wearables-full-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = MolibooResidentWardrobeStore(defaults: defaults)
+        store.activate(accountID: "a")
+        let helm = try XCTUnwrap(MolibooWardrobeCatalogue.pieces(rigFamily: "cub", spriteFamily: "cub")
+            .first { $0.id == "storybook-tin-helm" })
+        store.toggle(piece: helm, registryID: "MLB-1", family: "cub", spriteFamily: "cub")
+        XCTAssertEqual(store.outfit(registryID: "MLB-1", family: "cub", spriteFamily: "cub").items,
+                       [.head: "storybook-tin-helm"])
+        XCTAssertTrue(store.outfit(registryID: "MLB-1", family: "cub").isBare,
+                      "the same save read as a v1 rig invents nothing")
+    }
 }

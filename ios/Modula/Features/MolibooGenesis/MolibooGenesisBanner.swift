@@ -55,6 +55,7 @@ struct MolibooGenesisBanner: View {
                 .accessibilityIdentifier("genesis.banner")
             }
         }
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
         .task {
             guard store == nil else { return }
             let created = MolibooGenesisStore(client: client, accountID: accountID)

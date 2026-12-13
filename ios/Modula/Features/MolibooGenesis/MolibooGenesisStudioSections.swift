@@ -39,8 +39,7 @@ struct MolibooGenesisCertificatesPanel: View {
                 content(store)
             } else {
                 ProgressView("Loading your certificates…")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
+                    .frame(maxWidth: .infinity, minHeight: 420)
             }
         }
         .task {
@@ -108,10 +107,13 @@ struct MolibooGenesisCertificatesPanel: View {
                     .accessibilityIdentifier("genesis.studio.certificates.not-born")
                 } else {
                     ProgressView("Loading your Moliboo…")
+                        .frame(maxWidth: .infinity, minHeight: 420)
                 }
             }
             .padding(.horizontal, ModulaSpacing.lg)
             .padding(.bottom, 28)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
         }
         .sheet(isPresented: $showRename) {
             if let genesis = store.genesis {
