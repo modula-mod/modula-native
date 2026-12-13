@@ -125,6 +125,10 @@ final class ProductHubStore {
         var active: ModuleCachedRelease?
         var installedVersion: String?
         var rollbackCandidate: ModuleCachedRelease?
+        /// The kind-matching package digest snapshotted in phase 0 (N1):
+        /// a panel's module digest, or a module's panel digest, is never
+        /// the digest eligibility proves.
+        var packageDigest: String? = nil
         var cacheKey: EligibilityCacheKey
     }
     /// A package-closure check the descriptor pass decided is needed.
@@ -371,6 +375,43 @@ final class ProductHubStore {
         eligibleRollbackReleases[id] = candidate.releaseId
     }
 
+    /// The one package digest that counts for a product kind (N1). A
+    /// panel counts only its panel package and a module only its module
+    /// package; any other kind has no packaged frontend here, so a
+    /// digest cached under it proves nothing.
+    static func kindMatchingPackageDigest(productKind: String?,
+                                          release: ModuleCachedRelease) -> String? {
+        switch productKind {
+        case "module": release.modulePackageSha256
+        case "panel": release.panelPackageSha256
+        default: nil
+        }
+    }
+
+    /// Whether the installed release's verified bytes are missing from
+    /// this device, so the reviewed redownload is the recovery (B1).
+    /// A panel cached at the installed version without its panel
+    /// package — frontend-only, or a module/game package under a panel
+    /// id — is missing bytes, never a dead end that merely looks
+    /// cached. Detail and the launch choke point share this one test.
+    static func needsReviewedRedownload(productKind: String?, installedVersion: String,
+                                        cached: ModuleCachedRelease?) -> Bool {
+        guard let cached, cached.version == installedVersion else { return true }
+        guard productKind == "panel" else { return false }
+        return cached.panelPackageSha256 == nil
+            || cached.modulePackageSha256 != nil || cached.gameSha256 != nil
+    }
+
+    /// A plan the person reviewed that is really a panel plan for this
+    /// id: panel-category root and the full root-only shape check. No
+    /// plan, another category, or a malformed shape is not reviewed
+    /// panel authority, whatever is sitting in `packagePlans`.
+    static func hasReviewedPanelPlan(_ plan: PackageInstallPlan?, moduleID: String) -> Bool {
+        guard let plan, plan.package(moduleID)?.category == "panel" else { return false }
+        return (try? validateSupportedPackagePlan(plan, moduleID: moduleID,
+                                                  productKind: "panel")) != nil
+    }
+
     /// Whether `/module/<id>` may open for this account. Before the catalogue has loaded
     /// (offline launch) the host can't decide and defers to the backend, which still
     /// rejects records for modules that aren't installed.
@@ -385,11 +426,26 @@ final class ProductHubStore {
                     if installation.version != cached.version {
                         return .runnable(descriptor: cached.descriptor)
                     }
-                } else if cached.modulePackageSha256 != nil || cached.panelPackageSha256 != nil {
+                } else if product(id)?.productKind == "panel" {
+                    // Only a verified panel package may open a panel: a
+                    // frontend-only or module-package cache at the right
+                    // version is missing bytes (B1), not a runnable panel.
+                    guard !Self.needsReviewedRedownload(
+                              productKind: "panel",
+                              installedVersion: installation.version ?? cached.version,
+                              cached: cached),
+                          eligibleModulePackageReleases[id] == cached.releaseId else {
+                        return .untrustedRelease
+                    }
+                } else if Self.kindMatchingPackageDigest(
+                              productKind: product(id)?.productKind, release: cached) != nil {
                     guard installation.version == cached.version,
                           eligibleModulePackageReleases[id] == cached.releaseId else {
                         return .untrustedRelease
                     }
+                } else if cached.modulePackageSha256 != nil || cached.panelPackageSha256 != nil {
+                    // A package digest that does not match the kind (N1).
+                    return .untrustedRelease
                 } else if installation.version != cached.version {
                     return .notInstalled
                 }
@@ -503,7 +559,9 @@ final class ProductHubStore {
                 // Local pre-checks mirror the network pass: without an active
                 // release, a package digest, or a matching version there is
                 // nothing to verify, and no descriptor fetch is spent on it.
-                guard let active, active.modulePackageSha256 != nil || active.panelPackageSha256 != nil,
+                guard let active,
+                      let packageDigest = Self.kindMatchingPackageDigest(
+                          productKind: product.productKind, release: active),
                       active.version == installedVersion else { continue }
                 let key = EligibilityCacheKey(accountID: accountID, moduleId: product.moduleId,
                                               releaseId: active.releaseId, version: installedVersion,
@@ -513,7 +571,7 @@ final class ProductHubStore {
                 } else {
                     misses.append(EligibilityWorkItem(moduleId: product.moduleId, isGame: false, active: active,
                                                       installedVersion: installedVersion, rollbackCandidate: nil,
-                                                      cacheKey: key))
+                                                      packageDigest: packageDigest, cacheKey: key))
                 }
             } else if product.productKind == "theme" {
                 // No cached outcome: every pass re-reads the descriptor, so
@@ -557,7 +615,12 @@ final class ProductHubStore {
         for item in misses {
             guard let descriptor = descriptors[item.moduleId] else { continue }
             if item.isTheme {
-                applyThemeRevocationFreshness(item.moduleId, descriptor: descriptor)
+                // Theme bytes are mutated here, in phase 2, so the
+                // snapshot account is checked here too (N2) — a pass
+                // that started under another account changes nothing.
+                if self.accountID == accountID {
+                    applyThemeRevocationFreshness(item.moduleId, descriptor: descriptor)
+                }
             } else if item.isGame {
                 guard descriptor["moduleId"]?.string == item.moduleId,
                       descriptor["launchEligible"]?.bool == true,
@@ -582,7 +645,7 @@ final class ProductHubStore {
                 }
             } else {
                 guard let active = item.active,
-                      let packageDigest = active.modulePackageSha256 ?? active.panelPackageSha256,
+                      let packageDigest = item.packageDigest,
                       active.version == item.installedVersion,
                       descriptor["moduleId"]?.string == item.moduleId,
                       descriptor["launchEligible"]?.bool == true,
@@ -878,6 +941,10 @@ final class ProductHubStore {
     /// The reviewed theme release is on this device: installed, or waiting
     /// as a pending update the person has not chosen. Version identity is
     /// the signed release's; the store re-verifies the bytes on every read.
+    /// This proves version, not the theme.json digest (N3): the plan
+    /// carries only the archive digest, which the theme store has never
+    /// seen, and releases are immutable — the digest binding happens in
+    /// `installVerifiedTheme`, where the archive is actually verified.
     func themeInstallMatches(_ root: PackageInstallPlan.Package) -> Bool {
         guard root.category == "theme", let entry = downloadedThemeEntry(root.id),
               !entry.isRevoked else { return false }
@@ -1420,6 +1487,30 @@ final class ProductHubStore {
             // A theme has no frontend and no cached module release.
             guard accountID ?? self.accountID != nil else { return }
             await installVerifiedTheme(id, version: version)
+            return
+        }
+        if product(id)?.productKind == "panel",
+           !Self.hasReviewedPanelPlan(packagePlans[id], moduleID: id) {
+            // B1: a panel is only ever staged from a reviewed
+            // panel-category plan, through the descriptor proof and
+            // PanelContentPackage below — never frontend-only from the
+            // hosted/descriptor bytes the module path accepts. Plans
+            // are ephemeral, so permission approval, a plan-less
+            // update or version switch, and detail open with no plan
+            // all land here. Bytes already verified as this exact
+            // panel package stay exactly as they are; anything else
+            // fails closed and detail offers the reviewed redownload
+            // (needsReviewedRedownload), instead of staging a panel
+            // the surface must then refuse with no way back.
+            guard let account = accountID ?? self.accountID else { return }
+            if let cached = activation.active(accountID: account, moduleId: id),
+               !Self.needsReviewedRedownload(productKind: "panel",
+                                             installedVersion: version, cached: cached),
+               (try? activation.store.frontendData(for: cached)) != nil {
+                lifecycleErrors[id] = nil
+            } else {
+                lifecycleErrors[id] = "Review this panel’s package plan before downloading it."
+            }
             return
         }
         var hosted: HostedModuleFrontend?

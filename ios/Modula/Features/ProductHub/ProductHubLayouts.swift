@@ -1520,8 +1520,13 @@ extension AppEnvironment {
             return
         }
         let account = runtime.accountID ?? auth.account?.accountId
-        let cached = moduleActivation.active(accountID: account, moduleId: id)?.version
-        if let installed, cached != installed {
+        // Missing bytes, not merely a different version (B1): a panel
+        // without its panel package goes to its page, where the
+        // reviewed redownload lives, never to a refused surface.
+        let cached = moduleActivation.active(accountID: account, moduleId: id)
+        if let installed, ProductHubStore.needsReviewedRedownload(
+            productKind: catalogue.product(id)?.productKind,
+            installedVersion: installed, cached: cached) {
             navigation.open(.productHub(.module(id, .overview)))
             return
         }

@@ -1474,8 +1474,12 @@ struct ModuleDetailV2View: View {
             return
         }
         let account = app.runtime.accountID ?? app.auth.account?.accountId
-        let cached = app.moduleActivation.active(accountID: account, moduleId: moduleID)?.version
-        if let installed, cached != installed {
+        // Missing bytes, not merely a different version (B1): a panel
+        // cached at the installed version without its panel package
+        // gets the same reviewed redownload as an absent cache.
+        let cached = app.moduleActivation.active(accountID: account, moduleId: moduleID)
+        if let installed, ProductHubStore.needsReviewedRedownload(
+            productKind: product?.productKind, installedVersion: installed, cached: cached) {
             if product?.betaClassification != "local-development" {
                 do {
                     if try await app.catalogue.preparePackagePlan(moduleID, version: installed) != nil {
@@ -1489,8 +1493,12 @@ struct ModuleDetailV2View: View {
             }
             await app.catalogue.activateVerifiedFrontend(moduleID, accountID: account)
         }
-        let ready = app.moduleActivation.active(accountID: account, moduleId: moduleID)?.version
-        guard installed == nil || ready == installed else { return }
+        let ready = app.moduleActivation.active(accountID: account, moduleId: moduleID)
+        // A plan-less activation stages no panel (B1), so the same
+        // missing-bytes test decides whether anything may open.
+        guard installed.map({ !ProductHubStore.needsReviewedRedownload(
+            productKind: product?.productKind, installedVersion: $0, cached: ready) }) ?? true
+        else { return }
         ProductHubRecents.note(moduleID)
         if product?.productKind == "panel" {
             app.navigation.openDownloadedPanel(moduleID)

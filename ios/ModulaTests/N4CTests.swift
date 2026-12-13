@@ -6469,4 +6469,283 @@ final class PanelThemePackageTests: XCTestCase {
         XCTAssertTrue(PackageReviewNotices.notices(productKind: "module",
                                                    requiredCapabilities: ["ui.utilityTimer@1"]).isEmpty)
     }
+
+    // MARK: B1 — a panel is never staged frontend-only
+
+    /// One panel on a stub registry whose hosted frontend WOULD stage
+    /// through the old module path (real frontend, matching digest),
+    /// and whose package plan is always absent (404). Every plan-less
+    /// caller below therefore proves the gate, not a broken fixture.
+    private final class PanelServer: @unchecked Sendable {
+        let id: String
+        let frontends: [String: Data]
+        let latest: String
+        private let lock = NSLock()
+        private var installed: String
+        private(set) var frontendRequests = 0
+
+        init(id: String, frontends: [String: Data], installed: String, latest: String) {
+            self.id = id; self.frontends = frontends
+            self.installed = installed; self.latest = latest
+        }
+
+        static func text(_ value: JSONValue) -> String {
+            String(decoding: (try? JSONEncoder().encode(value)) ?? Data(), as: UTF8.self)
+        }
+        static func ok(_ data: JSONValue) -> (Int, String) {
+            (200, text(.object(["ok": .bool(true), "data": data])))
+        }
+        static func descriptor(id: String, version: String) -> JSONValue {
+            var body: [String: JSONValue] = [
+                "descriptorVersion": .string("1.0.0"), "moduleId": .string(id),
+                "version": .string(version),
+                "registryReleaseId": .string("panel-\(version)"),
+                "trust": .object(["signatureState": .string("verified"),
+                                  "revoked": .bool(false), "quarantined": .bool(false)]),
+            ]
+            body["descriptorSha256"] = .string(CanonicalJSON.sha256Hex(.object(body)))
+            return .object(body)
+        }
+
+        func response(_ request: URLRequest) -> (Int, String) {
+            lock.lock(); defer { lock.unlock() }
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? ""
+            if method == "POST", path == "/v1/sessions" {
+                let f = ISO8601DateFormatter()
+                f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                return (201, Self.text(.object(["ok": .bool(true), "data": .object([
+                    "accessToken": .string("a"), "refreshToken": .string("r"),
+                    "sessionId": .string("s"),
+                    "accessExpiresAt": .string(f.string(from: Date().addingTimeInterval(900))),
+                    "refreshExpiresAt": .string(f.string(from: Date().addingTimeInterval(86_400))),
+                ])])))
+            }
+            if path == "/v1/accounts/me" {
+                return Self.ok(.object(["accountId": .string("acct-panel"),
+                                        "primaryHandle": .string("me"),
+                                        "status": .string("active")]))
+            }
+            if path == "/v1/registry/products" {
+                return Self.ok(.object(["items": .array([.object([
+                    "moduleId": .string(id), "productKind": .string("panel"),
+                    "name": .string("Calculator"), "description": .string("A panel."),
+                    "publisherId": .string("modula"), "publisherName": .string("Modula"),
+                    "latestVersion": .string(latest), "status": .string("published"),
+                    "installable": .bool(true), "platforms": .array([.string("ios")]),
+                ])])]))
+            }
+            if path == "/v1/modules/installed" {
+                return Self.ok(.object(["items": .array([.object([
+                    "moduleId": .string(id), "status": .string("enabled"),
+                    "version": .string(installed)])])]))
+            }
+            if path == "/v1/modules/\(id)/installation-descriptor" {
+                return Self.ok(.object([
+                    "moduleId": .string(id), "enabled": .bool(true),
+                    "currentRelease": .object(["version": .string(installed),
+                                               "releaseId": .string("panel-\(installed)")])]))
+            }
+            if path == "/v1/modules/\(id)/frontend" {
+                frontendRequests += 1
+                guard let data = frontends[installed],
+                      let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+                      let hosted = HostedModuleFrontend(json: .object([
+                          "productId": .string(id), "version": .string(installed),
+                          "frontend": json])) else { return (404, "{}") }
+                return Self.ok(.object([
+                    "productId": .string(id), "version": .string(installed),
+                    "frontend": json,
+                    "artifact": .object(["sha256": .string(WebGamePackage.digest(hosted.frontend))])]))
+            }
+            if method == "POST", path == "/v1/modules/\(id)/update" {
+                if let version = SessionRouterProtocol.bodyString(request, key: "version") {
+                    installed = version
+                }
+                return Self.ok(.object(["status": .string("enabled"),
+                                        "descriptor": Self.descriptor(id: id, version: installed)]))
+            }
+            if method == "POST", path == "/v1/modules/\(id)/permissions/review" {
+                return Self.ok(.object([:]))
+            }
+            // No package plan, no versions list: the plan-less world.
+            return (404, #"{"ok":false,"error":{"code":"NOT_FOUND"}}"#)
+        }
+    }
+
+    @MainActor
+    private func panelFixture(installed: String, latest: String) async throws
+        -> (store: ProductHubStore, controller: ModuleActivationController,
+            server: PanelServer, root: URL) {
+        let server = PanelServer(
+            id: panelID,
+            frontends: ["1.0.0": try frontend(version: "1.0.0"),
+                        "1.1.0": try frontend(version: "1.1.0")],
+            installed: installed, latest: latest)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SessionRouterProtocol.self]
+        SessionRouterProtocol.handler = { server.response($0) }
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://panel-b1-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: config))
+        _ = try await client.signIn(email: "a@b.c", password: "pw")
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("panel-b1-\(UUID().uuidString)")
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let store = ProductHubStore(client: client)
+        store.accountID = "acct-panel"
+        store.activation = controller
+        store.localDevRoots = []
+        store.offlineGameCatalogueRoot = root.appendingPathComponent("offline")
+        store.settlePollInterval = .milliseconds(5)
+        await store.load()
+        XCTAssertEqual(store.product(panelID)?.productKind, "panel")
+        XCTAssertEqual(store.installations[panelID]?.version, installed)
+        return (store, controller, server, root)
+    }
+
+    private func stagePanelCache(_ controller: ModuleActivationController, version: String,
+                                 panelPackage: Bool = false,
+                                 modulePackage: Bool = false) throws {
+        let bytes = try frontend(version: version)
+        let packageArchive = try archive([PanelContentPackage.frontendPath: bytes,
+                                   "LICENSE": Data("MIT".utf8)])
+        let digest = WebGamePackage.digest(packageArchive)
+        try controller.stageVerified(
+            accountID: "acct-panel", moduleId: panelID, version: version,
+            releaseId: "panel-\(version)", frontend: bytes,
+            frontendSha256: WebGamePackage.digest(bytes),
+            mediaType: ProductUIDocument.mediaType,
+            hostManifest: ModuleManifest(
+                id: panelID, name: "Calculator", version: version, runtime: "declarative",
+                entry: "product-ui", permissions: [], minHostVersion: ">=1.0.0",
+                minBridgeVersion: "0.1.0", collections: []),
+            descriptor: nil,
+            moduleArchive: modulePackage ? packageArchive : nil,
+            modulePackageSha256: modulePackage ? digest : nil,
+            panelArchive: panelPackage ? packageArchive : nil,
+            panelPackageSha256: panelPackage ? digest : nil)
+        _ = try controller.activate(accountID: "acct-panel", moduleId: panelID)
+    }
+
+    /// B1, every reachable plan-less caller: permission approval, update,
+    /// version switch and the detail-open sequence (missing bytes →
+    /// `preparePackagePlan` nil → `activateVerifiedFrontend`). None may
+    /// fetch the hosted frontend, stage anything, or leave a cache that
+    /// looks ready; a same-version frontend-only cache counts as missing
+    /// bytes for the reviewed redownload detail and the choke point share.
+    @MainActor
+    func testPanelWithoutReviewedPlanNeverStagesFrontendOnly() async throws {
+        defer { SessionRouterProtocol.handler = nil }
+        var roots: [URL] = []
+        defer { roots.forEach { try? FileManager.default.removeItem(at: $0) } }
+
+        // allowPermissions: plans are ephemeral, refresh restores none.
+        var f = try await panelFixture(installed: "1.0.0", latest: "1.0.0"); roots.append(f.root)
+        _ = await f.store.allowPermissions(panelID, permissions: ["ui.utilityCalculator@1"])
+        XCTAssertNil(f.controller.active(accountID: "acct-panel", moduleId: panelID),
+                     "permission approval staged a frontend-only panel")
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        XCTAssertNotNil(f.store.lifecycleErrors[panelID])
+
+        // Already-verified panel bytes stay exactly as they are.
+        try stagePanelCache(f.controller, version: "1.0.0", panelPackage: true)
+        let verified = try XCTUnwrap(f.controller.active(accountID: "acct-panel", moduleId: panelID))
+        _ = await f.store.allowPermissions(panelID, permissions: ["ui.utilityCalculator@1"])
+        XCTAssertEqual(f.controller.active(accountID: "acct-panel", moduleId: panelID)?.panelPackageSha256,
+                       verified.panelPackageSha256)
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        XCTAssertNil(f.store.lifecycleErrors[panelID])
+        XCTAssertFalse(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: verified))
+
+        // update with no discovered plan (404): the server moves, no
+        // frontend-only 1.1.0 is staged behind it.
+        f = try await panelFixture(installed: "1.0.0", latest: "1.1.0"); roots.append(f.root)
+        _ = await f.store.update(panelID)
+        XCTAssertEqual(f.store.installations[panelID]?.version, "1.1.0")
+        XCTAssertNil(f.controller.active(accountID: "acct-panel", moduleId: panelID),
+                     "a plan-less update staged a frontend-only panel")
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        XCTAssertNotNil(f.store.lifecycleErrors[panelID])
+
+        // switchVersion with no approved or discovered plan.
+        f = try await panelFixture(installed: "1.0.0", latest: "1.1.0"); roots.append(f.root)
+        let preview = try XCTUnwrap(ModuleVersionPreview(json: .object([
+            "moduleId": .string(panelID), "fromVersion": .string("1.0.0"),
+            "toVersion": .string("1.1.0"), "direction": .string("upgrade"),
+            "allowed": .bool(true),
+            "descriptor": PanelServer.descriptor(id: panelID, version: "1.1.0"),
+        ])))
+        _ = await f.store.switchVersion(panelID, preview: preview)
+        XCTAssertEqual(f.store.installations[panelID]?.version, "1.1.0")
+        XCTAssertNil(f.controller.active(accountID: "acct-panel", moduleId: panelID),
+                     "a plan-less switch staged a frontend-only panel")
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        XCTAssertNotNil(f.store.lifecycleErrors[panelID])
+
+        // Detail open / choke point: a frontend-only cache AT the
+        // installed version is missing bytes, so detail offers the
+        // reviewed redownload and the choke point routes to the page.
+        // With no plan to review, activation stages nothing and the
+        // post-activation test still refuses to open it.
+        f = try await panelFixture(installed: "1.0.0", latest: "1.0.0"); roots.append(f.root)
+        try stagePanelCache(f.controller, version: "1.0.0")
+        var cached = try XCTUnwrap(f.controller.active(accountID: "acct-panel", moduleId: panelID))
+        XCTAssertNil(cached.panelPackageSha256)
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: cached),
+            "same-version frontend-only panel must count as missing bytes")
+        XCTAssertEqual(f.store.installGate(for: panelID), .untrustedRelease)
+        let plan = try await f.store.preparePackagePlan(panelID, version: "1.0.0")
+        XCTAssertNil(plan)
+        await f.store.activateVerifiedFrontend(panelID, accountID: "acct-panel")
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        cached = try XCTUnwrap(f.controller.active(accountID: "acct-panel", moduleId: panelID))
+        XCTAssertNil(cached.panelPackageSha256, "nothing was staged over it")
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: cached),
+            "detail must still refuse to open it")
+
+        // A module package under a panel id is missing panel bytes too,
+        // and digests only ever count for their own kind (N1).
+        f = try await panelFixture(installed: "1.0.0", latest: "1.0.0"); roots.append(f.root)
+        try stagePanelCache(f.controller, version: "1.0.0", modulePackage: true)
+        cached = try XCTUnwrap(f.controller.active(accountID: "acct-panel", moduleId: panelID))
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: cached))
+        XCTAssertEqual(f.store.installGate(for: panelID), .untrustedRelease)
+        XCTAssertNil(ProductHubStore.kindMatchingPackageDigest(productKind: "panel", release: cached))
+        XCTAssertEqual(ProductHubStore.kindMatchingPackageDigest(productKind: "module", release: cached),
+                       cached.modulePackageSha256)
+        XCTAssertNil(ProductHubStore.kindMatchingPackageDigest(productKind: "theme", release: cached))
+        XCTAssertNil(ProductHubStore.kindMatchingPackageDigest(productKind: nil, release: cached))
+        // Modules keep their plan-less same-version cache; absent and
+        // other-version caches are missing for every kind.
+        XCTAssertFalse(ProductHubStore.needsReviewedRedownload(
+            productKind: "module", installedVersion: "1.0.0", cached: cached))
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "module", installedVersion: "1.1.0", cached: cached))
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: nil))
+
+        // The plan gate itself: only a real panel-category root-only
+        // plan for this id is reviewed panel authority.
+        let gzip = "application/gzip"
+        XCTAssertFalse(ProductHubStore.hasReviewedPanelPlan(nil, moduleID: panelID))
+        XCTAssertTrue(ProductHubStore.hasReviewedPanelPlan(
+            try self.plan(requested: panelID, rows: [(panelID, "panel", gzip, [], [])]),
+            moduleID: panelID))
+        XCTAssertFalse(ProductHubStore.hasReviewedPanelPlan(
+            try self.plan(requested: panelID, rows: [(panelID, "module", gzip, [], [])]),
+            moduleID: panelID))
+        XCTAssertFalse(ProductHubStore.hasReviewedPanelPlan(
+            try self.plan(requested: panelID, rows: [(panelID, "theme", gzip, [], [])]),
+            moduleID: panelID))
+        XCTAssertFalse(ProductHubStore.hasReviewedPanelPlan(
+            try self.plan(requested: panelID, rows: [
+                (panelID, "panel", gzip, [], []),
+                ("digital.modula.module", "module", gzip, [], [])]),
+            moduleID: panelID), "an extra package is not a reviewed panel plan")
+    }
 }
