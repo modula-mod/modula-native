@@ -996,7 +996,7 @@ struct MolibooMemoryGame: View {
 // open draft), so those shelves say exactly that instead of showing
 // invented items. Nothing here grants, buys or equips.
 
-struct MolibooInventoryView: View {
+struct MolibooBagView: View {
     let resident: MolibooGenesisCompanion
     let client: GreenfieldClient
     let outfit: ResidentOutfit
