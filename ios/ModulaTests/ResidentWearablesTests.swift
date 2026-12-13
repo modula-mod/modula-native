@@ -235,52 +235,63 @@ final class ResidentWearablesTests: XCTestCase {
         }
     }
 
-    /// Andrei 2026-12-13 19:32: the full fitted catalogue in Studio.
-    /// 168 unique ids across every sprite family, each family offered
-    /// only what its body can wear, a v1 rig only its ten, and a saved
-    /// sprite piece survives the store instead of being sanitised away.
-    func testFullFittedWardrobeIsOfferedHonestly() throws {
-        let families = ["cub", "puff", "orb", "wisp", "sprite"]
-        var union = Set<String>()
-        for family in families {
-            let pieces = MolibooWardrobeCatalogue.pieces(rigFamily: "cub", spriteFamily: family)
+    /// Accepted policy (2026-12-13): district sets free/earnable
+    /// in P0, citizen signature pieces earnable through World.
+    /// Wearing a server piece is not connected, so Studio fails
+    /// closed: only the ten resident pieces, by real body truth,
+    /// and the store refuses a district or signature piece outright
+    /// rather than inventing ownership or a free-for-all.
+    func testWardrobeFailsClosedToResidentPieces() throws {
+        let resident = Set(ResidentWearablesCatalogue.items.map(\.id))
+        XCTAssertEqual(resident.count, 10)
+        for family in ["cub", "puff", "orb", "wisp", "sprite"] {
+            let pieces = MolibooResidentWardrobeOffering.pieces(rigFamily: "cub", spriteFamily: family)
+            XCTAssertTrue(Set(pieces.map(\.id)).isSubset(of: resident), family)
             XCTAssertEqual(Set(pieces.map(\.id)).count, pieces.count, "\(family) duplicates")
-            XCTAssertGreaterThan(pieces.count, 30, "\(family) is a real wardrobe")
-            union.formUnion(pieces.map(\.id))
             for piece in pieces {
                 XCTAssertNotNil(MolibooSpriteOutfit.resolve(
                     ResidentOutfit(items: [piece.slot: piece.id]), family: family),
                     "\(family) \(piece.id) must really draw")
             }
-            for look in MolibooWardrobeCatalogue.looks(rigFamily: "cub", spriteFamily: family) {
+            for look in MolibooResidentWardrobeOffering.looks(rigFamily: "cub", spriteFamily: family) {
                 XCTAssertGreaterThanOrEqual(look.outfit.items.count, 2)
-                XCTAssertEqual(look.outfit, MolibooWardrobeCatalogue.sanitised(
+                XCTAssertTrue(Set(look.outfit.items.values).isSubset(of: resident))
+                XCTAssertEqual(look.outfit, MolibooResidentWardrobeOffering.sanitised(
                     look.outfit, rigFamily: "cub", spriteFamily: family))
                 XCTAssertFalse(look.line.isEmpty)
             }
         }
-        XCTAssertEqual(union.count, 168)
-        let wisp = MolibooWardrobeCatalogue.pieces(rigFamily: "wispDrop", spriteFamily: "wisp")
-        XCTAssertTrue(wisp.allSatisfy { ![.feet, .hand, .neck, .body, .satchel, .back].contains($0.slot) })
-        let orb = MolibooWardrobeCatalogue.pieces(rigFamily: "floatingBlob", spriteFamily: "orb")
+        let orb = MolibooResidentWardrobeOffering.pieces(rigFamily: "floatingBlob", spriteFamily: "orb")
         XCTAssertFalse(orb.contains { $0.id == "warm-hand-lantern" }, "fins, not paws")
-        XCTAssertEqual(MolibooWardrobeCatalogue.pieces(rigFamily: "cub", spriteFamily: nil).count,
-                       ResidentWearablesCatalogue.items(family: "cub").count,
-                       "a v1 rig is never offered art it cannot draw")
-        XCTAssertTrue(MolibooWardrobeBrowse.shown(
-            wisp, query: "boots", sort: .catalogue, wornIDs: []).isEmpty)
 
-        let suite = "wearables-full-test-\(UUID().uuidString)"
+        let suite = "wearables-policy-test-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = MolibooResidentWardrobeStore(defaults: defaults)
         store.activate(accountID: "a")
-        let helm = try XCTUnwrap(MolibooWardrobeCatalogue.pieces(rigFamily: "cub", spriteFamily: "cub")
-            .first { $0.id == "storybook-tin-helm" })
-        store.toggle(piece: helm, registryID: "MLB-1", family: "cub", spriteFamily: "cub")
+        for id in ["storybook-tin-helm", "tideborn-coral-crown", "angels-halo"] {
+            store.toggle(piece: MolibooWardrobePiece(id: id, name: id, slot: .head, line: ""),
+                         registryID: "MLB-1", family: "cub", spriteFamily: "cub")
+            XCTAssertTrue(store.outfit(registryID: "MLB-1", family: "cub", spriteFamily: "cub").isBare,
+                          "\(id) is not wearable until server ownership is connected")
+        }
+        let crown = try XCTUnwrap(MolibooResidentWardrobeOffering.pieces(rigFamily: "cub", spriteFamily: "cub")
+            .first { $0.id == "mosslight-flower-crown" })
+        store.toggle(piece: crown, registryID: "MLB-1", family: "cub", spriteFamily: "cub")
         XCTAssertEqual(store.outfit(registryID: "MLB-1", family: "cub", spriteFamily: "cub").items,
-                       [.head: "storybook-tin-helm"])
-        XCTAssertTrue(store.outfit(registryID: "MLB-1", family: "cub").isBare,
-                      "the same save read as a v1 rig invents nothing")
+                       [.head: "mosslight-flower-crown"])
+
+        // A look saved by an earlier development build: the piece
+        // this screen may not offer is never worn or claimed, and
+        // the resident piece beside it survives the read.
+        let oldSuite = "wearables-saved-test-\(UUID().uuidString)"
+        let oldDefaults = try XCTUnwrap(UserDefaults(suiteName: oldSuite))
+        defer { oldDefaults.removePersistentDomain(forName: oldSuite) }
+        oldDefaults.set(Data(#"{"registryID":"MLB-1","items":{"head":"storybook-tin-helm","aura":"firefly-aura"}}"#.utf8),
+                        forKey: MolibooResidentWardrobeStore.keyPrefix + "a")
+        let oldStore = MolibooResidentWardrobeStore(defaults: oldDefaults)
+        oldStore.activate(accountID: "a")
+        XCTAssertEqual(oldStore.outfit(registryID: "MLB-1", family: "cub", spriteFamily: "cub").items,
+                       [.aura: "firefly-aura"])
     }
 }

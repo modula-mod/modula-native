@@ -159,7 +159,7 @@ struct MolibooWorldView: View {
     }
     private var residentOutfit: ResidentOutfit {
         resident.map { wardrobe.outfit(registryID: $0.registryID, family: residentFamily,
-                                      spriteFamily: MolibooWardrobeCatalogue.spriteFamily(dna: $0.dna)) } ?? .bare
+                                      spriteFamily: MolibooResidentWardrobeOffering.spriteFamily(dna: $0.dna)) } ?? .bare
     }
     private var residentScene: ShellScene {
         resident.map { wardrobe.scene(registryID: $0.registryID) } ?? .studio
@@ -370,34 +370,32 @@ struct MolibooWorldView: View {
                     VStack(spacing: ModulaSpacing.xl) {
                         if shows("identity") || shows("stage") { heroDashboardCard }
                         if shows("stage"), residentState.isResident { atHomeCard }
-                        if residentState.isResident {
+                        if residentState.isResident, let greetingLine = greetingStore?.line {
                             // Presence S4 (§3): the ONE proactive line for
                             // this arrival — rendered only when the pure
                             // selector found a true fact; silence (nil)
-                            // renders no words. The line's space is
-                            // reserved either way, so its late arrival
-                            // (after the server reads) never shoves the
-                            // care sections down the screen.
-                            Group {
-                                if let greetingLine = greetingStore?.line {
-                                    greetingLineView(greetingLine)
-                                } else {
-                                    Color.clear
-                                }
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            // renders nothing at all. No reserved void:
+                            // a permanent blank on every quiet arrival is
+                            // worse than the line arriving, and a fixed
+                            // reserve cannot hold accessibility sizes.
+                            // The arrival is animated below, not hidden:
+                            // this is a conscious trade, not no-jump.
+                            greetingLineView(greetingLine)
                         }
                         if genesisStore?.needsReveal == true,
+                           let genesis = genesisStore?.genesis,
                            let genesisAccountID = app.auth.account?.accountId {
                             // Re-offer for accounts that never saw the Genesis
                             // reveal in FirstRun (e.g. created before it shipped,
                             // or "Meet them later"). Hides itself once the
                             // server says the reveal is done — no local invention.
-                            MolibooGenesisBanner(client: app.client, accountID: genesisAccountID)
+                            MolibooGenesisBanner(client: app.client, accountID: genesisAccountID, genesis: genesis)
                         }
                         if shows("activities"), residentState.isResident { careSections }
                         if shows("collection") { collection.padding(.top, ModulaSpacing.sm) }
                     }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
+                               value: greetingStore?.line)
                     .padding(.horizontal, ModulaSpacing.lg)
                     .frame(maxWidth: 860)
                     .padding(.top, ModulaSpacing.lg)
@@ -1170,7 +1168,7 @@ struct MolibooWorldView: View {
         if chat == nil {
             // Same height as the real composer, so the inset never
             // changes under the scroll.
-            Color.clear.frame(height: 46).accessibilityHidden(true)
+            Color.clear.frame(height: dynamicTypeSize.isAccessibilitySize ? 64 : 46).accessibilityHidden(true)
         }
         if let chat {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {

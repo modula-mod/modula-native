@@ -10,10 +10,16 @@ import SwiftUI
 // Fitting items only, ever: a wisp never sees boots or a hand lantern, a
 // sprite never sees a cape over its wings, a floater never sees feet.
 // Every card previews the piece on this Moliboo through the same rig
-// renderer, not a floating icon that can drift from what is worn. Andrei, 2026-12-13 19:32 ("start adding more things in the
-// wardrobe"): a DNA v2 body is offered the full fitted catalogue
-// its renderer can really draw, a v1 rig body the ten its rig can.
-// All pieces are free, cosmetic and device-local; there is no shop,
+// renderer, not a floating icon that can drift from what is worn.
+// Policy (Andrei 2026-12-13, all 12 wardrobe recommendations):
+// district sets free/earnable in P0 and citizens' signature pieces
+// earnable through World, nothing paid yet. Wearing a server piece
+// is not connected here (the server catalogue read is separate,
+// read-only work and its route deploy is a separate gate), so this
+// screen fails closed and offers only the ten resident pieces it offered before, filtered
+// by real sprite truth. The other fitted art is renderer truth,
+// never a free-for-all, fake ownership or an equip claim here.
+// The ten are free, cosmetic and device-local; there is no shop,
 // price, rarity or stat, and server-owned rows stay in Inventory,
 // so nothing here claims an account inventory. The painted language (soft category
 // tiles, rich cards, a dressed live preview) is Modula's own; no
@@ -113,13 +119,13 @@ enum MolibooWardrobeBrowse {
 }
 
 
-/// One piece a person can actually wear, whichever renderer draws it.
-/// DNA v2 bodies get the full fitted sprite catalogue (168 unique ids
-/// across every family: the ten resident pieces under their own ids,
-/// the first wave and the expansion, citizen parts included); a v1 rig
-/// body gets only the ten pieces its rig can really draw. Nothing is
-/// listed that would render invisible, and no piece carries a price,
-/// rarity, stat or ownership claim.
+/// One piece a person can actually wear here, whichever renderer
+/// draws it: only the ten resident pieces, filtered by the body's
+/// real fit (sprite truth for DNA v2, rig truth for v1). District
+/// and citizen signature pieces are deliberately absent until
+/// server ownership and World earning are connected to wearing;
+/// no price, rarity, RNG, stat or ownership is invented. Named
+/// apart from the server catalogue type on purpose.
 struct MolibooWardrobePiece: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
@@ -127,7 +133,7 @@ struct MolibooWardrobePiece: Identifiable, Equatable, Sendable {
     let line: String
 }
 
-enum MolibooWardrobeCatalogue {
+enum MolibooResidentWardrobeOffering {
     /// The sprite family when this DNA really resolves to a v2 sprite,
     /// nil for a v1 rig body. One read, so Studio, Home, Inventory and
     /// the photo can never disagree about what is worn.
@@ -150,22 +156,7 @@ enum MolibooWardrobeCatalogue {
                   let slot = ResidentWearableSlot(rawValue: sprite.slot.rawValue) else { continue }
             pieces.append(.init(id: item.id, name: item.name, slot: slot, line: item.plainSentence))
         }
-        for item in MolibooSpriteWearablesCatalogue.allItems(family: spriteFamily) {
-            guard let slot = ResidentWearableSlot(rawValue: item.slot.rawValue) else { continue }
-            let line = MolibooSpriteWearableExpansion.citizenPartSources[item.id]
-                .map { "A part inspired by \($0)." }
-                ?? "\(slotTitle(slot)) · fitted for this body"
-            pieces.append(.init(id: item.id, name: item.name, slot: slot, line: line))
-        }
         return pieces
-    }
-
-    static func slotTitle(_ slot: ResidentWearableSlot) -> String {
-        switch slot {
-        case .head: "Head"; case .face: "Face"; case .neck: "Neck"
-        case .body: "Body"; case .satchel: "Satchel"; case .back: "Back"
-        case .hand: "Hand"; case .feet: "Feet"; case .tail: "Tail"; case .aura: "Aura"
-        }
     }
 
     static func categories(_ pieces: [MolibooWardrobePiece]) -> [ResidentWardrobeCategory] {
@@ -185,21 +176,19 @@ enum MolibooWardrobeCatalogue {
         return ResidentOutfit(items: kept)
     }
 
-    /// Designed sets for a sprite body (the expansion's legal sets,
-    /// already filtered to pieces this family can wear), the four rig
-    /// looks for a v1 body. The line names the real pieces, never a
-    /// design note about a piece that was filtered away.
+    /// The four resident looks, re-sanitised against what this body
+    /// is really offered (an orb's Explorer loses the hand lantern
+    /// and its words with it). District and citizen sets are not
+    /// looks here until server ownership is connected to wearing.
     static func looks(rigFamily: String, spriteFamily: String?) -> [MolibooWardrobeLook] {
-        guard let spriteFamily else { return MolibooWardrobeBrowse.looks(family: rigFamily) }
-        let offered = Dictionary(uniqueKeysWithValues:
-            pieces(rigFamily: rigFamily, spriteFamily: spriteFamily).map { ($0.id, $0) })
-        return MolibooSpriteWearableExpansion.legalSets(family: spriteFamily).compactMap { set in
-            let real = set.itemIDs.compactMap { offered[$0] }
-            guard real.count >= 2 else { return nil }
-            return MolibooWardrobeLook(
-                id: set.id, title: set.name,
-                line: real.map(\.name).joined(separator: " · "),
-                outfit: ResidentOutfit(items: Dictionary(uniqueKeysWithValues: real.map { ($0.slot, $0.id) })))
+        let offered = pieces(rigFamily: rigFamily, spriteFamily: spriteFamily)
+        return MolibooWardrobeBrowse.looks(family: rigFamily).compactMap { look in
+            let clean = sanitised(look.outfit, rigFamily: rigFamily, spriteFamily: spriteFamily)
+            guard clean.items.count >= 2 else { return nil }
+            let names = offered.filter { clean.items[$0.slot] == $0.id }.map(\.name)
+            return MolibooWardrobeLook(id: look.id, title: look.title,
+                                       line: names.joined(separator: " · "),
+                                       outfit: clean)
         }
     }
 }
@@ -277,7 +266,7 @@ struct MolibooResidentWardrobeContent: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.colorScheme) private var colorScheme
+    @ModulaLivePalette private var palette
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     private var figure: AliveMolibooResidentFigure? {
@@ -288,7 +277,7 @@ struct MolibooResidentWardrobeContent: View {
     /// under Reduce Transparency so text never sits on a busy painting.
     private var chipFill: AnyShapeStyle {
         reduceTransparency
-            ? AnyShapeStyle(colorScheme == .dark ? Color.black : Color.white)
+            ? AnyShapeStyle(palette.surface)
             : AnyShapeStyle(.thinMaterial)
     }
 
@@ -300,9 +289,9 @@ struct MolibooResidentWardrobeContent: View {
         VStack(alignment: .leading, spacing: 20) {
             if let figure, let dna = companion.dna {
                 let spriteFamily = figure.style.identity?.family
-                let pieces = MolibooWardrobeCatalogue.pieces(
+                let pieces = MolibooResidentWardrobeOffering.pieces(
                     rigFamily: figure.rig.family, spriteFamily: spriteFamily)
-                let clean = MolibooWardrobeCatalogue.sanitised(
+                let clean = MolibooResidentWardrobeOffering.sanitised(
                     outfit, rigFamily: figure.rig.family, spriteFamily: spriteFamily)
                 preview(figure: figure, clean: clean)
                 looksSection(figure: figure, dna: dna, spriteFamily: spriteFamily, clean: clean)
@@ -320,7 +309,7 @@ struct MolibooResidentWardrobeContent: View {
                 }
                 shelves(pieces: pieces, dna: dna)
                 sceneRow
-                Text("\(pieces.count) fitted pieces for this body. Free and cosmetic, saved on this iPhone for now — server-owned pieces live in Inventory, and nothing here is claimed as owned. Signing out clears the local look. Removing everything returns your Moliboo exactly as they were born.")
+                Text("\(pieces.count) resident pieces for this body. Free and cosmetic, saved on this iPhone for now — server-owned pieces live in Inventory, and nothing here is claimed as owned. District sets and citizen signature pieces are not wearable in Studio: they belong to the server catalogue and earning in World, and wearing a server piece is not connected yet, so none is shown as yours here. Signing out clears the local look. Removing everything returns your Moliboo exactly as they were born.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -344,7 +333,7 @@ struct MolibooResidentWardrobeContent: View {
     @ViewBuilder private func shelves(pieces: [MolibooWardrobePiece],
                                       dna: MolibooGenesisDNA) -> some View {
         let wornIDs = Set(outfit.items.values)
-        let all = MolibooWardrobeCatalogue.categories(pieces)
+        let all = MolibooResidentWardrobeOffering.categories(pieces)
         let visible = category.map { all.contains($0) ? [$0] : all } ?? all
         let sections = visible.compactMap { section in
             let items = MolibooWardrobeBrowse.shown(
@@ -459,7 +448,7 @@ struct MolibooResidentWardrobeContent: View {
                                            dna: MolibooGenesisDNA,
                                            spriteFamily: String?,
                                            clean: ResidentOutfit) -> some View {
-        let looks = MolibooWardrobeCatalogue.looks(
+        let looks = MolibooResidentWardrobeOffering.looks(
             rigFamily: figure.rig.family, spriteFamily: spriteFamily)
         if !looks.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
@@ -537,7 +526,7 @@ struct MolibooResidentWardrobeContent: View {
                  count: pieces.count,
                  selected: category == nil) { category = nil }
                 .accessibilityIdentifier("world.wardrobe.slot.all")
-            ForEach(MolibooWardrobeCatalogue.categories(pieces)) { item in
+            ForEach(MolibooResidentWardrobeOffering.categories(pieces)) { item in
                 tile(title: item.title, symbol: item.symbol, tint: item.tint,
                      count: pieces.filter { item.slots.contains($0.slot) }.count,
                      selected: category == item) { category = item }

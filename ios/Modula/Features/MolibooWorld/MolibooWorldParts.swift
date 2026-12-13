@@ -458,7 +458,7 @@ struct MolibooStickerSheet: View {
     ].map { Sticker(id: $0.0, title: $0.1, state: nil, clip: $0.0) }
 
     private var isSprite: Bool {
-        MolibooWardrobeCatalogue.spriteFamily(dna: resident.dna) != nil
+        MolibooResidentWardrobeOffering.spriteFamily(dna: resident.dna) != nil
     }
     private var stickers: [Sticker] { isSprite ? Self.spriteStickers : Self.rigStickers }
 
@@ -508,7 +508,7 @@ struct MolibooStickerSheet: View {
         }
     }
 
-    @ViewBuilder private func art(_ sticker: Sticker) -> some View {
+    @ViewBuilder private func art(_ sticker: Sticker, figureSize: CGFloat = 84) -> some View {
         if let dna = resident.dna,
            let figure = AliveMolibooResidentFigure.resolve(dna: dna),
            let identity = figure.style.identity, let state = sticker.state,
@@ -522,13 +522,13 @@ struct MolibooStickerSheet: View {
                 itemIDs: items, drawsShadow: false)
                 .accessibilityHidden(true)
         } else if let dna = resident.dna {
-            MolibooGenesisDNAFigure(dna: dna, size: 84, outfit: outfit,
+            MolibooGenesisDNAFigure(dna: dna, size: figureSize, outfit: outfit,
                                     expressionClip: sticker.clip)
         }
     }
 
     @MainActor private func copy(_ sticker: Sticker) {
-        let r = ImageRenderer(content: art(sticker).frame(width: 256, height: 256))
+        let r = ImageRenderer(content: art(sticker, figureSize: 220).frame(width: 256, height: 256))
         r.scale = 2
         if let img = r.uiImage { UIPasteboard.general.image = img; notify("\(sticker.title) sticker copied") }
         else { notify("Couldn't make that sticker") }
@@ -547,7 +547,7 @@ struct MolibooResidentStudioView: View {
     private var family: String {
         AliveMolibooResidentFigure.resolve(dna: resident.dna)?.rig.family ?? ""
     }
-    private var spriteFamily: String? { MolibooWardrobeCatalogue.spriteFamily(dna: resident.dna) }
+    private var spriteFamily: String? { MolibooResidentWardrobeOffering.spriteFamily(dna: resident.dna) }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
@@ -587,7 +587,7 @@ struct MolibooResidentPhotoView: View {
                     outfit: wardrobe.outfit(
                         registryID: resident.registryID,
                         family: AliveMolibooResidentFigure.resolve(dna: dna)?.rig.family ?? "",
-                        spriteFamily: MolibooWardrobeCatalogue.spriteFamily(dna: dna)))
+                        spriteFamily: MolibooResidentWardrobeOffering.spriteFamily(dna: dna)))
             }
         }
     }
@@ -1077,12 +1077,12 @@ struct MolibooBagView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let shelves = ["All", "Wardrobe", "Scrolls", "Enhancements", "Scenes", "Certificates"]
 
-    private var spriteFamily: String? { MolibooWardrobeCatalogue.spriteFamily(dna: resident.dna) }
+    private var spriteFamily: String? { MolibooResidentWardrobeOffering.spriteFamily(dna: resident.dna) }
     private var offered: [MolibooWardrobePiece] {
-        MolibooWardrobeCatalogue.pieces(rigFamily: family, spriteFamily: spriteFamily)
+        MolibooResidentWardrobeOffering.pieces(rigFamily: family, spriteFamily: spriteFamily)
     }
     private var worn: [MolibooWardrobePiece] {
-        let clean = MolibooWardrobeCatalogue.sanitised(outfit, rigFamily: family, spriteFamily: spriteFamily)
+        let clean = MolibooResidentWardrobeOffering.sanitised(outfit, rigFamily: family, spriteFamily: spriteFamily)
         return offered.filter { clean.items[$0.slot] == $0.id }.sorted { $0.name < $1.name }
     }
 
@@ -1168,7 +1168,9 @@ struct MolibooBagView: View {
         Text("Wardrobe").font(.headline).accessibilityAddTraits(.isHeader)
         // One reserved shelf for the server answer: loading, empty,
         // failed and a first row of pieces all stand in the same
-        // space, so the answer never shoves the page.
+        // space. 184pt is a real cell (92 art + two name lines + two
+        // note lines + spacing and padding), not a token reserve;
+        // more rows and accessibility sizes still grow it honestly.
         Group {
             if loadFailed {
                 Text("The server bag could not be loaded, so owned server pieces are not shown rather than guessed.")
@@ -1181,7 +1183,7 @@ struct MolibooBagView: View {
                          symbol: entry.item.slot.symbol)
                 } }
             } else if owned != nil {
-                Text("No owned server pieces yet. The \(offered.count) fitted pieces in Studio are free on this iPhone and are not claimed as owned here.")
+                Text("No owned server pieces yet. The \(offered.count) resident pieces in Studio are free on this iPhone and are not claimed as owned here.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -1192,12 +1194,12 @@ struct MolibooBagView: View {
                 .accessibilityLabel("Loading owned server pieces")
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 184, alignment: .topLeading)
         Text("Worn now · saved on this iPhone").font(.subheadline.weight(.semibold))
         if worn.isEmpty {
-            Text("Natural, exactly as born. \(offered.count) free fitted pieces are in Studio.")
+            Text("Natural, exactly as born. \(offered.count) free resident pieces are in Studio.")
                 .font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
         } else {
             grid { ForEach(worn) { item in
                 cell(name: item.name, note: "Worn · free on this iPhone", piece: item, symbol: "tshirt")

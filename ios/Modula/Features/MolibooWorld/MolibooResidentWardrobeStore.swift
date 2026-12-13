@@ -48,7 +48,7 @@ final class MolibooResidentWardrobeStore {
         for (slot, id) in held.items {
             if let slot = ResidentWearableSlot(rawValue: slot) { items[slot] = id }
         }
-        return MolibooWardrobeCatalogue.sanitised(
+        return MolibooResidentWardrobeOffering.sanitised(
             ResidentOutfit(items: items), rigFamily: family, spriteFamily: spriteFamily)
     }
 
@@ -77,7 +77,7 @@ final class MolibooResidentWardrobeStore {
     func toggle(piece: MolibooWardrobePiece, registryID: String, family: String,
                 spriteFamily: String? = nil) {
         guard accountID != nil,
-              MolibooWardrobeCatalogue.pieces(rigFamily: family, spriteFamily: spriteFamily)
+              MolibooResidentWardrobeOffering.pieces(rigFamily: family, spriteFamily: spriteFamily)
                 .contains(piece) else { return }
         var next = held(registryID) ?? Record(registryID: registryID)
         if next.items[piece.slot.rawValue] == piece.id {
@@ -96,7 +96,7 @@ final class MolibooResidentWardrobeStore {
         guard accountID != nil else { return }
         var next = held(registryID) ?? Record(registryID: registryID)
         next.items = Dictionary(uniqueKeysWithValues:
-            MolibooWardrobeCatalogue.sanitised(outfit, rigFamily: family, spriteFamily: spriteFamily)
+            MolibooResidentWardrobeOffering.sanitised(outfit, rigFamily: family, spriteFamily: spriteFamily)
                 .items.map { ($0.key.rawValue, $0.value) })
         record = next
         persist()
