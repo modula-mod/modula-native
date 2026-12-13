@@ -174,19 +174,47 @@ enum ModuleVersion {
 /// answers only what the catalogue row itself proves:
 /// - the product is for iOS, when it declares platforms at all;
 /// - its kind has a package shape this host dispatches (module content,
-///   Gubic game + runtime), or code for it genuinely ships in the app.
+///   panel content, theme, Gubic game + runtime), or code for it
+///   genuinely ships in the app. Panel and theme joined only with their
+///   complete verifiers, lifecycle and surfaces, never before.
 /// Anything else stays fail-closed, and a module whose signed plan this
 /// build cannot verify is refused at review with the real reason — the
 /// button never guesses from an id.
 enum ModuleHostRuntime {
     /// Kinds with a complete native package verifier in this build.
-    static let packagedKinds: Set<String> = ["module", "game"]
+    static let packagedKinds: Set<String> = ["module", "game", "panel", "theme"]
 
     static func canRun(_ product: CatalogueProduct, hasBundledCode: Bool) -> Bool {
         let platforms = product.platforms.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         if !platforms.isEmpty, !platforms.contains("ios") { return false }
         if packagedKinds.contains(ProductHubKinds.normalize(product.productKind)) { return true }
         return hasBundledCode
+    }
+}
+
+/// What the install review must say plainly for panel and theme plans,
+/// beyond the permission list (#717 N7). A utility's private state is
+/// real storage even though declaring the capability is its grant, and
+/// a theme requests nothing and never applies itself.
+enum PackageReviewNotices {
+    static let utilityCapabilities: Set<String> = [
+        "ui.utilityTimer@1", "ui.utilityCalculator@1", "ui.utilityConverter@1",
+    ]
+
+    static func notices(productKind: String?, requiredCapabilities: [String]) -> [String] {
+        switch productKind {
+        case "theme":
+            return ["This theme requests nothing: no permissions, no data, no network. "
+                + "Installing it changes nothing you see — you choose it in Appearance, "
+                + "and an update waits until you choose it too."]
+        case "panel" where !utilityCapabilities.isDisjoint(with: requiredCapabilities):
+            return ["This panel keeps its own small private state on this iPhone "
+                + "(for example a timer, calculator history or converter amount), "
+                + "only for your account. It is deleted with the panel or the account. "
+                + "Declaring the utility is the grant; it reaches no network or other module."]
+        default:
+            return []
+        }
     }
 }
 

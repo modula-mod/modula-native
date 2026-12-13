@@ -1510,6 +1510,15 @@ extension AppEnvironment {
             return
         }
         let installed = catalogue.installations[id]?.version
+        if catalogue.product(id)?.productKind == "theme" {
+            let entry = catalogue.downloadedThemeEntry(id)
+            if let installed, entry?.release.version != installed, entry?.pending?.version != installed {
+                navigation.open(.productHub(.module(id, .overview)))
+                return
+            }
+            navigation.open(.settings(.appearance(.root)))
+            return
+        }
         let account = runtime.accountID ?? auth.account?.accountId
         let cached = moduleActivation.active(accountID: account, moduleId: id)?.version
         if let installed, cached != installed {
@@ -1517,7 +1526,11 @@ extension AppEnvironment {
             return
         }
         ProductHubRecents.note(id)
-        navigation.open(.module(id, localPath: nil))
+        if catalogue.product(id)?.productKind == "panel" {
+            navigation.openDownloadedPanel(id)
+        } else {
+            navigation.open(.module(id, localPath: nil))
+        }
     }
 }
 

@@ -2173,6 +2173,14 @@ struct InstalledModulesPanel: View {
         let data = ModulesDockSections.make(installed: installed, pins: pinned,
                                             recents: ProductHubRecents.load())
         return VStack(alignment: .leading, spacing: 0) {
+            // Installed panels first, only when one is actually installed
+            // — no empty shelf. A tile opens the full-body panel surface
+            // through the one launch choke point.
+            let panels = installed.filter { $0.productKind == "panel" }
+            if !panels.isEmpty {
+                PanelSectionTitle(title: "Panels", identifier: "accessory.modules.panels.title")
+                moduleGrid(panels, arrangeable: false, identifierPrefix: "accessory.panel")
+            }
             if data.showsPinned {
                 pinnedSection(data)
             }
@@ -2307,7 +2315,8 @@ struct InstalledModulesPanel: View {
         .accessibilityIdentifier("accessory.modules.category.menu")
     }
 
-    private func moduleGrid(_ products: [CatalogueProduct], arrangeable: Bool) -> some View {
+    private func moduleGrid(_ products: [CatalogueProduct], arrangeable: Bool,
+                            identifierPrefix: String = "accessory.module") -> some View {
         // The ids actually on screen in this grid, captured once: a drop
         // here arranges exactly these, in this order — a folder's members
         // or a small library's unpinned rest, never a list nobody saw.
@@ -2315,7 +2324,7 @@ struct InstalledModulesPanel: View {
             ? .custom(visible: products.map(\.moduleId)) : nil
         return ModulesDockGrid {
             ForEach(products) { product in
-                moduleTile(product, identifier: "accessory.module.\(product.moduleId)",
+                moduleTile(product, identifier: "\(identifierPrefix).\(product.moduleId)",
                            section: section)
             }
         }

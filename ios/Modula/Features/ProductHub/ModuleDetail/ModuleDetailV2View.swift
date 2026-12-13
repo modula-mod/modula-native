@@ -1456,6 +1456,23 @@ struct ModuleDetailV2View: View {
     /// cached frontend when the verified file has not been cached yet.
     private func openInstalledRelease() async {
         let installed = app.catalogue.installations[moduleID]?.version
+        if product?.productKind == "theme" {
+            // A theme is chosen in Appearance, never opened as a module.
+            // Missing local bytes go through the reviewed redownload.
+            let entry = app.catalogue.downloadedThemeEntry(moduleID)
+            if let installed, entry?.release.version != installed, entry?.pending?.version != installed {
+                do {
+                    if try await app.catalogue.preparePackagePlan(moduleID, version: installed) != nil {
+                        confirmRedownload = true
+                    }
+                } catch {
+                    app.catalogue.lifecycleErrors[moduleID] = error.localizedDescription
+                }
+                return
+            }
+            app.navigation.open(.settings(.appearance(.root)))
+            return
+        }
         let account = app.runtime.accountID ?? app.auth.account?.accountId
         let cached = app.moduleActivation.active(accountID: account, moduleId: moduleID)?.version
         if let installed, cached != installed {
@@ -1475,14 +1492,22 @@ struct ModuleDetailV2View: View {
         let ready = app.moduleActivation.active(accountID: account, moduleId: moduleID)?.version
         guard installed == nil || ready == installed else { return }
         ProductHubRecents.note(moduleID)
-        app.navigation.open(.module(moduleID, localPath: nil))
+        if product?.productKind == "panel" {
+            app.navigation.openDownloadedPanel(moduleID)
+        } else {
+            app.navigation.open(.module(moduleID, localPath: nil))
+        }
     }
 
     private func runRedownload(approvedPlan: PackageInstallPlan?) async {
         if await app.catalogue.redownloadInstalledPackage(moduleID, approvedPlan: approvedPlan) {
             HapticEngine.shared.play(.success)
             ProductHubRecents.note(moduleID)
-            app.navigation.open(.module(moduleID, localPath: nil))
+            switch product?.productKind {
+            case "panel": app.navigation.openDownloadedPanel(moduleID)
+            case "theme": app.navigation.open(.settings(.appearance(.root)))
+            default: app.navigation.open(.module(moduleID, localPath: nil))
+            }
         } else {
             HapticEngine.shared.play(.failure)
         }
@@ -1668,6 +1693,15 @@ private struct ModulePermissionReviewSheet: View {
                         } else if !planLoaded {
                             ProgressView("Checking package dependencies…")
                         }
+                    }
+                    ForEach(PackageReviewNotices.notices(
+                        productKind: app.catalogue.product(moduleID)?.productKind,
+                        requiredCapabilities: plan?.package(moduleID)?.requiredCapabilities ?? []
+                    ), id: \.self) { notice in
+                        Text(notice)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("module.install.packageNotice")
                     }
                     if permissions.isEmpty {
                         Text("No permissions are requested. Nothing will be granted.")

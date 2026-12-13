@@ -34,6 +34,11 @@ final class NavigationCoordinator {
     /// Where the open composer was launched from. `.reels` = Reels → Create: the composer posts
     /// publicly (GET /v1/reels lists public posts with a ready video) and routes back to Reels.
     var composeOrigin: ComposeOrigin?
+    /// The downloaded panel up as a full-body panel, if any. Panels are
+    /// never sheets, pushes or the immersive module host (doctrine,
+    /// 2026-12-06/13): RootView slides this up over the shell and close
+    /// takes it down first.
+    var downloadedPanelID: String?
     var banner: ModulaBanner?
     /// Gesture Navigation System: the one owner of Sidebar / Profile sheet / Modules Dock.
     let spatial = SpatialNavigationCoordinator()
@@ -270,7 +275,17 @@ final class NavigationCoordinator {
         }
         appendDeduplicatingSearch(route)
     }
+    /// Opens an installed downloaded panel full-body. Any layer or sheet
+    /// that was up (the Modules dock it was chosen from) goes away first,
+    /// so nothing stands behind the panel.
+    func openDownloadedPanel(_ id: String) {
+        spatial.close()
+        presented = nil
+        downloadedPanelID = id
+    }
+
     func close() {
+        if downloadedPanelID != nil { downloadedPanelID = nil; return }
         // Topmost first, the shape `SpatialNavigationCoordinator.back()`
         // already had: closing while a layer is up closes that layer
         // (or pops inside it), never a screen the person cannot see.
