@@ -194,7 +194,11 @@ enum CameraEffectSpecRenderer {
             let filter = CIFilter.temperatureAndTint()
             filter.inputImage = image
             filter.neutral = CIVector(x: 6500, y: 0)
-            filter.targetNeutral = CIVector(x: 6500 + temperature * 3500, y: tint * 100)
+            // Spec +1 is warm. CITemperatureAndTint cools the frame
+            // when the target neutral rises above the source neutral
+            // (CI evidence: +1 gave red 0.46 / blue 0.58 on mid grey),
+            // so warmth moves the target DOWN toward 3000 K.
+            filter.targetNeutral = CIVector(x: 6500 - temperature * 3500, y: tint * 100)
             image = (filter.outputImage ?? image).cropped(to: ci.extent)
         }
         if hasHighlightShadow {
@@ -243,14 +247,16 @@ enum CameraEffectSpecRenderer {
         tiler?.setValue(tile, forKey: kCIInputImageKey)
         tiler?.setValue(NSValue(cgAffineTransform: .identity), forKey: kCIInputTransformKey)
         guard let tiled = tiler?.outputImage?.cropped(to: extent) else { return ci }
-        let alpha = tiled.applyingFilter("CIColorMatrix", parameters: [
+        // Opaque noise, dissolved in. Setting alpha to 0.18 while the
+        // random RGB stayed full-range broke premultiplication, so
+        // source-over brightened the whole frame far beyond the grain
+        // amount (mid grey moved 0.17 at full grain in CI).
+        let opaque = tiled.applyingFilter("CIColorMatrix", parameters: [
             "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: min(max(amount * 0.18, 0), 0.18)),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
         ])
-        let composite = CIFilter.sourceOverCompositing()
-        composite.inputImage = alpha
-        composite.setValue(ci, forKey: kCIInputBackgroundImageKey)
-        return (composite.outputImage ?? ci).cropped(to: extent)
+        return CameraEffectPipeline.blend(opaque, over: ci, strength: min(max(amount * 0.18, 0), 0.18))
+            .cropped(to: extent)
     }
 
     nonisolated static func sharpen(_ ci: CIImage, amount: Double) -> CIImage {

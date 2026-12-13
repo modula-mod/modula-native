@@ -249,7 +249,14 @@ final class CollectionStore {
         if accountID != nil, syncEnabled {
             pendingMutations.append(CollectionMutation(kind: .create, collectionID: collection.id, name: trimmed))
         }
-        persist()
+        // Create is an explicit action whose caller reports success, so
+        // it writes now and rolls back on disk failure. The async
+        // persist claimed success before the write was even attempted.
+        guard persistNow() else {
+            collections.removeAll { $0.id == collection.id }
+            pendingMutations.removeAll { $0.collectionID == collection.id }
+            return nil
+        }
         replaySoon()
         return collection
     }
@@ -535,6 +542,22 @@ final class CollectionStore {
     /// displays. Writes are chained — each queued write awaits the previous
     /// one — so a burst of edits can't reorder two snapshots of the same file.
     private var pendingPersistTask: Task<Void, Never>?
+
+    /// Synchronous write for explicit actions that report success.
+    /// Cancels any queued async snapshot first so an older snapshot
+    /// cannot land after this one.
+    private func persistNow() -> Bool {
+        pendingPersistTask?.cancel()
+        pendingPersistTask = nil
+        do {
+            try fileStore.saveData(try JSONEncoder().encode(collections), filename: collectionsFilename)
+            try fileStore.saveData(try JSONEncoder().encode(SyncCache(mutations: pendingMutations)), filename: syncFilename)
+            return true
+        } catch {
+            self.error = "Couldn’t save the collection cache on this iPhone. Free up storage and try again."
+            return false
+        }
+    }
 
     private func persist() {
         let collectionsSnapshot = collections

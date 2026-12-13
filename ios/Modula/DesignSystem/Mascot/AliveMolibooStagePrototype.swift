@@ -57,9 +57,16 @@ struct AliveMolibooPalette: Equatable, Sendable {
         let ink = MolibooRGB(red: 0.07, green: 0.10, blue: 0.13)
         mid = primary
         light = primary.blended(toward: white, amount: 0.55)
+        // Ink is not black: for very dark DNA (#23233F / #101020) it is
+        // LIGHTER than the shade, so blending toward it inverted the
+        // outline. Shade toward ink only while ink is actually darker.
+        func shadow(_ colour: MolibooRGB, amount: Double) -> MolibooRGB {
+            colour.blended(toward: ink.luminance < colour.luminance ? ink : MolibooRGB(red: 0, green: 0, blue: 0),
+                           amount: amount)
+        }
         dark = secondary.luminance < primary.luminance - 0.07
-            ? secondary : primary.blended(toward: ink, amount: 0.42)
-        outline = dark.blended(toward: ink, amount: 0.45)
+            ? secondary : shadow(primary, amount: 0.42)
+        outline = shadow(dark, amount: 0.45)
         self.accent = accent
         accentLight = accent.blended(toward: white, amount: 0.5)
         accentDark = accent.blended(toward: MolibooRGB(red: 0.24, green: 0.14, blue: 0.04), amount: 0.35)
