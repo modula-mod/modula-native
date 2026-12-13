@@ -688,12 +688,23 @@ struct AccessoriesBlurLayer: View {
     @State private var progress: CGFloat = 0
     @State private var shown = false
     @State private var hideGeneration = 0
+    /// Bumped on every open, so a quick reopen during the 700 ms
+    /// close -- same mounted panel, replaced snapshot -- is a new
+    /// open the panel refreezes for, never the previous one's pages.
+    @State private var openGeneration = 0
     @State private var snapshot: Snapshot?
 
     private struct Snapshot {
         var route: AppRoute
         var contexts: [AccessoryBarContext]
         var current: AccessoryBarContext
+        var generation: Int
+    }
+
+    private func takeSnapshot(current: AccessoryBarContext) {
+        openGeneration += 1
+        snapshot = Snapshot(route: route, contexts: contexts,
+                            current: current, generation: openGeneration)
     }
 
     private var isHome: Bool {
@@ -742,6 +753,7 @@ struct AccessoriesBlurLayer: View {
                     AccessoryBarPanel(
                         route: shownSnapshot.route, contexts: shownSnapshot.contexts,
                         current: shownSnapshot.current,
+                        openGeneration: shownSnapshot.generation,
                         bottomClearance: bottomClearance,
                         containerHeight: geometry.size.height,
                         bottomInset: geometry.safeAreaInsets.bottom,
@@ -781,9 +793,7 @@ struct AccessoriesBlurLayer: View {
         }
         .onChange(of: isOpen) { _, open in
             if open {
-                if let current {
-                    snapshot = Snapshot(route: route, contexts: contexts, current: current)
-                }
+                if let current { takeSnapshot(current: current) }
                 shown = true
                 withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade
                                            : SpatialSheetMetrics.panelSpring) { progress = 1 }
@@ -795,7 +805,7 @@ struct AccessoriesBlurLayer: View {
         }
         .onAppear {
             if isOpen, let current {
-                snapshot = Snapshot(route: route, contexts: contexts, current: current)
+                takeSnapshot(current: current)
                 shown = true
                 progress = 1
             }
