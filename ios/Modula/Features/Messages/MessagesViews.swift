@@ -3716,10 +3716,12 @@ struct ConversationComposerDock: View {
     var body: some View {
         VStack(spacing: 0) {
             scheduledChip
-            quickReplyStrip
             // One row attached to the composer: GIF · recent stickers · suggested replies.
-            // Stickers/recording own the dock, so the row steps away; suggestions also hide while typing.
+            // The attach tray, stickers or a recording own the dock, so the
+            // quick replies and the row step away instead of stacking above
+            // the tray; suggestions also hide while typing.
             if !busy.wrappedValue {
+                quickReplyStrip
                 accessoryRow
                     .transition(.opacity)
             }
@@ -4768,7 +4770,7 @@ struct MessageComposer: View {
     var onAttachmentOption: ((ModulaComposerAttachmentOption) -> Void)? = nil
     /// Chats: the mascot only perches on an empty thread so it never covers message bubbles.
     var showsMascot = true
-    /// Sticker drawer open or recording (host hides suggestion rows and floating buttons).
+    /// Attach tray, sticker drawer or recording up (host hides suggestion rows and floating buttons).
     var onBusyChange: ((Bool) -> Void)? = nil
     /// Panel picks. Emoji and GIF default to inserting at the caret (literal
     /// text); a sticker pick with no host stays out of the panel (the Stickers
@@ -4797,6 +4799,7 @@ struct MessageComposer: View {
     private static let mediaPanelTabKey = "messages.mediaPanelTab"
 
     @State private var showStickers = false
+    @State private var attachTrayOpen = false
     @State private var panelInitialTab: ModulaComposerMediaPanel.Tab = .emoji
 
     var body: some View {
@@ -4841,6 +4844,7 @@ struct MessageComposer: View {
                 collapsesWhenUnfocused: false,
                 hidesMascotWhileComposing: true,
                 hidesMascot: !showsMascot,
+                onTrayChange: { attachTrayOpen = $0 },
                 onSchedule: onSchedule,
                 onRecordingChange: { recording = $0 },
                 editorController: editor,
@@ -4885,13 +4889,18 @@ struct MessageComposer: View {
         .animation(.smooth(duration: reduceMotion ? 0.12 : 0.28), value: showStickers)
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.vertical, 8)
-        .onChange(of: showStickers || recording) { _, value in onBusyChange?(value) }
+        .onChange(of: showStickers || recording || attachTrayOpen) { _, value in onBusyChange?(value) }
         .onChange(of: requestedPanelTab.wrappedValue) { _, requested in
             if let requested {
                 // The panel prefers its persisted tab over initialTab, so the
                 // request has to win in storage too, not just in memory.
                 UserDefaults.standard.set(requested.rawValue, forKey: Self.mediaPanelTabKey)
                 panelInitialTab = requested
+                // The GIF chip sits above a live keyboard: turn the keyboard
+                // off first, exactly like the emoji button, so the panel
+                // docks in its place instead of behind it. The composer
+                // enforces the same rule if a host ever forgets.
+                focus?.wrappedValue = false
                 showStickers = true
                 requestedPanelTab.wrappedValue = nil
             }

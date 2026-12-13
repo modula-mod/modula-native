@@ -1171,6 +1171,15 @@ struct PostCommentsView: View {
     /// Owned here so panel emoji insert at the caret, not the end (I12).
     @State private var editor = ModulaRichEditorController()
     @State private var attachTrayOpen = false
+    /// Keyboard, tray or emoji/GIF panel: opening the tray turns the
+    /// keyboard off, so focus alone no longer says the composer is in
+    /// use — without the tray here the sheet would unlock its compact
+    /// detent under a 214 pt tray.
+    private var composerActive: Bool {
+        ComposerDockState(focused: composerFocused,
+                          attachTrayOpen: attachTrayOpen,
+                          mediaPanelOpen: mediaPanelActive).isComposing
+    }
     @State private var mediaPanelTab: ModulaComposerMediaPanel.Tab = .emoji
     @State private var showsPhotoPicker = false
     @State private var showsCamera = false
@@ -1352,12 +1361,14 @@ struct PostCommentsView: View {
         }
         .onChange(of: mediaPanelActive) { _, open in
             if open { onExpand?() }
-            onComposingChange?(open || composerFocused)
+            onComposingChange?(composerActive)
         }
         // Writing a comment gets the full sheet, so the feed never shows behind the composer.
+        // The tray report below is the last word when "+" turns the
+        // keyboard off: the sheet stays large-only while the tray is up.
         .onChange(of: composerFocused) { _, focused in
             if focused { onExpand?() }
-            onComposingChange?(focused || mediaPanelActive)
+            onComposingChange?(composerActive)
         }
         .onChange(of: mediaStage) { _, stage in if stage.isExpanded { onExpand?() } }
         .fullScreenCover(isPresented: $showsCamera) {
@@ -2438,7 +2449,14 @@ struct PostCommentsView: View {
                     hidesMascot: composerFocused || mediaPanelActive,
                     onTrayChange: { open in
                         attachTrayOpen = open
-                        if open { onExpand?() }
+                        if open {
+                            // One panel at a time, as with the emoji panel:
+                            // the photo/camera stage above the field steps
+                            // away instead of stacking over the tray.
+                            withAnimation(.easeOut(duration: 0.22)) { mediaStage = .collapsed }
+                            onExpand?()
+                        }
+                        onComposingChange?(composerActive)
                     },
                     editorController: editor,
                     onSend: {
