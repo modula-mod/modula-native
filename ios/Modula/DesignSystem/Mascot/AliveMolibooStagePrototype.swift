@@ -126,7 +126,14 @@ struct AliveMolibooStagePrototypeView: View {
     let rig: MolibooRig
     var providedName: String?
     var signal: AliveMolibooSignal
+    /// Motion's fence only: what the plan, teasing and roaming read.
     var focusOrDND: Bool
+    /// The full sound fence the owning surface's session resolved,
+    /// unconfirmed included, kept apart from motion so an absent
+    /// server answer quiets the voice without ever telling the
+    /// figure a Focus state nobody confirmed. Unsupplied is
+    /// unconfirmed, and unconfirmed is quiet.
+    var soundFences: MolibooSoundFences
     var style = AliveMolibooFigureStyle()
     var personality = MolibooRigPersonality.neutral
     /// Plan clip id -> this family's clip id (walk -> glide, and so on).
@@ -214,7 +221,8 @@ struct AliveMolibooStagePrototypeView: View {
     @State private var spriteReactionUntil: Date?
 
     init(rig: MolibooRig, providedName: String? = nil, signal: AliveMolibooSignal = .none,
-         focusOrDND: Bool = false, style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
+         focusOrDND: Bool = false, soundFences: MolibooSoundFences = MolibooSoundFences(),
+         style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
          personality: MolibooRigPersonality = .neutral, clipNames: [String: String] = [:],
          words: AliveMolibooLocomotionWords = .grounded,
          formLabel: String = "Grounded blob · Alive prototype",
@@ -228,6 +236,7 @@ struct AliveMolibooStagePrototypeView: View {
         self.providedName = providedName
         self.signal = signal
         self.focusOrDND = focusOrDND
+        self.soundFences = soundFences
         self.style = style
         self.personality = personality
         self.clipNames = clipNames
@@ -249,17 +258,20 @@ struct AliveMolibooStagePrototypeView: View {
 
     private var name: String { AliveMolibooNaming.displayName(provided: providedName) }
 
-    /// The fences every sound from this stage is judged by, from the
-    /// same values the motion plan reads.
-    private var soundFences: MolibooSoundFences {
-        MolibooSoundFences(focusOrDND: focusOrDND || signal == .quietHours,
-                           dozing: dozing, reduceMotion: reduceMotion,
-                           lowPower: lowPower, sceneActive: scenePhase == .active)
+    /// The fences every sound from this stage is judged by: the
+    /// surface session's full fence -- server Focus, Quiet Hours
+    /// and unconfirmed -- with this stage's own conditions merged
+    /// in, never a fence rebuilt from the motion values, which
+    /// know nothing the server has not confirmed.
+    private var stageSoundFences: MolibooSoundFences {
+        soundFences.mergingStage(quietHoursSignal: signal == .quietHours,
+                                 dozing: dozing, reduceMotion: reduceMotion,
+                                 lowPower: lowPower, sceneActive: scenePhase == .active)
     }
     private func sound(_ cue: MolibooVoiceCue, _ origin: MolibooSoundOrigin,
                        travelSeconds: Double = 0) {
         MolibooSounds.play(cue, voice: voice, origin: origin,
-                           fences: soundFences, travelSeconds: travelSeconds)
+                           fences: stageSoundFences, travelSeconds: travelSeconds)
     }
 
     /// Whether the behaviour plan would let this figure roam right now.
@@ -1457,6 +1469,9 @@ struct AliveMolibooResidentView: View {
     let companion: MolibooGenesisCompanion
     var signal: AliveMolibooSignal = .none
     var focusOrDND = false
+    /// The owning surface's full sound fence, separate from the
+    /// motion fence above; unsupplied stays unconfirmed and quiet.
+    var soundFences = MolibooSoundFences()
     var compact = false
     var forceReduceMotion = false
     var restingExpression: AliveMolibooExpression = .smile
@@ -1473,7 +1488,8 @@ struct AliveMolibooResidentView: View {
         if let figure = AliveMolibooResidentFigure.resolve(dna: companion.dna) {
             AliveMolibooStagePrototypeView(
                 rig: figure.rig, providedName: companion.personalName,
-                signal: signal, focusOrDND: focusOrDND, style: figure.style,
+                signal: signal, focusOrDND: focusOrDND, soundFences: soundFences,
+                style: figure.style,
                 personality: figure.personality, clipNames: figure.clipNames,
                 words: figure.words, formLabel: figure.formLabel,
                 compact: compact, forceReduceMotion: forceReduceMotion,

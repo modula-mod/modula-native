@@ -55,8 +55,28 @@ struct MolibooSoundFences: Equatable, Sendable {
     /// account yet, or its load failed. Invisible lives only on the
     /// server, so unconfirmed means quiet -- never a guessed online.
     /// Kept apart from focusOrDND so a motion surface reading that
-    /// fence is never told a Focus state nobody confirmed.
-    var serverFocusUnconfirmed = false
+    /// fence is never told a Focus state nobody confirmed. Defaults
+    /// to unconfirmed: a caller that supplies no fence, or drops
+    /// this field while rebuilding one, gets quiet -- only a
+    /// MolibooSoundFenceSession that confirmed both the server
+    /// Focus and Quiet Hours read-backs ever clears it.
+    var serverFocusUnconfirmed = true
+
+    /// This fence as the alive stage must judge it: the stage's own
+    /// conditions only ever add quiet. Nothing a surface confirmed
+    /// or fenced -- unconfirmed above all -- is cleared or rebuilt
+    /// here, so the full fence a World or Studio session resolved
+    /// is the fence the figure sounds under.
+    func mergingStage(quietHoursSignal: Bool, dozing: Bool, reduceMotion: Bool,
+                      lowPower: Bool, sceneActive: Bool) -> MolibooSoundFences {
+        var fences = self
+        fences.focusOrDND = fences.focusOrDND || quietHoursSignal
+        fences.dozing = fences.dozing || dozing
+        fences.reduceMotion = fences.reduceMotion || reduceMotion
+        fences.lowPower = fences.lowPower || lowPower
+        fences.sceneActive = fences.sceneActive && sceneActive
+        return fences
+    }
 }
 
 /// The one pure decision, tested without audio hardware.
@@ -419,12 +439,18 @@ final class MolibooSoundFenceSession {
         focus = confirmed
     }
 
-    func fences(registryID: String?, knownFocusOrDND: Bool = false,
+    /// `mode` is a visit's own resolved posture when a surface has
+    /// one (the World, and a Studio it opened -- a pre-selection is
+    /// never in the stored mode); nil resolves the stored posture.
+    /// `knownFocusOrDND` only ever adds quiet: a motion surface's
+    /// local fallback can fence a sound, never confirm one.
+    func fences(registryID: String?, mode: MolibooMode? = nil,
+                knownFocusOrDND: Bool = false,
                 reduceMotion: Bool, sceneActive: Bool,
                 now: Date = Date()) -> MolibooSoundFences {
         MolibooSoundFences(
             focusOrDND: MolibooSoundFenceResolver.focusOrDND(
-                mode: MolibooSoundFenceResolver.mode(registryID: registryID),
+                mode: mode ?? MolibooSoundFenceResolver.mode(registryID: registryID),
                 serverFocus: focus,
                 quietActive: ModulaFocus.quietActive(now: now),
                 known: knownFocusOrDND),
@@ -485,9 +511,10 @@ enum MolibooSounds {
         }
     }
 
-    /// Fences are required: there is no default that could quietly
-    /// bypass Focus, Do Not Disturb or Invisible. The stage passes
-    /// its own, every other surface a MolibooSoundFenceSession's.
+    /// Fences are required, and an unsupplied fence is unconfirmed,
+    /// so nothing can quietly bypass Focus, Do Not Disturb or
+    /// Invisible. Every surface passes a MolibooSoundFenceSession's
+    /// full fence; the stage only merges its own conditions in.
     static func play(_ cue: MolibooVoiceCue, voice: MolibooVoice?,
                      origin: MolibooSoundOrigin = .direct,
                      fences: MolibooSoundFences,

@@ -172,6 +172,12 @@ struct MolibooWorldView: View {
     /// state. Same `FocusSession` type the tab bar uses; the bar's own
     /// instance is private to it, so World loads its own read-back.
     @State private var focusSession = FocusSession()
+    /// Sound's own read-back, apart from motion's: it confirms the
+    /// server Focus AND Quiet Hours for this account or stays
+    /// unconfirmed, so the stage figure is quiet until both answer
+    /// -- the local fallback that keeps the figure moving honestly
+    /// can never sound it.
+    @State private var soundFenceSession = MolibooSoundFenceSession()
     // Presence S3 (§2): this visit's mode — a posture of this Moliboo,
     // resolved in the appear task (pre-selection → conversation → home
     // default) and changed only by the user: the edge reel, the composer
@@ -302,6 +308,17 @@ struct MolibooWorldView: View {
     }
     private var aliveFocusOrDND: Bool {
         currentMode == .focus || focusKind == .doNotDisturb || focusKind == .invisible
+    }
+    /// The full fence every World stage sound is judged by: this
+    /// visit's posture and the session's server confirmation, with
+    /// the motion fence allowed only to add quiet. Before the
+    /// session confirms -- or when its load fails -- this is
+    /// unconfirmed however online the local fallback reads.
+    private var aliveSoundFences: MolibooSoundFences {
+        soundFenceSession.fences(registryID: resident?.registryID, mode: currentMode,
+                                 knownFocusOrDND: aliveFocusOrDND,
+                                 reduceMotion: reduceMotion,
+                                 sceneActive: scenePhase == .active)
     }
     private var dnaSky: MolibooStageSky? { MolibooStageSky(dna: presenceDNA, period: period) }
     /// Gaze (§1.3): the composer wins (looking down at the work), then a
@@ -484,6 +501,7 @@ struct MolibooWorldView: View {
                         if let resident {
                             AliveMolibooResidentView(companion: resident, signal: aliveSignal,
                                                      focusOrDND: aliveFocusOrDND,
+                                                     soundFences: aliveSoundFences,
                                                      forceReduceMotion: forceReduceMotion,
                                                      restingExpression: emotion.aliveExpression,
                                                      dozing: stage.dozing, outfit: residentOutfit)
@@ -594,6 +612,13 @@ struct MolibooWorldView: View {
             // Prefetch static roster thumbs so family grids never ImageRenderer mid-scroll.
             let ids = MolibooFamily.allCases.filter { !$0.isDraft }.flatMap { $0.kinds.map(\.rawValue) }
             Task(priority: .utility) { MolibooPortrait.warmThumbs(ids: ids) }
+        }
+        .task(id: app.auth.account?.accountId) {
+            // Keyed by account: a new identity starts unconfirmed,
+            // and every arrival re-earns the Focus + Quiet Hours
+            // confirmation before the figure may sound.
+            await soundFenceSession.load(client: app.client,
+                                         accountID: app.auth.account?.accountId)
         }
         .task {
             // Presence S1 idle tick: low-frequency and coalescable (every
@@ -734,7 +759,8 @@ struct MolibooWorldView: View {
                             // machine, and care/game reactions as the
                             // transient expression and the bounce counter.
                             AliveMolibooResidentView(companion: resident, signal: aliveSignal,
-                                                     focusOrDND: aliveFocusOrDND, compact: true,
+                                                     focusOrDND: aliveFocusOrDND,
+                                                     soundFences: aliveSoundFences, compact: true,
                                                      forceReduceMotion: forceReduceMotion,
                                                      restingExpression: emotion.aliveExpression,
                                                      externalGaze: stageGaze,
@@ -1535,7 +1561,7 @@ struct MolibooWorldView: View {
     @ViewBuilder private func destination(_ r: Route) -> some View {
         switch r {
         case .studio:
-            if let resident { MolibooResidentStudioView(resident: resident, knownFocusOrDND: aliveFocusOrDND) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
+            if let resident { MolibooResidentStudioView(resident: resident, knownFocusOrDND: aliveFocusOrDND, visitMode: currentMode) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
         case .inventory:
             if let resident { MolibooBagView(resident: resident, client: app.client, outfit: residentOutfit, scene: residentScene, family: residentFamily) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "backpack") }
         case .photo:

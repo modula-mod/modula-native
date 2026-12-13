@@ -57,7 +57,7 @@ final class MolibooVoiceScenesTests: XCTestCase {
     func testSoundGateFences() {
         func ok(_ cue: MolibooVoiceCue = .boop, _ origin: MolibooSoundOrigin = .direct,
                 enabled: Bool = true, volume: Double = 0.8,
-                _ fences: MolibooSoundFences = MolibooSoundFences(),
+                _ fences: MolibooSoundFences = MolibooSoundFences(serverFocusUnconfirmed: false),
                 since: TimeInterval? = nil, protected: Bool = false) -> Bool {
             MolibooSoundGate.shouldSound(cue: cue, origin: origin, enabled: enabled,
                                          volume: volume, fences: fences,
@@ -67,19 +67,19 @@ final class MolibooVoiceScenesTests: XCTestCase {
         XCTAssertTrue(ok())
         XCTAssertFalse(ok(enabled: false))
         XCTAssertFalse(ok(volume: 0))
-        XCTAssertFalse(ok(.boop, .direct, MolibooSoundFences(focusOrDND: true)))
-        XCTAssertFalse(ok(.sleep, .ambient, MolibooSoundFences(focusOrDND: true, dozing: true)))
-        XCTAssertFalse(ok(.boop, .direct, MolibooSoundFences(dozing: true)))
-        XCTAssertTrue(ok(.sleep, .ambient, MolibooSoundFences(dozing: true)))
-        XCTAssertFalse(ok(.boop, .direct, MolibooSoundFences(voiceOver: true)))
-        XCTAssertFalse(ok(.boop, .direct, MolibooSoundFences(sceneActive: false)))
+        XCTAssertFalse(ok(.boop, .direct, MolibooSoundFences(focusOrDND: true, serverFocusUnconfirmed: false)))
+        XCTAssertFalse(ok(.sleep, .ambient, MolibooSoundFences(focusOrDND: true, dozing: true, serverFocusUnconfirmed: false)))
+        XCTAssertFalse(ok(.boop, .direct, MolibooSoundFences(dozing: true, serverFocusUnconfirmed: false)))
+        XCTAssertTrue(ok(.sleep, .ambient, MolibooSoundFences(dozing: true, serverFocusUnconfirmed: false)))
+        XCTAssertFalse(ok(.boop, .direct, MolibooSoundFences(voiceOver: true, serverFocusUnconfirmed: false)))
+        XCTAssertFalse(ok(.boop, .direct, MolibooSoundFences(sceneActive: false, serverFocusUnconfirmed: false)))
         // Ambient is fenced harder than a finger.
-        XCTAssertFalse(ok(.laugh, .ambient, MolibooSoundFences(reduceMotion: true)))
-        XCTAssertFalse(ok(.laugh, .ambient, MolibooSoundFences(lowPower: true)))
+        XCTAssertFalse(ok(.laugh, .ambient, MolibooSoundFences(reduceMotion: true, serverFocusUnconfirmed: false)))
+        XCTAssertFalse(ok(.laugh, .ambient, MolibooSoundFences(lowPower: true, serverFocusUnconfirmed: false)))
         XCTAssertFalse(ok(.walk, .ambient, protected: true))
-        XCTAssertTrue(ok(.boop, .direct, MolibooSoundFences(reduceMotion: true)))
-        XCTAssertFalse(ok(.walk, .direct, MolibooSoundFences(reduceMotion: true)))
-        XCTAssertFalse(ok(.spin, .direct, MolibooSoundFences(reduceMotion: true)))
+        XCTAssertTrue(ok(.boop, .direct, MolibooSoundFences(reduceMotion: true, serverFocusUnconfirmed: false)))
+        XCTAssertFalse(ok(.walk, .direct, MolibooSoundFences(reduceMotion: true, serverFocusUnconfirmed: false)))
+        XCTAssertFalse(ok(.spin, .direct, MolibooSoundFences(reduceMotion: true, serverFocusUnconfirmed: false)))
         // Rate limits.
         XCTAssertFalse(ok(.walk, .ambient, since: 0.2))
         XCTAssertTrue(ok(.walk, .ambient, since: 1.0))
@@ -299,25 +299,25 @@ final class MolibooVoiceScenesTests: XCTestCase {
         XCTAssertEqual(MascotSound.Cue.pop.gateCue, .boop)
         XCTAssertEqual(MascotSound.Cue.tick.gateCue, .sniff)
         for cue in MascotSound.Cue.allCases {
-            for fenced in [MolibooSoundFences(focusOrDND: true),
+            for fenced in [MolibooSoundFences(focusOrDND: true, serverFocusUnconfirmed: false),
                            MolibooSoundFences(serverFocusUnconfirmed: true),
-                           MolibooSoundFences(voiceOver: true),
-                           MolibooSoundFences(sceneActive: false)] {
+                           MolibooSoundFences(voiceOver: true, serverFocusUnconfirmed: false),
+                           MolibooSoundFences(sceneActive: false, serverFocusUnconfirmed: false)] {
                 XCTAssertFalse(MolibooSoundGate.shouldSound(
                     cue: cue.gateCue, origin: .direct, enabled: true, volume: 0.8,
                     fences: fenced, secondsSinceSameCue: nil), cue.rawValue)
             }
             XCTAssertFalse(MolibooSoundGate.shouldSound(
                 cue: cue.gateCue, origin: .direct, enabled: true, volume: 0,
-                fences: MolibooSoundFences(), secondsSinceSameCue: nil), cue.rawValue)
+                fences: MolibooSoundFences(serverFocusUnconfirmed: false), secondsSinceSameCue: nil), cue.rawValue)
             XCTAssertFalse(MolibooSoundGate.shouldSound(
                 cue: cue.gateCue, origin: .ambient, enabled: true, volume: 0.8,
-                fences: MolibooSoundFences(lowPower: true),
+                fences: MolibooSoundFences(lowPower: true, serverFocusUnconfirmed: false),
                 secondsSinceSameCue: nil), cue.rawValue)
         }
         XCTAssertFalse(MolibooSoundGate.shouldSound(
             cue: MascotSound.Cue.hop.gateCue, origin: .direct, enabled: true, volume: 0.8,
-            fences: MolibooSoundFences(reduceMotion: true), secondsSinceSameCue: nil))
+            fences: MolibooSoundFences(reduceMotion: true, serverFocusUnconfirmed: false), secondsSinceSameCue: nil))
         // The account's volume scales the tones, and the buffer key
         // bucket moves with it so no old buffer replays louder.
         let tones = [ModulaSynthTone(from: 520, to: 880, dur: 0.09, gain: 0.32)]
@@ -326,5 +326,100 @@ final class MolibooVoiceScenesTests: XCTestCase {
                        0.32 * pow(0.5, 1.4), accuracy: 0.000001)
         XCTAssertLessThan(MolibooSounds.scaled(tones, volume: 0.5)[0].gain, 0.32)
         XCTAssertNotEqual(MolibooSounds.volumeBucket(0.5), MolibooSounds.volumeBucket(1))
+    }
+
+    @MainActor
+    func testUnconfirmedWorldAndStudioStagesStayQuietSeparatelyFromMotion() async {
+        struct Offline: Error {}
+        func sounds(_ fences: MolibooSoundFences,
+                    _ origin: MolibooSoundOrigin = .direct) -> Bool {
+            MolibooSoundGate.shouldSound(cue: .boop, origin: origin, enabled: true,
+                                         volume: 0.8, fences: fences,
+                                         secondsSinceSameCue: nil)
+        }
+        // An unsupplied fence is unconfirmed, never a guessed online.
+        XCTAssertTrue(MolibooSoundFences().serverFocusUnconfirmed)
+        XCTAssertFalse(sounds(MolibooSoundFences()))
+        let companion = MolibooGenesisCompanion(
+            registryID: "MLB-GEN-730", instanceId: nil, characterID: nil,
+            characterNumber: nil, characterKey: nil, characterName: nil,
+            familyID: nil, familyLabel: nil, name: "Luna", bornAt: nil,
+            origin: nil, bond: nil, transferable: false, status: nil,
+            dna: nil, embeddedCertificate: nil, revealIsNew: nil)
+        XCTAssertTrue(AliveMolibooResidentView(companion: companion)
+            .soundFences.serverFocusUnconfirmed,
+            "a resident handed no fence stays quiet")
+
+        // The World path: the visit posture and a motion fence that
+        // reads online (the local fallback) confirm nothing. Before
+        // the session's Focus + Quiet Hours read-backs land, and
+        // after they fail, the resident carries the unconfirmed
+        // fence whole and the stage merge cannot clear it.
+        let world = MolibooSoundFenceSession()
+        func worldFences() -> MolibooSoundFences {
+            world.fences(registryID: companion.registryID, mode: .companion,
+                         knownFocusOrDND: false, reduceMotion: false,
+                         sceneActive: true)
+        }
+        do {
+            let fences = worldFences()
+            let resident = AliveMolibooResidentView(
+                companion: companion, focusOrDND: false,
+                soundFences: fences, compact: true)
+            XCTAssertFalse(resident.focusOrDND, "motion is told no Focus state")
+            XCTAssertEqual(resident.soundFences, fences, "the full fence, not a bool")
+            let staged = resident.soundFences.mergingStage(
+                quietHoursSignal: false, dozing: false, reduceMotion: false,
+                lowPower: false, sceneActive: true)
+            XCTAssertTrue(staged.serverFocusUnconfirmed)
+            XCTAssertFalse(sounds(staged), "quiet on a tap")
+            XCTAssertFalse(sounds(staged, .ambient), "quiet unasked")
+            XCTAssertFalse(sounds(staged, .care), "quiet for care")
+        }
+        await world.load(accountID: "a1") { _, _, _ in throw Offline() }
+        XCTAssertTrue(worldFences().serverFocusUnconfirmed, "a failed World load")
+        XCTAssertFalse(sounds(worldFences()))
+
+        // The Studio path: its session's full fence reaches the
+        // wardrobe content exactly, where only the motion bool used
+        // to survive, and the fitting stage preserves every field.
+        let studio = MolibooSoundFenceSession()
+        var studioFences = studio.fences(registryID: companion.registryID,
+                                         mode: .companion, knownFocusOrDND: false,
+                                         reduceMotion: false, sceneActive: true)
+        studioFences.voiceOver = true
+        studioFences.lowPower = true
+        let content = MolibooResidentWardrobeContent(
+            companion: companion, outfit: .bare, scene: .studio,
+            focusOrDND: studioFences.focusOrDND, soundFences: studioFences)
+        XCTAssertEqual(content.soundFences, studioFences)
+        XCTAssertTrue(content.soundFences.serverFocusUnconfirmed)
+        let fitting = content.soundFences.mergingStage(
+            quietHoursSignal: false, dozing: false, reduceMotion: false,
+            lowPower: false, sceneActive: true)
+        XCTAssertEqual(fitting, studioFences, "the stage clears nothing")
+        XCTAssertFalse(sounds(fitting))
+        XCTAssertTrue(MolibooResidentWardrobeContent(
+            companion: companion, outfit: .bare, scene: .studio)
+            .soundFences.serverFocusUnconfirmed,
+            "a wardrobe handed no fence stays quiet")
+
+        // Confirmed is not permanently quiet, and the stage's own
+        // conditions only ever add: a quiet-hours signal, dozing,
+        // Reduce Motion, Low Power or an inactive scene each fence
+        // a confirmed fence without touching its confirmation.
+        let confirmed = MolibooSoundFences(serverFocusUnconfirmed: false)
+        let open = confirmed.mergingStage(quietHoursSignal: false, dozing: false,
+                                          reduceMotion: false, lowPower: false,
+                                          sceneActive: true)
+        XCTAssertEqual(open, confirmed)
+        XCTAssertTrue(sounds(open))
+        let held = confirmed.mergingStage(quietHoursSignal: true, dozing: true,
+                                          reduceMotion: true, lowPower: true,
+                                          sceneActive: false)
+        XCTAssertTrue(held.focusOrDND && held.dozing && held.reduceMotion
+                      && held.lowPower && !held.sceneActive)
+        XCTAssertFalse(held.serverFocusUnconfirmed)
+        XCTAssertFalse(sounds(held))
     }
 }

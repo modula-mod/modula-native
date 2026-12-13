@@ -501,13 +501,16 @@ struct MolibooResidentStudioView: View {
     /// Settings doors resolve the stored posture and server Focus in
     /// the fence session below.
     var knownFocusOrDND = false
+    /// The World's visit posture when it opened this; nil (a
+    /// Settings door) resolves the stored posture in the session.
+    var visitMode: MolibooMode?
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var fenceSession = MolibooSoundFenceSession()
     @State private var wardrobe = MolibooResidentWardrobeStore.shared
     private var soundFences: MolibooSoundFences {
-        fenceSession.fences(registryID: resident.registryID,
+        fenceSession.fences(registryID: resident.registryID, mode: visitMode,
                             knownFocusOrDND: knownFocusOrDND,
                             reduceMotion: reduceMotion,
                             sceneActive: scenePhase == .active)
@@ -524,6 +527,7 @@ struct MolibooResidentStudioView: View {
                     outfit: wardrobe.outfit(registryID: resident.registryID, family: family),
                     scene: wardrobe.scene(registryID: resident.registryID),
                     focusOrDND: soundFences.focusOrDND,
+                    soundFences: soundFences,
                     bounceToken: bounceToken,
                     onToggle: { item in
                         let worn = wardrobe.outfit(registryID: resident.registryID, family: family)

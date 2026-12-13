@@ -151,8 +151,13 @@ struct MolibooResidentWardrobeContent: View {
     var scene: MolibooHomeScene
     var forceReduceMotion = false
     /// The Studio's resolved Focus / Do Not Disturb / Invisible
-    /// fence, so the fitting figure's bounce is quiet there too.
+    /// motion fence for the fitting figure.
     var focusOrDND = false
+    /// The Studio session's full sound fence, unconfirmed included,
+    /// so the fitting figure's bounce is quiet until the server
+    /// Focus and Quiet Hours have both confirmed -- the motion
+    /// fence alone would drop exactly that.
+    var soundFences = MolibooSoundFences()
     var bounceToken = 0
     var onToggle: (ResidentWearableItem) -> Void = { _ in }
     var onApplyLook: (ResidentOutfit) -> Void = { _ in }
@@ -261,7 +266,8 @@ struct MolibooResidentWardrobeContent: View {
                     .offset(y: -120)
                     .clipped()
             }
-            AliveMolibooResidentView(companion: companion, focusOrDND: focusOrDND, compact: true,
+            AliveMolibooResidentView(companion: companion, focusOrDND: focusOrDND,
+                                     soundFences: soundFences, compact: true,
                                      forceReduceMotion: forceReduceMotion,
                                      bounceToken: bounceToken,
                                      outfit: outfit, ambientLife: false)
