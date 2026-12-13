@@ -388,7 +388,7 @@ enum MolibooSpriteWearablePainter {
             case "tidepool-bubbles":
                 for (x, y, r) in [(-0.48, -0.62, 0.075), (-0.56, -0.34, 0.05), (0.50, -0.70, 0.06),
                                   (0.58, -0.40, 0.085), (-0.42, -0.10, 0.045), (0.44, -0.08, 0.05)] {
-                    c.fill(ellipse(x, y, r, r), with: .color(C.sky.color.opacity(0.35)))
+                    c.fill(ellipse(x, y, r, r), with: .color(C.sky.color.opacity(0.60)))
                     c.stroke(ellipse(x, y, r, r), with: .color(ink), style: StrokeStyle(lineWidth: line * 0.8))
                     dot(x - r * 0.35, y - r * 0.35, r * 0.22, C.white, stroke: false)
                 }
@@ -461,28 +461,31 @@ enum MolibooSpriteWearablePainter {
             // floor (art QA, 2026-12-13). Motion trailing is the pose
             // transform's tilt; a separate trail needs sheeting first.
             for s in [-1.0, 1.0] {
-                var p = Path(); p.move(to: pt(s * 0.16, -0.46))
-                p.addCurve(to: pt(s * 0.52, -0.30), control1: pt(s * 0.36, -0.48),
-                           control2: pt(s * 0.50, -0.42))
-                p.addCurve(to: pt(s * 0.50, -0.10), control1: pt(s * 0.54, -0.22),
-                           control2: pt(s * 0.54, -0.16))
-                p.addQuadCurve(to: pt(s * 0.31, -0.13), control: pt(s * 0.41, -0.06))
-                p.addCurve(to: pt(s * 0.16, -0.46), control1: pt(s * 0.27, -0.26),
-                           control2: pt(s * 0.20, -0.38))
+                // Rendered 2026-12-13: narrower drapes hid behind the
+                // body and tail and read as a side pouch, so the drape
+                // clears the silhouette and falls to just above the feet.
+                var p = Path(); p.move(to: pt(s * 0.16, -0.47))
+                p.addCurve(to: pt(s * 0.60, -0.32), control1: pt(s * 0.38, -0.50),
+                           control2: pt(s * 0.58, -0.45))
+                p.addCurve(to: pt(s * 0.58, -0.07), control1: pt(s * 0.62, -0.22),
+                           control2: pt(s * 0.62, -0.14))
+                p.addQuadCurve(to: pt(s * 0.32, -0.10), control: pt(s * 0.46, -0.03))
+                p.addCurve(to: pt(s * 0.16, -0.47), control1: pt(s * 0.28, -0.26),
+                           control2: pt(s * 0.20, -0.39))
                 p.closeSubpath(); fill(p, base)
                 switch id {   // one motif per drape, where it actually shows
                 case "tidepool-wave-cape":
-                    curve((s * 0.36, -0.20), (s * 0.43, -0.27), (s * 0.50, -0.20), 0.025, C.cream)
+                    curve((s * 0.42, -0.20), (s * 0.50, -0.28), (s * 0.58, -0.20), 0.028, C.cream)
                 case "honeycrumb-quilt-cape":
-                    fill(rrect(s * 0.50 - (s < 0 ? 0 : 0.12), -0.32, 0.12, 0.12, 0.02), C.cream)
-                    fill(rrect(s * 0.50 - (s < 0 ? 0 : 0.12), -0.20, 0.12, 0.09, 0.02), C.gold)
+                    fill(rrect(s * 0.58 - (s < 0 ? 0 : 0.13), -0.34, 0.13, 0.13, 0.02), C.cream)
+                    fill(rrect(s * 0.58 - (s < 0 ? 0 : 0.13), -0.20, 0.13, 0.10, 0.02), C.gold)
                 case "hedgerow-leaf-cape":
-                    fill(petal(s * 0.42, -0.13, s * 0.4, 0.20, 0.07), C.mint)
+                    fill(petal(s * 0.49, -0.11, s * 0.4, 0.22, 0.075), C.mint)
                 case "prism-shard-cloak":
-                    crystal(s * 0.44, -0.24, 0.15, C.violet, C.lilac)
+                    crystal(s * 0.51, -0.24, 0.17, C.violet, C.lilac)
                 default:
-                    star(s * 0.44, -0.32, 0.048, C.gold, stroke: false)
-                    star(s * 0.40, -0.17, 0.036, C.gold, stroke: false)
+                    star(s * 0.52, -0.34, 0.055, C.gold, stroke: false)
+                    star(s * 0.47, -0.16, 0.042, C.gold, stroke: false)
                 }
             }
         }
@@ -540,9 +543,9 @@ enum MolibooSpriteWearablePainter {
             case "tidepool-pearl-necklace":
                 for i in 0...8 {
                     let t = Double(i) / 8, a = .pi * (0.12 + 0.76 * t)
-                    dot(cos(a) * 0.21, -0.415 + sin(a) * 0.085, 0.030, C.white)
+                    dot(cos(a) * 0.20, -0.385 + sin(a) * 0.080, 0.030, C.white)
                 }
-                dot(0, -0.295, 0.042, C.pink)
+                dot(0, -0.275, 0.042, C.pink)
             case "honeycrumb-neckerchief":
                 curve((-0.22, -0.375), (0, -0.32), (0.22, -0.375), 0.05, C.cream)
                 fill(poly([(-0.13, -0.36), (0.13, -0.36), (0, -0.19)]), C.cream)
@@ -664,8 +667,11 @@ enum MolibooSpriteWearablePainter {
             }
         }
         func satchel(_ id: String) {
-            curve((0.24, -0.35), (0.0, -0.26), (-0.33, -0.20), 0.021, C.brown)
-            let x = -0.39, y = -0.15
+            // Rendered 2026-12-13: the strap ended at the far paw and
+            // read as a held stick, with the bag behind the near arm.
+            // It now ends at the shoulder and the bag clears the arm.
+            curve((0.19, -0.40), (-0.02, -0.30), (-0.38, -0.22), 0.015, C.brown)
+            let x = -0.44, y = -0.15
             switch id {
             case "tidepool-chart-case":   // slung tube, cap and chart peep
                 seg((x - 0.06, y + 0.13), (x + 0.10, y - 0.16), 0.13, C.teal)
@@ -760,12 +766,12 @@ enum MolibooSpriteWearablePainter {
                 crystal(x + 0.08, y - 0.12, 0.30, C.violet, C.lilac)
                 star(x + 0.22, y - 0.30, 0.035, C.gold, stroke: false)
             case "geargarden-pocket-watch":
-                curve(p, (x + 0.10, y - 0.02), (x + 0.13, y + 0.05), 0.016, C.gold)
-                dot(x + 0.14, y + 0.16, 0.105, C.gold)
-                dot(x + 0.14, y + 0.16, 0.082, C.cream)
-                inkLine((x + 0.14, y + 0.16), (x + 0.14, y + 0.10), 0.9)
-                inkLine((x + 0.14, y + 0.16), (x + 0.19, y + 0.19), 0.9)
-                dot(x + 0.14, y + 0.035, 0.032, C.gold)
+                curve(p, (x + 0.10, y - 0.04), (x + 0.13, y - 0.01), 0.016, C.gold)
+                dot(x + 0.14, y + 0.09, 0.105, C.gold)
+                dot(x + 0.14, y + 0.09, 0.082, C.cream)
+                inkLine((x + 0.14, y + 0.09), (x + 0.14, y + 0.03), 0.9)
+                inkLine((x + 0.14, y + 0.09), (x + 0.19, y + 0.12), 0.9)
+                dot(x + 0.14, y - 0.035, 0.032, C.gold)
             case "cinder-cocoa-mug":
                 curve((x + 0.20, y - 0.08), (x + 0.30, y - 0.02), (x + 0.20, y + 0.05), 0.032, C.rose)
                 fill(rrect(x + 0.02, y - 0.11, 0.19, 0.20, 0.035), C.rose)
