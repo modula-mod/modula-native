@@ -328,28 +328,11 @@ final class SpatialNavigationCoordinator {
         }
     }
 
-    // MARK: Settle math (velocity-aware)
-
-    /// Decides open/closed when a horizontal drag ends. `progress` and `predicted` are 0…1
-    /// fractions of the sheet's travel; a strong flick beats raw distance.
-    nonisolated static func settlesOpen(progress: CGFloat, predicted: CGFloat) -> Bool {
-        if abs(predicted - progress) > 0.25 { return predicted > 0.5 }
-        return progress > 0.5
-    }
-
-    /// Converts a horizontal drag into sheet progress. Sheets entering from the right open with
-    /// negative translation; from the left with positive.
-    nonisolated static func progress(
-        translation: CGFloat,
-        width: CGFloat,
-        startOpen: Bool,
-        fromTrailing: Bool
-    ) -> CGFloat {
-        guard width > 0 else { return startOpen ? 1 : 0 }
-        let signed = fromTrailing ? -translation : translation
-        let base: CGFloat = startOpen ? 1 : 0
-        return min(max(base + signed / width, 0), 1)
-    }
+    // MARK: Summon math
+    //
+    // Identity used to carry its own horizontal progress and predicted-end
+    // settle here. It is a FullBodyPanel now, so the one shared
+    // FullBodyPanelMath below owns every edge, trailing included.
 
     /// Converts the bottom-bar summon drag into dock progress: 0 while the
     /// finger is at rest, 1 once it has travelled the panel interaction
@@ -381,13 +364,29 @@ enum SpatialDockGeometry {
 /// Which screen edge a full-body panel's content arrives from: Modules
 /// rises from the bottom, Search descends from the top (Andrei, 2026-12-06),
 /// the sidebar comes in from the left (2026-12-11, the whole sidebar redone
-/// the same blurry full-body way). One math for all three, mirrored — the
-/// feel must be identical whichever edge it is.
+/// the same blurry full-body way), and identity from the right (2026-12-13:
+/// Andrei filmed it sliding in as an opaque slab over a sharp Home while
+/// every other panel frosted the app in place). One math for all four,
+/// mirrored — the feel must be identical whichever edge it is.
 enum FullBodyPanelEdge: Sendable {
-    case bottom, top, leading
+    case bottom, top, leading, trailing
 
-    /// The sidebar travels and drags along x; Modules and Search along y.
-    var isHorizontal: Bool { self == .leading }
+    /// The sidebar and identity travel and drag along x; Modules and
+    /// Search along y.
+    var isHorizontal: Bool { self == .leading || self == .trailing }
+
+    /// Sign of a translation (or velocity) along the panel's axis that
+    /// moves towards closed: down for Modules and right for identity are
+    /// positive, up for Search and left for the sidebar negative. Every
+    /// mirrored rule below reads this one sign instead of testing a
+    /// single edge, which is exactly how a naive `.trailing` case would
+    /// have moved and dismissed the wrong way.
+    var towardClosedSign: CGFloat {
+        switch self {
+        case .bottom, .trailing: 1
+        case .top, .leading: -1
+        }
+    }
 }
 
 /// Pure drag / settle / focus math for the full-body panels. Progress is
@@ -436,11 +435,24 @@ enum FullBodyPanelMath {
 
     /// Content offset from its settled place, along the panel's axis:
     /// Modules a little below, Search a little above, the sidebar a little
-    /// to the left, exactly settled at 1. Progress over 1 (rubber band)
-    /// carries it a few points past settled.
+    /// to the left, identity a little to the right, exactly settled at 1.
+    /// Progress over 1 (rubber band) carries it a few points past settled.
     static func contentOffset(progress: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
-        let away = (1 - max(progress, 0)) * contentTravel
-        return edge == .bottom ? away : -away
+        (1 - max(progress, 0)) * contentTravel * edge.towardClosedSign
+    }
+
+    /// Progress while an edge summon drag tracks the finger, anchored at
+    /// the gesture's minimum distance so the frosting starts from nothing
+    /// under the finger. `translation` is along the panel's axis, so
+    /// identity summoned leftwards is the exact mirror of the sidebar
+    /// summoned rightwards; a finger that comes back to where it started
+    /// is honestly 0, which is what makes the summon cancellable.
+    static func summonProgress(translation: CGFloat, distance: CGFloat,
+                               edge: FullBodyPanelEdge,
+                               minimumDistance: CGFloat = 8) -> CGFloat {
+        guard distance > 0 else { return 0 }
+        let towardOpen = -translation * edge.towardClosedSign
+        return clamped((towardOpen - minimumDistance) / distance)
     }
 
     /// The full-screen frosted material, cross-faded over the sharp app:
@@ -464,23 +476,23 @@ enum FullBodyPanelMath {
 
     /// Progress while a settled panel is dragged. `translation` is the
     /// gesture's value along the panel's axis (positive = finger moving
-    /// down, or right for the sidebar), already
+    /// down, or right for the sidebar and identity), already
     /// anchored where the drag engaged, so the panel follows the finger
     /// continuously towards closed and rubber-bands the other way.
     static func dismissProgress(translation: CGFloat, distance: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
         guard distance > 0 else { return 1 }
-        let towardClosed = edge == .bottom ? translation : -translation
+        let towardClosed = translation * edge.towardClosedSign
         if towardClosed >= 0 { return max(0, 1 - towardClosed / distance) }
         return 1 + rubberBandedOvershoot(-towardClosed) / distance
     }
 
     /// Whether a released drag settles open. `velocity` is the gesture's
     /// velocity along the panel's axis in pt/s (positive = moving down, or
-    /// right for the sidebar). A flick decides
+    /// right for the sidebar and identity). A flick decides
     /// first; otherwise the distance rules above, by where the drag started.
     static func settlesOpen(progress: CGFloat, velocity: CGFloat,
                             edge: FullBodyPanelEdge, startingOpen: Bool) -> Bool {
-        let towardClosed = edge == .bottom ? velocity : -velocity
+        let towardClosed = velocity * edge.towardClosedSign
         if towardClosed > flickVelocity { return false }
         if towardClosed < -flickVelocity { return true }
         return startingOpen ? progress > dismissProgress : progress > openProgress
@@ -490,7 +502,7 @@ enum FullBodyPanelMath {
     /// that leaves at the speed the finger left it.
     static func progressVelocity(velocity: CGFloat, distance: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
         guard distance > 0 else { return 0 }
-        let towardClosed = edge == .bottom ? velocity : -velocity
+        let towardClosed = velocity * edge.towardClosedSign
         return min(max(-towardClosed / distance, -4), 4)
     }
 
@@ -517,12 +529,6 @@ enum FullBodyPanelMath {
 enum SpatialSheetMetrics {
     /// Wide enough to catch a casual thumb swipe from the right bezel (20 pt missed often).
     static let edgeActivationWidth: CGFloat = 28
-    static let travelPadding: CGFloat = 36
-
-    nonisolated static func sheetWidth(for total: CGFloat) -> CGFloat {
-        // Full-body: identity covers the whole safe width it is given.
-        max(total, 0)
-    }
 
     /// Quick and crisp, no bounce at rest; same curve as the sidebar so both sheets feel alike.
     static var settleSpring: Animation { .spring(duration: 0.3, bounce: 0) }
@@ -540,10 +546,5 @@ enum SpatialSheetMetrics {
                              initialVelocity: Double(FullBodyPanelMath.relativeSpringVelocity(
                                 progressVelocity: progressVelocity, progress: progress, target: target)))
     }
-    /// Softer entrance for the profile sheet (motion step 5): matches `modulaAppear`
-    /// (response 0.45, damping 0.85) so the sheet arrives as one surface instead of
-    /// a card shoved in. The settle spring stays crisp for gestures, the dock and
-    /// the sidebar.
-    static var sheetEntranceSpring: Animation { .spring(response: 0.45, dampingFraction: 0.85) }
     static var reduceMotionFade: Animation { .easeInOut(duration: 0.2) }
 }
