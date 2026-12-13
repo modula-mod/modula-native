@@ -446,7 +446,7 @@ struct MolibooStickerSheet: View {
                         family: AliveMolibooResidentFigure.resolve(dna: resident.dna)?.rig.family ?? "")
     }
 
-    static func caption(_ mood: MolibooEmotion) -> String {
+    nonisolated static func caption(_ mood: MolibooEmotion) -> String {
         switch mood {
         case .happy: "Yay!"
         case .excited: "Wow!"
