@@ -18,8 +18,10 @@ import UIKit
 //   permitted source exists) and no season claim (the phone's clock
 //   does not know a hemisphere), so December never snows on anybody
 //   by assumption.
-// - Tiny rituals, fenced by Do Not Disturb / quiet hours, Focus
-//   posture, dozing and sleep. A ritual grants nothing: no care
+// - Tiny rituals, fenced by Do Not Disturb / Invisible / quiet hours,
+//   Focus posture, dozing and sleep — one resolved fence set handed
+//   in by World, so Home and Together can never disagree. A ritual
+//   grants nothing: no care
 //   credit, no bond, no streak, no record. It is time together, and
 //   missing one costs exactly nothing.
 // - A keepsake shelf built only from rows that exist: Genesis birth,
@@ -31,8 +33,12 @@ import UIKit
 //   look worn now or natural, on the three real home scenes.
 // - One gentle game: deterministic (no RNG, no loot, no odds), no
 //   fail state, no score kept, no streak, nothing decays.
-// - Photo mode: real rig expression clips, real scenes, the real
-//   look, shared through the system sheet.
+// - Photo mode: the same being Home shows — a DNA v2 sprite through
+//   the same no-drop outfit gate, posed with the sprite clips' still
+//   drawings; an older body through its rig expression clips, offered
+//   only where the evaluated frame really changes; a body with no rig
+//   gets no pose buttons at all. Real scenes, the real look, shared
+//   through the system sheet.
 //
 // Affection never decays here, a bonded Moliboo is never sold, and
 // nothing in this file can be bought, won or lost. Teasing is one
@@ -43,12 +49,37 @@ import UIKit
 
 enum MolibooTogetherFacts {
     /// Care actions with a real local record on this calendar day, in
-    /// the care grid's own order. A stale record is not today's care.
+    /// the care grid's own order. A stale record is not today's care,
+    /// and photo is never claimed here: the stored record cannot tell
+    /// a picture really made from a camera an older build merely
+    /// opened, so Today stays silent rather than guessing. (Opening
+    /// the camera records nothing now; a picture really made in
+    /// Together is recorded at that moment, in the life log.)
     static func careToday(life: MolibooLifeState, now: Date,
                           calendar: Calendar = .current) -> [MolibooCareAction] {
         MolibooCareAction.allCases.filter { action in
-            life.lastUsed[action.rawValue].map { calendar.isDate($0, inSameDayAs: now) } ?? false
+            action != .photo
+                && (life.lastUsed[action.rawValue].map { calendar.isDate($0, inSameDayAs: now) } ?? false)
         }
+    }
+
+    /// The next moment this screen's clock facts can change: a light
+    /// period boundary (05, 12, 17, 21) or midnight, whichever comes
+    /// first after `now`. An open screen refreshes there, so the
+    /// period, the ritual and "today" never go stale under the person.
+    static func nextRefresh(after now: Date, calendar: Calendar = .current) -> Date {
+        let start = calendar.startOfDay(for: now)
+        var candidates: [Date] = []
+        for dayOffset in 0...1 {
+            guard let day = calendar.date(byAdding: .day, value: dayOffset, to: start) else { continue }
+            for hour in [0, 5, 12, 17, 21] {
+                if let boundary = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) {
+                    candidates.append(boundary)
+                }
+            }
+        }
+        return candidates.filter { $0 > now }.min()
+            ?? calendar.date(byAdding: .day, value: 1, to: start) ?? now
     }
 
     /// One warm tease about care that really happened today, or nil.
@@ -57,7 +88,6 @@ enum MolibooTogetherFacts {
     static func tease(careToday: [MolibooCareAction]) -> String? {
         if careToday.contains(.dance) { return "Still quietly proud of those dance moves." }
         if careToday.contains(.bath) { return "Still looking very pleased about that bath." }
-        if careToday.contains(.photo) { return "Has been practising that photo face since." }
         if careToday.contains(.play) { return "Would play that again in a heartbeat." }
         if careToday.contains(.feed) { return "Remembers that treat fondly. Very fondly." }
         if careToday.contains(.cuddle) { return "Still warm from that cuddle." }
@@ -102,6 +132,73 @@ enum MolibooTogetherFacts {
             }
         }
         return nil
+    }
+}
+
+// MARK: - Fences
+
+/// The one resolved fence set World hands in, so this screen can never
+/// re-derive a weaker version of Home's rules: `quiet` already means
+/// Do Not Disturb, Invisible or quiet hours, `focusPosture` is Focus
+/// mode, `resting` is dozing or asleep, and `reduceMotion` is the
+/// system setting OR the in-app force-reduce-motion choice.
+struct MolibooTogetherFences: Equatable, Sendable {
+    var quiet: Bool
+    var focusPosture: Bool
+    var resting: Bool
+    var reduceMotion: Bool
+
+    /// Nothing is offered, teased or animated of its own accord.
+    var asksForNothing: Bool { quiet || focusPosture || resting }
+    /// Ambient stage life and the jump button also yield to motion off.
+    var motionAllowed: Bool { !asksForNothing && !reduceMotion }
+}
+
+// MARK: - Light today, readable in every theme
+
+/// A plain sRGB triple, so contrast is a testable fact and not a hope.
+struct MolibooTogetherRGB: Equatable, Sendable {
+    var red: Double; var green: Double; var blue: Double
+    var color: Color { Color(red: red, green: green, blue: blue) }
+    var luminance: Double {
+        func linear(_ v: Double) -> Double {
+            v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+    func contrast(against other: MolibooTogetherRGB) -> Double {
+        let (hi, lo) = luminance >= other.luminance
+            ? (luminance, other.luminance) : (other.luminance, luminance)
+        return (hi + 0.05) / (lo + 0.05)
+    }
+    /// This colour under a black scrim of the given opacity.
+    func underBlackScrim(_ opacity: Double) -> MolibooTogetherRGB {
+        MolibooTogetherRGB(red: red * (1 - opacity), green: green * (1 - opacity),
+                           blue: blue * (1 - opacity))
+    }
+}
+
+/// Text for the SKY, never for the app scheme: a light theme at night
+/// and a dark theme in the morning read exactly as well as the other
+/// way round. Evening's gradient runs peach to violet, so no single
+/// text colour is readable on the bare sky — dark periods carry a
+/// black scrim under white text, and the tests pin at least 4.5:1 for
+/// both text roles across the whole of every real gradient.
+enum MolibooTogetherLight {
+    struct Style: Equatable, Sendable {
+        var text: MolibooTogetherRGB
+        var detail: MolibooTogetherRGB
+        var scrimOpacity: Double
+    }
+    static func style(period: MolibooTimeOfDay) -> Style {
+        if period.isDark {
+            return Style(text: MolibooTogetherRGB(red: 1, green: 1, blue: 1),
+                         detail: MolibooTogetherRGB(red: 0.92, green: 0.93, blue: 1),
+                         scrimOpacity: 0.52)
+        }
+        return Style(text: MolibooTogetherRGB(red: 0.07, green: 0.07, blue: 0.14),
+                     detail: MolibooTogetherRGB(red: 0.18, green: 0.18, blue: 0.28),
+                     scrimOpacity: 0)
     }
 }
 
@@ -256,12 +353,85 @@ enum MolibooSparkleGame {
 
 // MARK: - Photo poses
 
-/// Expression clips the rig really ships (Alive behaviour policy),
-/// never a pose invented for a button.
-enum MolibooPhotoPose: String, CaseIterable, Identifiable {
+/// Four poses, never a pose invented for a button. On a DNA v2 sprite
+/// each one is the still drawing of a real sprite clip (the same
+/// drawing Reduce Motion stands in), translated through the family's
+/// own dialect; on an older rig each one is the rig's named expression
+/// clip. A pose is offered only when it really changes the drawing:
+/// sprite poses must be distinct values for that family, and a rig
+/// clip must evaluate to a frame that differs from idle and from the
+/// poses already offered. A body with neither gets no poses.
+enum MolibooPhotoPose: String, CaseIterable, Identifiable, Sendable {
     case smile, laugh, shy, sleepy
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
+    /// How the pose is spoken, only where it is really drawn.
+    var spoken: String {
+        switch self {
+        case .smile: "smiling"
+        case .laugh: "laughing"
+        case .shy: "a little shy"
+        case .sleepy: "sleepy"
+        }
+    }
+
+    /// The sprite clip whose still drawing carries this pose: idle's
+    /// open-eyed smile, the tickle laugh, the shy settle after a
+    /// startle, and sleep itself.
+    var spriteState: MolibooSpriteState {
+        switch self {
+        case .smile: .idle
+        case .laugh: .tickle
+        case .shy: .pokeFeet
+        case .sleepy: .sleep
+        }
+    }
+    func spritePose(family: String) -> MolibooSpritePose {
+        MolibooSpriteClips.pose(state: spriteState, family: family, at: 0,
+                                reduceMotion: true)
+    }
+    /// Poses that are really different drawings on this sprite family.
+    static func spriteAvailable(family: String) -> [MolibooPhotoPose] {
+        var seen: [MolibooSpritePose] = []
+        return allCases.filter { pose in
+            let drawing = pose.spritePose(family: family)
+            guard !seen.contains(drawing) else { return false }
+            seen.append(drawing)
+            return true
+        }
+    }
+
+    /// The exact frame the still figure draws for this pose: idle at
+    /// rest plus the expression clip, as MolibooGenesisDNAFigure
+    /// evaluates it.
+    func rigFrame(rig: MolibooRig, personality: MolibooRigPersonalityPatch?) -> MolibooRigFrame {
+        MolibooRigEvaluator.evaluate(rig, input: MolibooRigInput(
+            playing: [MolibooRigPlaying(clip: "idle", time: 0),
+                      MolibooRigPlaying(clip: rawValue, time: 0.6)],
+            personality: personality))
+    }
+    /// Poses whose evaluated frame really differs from idle alone and
+    /// from each other on this rig — a clip name existing in the JSON
+    /// is not proof the button does anything.
+    static func rigAvailable(rig: MolibooRig,
+                             personality: MolibooRigPersonalityPatch?) -> [MolibooPhotoPose] {
+        var seen = [MolibooRigEvaluator.evaluate(rig, input: MolibooRigInput(
+            playing: [MolibooRigPlaying(clip: "idle", time: 0)], personality: personality))]
+        return allCases.filter { pose in
+            let frame = pose.rigFrame(rig: rig, personality: personality)
+            guard !seen.contains(frame) else { return false }
+            seen.append(frame)
+            return true
+        }
+    }
+}
+
+/// Segmented where it fits, a menu at accessibility Dynamic Type
+/// sizes, where four segments would only truncate.
+private extension View {
+    @ViewBuilder func togetherPickerStyle(accessibilitySize: Bool) -> some View {
+        if accessibilitySize { pickerStyle(.menu) } else { pickerStyle(.segmented) }
+    }
 }
 
 // MARK: - The screen
@@ -273,14 +443,21 @@ struct MolibooTogetherView: View {
     let homeScene: ShellScene
     let life: MolibooLifeState
     let bonding: MolibooBondingState?
-    let focusKind: ModulaFocusKind
-    let quiet: Bool
-    let focusPosture: Bool
-    let resting: Bool
+    /// The server-confirmed Focus read-back only. Nil until one has
+    /// really loaded — a local fallback is never stated as how others
+    /// can reach you.
+    let confirmedFocusKind: ModulaFocusKind?
+    let fences: MolibooTogetherFences
+    /// Called only when a picture has really been made, so care is
+    /// recorded at completion and never for opening a camera.
+    var onPhotoMade: () -> Void = {}
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ModulaLivePalette private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var tab = "Today"
     @State private var ritualStep: Int?
+    @State private var ritualKind: MolibooTinyRitual?
+    @State private var now = Date()
     @State private var lookWorn = true
     @State private var scene: ShellScene = .studio
     @State private var bounceToken = 0
@@ -290,7 +467,6 @@ struct MolibooTogetherView: View {
     @State private var pose: MolibooPhotoPose = .smile
     @State private var rendered: UIImage?
 
-    private var now: Date { Date() }
     private var period: MolibooTimeOfDay { MolibooTimeOfDay.at(now) }
     private var wornNames: [String] {
         outfit.sanitised(family: family).items.values
@@ -304,7 +480,7 @@ struct MolibooTogetherView: View {
                 Picker("Together", selection: $tab) {
                     ForEach(["Today", "Keepsakes", "Play", "Photo"], id: \.self) { Text($0).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .togetherPickerStyle(accessibilitySize: dynamicTypeSize.isAccessibilitySize)
                 .accessibilityIdentifier("world.together.tabs")
                 switch tab {
                 case "Keepsakes": keepsakes
@@ -316,32 +492,59 @@ struct MolibooTogetherView: View {
             .padding(ModulaSpacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .foregroundStyle(palette.primary)
+        .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("Together").navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("world.together")
-        .onAppear { scene = homeScene }
+        .onAppear { scene = homeScene; now = Date() }
+        .task {
+            // Refresh at the next light boundary or midnight, for as
+            // long as the screen stands. A ritual step never carries
+            // into a different ritual: it is keyed by kind below, and
+            // cleared here as well.
+            while !Task.isCancelled {
+                let next = MolibooTogetherFacts.nextRefresh(after: now)
+                let wait = next.timeIntervalSinceNow
+                if wait > 0 {
+                    try? await Task.sleep(for: .seconds(wait + 0.5))
+                }
+                guard !Task.isCancelled else { return }
+                now = Date()
+                ritualStep = nil
+                ritualKind = nil
+            }
+        }
     }
 
     // MARK: Today
 
     private var today: some View {
         let care = MolibooTogetherFacts.careToday(life: life, now: now)
+        let light = MolibooTogetherLight.style(period: period)
         return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             VStack(alignment: .leading, spacing: 6) {
                 Label("\(now.formatted(.dateTime.month(.wide))) · \(period.rawValue.capitalized)",
                       systemImage: period.isDark ? "moon.stars.fill" : "sun.max.fill")
-                    .font(.headline)
+                    .font(.headline).foregroundStyle(light.text.color)
                 Text("The light from this iPhone's clock. No weather is guessed, and no season is assumed.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(light.detail.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(ModulaSpacing.md)
-            .background(LinearGradient(colors: period.sky, startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+            .background {
+                ZStack {
+                    LinearGradient(colors: period.sky, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Color.black.opacity(light.scrimOpacity)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+            }
             .accessibilityElement(children: .combine)
 
             Text("\(resident.displayName) noticed").font(.headline).accessibilityAddTraits(.isHeader)
-            fact(focusKind.symbol, focusKind.title, "How others can reach you")
+            if let confirmedFocusKind {
+                fact(confirmedFocusKind.symbol, confirmedFocusKind.title, "How others can reach you")
+            }
             if care.isEmpty {
                 fact("leaf.fill", "A quiet day so far",
                      "Nothing is owed. Care is here whenever you want it.")
@@ -362,8 +565,8 @@ struct MolibooTogetherView: View {
                      next.years == 1 ? "One year together" : "\(next.years) years together",
                      next.date.formatted(date: .abbreviated, time: .omitted))
             }
-            if let tease = MolibooTogetherFacts.tease(careToday: care), !quiet, !resting {
-                Text(tease).font(.callout.italic()).foregroundStyle(.secondary)
+            if let tease = MolibooTogetherFacts.tease(careToday: care), !fences.asksForNothing {
+                Text(tease).font(.callout.italic()).foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("world.together.tease")
             }
@@ -372,32 +575,33 @@ struct MolibooTogetherView: View {
     }
 
     @ViewBuilder private var ritual: some View {
-        if let ritual = MolibooTinyRitual.offered(period: period, quiet: quiet,
-                                                  focusPosture: focusPosture, resting: resting) {
+        if let ritual = MolibooTinyRitual.offered(period: period, quiet: fences.quiet,
+                                                  focusPosture: fences.focusPosture, resting: fences.resting) {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Label(ritual.title, systemImage: ritual.symbol).font(.headline)
-                if let step = ritualStep, step < ritual.steps.count {
+                if ritualKind == ritual, let step = ritualStep, step < ritual.steps.count {
                     Text(ritual.steps[step]).font(.body)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     HStack {
                         Button(step + 1 < ritual.steps.count ? "Next" : "Done") {
-                            ritualStep = step + 1 < ritual.steps.count ? step + 1 : nil
+                            if step + 1 < ritual.steps.count { ritualStep = step + 1 }
+                            else { ritualStep = nil; ritualKind = nil }
                         }
                         .buttonStyle(.modulaPrimary)
-                        Button("Stop here") { ritualStep = nil }
+                        Button("Stop here") { ritualStep = nil; ritualKind = nil }
                     }
                 } else {
                     Text("A minute together, at your pace. It grants nothing and missing it costs nothing.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("Begin") { ritualStep = 0 }
+                        .font(.caption).foregroundStyle(palette.secondary)
+                    Button("Begin") { ritualKind = ritual; ritualStep = 0 }
                         .buttonStyle(.modulaPrimary)
                         .accessibilityIdentifier("world.together.ritual.begin")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(ModulaSpacing.md)
-            .background(Color(uiColor: .secondarySystemGroupedBackground),
+            .background(palette.surface,
                         in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         }
     }
@@ -406,12 +610,12 @@ struct MolibooTogetherView: View {
         HStack(alignment: .top, spacing: ModulaSpacing.sm) {
             Image(systemName: symbol).font(.body.weight(.semibold))
                 .frame(width: 36, height: 36)
-                .background(Color.primary.opacity(0.07), in: Circle())
+                .background(palette.primary.opacity(0.07), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(detail).font(.caption).foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -430,10 +634,10 @@ struct MolibooTogetherView: View {
         return VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Keepsake shelf").font(.headline).accessibilityAddTraits(.isHeader)
             Text("Only moments that really happened. Where no date is known, none is shown.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(palette.secondary)
             if shelf.isEmpty {
                 Text("Nothing to shelve yet — the first real moment will be here.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(palette.secondary)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: ModulaSpacing.sm, alignment: .topLeading)],
                       alignment: .leading, spacing: ModulaSpacing.sm) {
@@ -441,21 +645,21 @@ struct MolibooTogetherView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Image(systemName: keepsake.symbol).font(.title2)
                             .frame(maxWidth: .infinity).frame(height: 52)
-                            .background(Color.primary.opacity(0.06),
+                            .background(palette.primary.opacity(0.06),
                                         in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                             .accessibilityHidden(true)
                         Text(keepsake.title).font(.subheadline.weight(.semibold))
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(keepsake.detail).font(.caption).foregroundStyle(.secondary)
+                        Text(keepsake.detail).font(.caption).foregroundStyle(palette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if let date = keepsake.date {
                             Text(date.formatted(date: .abbreviated, time: .omitted))
-                                .font(.caption2).foregroundStyle(.secondary)
+                                .font(.caption2).foregroundStyle(palette.secondary)
                         }
                     }
                     .padding(ModulaSpacing.sm)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground),
+                    .background(palette.surface,
                                 in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("world.together.keepsake.\(keepsake.id)")
@@ -471,11 +675,12 @@ struct MolibooTogetherView: View {
             Text("Dress rehearsal").font(.headline).accessibilityAddTraits(.isHeader)
             ZStack {
                 Image(scene.molibooHomeAssetName).resizable().scaledToFill()
-                AliveMolibooResidentView(companion: resident, focusOrDND: quiet || focusPosture,
-                                         compact: true, forceReduceMotion: reduceMotion,
-                                         dozing: resting, bounceToken: bounceToken,
+                AliveMolibooResidentView(companion: resident,
+                                         focusOrDND: fences.quiet || fences.focusPosture,
+                                         compact: true, forceReduceMotion: fences.reduceMotion,
+                                         dozing: fences.resting, bounceToken: bounceToken,
                                          outfit: shownOutfit,
-                                         ambientLife: !quiet && !resting)
+                                         ambientLife: fences.motionAllowed)
                     .allowsHitTesting(false)
             }
             .frame(height: 300)
@@ -484,7 +689,7 @@ struct MolibooTogetherView: View {
             .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
             .accessibilityLabel("\(resident.displayName) on the \(scene.title) stage, \(lookWorn && !wornNames.isEmpty ? "in the look worn now" : "natural")")
             lookAndSceneControls
-            if !reduceMotion, !quiet, !resting {
+            if fences.motionAllowed {
                 Button { bounceToken += 1 } label: { Label("Take a turn", systemImage: "hand.tap") }
                     .buttonStyle(.modulaPrimary)
                     .accessibilityIdentifier("world.together.runway.turn")
@@ -499,12 +704,12 @@ struct MolibooTogetherView: View {
                 Text(wornNames.isEmpty ? "Natural" : "Worn now").tag(true)
                 Text("Natural").tag(false)
             }
-            .pickerStyle(.segmented)
+            .togetherPickerStyle(accessibilitySize: dynamicTypeSize.isAccessibilitySize)
             .disabled(wornNames.isEmpty)
             Picker("Scene", selection: $scene) {
                 ForEach([ShellScene.studio, .meadow, .library]) { Text($0.title).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .togetherPickerStyle(accessibilitySize: dynamicTypeSize.isAccessibilitySize)
         }
         .onChange(of: lookWorn) { _, _ in rendered = nil }
         .onChange(of: scene) { _, _ in rendered = nil }
@@ -516,7 +721,7 @@ struct MolibooTogetherView: View {
             Text("Find the sparkle").font(.headline).accessibilityAddTraits(.isHeader)
             Text(guesses.last.map { MolibooSparkleGame.hint(guess: $0, target: target) }
                  ?? "One sparkle is hiding in the garden. As many taps as it takes — there is no losing here.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 32, alignment: .topLeading)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
@@ -525,15 +730,18 @@ struct MolibooTogetherView: View {
                         guard !found, !guesses.contains(cell) else { return }
                         guesses.append(cell)
                         found = cell == target
+                        AccessibilityNotification.Announcement(
+                            MolibooSparkleGame.hint(guess: cell, target: target)).post()
                     } label: {
                         Image(systemName: found && cell == target ? "sparkles"
                               : guesses.contains(cell) ? "leaf.fill" : "leaf")
                             .font(.title2)
                             .frame(maxWidth: .infinity).frame(height: 64)
-                            .background(Color.primary.opacity(guesses.contains(cell) ? 0.10 : 0.05),
+                            .background(palette.primary.opacity(guesses.contains(cell) ? 0.10 : 0.05),
                                         in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .disabled(found || guesses.contains(cell))
                     .accessibilityLabel("Garden row \(cell / 3 + 1), place \(cell % 3 + 1)\(found && cell == target ? ", sparkle found" : guesses.contains(cell) ? ", already looked" : "")")
                     .accessibilityIdentifier("world.together.sparkle.\(cell)")
                 }
@@ -547,34 +755,93 @@ struct MolibooTogetherView: View {
 
     // MARK: Photo
 
+    /// The body Home itself would show for the look on screen: the
+    /// DNA v2 sprite only through the same no-drop outfit gate (any
+    /// piece the sprite cannot draw keeps the rig, outfit intact),
+    /// the older rig where one exists, the plain DNA figure where
+    /// neither does, and nothing without DNA.
+    private enum PhotoBody {
+        case sprite(look: MolibooSpriteLook, family: String, items: [String])
+        case rig(AliveMolibooResidentFigure)
+        case plain
+        case none
+    }
+    private var photoBody: PhotoBody {
+        guard let dna = resident.dna else { return .none }
+        guard let figure = AliveMolibooResidentFigure.resolve(dna: dna) else { return .plain }
+        if let identity = figure.style.identity,
+           let items = MolibooSpriteOutfit.resolve(shownOutfit, family: identity.family) {
+            return .sprite(look: MolibooSpriteAdapter.look(identity),
+                           family: identity.family, items: items)
+        }
+        return .rig(figure)
+    }
+    private func availablePoses(_ body: PhotoBody) -> [MolibooPhotoPose] {
+        switch body {
+        case .sprite(_, let family, _): MolibooPhotoPose.spriteAvailable(family: family)
+        case .rig(let figure):
+            MolibooPhotoPose.rigAvailable(rig: figure.rig, personality: figure.personality.patch)
+        case .plain, .none: []
+        }
+    }
+
     private var picture: some View {
-        ZStack {
+        let body = photoBody
+        let available = availablePoses(body)
+        let chosen = available.contains(pose) ? pose : available.first
+        return ZStack {
             Image(scene.molibooHomeAssetName).resizable().scaledToFill()
             if let dna = resident.dna {
-                MolibooGenesisDNAFigure(dna: dna, size: 240, outfit: shownOutfit,
-                                        expressionClip: pose.rawValue)
+                switch body {
+                case .sprite(let look, let family, let items):
+                    // The same sprite as the stage, dressed through the
+                    // no-drop gate above, in the pose's still drawing.
+                    MolibooSpriteDressedView(
+                        look: look,
+                        pose: chosen?.spritePose(family: family) ?? .rest,
+                        itemIDs: items, drawsShadow: false)
+                        .frame(width: 300, height: 300)
+                        .accessibilityHidden(true)
+                case .rig:
+                    MolibooGenesisDNAFigure(dna: dna, size: 240, outfit: shownOutfit,
+                                            expressionClip: chosen?.rawValue)
+                case .plain, .none:
+                    MolibooGenesisDNAFigure(dna: dna, size: 240, outfit: shownOutfit)
+                }
             }
         }
     }
 
     private var photo: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+        let body = photoBody
+        let available = availablePoses(body)
+        let chosen = available.contains(pose) ? pose : available.first
+        return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             Text("Photo").font(.headline).accessibilityAddTraits(.isHeader)
             picture
                 .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
-                .accessibilityLabel("\(resident.displayName), \(pose.title.lowercased()), in the \(scene.title)")
-            Picker("Pose", selection: $pose) {
-                ForEach(MolibooPhotoPose.allCases) { Text($0.title).tag($0) }
+                .accessibilityLabel(chosen.map {
+                    "\(resident.displayName), \($0.spoken), in the \(scene.title)"
+                } ?? "\(resident.displayName) in the \(scene.title)")
+            if let chosen {
+                Picker("Pose", selection: Binding(
+                    get: { chosen },
+                    set: { pose = $0; rendered = nil })) {
+                    ForEach(available) { Text($0.title).tag($0) }
+                }
+                .togetherPickerStyle(accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+            } else if resident.dna != nil {
+                Text("This body has no poses yet, so the picture is the figure exactly as they are.")
+                    .font(.caption).foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .pickerStyle(.segmented)
-            .onChange(of: pose) { _, _ in rendered = nil }
             lookAndSceneControls
             if resident.dna == nil {
                 Text("No figure has arrived from the server yet, so there is no picture to make.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(palette.secondary)
             } else if let rendered {
                 ShareLink(item: Image(uiImage: rendered),
                           preview: SharePreview(resident.displayName, image: Image(uiImage: rendered))) {
@@ -586,7 +853,12 @@ struct MolibooTogetherView: View {
                 Button("Make picture") {
                     let renderer = ImageRenderer(content: picture.frame(width: 512, height: 512).clipped())
                     renderer.scale = 2
-                    rendered = renderer.uiImage
+                    // Care is recorded only here, on a picture really
+                    // made — never for opening this screen or a camera.
+                    if let image = renderer.uiImage {
+                        rendered = image
+                        onPhotoMade()
+                    }
                 }
                 .buttonStyle(.modulaPrimary)
                 .accessibilityIdentifier("world.together.photo.make")

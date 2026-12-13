@@ -1476,6 +1476,14 @@ struct MolibooWorldView: View {
 
     /// Runs a care action through the shared store and shows the pet's reaction (pose, pulse, speech, haptic).
     private func performAction(_ a: MolibooCareAction) {
+        // Opening a camera is not care done: photo records nothing,
+        // celebrates nothing and logs no moment here. A picture really
+        // made in Together records the action at that moment.
+        if a == .photo {
+            if residentState.isResident { route = .photo }
+            else { flash("Your Moliboo is not here yet.") }
+            return
+        }
         switch care.perform(a, for: careID, name: displayName) {
         case .done(let line):
             // Only a completed local action is recorded server-side, and
@@ -1498,7 +1506,6 @@ struct MolibooWorldView: View {
             }
             stage.react(a == .nap ? (careState.asleep ? .sleepy : .happy) : a.reaction, allowed: motionAllowed)
             say(line)
-            if a == .photo { route = .photo }
         case .blocked(let why):
             HapticEngine.shared.play(.warning)
             flash(why)
@@ -1564,10 +1571,29 @@ struct MolibooWorldView: View {
             if let resident {
                 MolibooTogetherView(resident: resident, outfit: residentOutfit, family: residentFamily,
                                     homeScene: residentScene, life: care.life(for: careID),
-                                    bonding: bondingStore?.state, focusKind: focusKind,
-                                    quiet: focusKind == .doNotDisturb || focusSession.quietActive(now: Date()),
-                                    focusPosture: currentMode == .focus,
-                                    resting: stage.dozing || careState.asleep)
+                                    bonding: bondingStore?.state,
+                                    // Server-confirmed only: with no read-back
+                                    // loaded, Together shows no Focus row at
+                                    // all rather than the local fallback.
+                                    confirmedFocusKind: focusSession.focus != nil
+                                        ? focusSession.reachability : nil,
+                                    // One resolved fence set, Home's own
+                                    // rules: Invisible fences exactly as Do
+                                    // Not Disturb does, and reduceMotion is
+                                    // the system setting or the in-app choice.
+                                    fences: MolibooTogetherFences(
+                                        quiet: focusKind == .doNotDisturb
+                                            || focusKind == .invisible
+                                            || focusSession.quietActive(now: Date()),
+                                        focusPosture: currentMode == .focus,
+                                        resting: stage.dozing || careState.asleep,
+                                        reduceMotion: reduceMotion),
+                                    onPhotoMade: {
+                                        _ = care.perform(.photo, for: careID, name: displayName)
+                                    })
+                    // A resident change can never leave a previous
+                    // figure, picture or game standing.
+                    .id(resident.registryID)
             } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "heart") }
         case .districts: MolibooDistrictsView(resident: resident)
         case .cards: MolibooCardsHomeView()

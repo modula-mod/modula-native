@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Modula
 
@@ -18,6 +20,10 @@ final class MolibooTogetherTests: XCTestCase {
         var life = MolibooLifeState()
         life.lastUsed = ["bath": date(2026, 12, 13, 9),
                          "feed": date(2026, 12, 12, 9),
+                         // A photo record cannot tell a picture made
+                         // from a camera an older build merely opened,
+                         // so it is never claimed as really done.
+                         "photo": date(2026, 12, 13, 10),
                          "dance": date(2026, 12, 13, 18)]
         XCTAssertEqual(MolibooTogetherFacts.careToday(life: life, now: date(2026, 12, 13), calendar: calendar),
                        [.bath, .dance])
@@ -27,7 +33,9 @@ final class MolibooTogetherTests: XCTestCase {
 
     func testTeaseIsSilenceWithoutCareAndNeverGuilt() {
         XCTAssertNil(MolibooTogetherFacts.tease(careToday: []))
-        for action in MolibooCareAction.allCases {
+        XCTAssertNil(MolibooTogetherFacts.tease(careToday: [.photo]),
+                     "no photo-face tease from an ambiguous record")
+        for action in MolibooCareAction.allCases where action != .photo {
             let line = MolibooTogetherFacts.tease(careToday: [action]) ?? ""
             XCTAssertFalse(line.isEmpty, action.rawValue)
             for banned in ["miss", "forgot", "sad", "jealous", "streak", "decay", "buy"] {
@@ -97,7 +105,131 @@ final class MolibooTogetherTests: XCTestCase {
         }
     }
 
-    func testPhotoPosesAreRealRigClips() {
+    func testFencesAskForNothing() {
+        let open = MolibooTogetherFences(quiet: false, focusPosture: false,
+                                         resting: false, reduceMotion: false)
+        XCTAssertFalse(open.asksForNothing)
+        XCTAssertTrue(open.motionAllowed)
+        // Quiet (Do Not Disturb, Invisible or quiet hours, resolved by
+        // World), Focus posture and rest each stop rituals, teasing,
+        // ambient life and the jump button; motion off — system or
+        // in-app — stops the motion without hiding the words.
+        for fences in [MolibooTogetherFences(quiet: true, focusPosture: false, resting: false, reduceMotion: false),
+                       MolibooTogetherFences(quiet: false, focusPosture: true, resting: false, reduceMotion: false),
+                       MolibooTogetherFences(quiet: false, focusPosture: false, resting: true, reduceMotion: false)] {
+            XCTAssertTrue(fences.asksForNothing)
+            XCTAssertFalse(fences.motionAllowed)
+        }
+        let still = MolibooTogetherFences(quiet: false, focusPosture: false,
+                                          resting: false, reduceMotion: true)
+        XCTAssertFalse(still.asksForNothing)
+        XCTAssertFalse(still.motionAllowed)
+    }
+
+    private func rgb(_ color: Color) -> MolibooTogetherRGB {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return MolibooTogetherRGB(red: Double(r), green: Double(g), blue: Double(b))
+    }
+
+    @MainActor func testLightTodayIsReadableOnEverySkyAndPaletteInAllEightThemes() {
+        // Text chosen for the sky, sampled across the whole real
+        // gradient under its scrim — never for the app scheme.
+        for period in MolibooTimeOfDay.allCases {
+            let style = MolibooTogetherLight.style(period: period)
+            let ends = period.sky.map(rgb)
+            XCTAssertEqual(ends.count, 2)
+            for step in 0...20 {
+                let t = Double(step) / 20
+                let sky = MolibooTogetherRGB(
+                    red: ends[0].red + (ends[1].red - ends[0].red) * t,
+                    green: ends[0].green + (ends[1].green - ends[0].green) * t,
+                    blue: ends[0].blue + (ends[1].blue - ends[0].blue) * t)
+                    .underBlackScrim(style.scrimOpacity)
+                XCTAssertGreaterThanOrEqual(style.text.contrast(against: sky), 4.5,
+                                            "\(period) text at \(t)")
+                XCTAssertGreaterThanOrEqual(style.detail.contrast(against: sky), 4.5,
+                                            "\(period) detail at \(t)")
+            }
+        }
+        // The screen itself draws ModulaPalette, so pin the roles it
+        // uses in every canvas: two light, six dark, all distinct.
+        var palettes = AppearanceStore.LightStyle.allCases.map {
+            ModulaPalette.resolve(scheme: .light, light: $0, dark: .standard, accent: .teal)
+        }
+        palettes += AppearanceStore.DarkStyle.allCases.map {
+            ModulaPalette.resolve(scheme: .dark, light: .standard, dark: $0, accent: .teal)
+        }
+        XCTAssertEqual(palettes.count, 8)
+        XCTAssertEqual(Set(palettes.map { "\(rgb($0.canvas))" }).count, 8)
+        for palette in palettes {
+            for text in [palette.primary, palette.secondary] {
+                for background in [palette.canvas, palette.surface] {
+                    XCTAssertGreaterThanOrEqual(rgb(text).contrast(against: rgb(background)), 4.5)
+                }
+            }
+        }
+    }
+
+    func testRefreshLandsOnTheNextLightBoundaryOrMidnight() {
+        XCTAssertEqual(MolibooTogetherFacts.nextRefresh(after: date(2026, 12, 13, 4), calendar: calendar),
+                       date(2026, 12, 13, 5))
+        XCTAssertEqual(MolibooTogetherFacts.nextRefresh(after: date(2026, 12, 13, 12), calendar: calendar),
+                       date(2026, 12, 13, 17), "on a boundary, the next one")
+        XCTAssertEqual(MolibooTogetherFacts.nextRefresh(after: date(2026, 12, 13, 20), calendar: calendar),
+                       date(2026, 12, 13, 21))
+        XCTAssertEqual(MolibooTogetherFacts.nextRefresh(after: date(2026, 12, 13, 23), calendar: calendar),
+                       date(2026, 12, 14, 0), "midnight, so today never goes stale")
+    }
+
+    func testSpritePosesAreRealDistinctDrawingsOnEveryFamily() {
         XCTAssertEqual(MolibooPhotoPose.allCases.map(\.rawValue), ["smile", "laugh", "shy", "sleepy"])
+        for family in ["cub", "puff", "orb", "wisp", "sprite"] {
+            XCTAssertEqual(MolibooPhotoPose.spriteAvailable(family: family),
+                           MolibooPhotoPose.allCases, family)
+            let drawings = MolibooPhotoPose.allCases.map { $0.spritePose(family: family) }
+            for i in drawings.indices {
+                for j in drawings.indices where j > i {
+                    XCTAssertNotEqual(drawings[i], drawings[j], "\(family) \(i) vs \(j)")
+                }
+            }
+            // The face itself says the pose, in every family dialect.
+            XCTAssertEqual(MolibooPhotoPose.smile.spritePose(family: family).mouth, "smile", family)
+            XCTAssertEqual(MolibooPhotoPose.laugh.spritePose(family: family).eyes, "happy", family)
+            XCTAssertEqual(MolibooPhotoPose.laugh.spritePose(family: family).mouth, "open", family)
+            XCTAssertEqual(MolibooPhotoPose.shy.spritePose(family: family).mouth, "small", family)
+            XCTAssertGreaterThan(MolibooPhotoPose.shy.spritePose(family: family).gazeY, 0, family)
+            XCTAssertEqual(MolibooPhotoPose.sleepy.spritePose(family: family).eyes, "sleepy", family)
+        }
+    }
+
+    /// A clip name in the JSON is not proof: evaluate every pose on
+    /// every real rig and require the frame itself to change.
+    func testRigPosesReallyChangeTheEvaluatedFrame() throws {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        for name in ["cub", "floating-blob", "sprite-winged", "wisp-drop", "grounded-blob"] {
+            let rig = try MolibooRig.decode(Data(contentsOf: repo.appending(
+                path: "Tools/moliboo/rig/examples/\(name).rig.json")))
+            let personality = MolibooRigPersonality.neutral.patch
+            XCTAssertEqual(MolibooPhotoPose.rigAvailable(rig: rig, personality: personality),
+                           MolibooPhotoPose.allCases, name)
+            let idle = MolibooRigEvaluator.evaluate(rig, input: MolibooRigInput(
+                playing: [MolibooRigPlaying(clip: "idle", time: 0)], personality: personality))
+            let frames = MolibooPhotoPose.allCases.map {
+                $0.rigFrame(rig: rig, personality: personality)
+            }
+            for (pose, frame) in zip(MolibooPhotoPose.allCases, frames) {
+                XCTAssertNotEqual(frame, idle, "\(name) \(pose.rawValue) vs idle")
+            }
+            for i in frames.indices {
+                for j in frames.indices where j > i {
+                    XCTAssertNotEqual(frames[i], frames[j], "\(name) \(i) vs \(j)")
+                }
+            }
+            // The expression slots carry it too, not only a transform.
+            XCTAssertEqual(frames[1].slots["eyeL"] ?? nil, "eyeHappy", name)
+            XCTAssertEqual(frames[3].slots["eyeL"] ?? nil, "eyeNarrow", name)
+        }
     }
 }
