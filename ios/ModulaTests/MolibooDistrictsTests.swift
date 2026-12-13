@@ -105,4 +105,69 @@ final class MolibooDistrictsTests: XCTestCase {
             XCTAssertFalse(district.canDressResident, district.id)
         }
     }
+    func testNeighboursAreTheNearestCitizensInTheSameOpenDistrict() throws {
+        let districts = MolibooDistricts.all(registry: try registry())
+        let stardust = try XCTUnwrap(districts.first { $0.id == "stardust" })
+        let nebbi = try XCTUnwrap(stardust.visibleCitizens.first { $0.number == 72 })
+        let near = MolibooDistricts.neighbours(of: nebbi, in: districts)
+        XCTAssertEqual(near.map(\.number), [71, 73, 74, 75, 76, 77])
+        XCTAssertTrue(near.allSatisfy { $0.familyId == "stardust" && $0.availability == "released" })
+
+        // A draft citizen has no neighbours to show, and no limit
+        // trick opens their district.
+        let draft = try XCTUnwrap(districts.first { !$0.isOpen }?.citizens.first)
+        XCTAssertTrue(MolibooDistricts.neighbours(of: draft, in: districts).isEmpty)
+        XCTAssertTrue(MolibooDistricts.neighbours(of: nebbi, in: districts, limit: 0).isEmpty)
+    }
+
+    func testWardrobeCatalogueFailsClosedAndDropsAnythingNotFreeOrEarnable() {
+        func item(access: String, state: String, schema: String = MolibooWardrobeCatalogue.itemSchemaVersion) -> MolibooWardrobeCatalogueItem {
+            MolibooWardrobeCatalogueItem(
+                schema: schema, catalogueId: "modula:moliboo:wardrobe:\(access)-\(state)",
+                itemId: "\(access)-\(state)", name: "Piece", slot: "headwear", family: nil,
+                setId: nil, iconKey: "icon", palette: ["#FFD45C"], access: access, state: state,
+                unlockQuestId: access == "earnable" ? "quest-1" : nil,
+                metadataHash: "abc", metadataHashAlgorithm: "sha256")
+        }
+        let catalogue = MolibooWardrobeCatalogue(
+            schema: MolibooWardrobeCatalogue.schemaVersion,
+            items: [item(access: "free", state: "free"),
+                    item(access: "earnable", state: "earnable"),
+                    item(access: "earnable", state: "owned"),
+                    item(access: "premium", state: "owned"),
+                    item(access: "free", state: "for-sale"),
+                    item(access: "free", state: "free", schema: "other.v9")])
+        XCTAssertEqual(catalogue.sanitisedItems?.map(\.state), ["free", "earnable", "owned"])
+        XCTAssertNil(MolibooWardrobeCatalogue(schema: "other.v9", items: []).sanitisedItems)
+    }
+
+    func testGoalsSummaryFocusIsEarliestDeadlineThenProgress() {
+        func goal(_ id: String, _ title: String, percent: Int, deadline: String? = nil,
+                  status: GoalStatus = .active) -> GoalDto {
+            GoalDto(id: id, idempotencyKey: nil, title: title, unit: "times",
+                    targetAmount: 10, currentAmount: Double(percent) / 10,
+                    progressPercent: percent, progressUpdatedAt: nil, deadlineAt: deadline,
+                    status: status, completedAt: nil, streakCurrentDays: 0,
+                    version: 1, createdAt: "", updatedAt: "")
+        }
+        XCTAssertNil(MolibooGoalsSummary.focus([]))
+        XCTAssertNil(MolibooGoalsSummary.focus([goal("a", "Done", percent: 100, status: .completed)]))
+        // A deadline beats progress; the earlier deadline wins.
+        XCTAssertEqual(MolibooGoalsSummary.focus([
+            goal("a", "Nearly there", percent: 90),
+            goal("b", "Later", percent: 10, deadline: "2027-02-01T00:00:00.000Z"),
+            goal("c", "Sooner", percent: 5, deadline: "2027-01-01T00:00:00.000Z"),
+        ])?.id, "c")
+        XCTAssertEqual(MolibooGoalsSummary.focus([
+            goal("a", "Started", percent: 10), goal("b", "Further", percent: 60),
+        ])?.id, "b")
+        XCTAssertEqual(MolibooGoalsSummary.countLine(active: 1, hasMore: false), "1 active goal")
+        XCTAssertEqual(MolibooGoalsSummary.countLine(active: 50, hasMore: true), "50+ active goals")
+    }
+
+    func testResidentStickerCaptionsClaimNoFaceTheArtLacks() {
+        XCTAssertEqual(MolibooStickerSheet.caption(.curious), "Hmm?")
+        XCTAssertEqual(MolibooStickerSheet.caption(.sleepy), "zzz")
+        XCTAssertFalse(MolibooEmotion.allCases.contains { MolibooStickerSheet.caption($0).isEmpty })
+    }
 }

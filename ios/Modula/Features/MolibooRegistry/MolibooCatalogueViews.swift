@@ -118,6 +118,7 @@ struct MolibooCollectionBrowser: View {
 struct MolibooCharacterDetailView: View {
     let kind: ModulaMascotKind
     @State private var lastReaction: String?
+    @State private var stickerNote: String?
 
     var body: some View {
         // Fail closed: a draft citizen's district is not open, so no
@@ -159,6 +160,9 @@ struct MolibooCharacterDetailView: View {
                         }
                     }
                     section("Personality") {
+                        if !c.personality.archetype.isEmpty {
+                            Text(c.personality.archetype).font(.subheadline.weight(.semibold))
+                        }
                         Text(c.personality.description).font(.body)
                         meter("Energy", c.personality.energy)
                         meter("Curiosity", c.personality.curiosity)
@@ -185,6 +189,8 @@ struct MolibooCharacterDetailView: View {
                         }
                         .modulaHorizontalRail()
                     }
+                    stickers(c)
+                    neighbours(c)
                     Text(c.wearable
                          ? "A citizen of the World, the same for everyone. Meeting them changes nothing about your Moliboo."
                          : "A Legend wears its own look. Meeting them changes nothing about your Moliboo.")
@@ -197,6 +203,74 @@ struct MolibooCharacterDetailView: View {
             .accessibilityIdentifier("moliboo.detail.\(c.key)")
         } else {
             ContentUnavailableView("Not yet available", systemImage: "sparkles")
+        }
+    }
+
+    /// This citizen's own sticker set, drawn from their built-in
+    /// figure on this iPhone. Released citizens only, by the same
+    /// fail-closed door as the detail itself; copying a sticker
+    /// owns, unlocks and changes nothing.
+    private func stickers(_ c: MolibooRegistryCharacter) -> some View {
+        section("Stickers") {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 10) {
+                    ForEach(MolibooStickerExpression.all) { e in
+                        Button {
+                            let copied = MolibooStickerExpression.copy(kind: kind, e)
+                            HapticEngine.shared.play(copied ? .success : .failure)
+                            stickerNote = copied ? "\(c.name) · \(e.label) copied" : "Couldn't make that sticker"
+                        } label: {
+                            VStack(spacing: ModulaSpacing.hairline) {
+                                MolibooStickerArt(kind: kind, expression: e, size: 76)
+                                Text(e.label).font(.caption2).foregroundStyle(.primary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(c.name) \(e.label) sticker")
+                        .accessibilityIdentifier("moliboo.detail.sticker.\(e.id)")
+                    }
+                }
+            }
+            .modulaHorizontalRail()
+            Text(stickerNote ?? "Tap a sticker to copy it, then paste it in any chat.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Who lives nearest, in the same open district. A place fact
+    /// from the registry, not a host, mentor, story or Specialist.
+    @ViewBuilder private func neighbours(_ c: MolibooRegistryCharacter) -> some View {
+        let near = MolibooDistricts.neighbours(of: c, in: MolibooDistricts.all())
+        if !near.isEmpty {
+            section("Neighbours") {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 10) {
+                        ForEach(near) { other in
+                            if let otherKind = other.kind {
+                                NavigationLink {
+                                    MolibooCharacterDetailView(kind: otherKind)
+                                } label: {
+                                    VStack(spacing: ModulaSpacing.hairline) {
+                                        MolibooCitizenThumb(citizen: other, size: 64)
+                                        Text(other.name).font(.caption.weight(.semibold))
+                                            .multilineTextAlignment(.center)
+                                        Text("#\(other.catalogueNumber)")
+                                            .font(.caption2.monospaced()).foregroundStyle(.secondary)
+                                    }
+                                    .frame(width: 84)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.primary)
+                                .accessibilityLabel("\(other.name), number \(other.number). Meet. Preview only")
+                                .accessibilityIdentifier("moliboo.detail.neighbour.\(other.key)")
+                            }
+                        }
+                    }
+                }
+                .modulaHorizontalRail()
+            }
         }
     }
 
