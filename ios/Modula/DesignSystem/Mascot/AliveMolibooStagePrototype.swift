@@ -993,8 +993,10 @@ enum AliveMolibooRigRenderer {
             switch (slot, part.ref) {
             case ("body", _):
                 MolibooDNAV2Painter.drawBody(identity, pal: pal, w: w, h: h, u: unit, in: ctx); return
-            case ("armL", _), ("armR", _) where identity.family == "orb":
-                MolibooDNAV2Painter.drawFin(pal: pal, w: w, h: h, in: ctx); return
+            case ("armL", _), ("armR", _):
+                if identity.family == "orb" {
+                    MolibooDNAV2Painter.drawFin(pal: pal, w: w, h: h, in: ctx); return
+                }
             case (_, "native:eye/bead"):
                 MolibooDNAV2Painter.drawEye(identity, pal: pal, outward: slot == "eyeR" ? 1 : -1, u: unit, in: ctx); return
             case (_, "native:brow"):

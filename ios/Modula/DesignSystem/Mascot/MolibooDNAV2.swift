@@ -321,15 +321,15 @@ enum MolibooDNAV2Painter {
             var x = sin(t), y = -cos(t)
             var fx = 1 + s.bulge * 2.2 * exp(-pow((y - s.cheekY) / 0.5, 2))
             if y > 0.2 { fx *= 1 - (1 - s.jaw) * ((y - 0.2) / 0.8) * 0.95 }
-            if y < -0.35 { fx *= 0.86 + 0.20 * s.crown + 0.14 * (1 + y) }
-            if y > 0.72 { y = 0.72 + (y - 0.72) * (1 - s.base * 0.42) }
-            if y < -0.78 { y = -0.78 + (y + 0.78) * (1 - s.crown * 0.25) }
+            if y < -0.35 { fx *= 0.92 + 0.12 * s.crown + 0.08 * (1 + y) }
+            if y > 0.82 { y = 0.82 + (y - 0.82) * (1 - s.base * 0.30) }
+            if y < -0.86 { y = -0.86 + (y + 0.86) * (1 - s.crown * 0.18) }
             x *= fx
-            if id.family == "wisp", y > 0.45 { x *= max(0.12, 1 - (y - 0.45) * 1.35) }
+            if id.family == "wisp", y > 0.45 { x *= max(0.28, 1 - (y - 0.45) * 0.95) }
             let amp: Double = switch s.edge {
-            case "fluff": 0.016; case "petal": 0.024; case "flame": y > 0 ? 0.018 : 0.004; default: 0
+            case "fluff": 0.007; case "petal": 0.011; case "flame": y > 0 ? 0.008 : 0.002; default: 0
             }
-            let n = s.edge == "petal" ? 8.0 : 11.0
+            let n = s.edge == "petal" ? 7.0 : 9.0
             let scallop = amp * sin(n * t + 1.3) * (y > 0.8 ? 0.3 : 1)
             let pt = CGPoint(x: x * w / 2 + sin(t) * scallop * u,
                              y: y * h / 2 - cos(t) * scallop * u)
@@ -375,12 +375,12 @@ enum MolibooDNAV2Painter {
     private static func wispTrail(_ id: MolibooDNAV2Identity, pal: AliveMolibooPalette,
                                   h: Double, u: Double, in ctx: GraphicsContext) {
         // Legless and armless: a soft tapering curl, never feet or flippers.
-        for (i, a) in [0.85, 0.6, 0.38].enumerated() {
-            let y = h / 2 + Double(i) * 0.085 * u
-            ctx.fill(ellipse((0.20 - Double(i) * 0.05) * u, 0.16 * u,
-                             dx: Double(i) * 0.055 * u, dy: y),
-                     with: .color(pal.mid.color.opacity(a)))
-        }
+        var p = Path()
+        p.move(to: CGPoint(x: -0.10 * u, y: h / 2 - 0.06 * u))
+        p.addQuadCurve(to: CGPoint(x: 0.10 * u, y: h / 2 + 0.20 * u), control: CGPoint(x: -0.08 * u, y: h / 2 + 0.10 * u))
+        p.addQuadCurve(to: CGPoint(x: 0.10 * u, y: h / 2 - 0.06 * u), control: CGPoint(x: 0.14 * u, y: h / 2 + 0.06 * u))
+        p.closeSubpath()
+        ctx.fill(p, with: .color(pal.mid.color.opacity(0.88)))
     }
 
     private static func belly(_ id: MolibooDNAV2Identity, pal: AliveMolibooPalette,
@@ -598,8 +598,8 @@ enum MolibooDNAV2Painter {
         case "velvet":
             c.fill(ellipse(w * 0.9, h * 0.9, dx: w * 0.18, dy: h * 0.1),
                    with: radial([(dark.opacity(0.35), 0), (.clear, 1)], CGPoint(x: w * 0.18, y: h * 0.1), w * 0.5))
-        case "short_fur": strokes(80, len: 0.055, angle: 1.35, color: dark.opacity(0.4), width: 0.009)
-        case "long_tuft": strokes(46, len: 0.14, angle: 1.45, color: dark.opacity(0.45), width: 0.013)
+        case "short_fur": strokes(90, len: 0.035, angle: 1.35, color: dark.opacity(0.22), width: 0.007)
+        case "long_tuft": strokes(56, len: 0.09, angle: 1.45, color: dark.opacity(0.26), width: 0.009)
         case "cloud_fluff": grains(22, 0.17, light.opacity(0.28))
         case "moss": grains(60, 0.045, dark.opacity(0.35)); grains(24, 0.02, pal.accent.color.opacity(0.55), seed: 9)
         case "leaf_vein":
@@ -608,7 +608,7 @@ enum MolibooDNAV2Painter {
                 curve(c, CGPoint(x: s * 0.06 * u, y: y * u), CGPoint(x: s * 0.30 * u, y: (y - 0.03) * u),
                       CGPoint(x: s * 0.50 * u, y: (y - 0.10) * u), dark.opacity(abs(y) < 0.2 ? 0.12 : 0.4), 0.010 * u)
             } }
-        case "bark_fibre": strokes(42, len: 0.20, angle: 1.57, color: dark.opacity(0.42), width: 0.011)
+        case "bark_fibre": strokes(42, len: 0.13, angle: 1.57, color: dark.opacity(0.28), width: 0.008)
         case "jelly":
             grains(16, 0.035, Color.white.opacity(0.65))
             c.fill(ellipse(w * 0.5, h * 0.4, dy: h * 0.24),
@@ -791,7 +791,7 @@ enum MolibooDNAV2Painter {
         }
         c.fill(ellipse(irisD * e.pupil, irisH * e.pupil * e.pupilAspect, dy: e.irisY * u), with: .color(ink))
         // Lowered lid shape in the being's own colour, never an arc through the eye.
-        let lidY = -h / 2 + e.lid * h
+        let lidY = -h / 2 + e.lid * h * 0.78
         var lid = Path(); lid.move(to: CGPoint(x: -w * 0.65, y: -h * 0.75))
         lid.addLine(to: CGPoint(x: w * 0.65, y: -h * 0.75))
         lid.addLine(to: CGPoint(x: w * 0.65, y: lidY - e.lidSag * h * 0.4))
@@ -800,7 +800,7 @@ enum MolibooDNAV2Painter {
         lid.closeSubpath()
         c.fill(lid, with: .color(pal.mid.color))
         curve(c, CGPoint(x: -w / 2, y: lidY - e.lidSag * h * 0.35), CGPoint(x: 0, y: lidY + e.lidSag * h * 0.65),
-              CGPoint(x: w / 2, y: lidY - e.lidSag * h * 0.35), pal.outline.color, e.lidLine * u)
+              CGPoint(x: w / 2, y: lidY - e.lidSag * h * 0.35), pal.outline.color.opacity(0.82), e.lidLine * u * 0.72)
         if e.id.contains("hooded") {
             curve(ctx, CGPoint(x: -w * 0.42, y: -h / 2 - 0.018 * u), CGPoint(x: 0, y: -h / 2 - 0.045 * u),
                   CGPoint(x: w * 0.42, y: -h / 2 - 0.018 * u), pal.outline.color.opacity(0.65), 0.008 * u)
