@@ -44,6 +44,18 @@ struct MolibooWorldView: View {
     @AppStorage("moliboo.world.navCollapsed") private var navCollapsed = true
     @AppStorage("moliboo.studio.forceReduceMotion") private var forceReduceMotion = false
     @State private var care = MolibooCareStore.shared
+    @State private var wardrobe = MolibooResidentWardrobeStore.shared
+    /// The resident's cosmetic outfit and chosen scene, explicit values
+    /// from the account-keyed local store. Bare/Studio for any other body.
+    private var residentFamily: String {
+        AliveMolibooResidentFigure.resolve(dna: resident?.dna)?.rig.family ?? ""
+    }
+    private var residentOutfit: ResidentOutfit {
+        resident.map { wardrobe.outfit(registryID: $0.registryID, family: residentFamily) } ?? .bare
+    }
+    private var residentScene: ShellScene {
+        resident.map { wardrobe.scene(registryID: $0.registryID) } ?? .studio
+    }
     @State private var chat: MolibooChatModel?
     @State private var stage = MolibooStageState()
     @State private var genesisStore: MolibooGenesisStore?
@@ -394,7 +406,7 @@ struct MolibooWorldView: View {
                                                      focusOrDND: aliveFocusOrDND,
                                                      forceReduceMotion: forceReduceMotion,
                                                      restingExpression: emotion.aliveExpression,
-                                                     dozing: stage.dozing)
+                                                     dozing: stage.dozing, outfit: residentOutfit)
                                 .accessibilityIdentifier("world.alive.play")
                         }
                     }
@@ -626,7 +638,8 @@ struct MolibooWorldView: View {
                                                      externalGaze: stageGaze,
                                                      dozing: stage.dozing,
                                                      transientExpression: stage.transient?.aliveExpression,
-                                                     bounceToken: stage.bounceToken)
+                                                     bounceToken: stage.bounceToken,
+                                                     outfit: residentOutfit)
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: "pawprint.fill").font(.system(size: 56)).foregroundStyle(.secondary)
@@ -750,7 +763,7 @@ struct MolibooWorldView: View {
                 // care/Focus dimming still compose on top. Fixed-size
                 // clipped box so scaledToFill cannot widen the page.
                 GeometryReader { geo in
-                    ShellSceneImage(scene: .studio)
+                    ShellSceneImage(scene: residentScene)
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
