@@ -631,7 +631,8 @@ final class CollectionsDraftsShareTests: XCTestCase {
             for: .post(id: "p1", authorName: nil, excerpt: nil, hasMedia: false),
             messagingSend: false,
             inMailCompose: false,
-            collectionsAvailable: true
+            collectionsAvailable: true,
+            access: .link
         )
         XCTAssertTrue(destinations.contains { $0.kind == .systemShare })
         XCTAssertTrue(destinations.contains { $0.kind == .copyLink })
@@ -689,14 +690,14 @@ final class CollectionsDraftsShareTests: XCTestCase {
         XCTAssertNil(ShareAudience.directConversationID(matching: "alex", in: [group, request]))
     }
 
-    private func person(id: String, handle: String, name: String) -> DiscoverPerson {
+    private func person(id: String, handle: String, name: String, avatarURL: URL? = nil) -> DiscoverPerson {
         DiscoverPerson(
             id: id,
             handle: handle,
             displayName: name,
             kind: nil,
             bio: nil,
-            avatarURL: nil,
+            avatarURL: avatarURL,
             followerCount: nil,
             followingCount: nil,
             postCount: nil,
@@ -705,6 +706,53 @@ final class CollectionsDraftsShareTests: XCTestCase {
             isVerified: false,
             joinedAt: nil
         )
+    }
+
+    func testSharingFailsClosedUntilAudienceIsEstablished() {
+        let post = SharePayload.post(id: "p1", authorName: nil, excerpt: nil, hasMedia: false)
+        XCTAssertEqual(post.access, .checking)
+        XCTAssertTrue(ShareDestinationRegistry.destinations(
+            for: post, messagingSend: true, inMailCompose: true, collectionsAvailable: true).isEmpty)
+        let restricted = ShareDestinationRegistry.destinations(
+            for: post, messagingSend: true, inMailCompose: true, collectionsAvailable: true,
+            access: .restricted("Followers only"))
+        XCTAssertEqual(restricted.map(\.kind), [.saveToCollection])
+        let story = SharePayload.content(.init(
+            kind: .story, title: "Story", url: ModulaShareLink.story("s1"),
+            access: .restricted("Smaller audience")))
+        XCTAssertTrue(ShareDestinationRegistry.destinations(
+            for: story, messagingSend: true, inMailCompose: true, collectionsAvailable: true).isEmpty)
+    }
+
+    func testSharingKindsAndRoutesAreHonest() {
+        XCTAssertEqual(SharePayload.profile(identity: "a", displayName: nil, handle: nil, avatarURL: nil).title, "Identity")
+        XCTAssertEqual(SharePayload.profile(identity: "a", displayName: nil, handle: nil, avatarURL: nil).kind, .identity)
+        for kind in [ShareKind.game, .panel, .theme, .moliboo, .feed, .starterPack, .event, .community] {
+            let payload = SharePayload.content(.init(kind: kind, title: "T", url: ModulaShareLink.base))
+            XCTAssertEqual(payload.kind, kind)
+            XCTAssertFalse(kind.title.isEmpty)
+        }
+        XCTAssertFalse(SharePayload.route(.messages(.inbox)).access.allowsLink)
+        XCTAssertFalse(SharePayload.route(.board).access.allowsLink)
+        XCTAssertFalse(SharePayload.event(title: "E", subtitle: nil).access.allowsLink)
+    }
+
+    func testShareAudienceKeepsTheRealPhotoFromDiscover() {
+        let photo = URL(string: "https://modula.digital/a.jpg")!
+        let people = ShareAudience.recipients(
+            conversations: [MessagingFixtures.unreadConversation],
+            suggestions: [person(id: "user-sophia", handle: "sophia.chen", name: "Sophia Chen", avatarURL: photo)],
+            ownID: "user-me", ownHandle: "me")
+        XCTAssertEqual(people.count, 1)
+        XCTAssertEqual(people[0].avatarURL, photo)
+        XCTAssertEqual(people[0].conversationID, "convo-sophia")
+    }
+
+    func testShareSheetLayoutGrowsInsteadOfClipping() {
+        XCTAssertLessThan(ShareSheetLayout.peopleHeight(.large), ShareSheetLayout.peopleHeight(.xxxLarge))
+        XCTAssertLessThan(ShareSheetLayout.peopleHeight(.xxxLarge), ShareSheetLayout.peopleHeight(.accessibility3))
+        XCTAssertFalse(ShareSheetLayout.actionsAreRows(.large))
+        XCTAssertTrue(ShareSheetLayout.actionsAreRows(.accessibility1))
     }
 
     func testPeoplePickerSelectionSemantics() {

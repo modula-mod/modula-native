@@ -1604,15 +1604,18 @@ struct StoryViewer: View {
     }
 
     private func copyLink(_ item: StoryItem) {
+        guard item.audience == .everyone else { share(item); return }
         UIPasteboard.general.url = ModulaShareLink.story(item.id)
         app.navigation.flash("Story link copied", symbol: "link")
         HapticEngine.shared.play(.confirmation)
     }
 
     private func share(_ item: StoryItem) {
-        app.navigation.presented = .universalShare(
-            .link(url: ModulaShareLink.story(item.id), title: "\(item.author.displayName)’s story")
-        )
+        app.navigation.presented = .universalShare(.content(.init(
+            kind: .story, title: "\(item.author.displayName)’s story",
+            subtitle: item.text, url: ModulaShareLink.story(item.id),
+            imageURL: item.media?.posterURL ?? (item.kind == .image ? item.media?.url : nil), access: item.audience == .everyone ? .link
+                : .restricted("This story was shared with a smaller audience, so Modula will not turn it into a link or a QR code."))))
         if !reduceMotion { HapticEngine.shared.play(.selection) }
     }
 

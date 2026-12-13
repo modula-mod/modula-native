@@ -53,6 +53,23 @@ struct ModuleDetailV2View: View {
         return product.latestVersion != nil && product.betaClassification != "local-development"
     }
 
+    /// The one sharing sheet, kind-true (module, game, panel, theme)
+    /// with the registry art the listing already carries.
+    private func shareProduct() {
+        let kind: ShareKind = switch product?.productKind {
+        case "game": .game
+        case "panel": .panel
+        case "theme": .theme
+        default: .module
+        }
+        app.navigation.presented = .universalShare(.content(.init(
+            kind: kind, title: product?.name ?? "Module",
+            subtitle: product?.publisherName,
+            url: ModulaShareLink.module(moduleID),
+            imageURL: product?.presentation?.icon?.source ?? product?.presentation?.cover?.source)))
+        HapticEngine.shared.play(.selection)
+    }
+
     var body: some View {
         Group {
             if let product {
@@ -96,7 +113,7 @@ struct ModuleDetailV2View: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 ModulaHeaderActionGroup {
-                    ShareLink(item: ModulaShareLink.module(moduleID)) {
+                    Button { shareProduct() } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .accessibilityLabel("Share")

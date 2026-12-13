@@ -893,8 +893,8 @@ struct ModulaInAppBrowserView: View {
             Group {
                 // Shared-sheet step 3 (F1): ModulaShareSheet no longer sets its
                 // own detents, so this non-central host owns the sizing —
-                // .form opens the share sheet at half, like the central path.
-                ModulaSheet(sizing: .form) {
+                // Measured content, like the central path.
+                ModulaSheet(sizing: .content()) {
                     ModulaShareSheet(payload: .link(url: page.url, title: page.title))
                 }
             }
@@ -1457,8 +1457,7 @@ struct ModulaInAppBrowserView: View {
         Menu {
             Section {
                 Button { copyLink() } label: { Label("Copy link", systemImage: "link") }
-                ShareLink(item: page.url) { Label("Share", systemImage: "square.and.arrow.up") }
-                Button { showModulaShare = true } label: { Label("Share to Modula…", systemImage: "paperplane") }
+                Button { showModulaShare = true } label: { Label("Share", systemImage: "square.and.arrow.up") }
                 Button { UIApplication.shared.open(page.url) } label: { Label("Open in Safari", systemImage: "safari") }
                 Button { copyMarkdownLink() } label: { Label("Copy as Markdown", systemImage: "text.badge.plus") }
                 Button { addToReadingList() } label: { Label("Add to Reading List", systemImage: "eyeglasses") }

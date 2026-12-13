@@ -1,8 +1,35 @@
 import SwiftUI
 
-/// Modula's share sheet (X-style, dense): search, a horizontal people row, then two rows of
-/// real share actions. Selecting someone checks them, slides the action rows away, and brings
-/// up a message field with an accent Send button. Two or more people retitle it "Send separately".
+/// Share-sheet layout maths, pure so the tests can pin it. The sheet hugs
+/// its content (one measured detent, no medium/large void), the people
+/// rail reserves its loaded height before anyone arrives so nothing below
+/// it jumps or clips, and every size grows with Dynamic Type instead of
+/// clipping names. Supersedes the narrow clipping fix in #736.
+enum ShareSheetLayout {
+    static func peopleHeight(_ size: DynamicTypeSize) -> CGFloat {
+        if size.isAccessibilitySize { return 168 }
+        switch size {
+        case .xLarge: return 112
+        case .xxLarge: return 120
+        case .xxxLarge: return 130
+        default: return 104
+        }
+    }
+
+    /// Actions sit in one balanced row; at accessibility sizes the same
+    /// actions become full-width rows, never squeezed labels.
+    static func actionsAreRows(_ size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
+
+    static func previewArt(_ size: DynamicTypeSize) -> CGFloat { size.isAccessibilitySize ? 64 : 52 }
+}
+
+/// THE sharing sheet. Every content share in Modula — identity, post,
+/// reel, story, product, feed, link — is this one view over the one
+/// `SharePayload` model: a compact real preview, real people with real
+/// photos where a real send path exists, and one balanced action row
+/// (QR, In-Mail, Copy Link, More). The system sheet exists only as More.
+/// Files, rendered images and exports stay with iOS, because that is what
+/// the person asked for there; they are not content shares.
 struct ModulaShareSheet: View {
     let payload: SharePayload
     /// Richer code card for a profile (verified badge, avatar) than the payload alone carries.
@@ -11,6 +38,8 @@ struct ModulaShareSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ModulaLivePalette private var palette
     @FocusState private var noteFocused: Bool
 
     @State private var showCollectionPicker = false
@@ -30,10 +59,17 @@ struct ModulaShareSheet: View {
     /// Audit 15: attempt ids survive a failed send in this sheet, so the
     /// retry carries the same clientMessageId the first attempt used.
     @State private var attempts = ShareAttemptLedger()
+    /// A post's audience, once the server copy has been read. Until then
+    /// the payload says .checking and no link-shaped action exists.
+    @State private var resolvedAccess: ShareAccess?
+    @State private var peopleLoaded = false
+    @State private var searchFocused = false
+
+    private var access: ShareAccess { resolvedAccess ?? payload.access }
 
     private var reduceMotion: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
     private var accent: Color { app.appearance.liveAccent }
-    private var canMessage: Bool { app.messaging.capabilities.send }
+    private var canMessage: Bool { app.messaging.capabilities.send && access.allowsLink }
 
     private var motion: Animation {
         reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.38, dampingFraction: 0.62)
@@ -48,7 +84,8 @@ struct ModulaShareSheet: View {
             for: payload,
             messagingSend: app.messaging.capabilities.send,
             inMailCompose: app.inMail.capabilities.send,
-            collectionsAvailable: app.collections.capabilities.localCollections
+            collectionsAvailable: app.collections.capabilities.localCollections,
+            access: access
         )
     }
 
@@ -62,7 +99,7 @@ struct ModulaShareSheet: View {
     }
 
     private var canRepost: Bool {
-        if case .post = payload { return app.postActions.capabilities.repost && post != nil }
+        if case .post = payload { return access.allowsLink && app.postActions.capabilities.repost && post != nil }
         return false
     }
 
@@ -91,48 +128,44 @@ struct ModulaShareSheet: View {
     private var canSend: Bool { hasRecipients && !sending }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                    ShareHeroPreview(payload: payload, post: post)
-                    if canMessage {
-                        peopleSection
-                    }
-                    // Enhancements-50: X-style dense layout — two action rows live in the sheet
-                    // body; the bottom bar only appears (with Send) once someone is selected.
-                    if selectedKeys.isEmpty {
-                        actionRows
-                            .transition(slide)
-                    }
+        // Intrinsic height, no ScrollView and no navigation bar: the
+        // measured .content detent is exactly this column, so there is no
+        // clipped first detent and no void to pull up into. Search focus
+        // folds the preview away, so the keyboard cannot bury the people
+        // or the actions.
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            if !searchFocused {
+                ShareHeroPreview(payload: payload, post: post)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+            switch access {
+            case .checking:
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking who can see this…")
+                        .font(.subheadline).foregroundStyle(palette.secondary)
                 }
-                .animation(motion, value: selectedKeys.isEmpty)
-                .padding(.horizontal, 20)
-                .padding(.top, ModulaSpacing.xxs)
-                .padding(.bottom, ModulaSpacing.sm)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
-            // Top keeps Apple's soft edge; the bottom is Modula's own
-            // edge blur behind the send bar, so the system effect is
-            // hidden there rather than blurring the same rows twice.
-            // Outside the shell the plain helper styles both edges.
-            .modulaSoftScrollEdge(edges: .top)
-            .modulaCustomScrollEdge(.bottom)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if canMessage && !selectedKeys.isEmpty { bottomBar.transition(slide) }
-            }
-            .animation(motion, value: selectedKeys.isEmpty)
-            .navigationTitle("Share")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                        .keyboardShortcut(.escape, modifiers: [])
-                        .accessibilityIdentifier("share.close")
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("share.checking")
+            case .restricted(let why):
+                privacyState(why)
+                if canSaveToCollection { actionRows }
+            case .link:
+                if canMessage { peopleSection }
+                if selectedKeys.isEmpty {
+                    actionRows.transition(slide)
+                } else {
+                    bottomBar.transition(slide)
                 }
             }
         }
-        // Detents/chrome come from the central ModulaSheet (shared-sheet step 3).
+        .animation(motion, value: selectedKeys.isEmpty)
+        .animation(motion, value: searchFocused)
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task { await loadPeople() }
         .task(id: query) { await search() }
         .onChange(of: audience.map(\.key)) { _, _ in remember(audience) }
@@ -175,18 +208,56 @@ struct ModulaShareSheet: View {
         .accessibilityIdentifier("share.universal")
     }
 
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text("Share")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(palette.primary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            ModulaCloseButton(style: .inline, identifier: "share.close")
+                .keyboardShortcut(.escape, modifiers: [])
+        }
+    }
+
+    private func privacyState(_ why: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "lock.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(palette.secondary)
+                .frame(width: 40, height: 40)
+                .background(palette.elevated, in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Not shared as a link")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(palette.primary)
+                Text(why)
+                    .font(.subheadline).foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
+            .strokeBorder(palette.separator, lineWidth: 0.5))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("share.privacy")
+    }
+
     // MARK: People
 
     private var peopleSection: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            ModulaGlassSearchField(prompt: "Search people", text: $query)
+            ModulaGlassSearchField(prompt: "Search people", text: $query,
+                                   onFocusChange: { searchFocused = $0 })
                 .accessibilityIdentifier("share.people.search")
             if visiblePeople.isEmpty {
                 Text(emptyPeopleCopy)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, ModulaSpacing.sm)
+                    .frame(height: ShareSheetLayout.peopleHeight(dynamicTypeSize), alignment: .topLeading)
+                    .padding(.top, 8)
                     .accessibilityIdentifier("share.people.empty")
             } else {
                 // Enhancements-50: dense horizontal people row (avatar + name, check badge).
@@ -200,6 +271,7 @@ struct ModulaShareSheet: View {
                 }
                 .modulaHorizontalRail()
                 .scrollClipDisabled()
+                .frame(height: ShareSheetLayout.peopleHeight(dynamicTypeSize), alignment: .top)
                 .accessibilityIdentifier("share.people")
             }
         }
@@ -208,6 +280,7 @@ struct ModulaShareSheet: View {
     private var emptyPeopleCopy: String {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if searching && !trimmed.isEmpty { return "Searching…" }
+        if !peopleLoaded && trimmed.isEmpty { return "Finding your people…" }
         if !trimmed.isEmpty { return "No one matches that." }
         return "People you chat with show up here."
     }
@@ -218,7 +291,7 @@ struct ModulaShareSheet: View {
             toggle(person)
         } label: {
             VStack(spacing: 6) {
-                ModulaAvatar(initials: initials(person.displayName), url: person.avatarURL, size: 58, name: person.displayName)
+                ModulaAvatar(initials: initials(person.displayName), url: person.avatarURL, size: 54, name: person.displayName)
                     .overlay(Circle().strokeBorder(on ? accent : Color.clear, lineWidth: 2.5).padding(-3))
                     .overlay(alignment: .bottomTrailing) {
                         if on {
@@ -226,7 +299,7 @@ struct ModulaShareSheet: View {
                                 .font(.title3)
                                 .symbolRenderingMode(.palette)
                                 .foregroundStyle(.white, accent)
-                                .background(Circle().fill(Color(uiColor: .systemBackground)).padding(ModulaSpacing.hairline))
+                                .background(Circle().fill(palette.canvas).padding(ModulaSpacing.hairline))
                                 .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                         }
                     }
@@ -248,48 +321,6 @@ struct ModulaShareSheet: View {
         .accessibilityHint(person.hasDirectChat ? "Adds them to this send" : "No direct chat yet")
         .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
         .accessibilityIdentifier("share.person.\(person.key)")
-    }
-
-    private func personRow(_ person: ShareRecipient) -> some View {
-        let on = selectedKeys.contains(person.key)
-        return Button {
-            toggle(person)
-        } label: {
-            HStack(spacing: ModulaSpacing.sm) {
-                ModulaAvatar(initials: initials(person.displayName), url: person.avatarURL, size: 44, name: person.displayName)
-                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                    Text(person.displayName)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(person.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                check(on: on)
-            }
-            .padding(.vertical, ModulaSpacing.xs)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(person.displayName)
-        .accessibilityValue(on ? "Selected" : "Not selected")
-        .accessibilityHint(person.hasDirectChat ? "Adds them to this send" : "No direct chat yet")
-        .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
-        .accessibilityIdentifier("share.person.\(person.key)")
-    }
-
-    private func check(on: Bool) -> some View {
-        Image(systemName: on ? "checkmark.circle.fill" : "circle")
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(on ? accent : Color.secondary.opacity(0.55))
-            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
-            .symbolEffect(.bounce, value: reduceMotion ? false : on)
-            .frame(width: 44, height: 44)
-            .accessibilityHidden(true)
     }
 
     private func initials(_ name: String) -> String {
@@ -328,7 +359,7 @@ struct ModulaShareSheet: View {
             if let sendError {
                 Text(sendError)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("share.send.error")
             }
@@ -340,15 +371,7 @@ struct ModulaShareSheet: View {
             .animation(motion, value: selectedKeys.isEmpty)
             .animation(motion, value: selectedKeys.count)
         }
-        .padding(.horizontal, ModulaSpacing.md)
-        .padding(.top, 10)
-        .padding(.bottom, ModulaSpacing.xs)
-        .background {
-            // The shared edge blur: bare ultra-thin material here read
-            // grey over every canvas, and Reduce Transparency fell back
-            // to the system background, which is not Dim, Paper or Plum.
-            ModulaEdgeBlur(edge: .bottom, solid: 0.55).padding(.top, -24)
-        }
+        .padding(.top, 2)
     }
 
     private var messageField: some View {
@@ -413,88 +436,109 @@ struct ModulaShareSheet: View {
 
     private var actionRows: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Share to").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
-            modulaActionRow
-            linkActionRow
+            if canRepost || canSaveToCollection { postExtras }
+            if access.allowsLink {
+                // One balanced row, equal columns, never a stranded 2x2 in
+                // the corner. At accessibility sizes the same four actions
+                // become full-width rows instead of squeezed labels.
+                if ShareSheetLayout.actionsAreRows(dynamicTypeSize) {
+                    VStack(spacing: 4) { linkActions }
+                } else {
+                    HStack(alignment: .top, spacing: 8) { linkActions }
+                }
+            }
         }
     }
 
-    /// Row 1: actions inside Modula.
-    private var modulaActionRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            ModulaGlassGroup(spacing: 12) {
-                HStack(alignment: .top, spacing: 6) {
-                    if has(.qr) {
-                        ShareActionTile(title: "QR Code", symbol: "qrcode", accent: accent) {
-                            HapticEngine.shared.play(.selection)
-                            showCode = true
-                        }
-                        .accessibilityIdentifier("share.destination.qr")
-                    }
-                    if canRepost, let post {
-                        let reposted = app.postActions.resolved(post).reposted
-                        ShareActionTile(title: reposted ? "Reposted" : "Repost", symbol: "arrow.2.squarepath", accent: accent, highlighted: reposted) {
-                            Task { await app.postActions.toggleRepost(post) }
-                        }
-                        .accessibilityIdentifier("share.destination.repost")
-                    }
-                    if canSaveToCollection {
-                        ShareActionTile(title: "Save", symbol: "rectangle.stack.badge.plus", accent: accent) {
-                            HapticEngine.shared.play(.selection)
-                            showCollectionPicker = true
-                        }
-                        .accessibilityIdentifier("share.destination.saveToCollection")
-                    }
-                    if has(.inMail) {
-                        ShareActionTile(title: "In-Mail", symbol: "envelope", accent: accent) {
-                            showPeoplePicker = true
-                            HapticEngine.shared.play(.selection)
-                        }
-                        .accessibilityIdentifier("share.destination.inMail")
-                    }
-                }
-                .padding(.vertical, ModulaSpacing.hairline)
+    @ViewBuilder private var linkActions: some View {
+        if has(.qr) {
+            ShareActionTile(title: "QR Code", symbol: "qrcode", accent: accent) {
+                HapticEngine.shared.play(.selection)
+                showCode = true
             }
+            .accessibilityIdentifier("share.destination.qr")
         }
-        .modulaHorizontalRail()
-        .scrollClipDisabled()
+        if has(.inMail) {
+            ShareActionTile(title: "In-Mail", symbol: "envelope", accent: accent) {
+                showPeoplePicker = true
+                HapticEngine.shared.play(.selection)
+            }
+            .accessibilityIdentifier("share.destination.inMail")
+        }
+        ShareActionTile(title: copied ? "Copied" : "Copy Link", symbol: copied ? "checkmark" : "link",
+                        accent: accent, highlighted: copied) { copyLink() }
+            .accessibilityIdentifier("share.destination.copyLink")
+        // More is the one door to the system sheet.
+        ShareLink(item: payload.canonicalURL, subject: Text(payload.title), message: Text(payload.title)) {
+            ShareActionTileLabel(title: "More", symbol: "ellipsis", accent: accent, highlighted: false)
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture().onEnded { HapticEngine.shared.play(.lightImpact) })
+        .accessibilityLabel("More sharing options")
+        .accessibilityIdentifier("share.destination.systemShare")
     }
 
-    /// Row 2: link-level actions (copy, system share targets).
-    private var linkActionRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            ModulaGlassGroup(spacing: 12) {
-                HStack(alignment: .top, spacing: 6) {
-                    ShareActionTile(title: copied ? "Copied" : "Copy Link", symbol: copied ? "checkmark" : "link", accent: accent, highlighted: copied) {
-                        copyLink()
-                    }
-                    .accessibilityIdentifier("share.destination.copyLink")
-                    ShareLink(item: payload.canonicalURL, subject: Text(payload.title), message: Text(payload.title)) {
-                        ShareActionTileLabel(title: "More", symbol: "ellipsis", accent: accent, highlighted: false)
-                    }
-                    .buttonStyle(.plain)
-                    .simultaneousGesture(TapGesture().onEnded { HapticEngine.shared.play(.lightImpact) })
-                    .accessibilityLabel("More sharing options")
-                    .accessibilityIdentifier("share.destination.systemShare")
+    /// Post-only, real actions as quiet pills above the link row, so the
+    /// four link actions keep their balance on every kind of content.
+    private var postExtras: some View {
+        HStack(spacing: 8) {
+            if canRepost, let post {
+                let reposted = app.postActions.resolved(post).reposted
+                extraPill(reposted ? "Reposted" : "Repost", "arrow.2.squarepath", on: reposted) {
+                    Task { await app.postActions.toggleRepost(post) }
                 }
-                .padding(.vertical, ModulaSpacing.hairline)
+                .accessibilityIdentifier("share.destination.repost")
             }
+            if canSaveToCollection {
+                extraPill("Save to collection", "rectangle.stack.badge.plus", on: false) {
+                    HapticEngine.shared.play(.selection)
+                    showCollectionPicker = true
+                }
+                .accessibilityIdentifier("share.destination.saveToCollection")
+            }
+            Spacer(minLength: 0)
         }
-        .modulaHorizontalRail()
-        .scrollClipDisabled()
+    }
+
+    private func extraPill(_ title: String, _ symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(on ? accent : palette.primary)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 40)
+                .background(palette.elevated, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.separator, lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 
     // MARK: Actions
 
     private func loadPeople() async {
-        await app.messaging.loadInboxIfNeeded()
+        // The audience first: a post offers nothing until the server copy
+        // says who can see it, and only a public post becomes a link, a QR
+        // code or a message. Followers-only, private, unknown and a failed
+        // check all fail closed in plain words.
         if case .post(let id, _, _, _) = payload, post == nil {
             post = try? await app.postActions.loadPost(id: id)
+            switch post?.visibility {
+            case .public: resolvedAccess = .link
+            case .followers:
+                resolvedAccess = .restricted("This post is for followers only, so Modula will not turn it into a link or a QR code.")
+            case .private:
+                resolvedAccess = .restricted("This post is private, so Modula will not turn it into a link or a QR code.")
+            case .unknown, nil:
+                resolvedAccess = .restricted("Modula could not check who can see this post, so no link was made.")
+            }
         }
+        guard access.allowsLink else { peopleLoaded = true; return }
+        await app.messaging.loadInboxIfNeeded()
         let loaded = (try? await GreenfieldDiscoverRepository(client: app.client).people(cursor: nil).items) ?? app.discover.people.items
         suggestions = loaded.filter { !ModulaFixtureFilter.isFixture(name: $0.displayName, handle: $0.handle) }
         remember(audience)
+        peopleLoaded = true
     }
 
     private func search() async {
@@ -657,102 +701,142 @@ private struct ShareActionTileLabel: View {
     let symbol: String
     var accent: Color
     var highlighted: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ModulaLivePalette private var palette
 
     var body: some View {
-        VStack(spacing: 7) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(highlighted ? Color.white : Color.primary)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 58, height: 58)
-                .modulaGlass(in: Circle(), interactive: true, tint: highlighted ? accent : nil, prominent: highlighted)
-            Text(title)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+        if ShareSheetLayout.actionsAreRows(dynamicTypeSize) {
+            HStack(spacing: 14) {
+                glyph
+                Text(title).font(.body.weight(.medium)).foregroundStyle(palette.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .contentShape(Rectangle())
+        } else {
+            VStack(spacing: 7) {
+                glyph
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
-        .frame(width: 74)
-        .contentShape(Rectangle())
+    }
+
+    private var glyph: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 19, weight: .semibold))
+            .foregroundStyle(highlighted ? Color.white : palette.primary)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 54, height: 54)
+            .modulaGlass(in: Circle(), interactive: true, tint: highlighted ? accent : nil, prominent: highlighted)
     }
 }
 
-/// Rich preview card at the top of the share sheet.
+/// Compact, content-aware preview: the real photo, thumbnail or registry
+/// art the caller already had, the kind in quiet neutral words (never a
+/// red shout), and theme surfaces from the live palette, so Light, Paper,
+/// Standard, Dim, OLED, Midnight, Forest and Plum all read as themselves.
+/// Reduce Transparency needs no special case: the surfaces are opaque.
 private struct ShareHeroPreview: View {
     let payload: SharePayload
     var post: SocialPost?
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ModulaLivePalette private var palette
+
+    private var art: CGFloat { ShareSheetLayout.previewArt(dynamicTypeSize) }
 
     var body: some View {
-        HStack(spacing: 14) {
-            glyph
-                .frame(width: 60, height: 60)
-            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                Text(kind.uppercased())
-                    .font(.caption2.weight(.bold))
-                    .tracking(1)
-                    .foregroundStyle(app.appearance.liveAccent)
+        HStack(spacing: 13) {
+            glyph.frame(width: art, height: art)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Image(systemName: payload.kind.symbol)
+                        .font(.caption2.weight(.bold)).foregroundStyle(palette.secondary)
+                    Text(payload.kind.title.uppercased())
+                        .font(.caption2.weight(.bold)).tracking(0.8)
+                        .foregroundStyle(palette.secondary)
+                }
                 Text(payload.title)
-                    .font(.headline)
-                    .lineLimit(2)
+                    .font(.headline).foregroundStyle(palette.primary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let detail {
                     Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(palette.secondary)
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, specular: true)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
+            .strokeBorder(palette.separator, lineWidth: 0.5))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Share preview, \(payload.title)")
+        .accessibilityLabel("Share preview, \(payload.kind.title), \(payload.title)")
         .accessibilityIdentifier("share.preview")
     }
 
-    private var kind: String {
-        switch payload {
-        case .profile: "Profile"
-        case .post: "Post"
-        case .module: "Module"
-        case .link: "Link"
-        }
-    }
-
     private var detail: String? {
-        switch payload {
-        case .profile(_, _, let handle, _): handle.map { "@\($0)" }
-        case .post(_, let author, _, _): (post?.author?.displayName ?? author).map { "by \($0)" }
-        case .module(_, _, let publisher): publisher
-        case .link(let url, _): url.host
-        }
+        if case .post = payload, let name = post?.author?.displayName { return "by \(name)" }
+        return payload.subtitle
     }
 
-    @ViewBuilder
-    private var glyph: some View {
-        switch payload {
-        case .profile(_, let name, _, let avatarURL):
-            ModulaAvatar(initials: String((name ?? payload.title).prefix(1)).uppercased(), url: avatarURL, size: 60)
-        case .post(_, _, _, let hasMedia):
-            if let author = post?.author {
-                ModulaAvatar(initials: String(author.displayName.prefix(1)), url: author.avatarURL, size: 60)
-            } else {
-                tile(hasMedia ? "photo" : "text.alignleft")
+    /// Real art only: a post thumbnail, then the author, then whatever the
+    /// caller carried. Initials are the honest last resort, never a stock
+    /// picture and never art invented for the sheet.
+    private var imageURL: URL? {
+        if case .post = payload {
+            if let media = post?.media.first,
+               let thumb = media.thumbnailURL ?? media.previewURL ?? ((media.mimeType?.hasPrefix("image/") == true || ["image", "photo"].contains(media.kind.lowercased())) ? media.url : nil) {
+                return thumb
             }
-        case .module:
-            tile("shippingbox")
-        case .link:
-            tile("safari")
+            return post?.author?.avatarURL
+        }
+        return payload.imageURL
+    }
+
+    private var round: Bool {
+        if case .post = payload { return post?.media.first == nil }
+        return payload.imageIsAvatar
+    }
+
+    @ViewBuilder private var glyph: some View {
+        if let imageURL, round {
+            ModulaAvatar(initials: String(payload.title.prefix(1)).uppercased(), url: imageURL, size: art)
+        } else if let imageURL {
+            ModulaRemoteImage(url: imageURL, cacheKey: "share:\(imageURL.absoluteString)",
+                              maximumPixelSize: 320) { phase in
+                switch phase {
+                case .success(let image):
+                    Image(uiImage: image).resizable().scaledToFill()
+                case .loading, .failure:
+                    tile(payload.kind.symbol)
+                }
+            }
+            .frame(width: art, height: art)
+            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+        } else if payload.kind == .identity {
+            ModulaAvatar(initials: String(payload.title.prefix(1)).uppercased(), url: nil, size: art)
+        } else {
+            tile(payload.kind.symbol)
         }
     }
 
     private func tile(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.title2.weight(.semibold))
-            .foregroundStyle(.white)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(palette.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(app.appearance.liveAccent.gradient, in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+            .background(palette.elevated, in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
     }
 }
 
@@ -802,6 +886,7 @@ struct PeoplePickerPerson: Identifiable, Hashable, Sendable {
     let id: String
     let displayName: String
     let handle: String?
+    var avatarURL: URL? = nil
 }
 
 struct PeoplePicker: View {
@@ -823,7 +908,7 @@ struct PeoplePicker: View {
         let fromDashboard = app.discover.trending.dashboard?.people ?? []
         let merged = fromList.isEmpty ? fromDashboard : fromList
         let mapped = merged.map {
-            PeoplePickerPerson(id: $0.id, displayName: $0.displayName, handle: $0.handle)
+            PeoplePickerPerson(id: $0.id, displayName: $0.displayName, handle: $0.handle, avatarURL: $0.avatarURL)
         }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return mapped }
@@ -909,7 +994,7 @@ struct PeoplePickerRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: ModulaSpacing.sm) {
-                ModulaAvatar(initials: String(person.displayName.prefix(1)), size: 36)
+                ModulaAvatar(initials: String(person.displayName.prefix(1)), url: person.avatarURL, size: 36, name: person.displayName)
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(person.displayName)
                         .font(.body.weight(.medium))

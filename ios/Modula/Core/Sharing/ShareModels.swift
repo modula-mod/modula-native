@@ -36,12 +36,171 @@ enum ModulaShareLink {
     }
 }
 
-/// Unified share payload. Profile / Post / Module / Link share one sheet architecture.
+/// What is being shared, in the words the sheet shows. One list, so a
+/// reel never reads as a generic link and an identity never as a profile.
+enum ShareKind: String, Hashable, Sendable, CaseIterable {
+    case identity, post, reel, story, comment, community, event, module
+    case game, panel, theme, moliboo, feed, starterPack, media, link
+
+    var title: String {
+        switch self {
+        case .identity: "Identity"
+        case .post: "Post"
+        case .reel: "Reel"
+        case .story: "Story"
+        case .comment: "Comment"
+        case .community: "Community"
+        case .event: "Event"
+        case .module: "Module"
+        case .game: "Game"
+        case .panel: "Panel"
+        case .theme: "Theme"
+        case .moliboo: "Moliboo"
+        case .feed: "Feed"
+        case .starterPack: "Starter pack"
+        case .media: "Media"
+        case .link: "Link"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .identity: "person.crop.circle"
+        case .post: "text.alignleft"
+        case .reel: "play.rectangle"
+        case .story: "circle.dashed"
+        case .comment: "bubble.right"
+        case .community: "person.3"
+        case .event: "calendar"
+        case .module: "shippingbox"
+        case .game: "gamecontroller"
+        case .panel: "rectangle.inset.filled"
+        case .theme: "paintpalette"
+        case .moliboo: "sparkles"
+        case .feed: "list.bullet.rectangle"
+        case .starterPack: "person.2.badge.plus"
+        case .media: "photo"
+        case .link: "safari"
+        }
+    }
+}
+
+/// Whether a link may leave this screen at all. Fail closed is the default
+/// for anything whose audience has not been established: a followers-only
+/// post must never become a QR code because a caller forgot a field.
+enum ShareAccess: Hashable, Sendable {
+    /// A real link the caller has established is safe to pass on.
+    case link
+    /// Audience not known yet; the sheet checks before offering anything.
+    case checking
+    /// No link is offered. The reason is shown in plain words.
+    case restricted(String)
+
+    var allowsLink: Bool { self == .link }
+    var reason: String? { if case .restricted(let why) = self { why } else { nil } }
+}
+
+/// The one content description every sharing entry hands the sheet:
+/// real title, real art where the caller already has it, and an explicit
+/// access decision. No caller invents art, people or a link.
+struct ShareContent: Hashable, Sendable {
+    var kind: ShareKind
+    var title: String
+    var subtitle: String? = nil
+    var url: URL
+    var imageURL: URL? = nil
+    /// Round art (an identity photo) rather than a rounded thumbnail.
+    var imageIsAvatar = false
+    var access: ShareAccess = .link
+}
+
+/// Unified share payload: the single model behind the single sheet.
+/// The named cases keep their identity (a post can be re-checked and
+/// saved); everything else arrives as typed `ShareContent`.
 enum SharePayload: Hashable, Sendable {
     case profile(identity: String, displayName: String?, handle: String?, avatarURL: URL?)
     case post(id: String, authorName: String?, excerpt: String?, hasMedia: Bool)
     case module(id: String, name: String?, publisher: String?)
     case link(url: URL, title: String?)
+    case content(ShareContent)
+
+    /// A shell route, honestly. A conversation is never a share link and
+    /// a screen with no canonical address does not borrow the home page.
+    static func route(_ route: AppRoute) -> SharePayload {
+        switch route {
+        case .profile(let id, _): .profile(identity: id, displayName: nil, handle: nil, avatarURL: nil)
+        case .me: .profile(identity: "me", displayName: nil, handle: nil, avatarURL: nil)
+        case .post(let id, _): .post(id: id, authorName: nil, excerpt: nil, hasMedia: false)
+        case .stories(.story(let id)):
+            .content(.init(kind: .story, title: "Story", url: ModulaShareLink.story(id),
+                           access: .restricted("Stories are shared from the story itself, where Modula can check who it was shared with.")))
+        case .reels(.reel(let id)):
+            // A reel id is not a post id, and its audience is not in the route.
+            .content(.init(kind: .reel, title: "Reel", url: ModulaShareLink.reel(id),
+                           access: .restricted("Modula could not check who can see this reel, so no link was made.")))
+        case .productHub(.module(let id, _)): .module(id: id, name: nil, publisher: nil)
+        case .feeds(.feed(let id)): .content(.init(kind: .feed, title: "Feed", url: ModulaShareLink.feed(id)))
+        case .messages:
+            .content(.init(kind: .link, title: "Conversation", url: ModulaShareLink.base,
+                           access: .restricted("Conversations do not have share links. Nothing from this chat was shared.")))
+        default:
+            .content(.init(kind: .link, title: "Modula", url: ModulaShareLink.base,
+                           access: .restricted("This screen does not have a share link yet.")))
+        }
+    }
+
+    /// No canonical event address exists, and a meeting link is never
+    /// shared on someone's behalf.
+    static func event(title: String, subtitle: String?) -> SharePayload {
+        .content(.init(kind: .event, title: title, subtitle: subtitle, url: ModulaShareLink.base,
+                       access: .restricted("Events do not have Modula share links yet, and meeting links are never shared for you.")))
+    }
+
+    var kind: ShareKind {
+        switch self {
+        case .profile: .identity
+        case .post: .post
+        case .module: .module
+        case .link: .link
+        case .content(let content): content.kind
+        }
+    }
+
+    /// Access as the caller established it. A post is always re-checked
+    /// against the server copy in the sheet, whatever the caller believed.
+    var access: ShareAccess {
+        switch self {
+        case .post: .checking
+        case .content(let content): content.access
+        case .profile, .module, .link: .link
+        }
+    }
+
+    var subtitle: String? {
+        switch self {
+        case .profile(_, _, let handle, _): handle.map { "@\($0)" }
+        case .post(_, let author, _, _): author.map { "by \($0)" }
+        case .module(_, _, let publisher): publisher
+        case .link(let url, _): url.host
+        case .content(let content): content.subtitle
+        }
+    }
+
+    var imageURL: URL? {
+        switch self {
+        case .profile(_, _, _, let avatar): avatar
+        case .content(let content): content.imageURL
+        case .post, .module, .link: nil
+        }
+    }
+
+    var imageIsAvatar: Bool {
+        switch self {
+        case .profile: true
+        case .content(let content): content.imageIsAvatar
+        case .post, .module, .link: false
+        }
+    }
 
     static func from(_ ref: SharePayloadRef) -> SharePayload {
         switch ref {
@@ -67,13 +226,15 @@ enum SharePayload: Hashable, Sendable {
             return ModulaShareLink.module(id)
         case .link(let url, _):
             return url
+        case .content(let content):
+            return content.url
         }
     }
 
     var title: String {
         switch self {
         case .profile(_, let name, let handle, _):
-            return name ?? handle.map { "@\($0)" } ?? "Profile"
+            return name ?? handle.map { "@\($0)" } ?? "Identity"
         case .post(_, let author, let excerpt, _):
             if let excerpt, !excerpt.isEmpty { return ModulaRichText.plainText(excerpt) }
             return author.map { "Post by \($0)" } ?? "Post"
@@ -81,6 +242,8 @@ enum SharePayload: Hashable, Sendable {
             return name ?? "Module"
         case .link(_, let title):
             return title ?? "Link"
+        case .content(let content):
+            return content.title
         }
     }
 }
@@ -109,8 +272,20 @@ enum ShareDestinationRegistry {
         for payload: SharePayload,
         messagingSend: Bool,
         inMailCompose: Bool,
-        collectionsAvailable: Bool
+        collectionsAvailable: Bool,
+        access: ShareAccess? = nil
     ) -> [ShareDestination] {
+        // Fail closed: while the audience is unchecked, or once it is
+        // restricted, no link-shaped destination exists at all. Saving a
+        // post to your own collection is not sharing, so it may remain.
+        guard (access ?? payload.access).allowsLink else {
+            if case .post = payload, collectionsAvailable, (access ?? payload.access) != .checking {
+                return [.init(kind: .saveToCollection, title: "Save to Collection",
+                              subtitle: "On This Device",
+                              icon: .init("rectangle.stack.badge.plus"), availability: .available)]
+            }
+            return []
+        }
         var items: [ShareDestination] = [
             .init(
                 kind: .copyLink,
@@ -152,7 +327,7 @@ enum ShareDestinationRegistry {
                 icon: .init("rectangle.stack.badge.plus"),
                 availability: collectionsAvailable ? .available : .unavailable
             ))
-        case .profile, .module:
+        case .profile, .module, .content:
             break
         }
 
@@ -372,7 +547,23 @@ enum ShareAudience {
     }
 
     private static func append(_ recipient: ShareRecipient, to ordered: inout [ShareRecipient], seen: inout Set<String>) {
-        guard !recipient.key.isEmpty, seen.insert(recipient.key).inserted else { return }
+        guard !recipient.key.isEmpty else { return }
+        // The same person arrives twice with different halves of the
+        // truth: a chat knows the conversation, Discover knows the photo.
+        // Keep the first position, fill in what it was missing, so a real
+        // avatar is never dropped in favour of initials.
+        if let index = ordered.firstIndex(where: { $0.key == recipient.key
+            || (!recipient.personID.isEmpty && $0.personID.lowercased() == recipient.personID.lowercased()) }) {
+            let kept = ordered[index]
+            ordered[index] = ShareRecipient(
+                personID: kept.personID.isEmpty ? recipient.personID : kept.personID,
+                handle: kept.handle.isEmpty ? recipient.handle : kept.handle,
+                displayName: kept.displayName.isEmpty ? recipient.displayName : kept.displayName,
+                avatarURL: kept.avatarURL ?? recipient.avatarURL,
+                conversationID: kept.conversationID ?? recipient.conversationID)
+            return
+        }
+        guard seen.insert(recipient.key).inserted else { return }
         if !recipient.personID.isEmpty { seen.insert(recipient.personID.lowercased()) }
         ordered.append(recipient)
     }

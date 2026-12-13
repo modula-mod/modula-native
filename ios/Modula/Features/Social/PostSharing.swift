@@ -41,6 +41,15 @@ enum PostSharing {
     }
 
     private static func share(_ post: SocialPost, app: AppEnvironment, method: Method) {
+        // A preference never outranks an audience: anything that is not
+        // established public goes to the shared sheet, which re-checks
+        // and explains, rather than a silent copy or the system sheet.
+        guard post.visibility == .public else {
+            app.navigation.presented = .universalShare(.post(
+                id: post.id, authorName: post.author?.displayName,
+                excerpt: post.text, hasMedia: !post.media.isEmpty))
+            return
+        }
         switch method {
         case .copyLink:
             UIPasteboard.general.string = post.shareURL.absoluteString

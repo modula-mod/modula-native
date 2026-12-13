@@ -190,7 +190,10 @@ struct FeedDetailView: View {
             // The universal share sheet: copy link, system share, QR code
             // and a preview — the shared link opens this feed, and
             // following it from the link is the P3 done-looks-like step.
-            app.navigation.presented = .universalShare(.link(url: ModulaShareLink.feed(feed.id), title: feed.title))
+            app.navigation.presented = .universalShare(.content(.init(
+                kind: .feed, title: feed.title,
+                subtitle: feed.description.isEmpty ? nil : feed.description,
+                url: ModulaShareLink.feed(feed.id))))
             HapticEngine.shared.play(.selection)
         } label: {
             Label("Share", systemImage: "square.and.arrow.up")

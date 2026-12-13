@@ -174,8 +174,8 @@ struct ProfileView: View {
             Group {
                 // Shared-sheet step 3 (F1): ModulaShareSheet no longer sets its
                 // own detents, so this non-central host owns the sizing —
-                // .form opens the share sheet at half, like the central path.
-                ModulaSheet(sizing: .form) {
+                // Measured content, like the central path.
+                ModulaSheet(sizing: .content()) {
                     if let profile {
                         ProfileShareSheet(
                             profile: profile,

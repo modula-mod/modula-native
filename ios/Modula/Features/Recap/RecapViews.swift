@@ -203,7 +203,10 @@ struct RecapViewerView: View {
                     .foregroundStyle(.secondary)
             }
             if let url = recap.shareURL {
-                ShareLink(item: url) {
+                Button {
+                    app.navigation.presented = .universalShare(.content(.init(
+                        kind: .link, title: "Your year in review", url: url)))
+                } label: {
                     Label("Share review", systemImage: "link")
                         .font(.subheadline.weight(.semibold))
                         .padding(.vertical, 12)
