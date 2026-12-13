@@ -83,6 +83,18 @@ final class ModuleActivationController {
         guard productUI.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports) else {
             throw ModuleActivationError.incompatible
         }
+        // The verified frontend is the authority on its record types. Callers
+        // may hand in a synthesised host manifest; persisting its generic
+        // collection would send fallback bindings and writes to the wrong
+        // collection for the whole life of the cached release.
+        let correctedManifest = ModuleManifest(
+            id: hostManifest.id, name: hostManifest.name, version: hostManifest.version,
+            runtime: hostManifest.runtime, entry: hostManifest.entry,
+            permissions: hostManifest.permissions,
+            minHostVersion: hostManifest.minHostVersion,
+            minBridgeVersion: hostManifest.minBridgeVersion,
+            collections: productUI.activationCollections(fallback: hostManifest.collections)
+        )
         let game: WebGamePackage?
         if let gameArchive, let gameSha256 {
             game = try WebGamePackage(archive: gameArchive, expectedSha256: gameSha256)
@@ -123,7 +135,7 @@ final class ModuleActivationController {
             try store.stage(
                 accountID: accountID, moduleId: moduleId, version: version, releaseId: releaseId,
                 frontend: frontend, frontendSha256: frontendSha256, mediaType: mediaType,
-                hostManifest: hostManifest, descriptor: descriptor, game: game,
+                hostManifest: correctedManifest, descriptor: descriptor, game: game,
                 runtimeSha256: runtimeSha256, modulePackage: modulePackage
             )
         }

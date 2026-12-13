@@ -340,6 +340,27 @@ final class PanelExtensionFeedTests: XCTestCase {
         store.resetForAccountChange()
     }
 
+
+    /// Install/uninstall must not wait out the minute throttle: a local
+    /// installation change makes the next panel open refetch, so a new
+    /// composer panel appears and a removed one goes away.
+    func testInstallationChangeBypassesPanelThrottle() async throws {
+        let store = PanelExtensionFeedStore()
+        store.apply([row()])
+        await store.refreshIfNeeded { [self.commentsRow()] }
+        XCTAssertEqual(store.contributions.map(\.id), ["polls"], "throttle still holds without a change")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("panel-change-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The real uninstall seam, including a module with no cached bytes.
+        try ModuleArtifactStore(root: root).removeModule(accountID: "a", moduleId: "com.example.polls")
+        await store.refreshIfNeeded { [self.commentsRow()] }
+        XCTAssertEqual(store.contributions.map(\.id), ["comment-polls"])
+        ModuleInstallationChanges.shared.record()
+        await store.refreshIfNeeded { [] }
+        XCTAssertTrue(store.contributions.isEmpty)
+        store.resetForAccountChange()
+    }
+
     /// The + sheet and the tab row read the same filter: a declarative
     /// stories tab with no pick handler is offered by neither, while a
     /// hand-registered tab (its own content) stays.

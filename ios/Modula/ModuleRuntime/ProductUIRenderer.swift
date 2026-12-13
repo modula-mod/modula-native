@@ -1382,8 +1382,12 @@ enum ProductUILayout {
             if let type = node["field"]?["recordType"]?.string { types.append(type) }
             node["children"]?.array?.forEach(walk)
         }
-        walk(view)
-        return Array(Set(types))
+        // Fields live under the view root, not on the view itself; walking
+        // only the view found nothing, so reference collections never loaded.
+        if let viewRoot = view["root"] { walk(viewRoot) } else { walk(view) }
+        var unique: [String] = []
+        for type in types where !unique.contains(type) { unique.append(type) }
+        return unique
     }
 
     /// Options for a `filter` node: the node's declared `options`,

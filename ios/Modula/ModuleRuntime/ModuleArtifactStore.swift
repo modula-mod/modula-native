@@ -32,6 +32,19 @@ struct ModuleCacheIndex: Codable, Equatable, Sendable {
     var lastAuditReason: String?
 }
 
+/// Monotonic count of local installation changes (activate, roll back,
+/// remove, purge). Server-fed surfaces such as the composer panel feed
+/// compare it against the generation they last fetched at, so an install
+/// or uninstall is visible on the next open instead of after a throttle
+/// window. It carries no account or module data.
+final class ModuleInstallationChanges: @unchecked Sendable {
+    static let shared = ModuleInstallationChanges()
+    private let lock = NSLock()
+    private var value = 0
+    var generation: Int { lock.lock(); defer { lock.unlock() }; return value }
+    func record() { lock.lock(); value += 1; lock.unlock() }
+}
+
 /// Per-account immutable module artifact cache. No bearer token is stored with bytes.
 final class ModuleArtifactStore: @unchecked Sendable {
     let root: URL
@@ -263,6 +276,7 @@ final class ModuleArtifactStore: @unchecked Sendable {
         current.activeReleaseId = release.releaseId
         current.stagedReleaseId = nil
         try writeIndex(current)
+        ModuleInstallationChanges.shared.record()
         return release
     }
 
@@ -281,20 +295,28 @@ final class ModuleArtifactStore: @unchecked Sendable {
         current.activeReleaseId = release(in: .active, accountID: accountID, moduleId: moduleId)?.releaseId
         current.previousGoodReleaseId = nil
         try writeIndex(current)
+        ModuleInstallationChanges.shared.record()
         return release(in: .active, accountID: accountID, moduleId: moduleId)
     }
 
     /// Drops one account's cached releases for a module. Does not touch any other module or account.
     func removeModule(accountID: String, moduleId: String) throws {
         let directory = moduleRoot(accountID: accountID, moduleId: moduleId)
-        guard fileManager.fileExists(atPath: directory.path) else { return }
+        guard fileManager.fileExists(atPath: directory.path) else {
+            // The server installation may still have just been removed even
+            // when no bytes were cached; server-fed panels must refetch.
+            ModuleInstallationChanges.shared.record()
+            return
+        }
         if WebGameSessionPins.shared.contains(directory) { throw ModuleActivationError.activeSession }
         try fileManager.removeItem(at: directory)
+        ModuleInstallationChanges.shared.record()
     }
 
     func purgeAccount(_ accountID: String) throws {
         let url = root.appendingPathComponent(safe(accountID), isDirectory: true)
         if fileManager.fileExists(atPath: url.path) { try fileManager.removeItem(at: url) }
+        ModuleInstallationChanges.shared.record()
     }
 
     /// Drops EVERY account's cached releases (account change: one identity

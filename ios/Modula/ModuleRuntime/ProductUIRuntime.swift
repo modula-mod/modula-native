@@ -157,6 +157,15 @@ final class ProductUIRuntime {
             optional: document.optionalCapabilities, session: session)
     }
 
+    /// A binding or action without an explicit record type may fall back
+    /// only when the activated release has exactly one collection. With
+    /// several, picking the first would be a guess, and with none there
+    /// is nothing honest to query or write.
+    var fallbackRecordType: String? {
+        guard let collections = session.manifest.collections, collections.count == 1 else { return nil }
+        return collections.first
+    }
+
     var currentView: JSONValue? {
         document.view(id: document.viewId(forRoute: route) ?? document.entry)
     }
@@ -241,7 +250,7 @@ final class ProductUIRuntime {
             if ["record.query", "record.detail", "record.revisions", "record.revision", "record.media"].contains(source) {
                 recordBindings += 1
                 let type = binding["recordType"]?.string
-                    ?? (source == "record.query" ? session.manifest.collections?.first : nil)
+                    ?? (source == "record.query" ? fallbackRecordType : nil)
                     ?? id
                 let state = binding["query"]?["recordState"]?.string ?? "active"
                 let recordID = routeParams[binding["recordIdParam"]?.string ?? "id"] ?? ""
@@ -262,7 +271,7 @@ final class ProductUIRuntime {
                 }
             }
             if source == "record.query" {
-                let type = binding["recordType"]?.string ?? session.manifest.collections?.first ?? id
+                let type = binding["recordType"]?.string ?? fallbackRecordType ?? id
                 let state = binding["query"]?["recordState"]?.string ?? "active"
                 let items = ProductUIRecords.visibleRecords(loadRecords(type: type, state: state, query: query), binding: binding, routeParams: routeParams)
                 records[id] = items
@@ -947,7 +956,11 @@ final class ProductUIRuntime {
     }
 
     private func mutate(kind: String, action: JSONValue, actionId: String, record: ProductUIRecord?) {
-        let type = action["recordType"]?.string ?? session.manifest.collections?.first ?? "item"
+        guard let type = action["recordType"]?.string ?? fallbackRecordType else {
+            lastError = "This module did not say which records to change, so nothing was saved."
+            viewState = "error"
+            return
+        }
         var payload = drafts
         if let sourceParam = action["sourceRevisionParam"]?.string,
            let sourceRevision = routeParams[sourceParam] {
