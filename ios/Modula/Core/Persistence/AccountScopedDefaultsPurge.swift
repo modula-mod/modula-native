@@ -278,7 +278,8 @@ enum AccountScopedDefaultsPurge {
         diskDirectories: [URL] = defaultDiskDirectories(),
         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         fileManager: FileManager = .default,
-        spotlightPurge: () -> Void = SpotlightIndexPreparation.purgeAccountModules
+        spotlightPurge: () -> Void = SpotlightIndexPreparation.purgeAccountModules,
+        dimonWalletPurge: () -> Void = DimonWalletStore.purgeAll
     ) {
         // Find 229: iOS Search holds the departing identity's installed-
         // module names in the system index, outside every store below.
@@ -286,6 +287,9 @@ enum AccountScopedDefaultsPurge {
         // alike leave nothing behind; the purge also invalidates any
         // Spotlight refresh still in flight from before the change.
         spotlightPurge()
+        // The Dimon test wallet key is account content in the Keychain:
+        // sign-out and switch alike delete it, for every account.
+        dimonWalletPurge()
         for key in accountKeys {
             defaults.removeObject(forKey: key)
         }

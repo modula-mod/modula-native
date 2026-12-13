@@ -839,6 +839,10 @@
 		CA1700000000000000000022 /* LiveRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000012 /* LiveRepository.swift */; };
 		CA1700000000000000000023 /* LiveRoomEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000013 /* LiveRoomEngine.swift */; };
 		CA1700000000000000000024 /* LiveBroadcasterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000014 /* LiveBroadcasterView.swift */; };
+		D1A000000000000000000011 /* DimonAddress.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A000000000000000000001 /* DimonAddress.swift */; };
+		D1A000000000000000000012 /* DimonWalletStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A000000000000000000002 /* DimonWalletStore.swift */; };
+		D1A000000000000000000013 /* DimonWalletView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A000000000000000000003 /* DimonWalletView.swift */; };
+		D1A000000000000000000014 /* DimonWalletTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A000000000000000000004 /* DimonWalletTests.swift */; };
 		CA1700000000000000000025 /* LiveViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000015 /* LiveViewerView.swift */; };
 		CA1700000000000000000026 /* LiveNowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000016 /* LiveNowView.swift */; };
 		A5B000000000000000000001 /* AudioRoomModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A000000000000000000001 /* AudioRoomModels.swift */; };
@@ -1786,6 +1790,10 @@
 		CA1700000000000000000012 /* LiveRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveRepository.swift; path = Features/Reels/LiveRepository.swift; sourceTree = "<group>"; };
 		CA1700000000000000000013 /* LiveRoomEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveRoomEngine.swift; path = Features/Reels/LiveRoomEngine.swift; sourceTree = "<group>"; };
 		CA1700000000000000000014 /* LiveBroadcasterView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveBroadcasterView.swift; path = Features/Reels/LiveBroadcasterView.swift; sourceTree = "<group>"; };
+		D1A000000000000000000001 /* DimonAddress.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DimonAddress.swift; path = Features/DimonWallet/DimonAddress.swift; sourceTree = "<group>"; };
+		D1A000000000000000000002 /* DimonWalletStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DimonWalletStore.swift; path = Features/DimonWallet/DimonWalletStore.swift; sourceTree = "<group>"; };
+		D1A000000000000000000003 /* DimonWalletView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DimonWalletView.swift; path = Features/DimonWallet/DimonWalletView.swift; sourceTree = "<group>"; };
+		D1A000000000000000000004 /* DimonWalletTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DimonWalletTests.swift; path = DimonWalletTests.swift; sourceTree = "<group>"; };
 		CA1700000000000000000015 /* LiveViewerView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveViewerView.swift; path = Features/Reels/LiveViewerView.swift; sourceTree = "<group>"; };
 		CA1700000000000000000016 /* LiveNowView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveNowView.swift; path = Features/Reels/LiveNowView.swift; sourceTree = "<group>"; };
 		A5A000000000000000000001 /* AudioRoomModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRoomModels.swift; path = Features/AudioRooms/AudioRoomModels.swift; sourceTree = "<group>"; };
@@ -2078,6 +2086,7 @@
 				E4BA321B21609441AC37AC7B /* Round24Tests.swift */,
 				F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */,
 				AC2000000000000000000001 /* AccountScopedDefaultsPurgeTests.swift */,
+				D1A000000000000000000004 /* DimonWalletTests.swift */,
 				A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */,
 				V40100000000000000000003 /* ModuleVersionSwitchTests.swift */,
 				D40100000000000000000018 /* N4DTests.swift */,
@@ -2382,6 +2391,9 @@
 				CA1700000000000000000012 /* LiveRepository.swift */,
 				CA1700000000000000000013 /* LiveRoomEngine.swift */,
 				CA1700000000000000000014 /* LiveBroadcasterView.swift */,
+				D1A000000000000000000001 /* DimonAddress.swift */,
+				D1A000000000000000000002 /* DimonWalletStore.swift */,
+				D1A000000000000000000003 /* DimonWalletView.swift */,
 				CA1700000000000000000015 /* LiveViewerView.swift */,
 				CA1700000000000000000016 /* LiveNowView.swift */,
 				A5A000000000000000000001 /* AudioRoomModels.swift */,
@@ -3456,6 +3468,7 @@
 				21609441AC37AC7B36E25219 /* Round24Tests.swift in Sources */,
 				9DFB48370A3A6936732A8E3C /* MessagingExtrasTests.swift in Sources */,
 				AC2000000000000000000002 /* AccountScopedDefaultsPurgeTests.swift in Sources */,
+				D1A000000000000000000014 /* DimonWalletTests.swift in Sources */,
 				DBD045E4E1E499E45944C18B /* Round26Tests.swift in Sources */,
 				V50100000000000000000003 /* ModuleVersionSwitchTests.swift in Sources */,
 				F10100000000000000000006 /* ProfileTests.swift in Sources */,
@@ -3674,6 +3687,9 @@
 				CA1700000000000000000022 /* LiveRepository.swift in Sources */,
 				CA1700000000000000000023 /* LiveRoomEngine.swift in Sources */,
 				CA1700000000000000000024 /* LiveBroadcasterView.swift in Sources */,
+				D1A000000000000000000011 /* DimonAddress.swift in Sources */,
+				D1A000000000000000000012 /* DimonWalletStore.swift in Sources */,
+				D1A000000000000000000013 /* DimonWalletView.swift in Sources */,
 				CA1700000000000000000025 /* LiveViewerView.swift in Sources */,
 				CA1700000000000000000026 /* LiveNowView.swift in Sources */,
 				A5B000000000000000000001 /* AudioRoomModels.swift in Sources */,
