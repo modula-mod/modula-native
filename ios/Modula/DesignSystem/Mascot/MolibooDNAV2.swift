@@ -29,6 +29,14 @@ struct MolibooDNAV2Traits: Codable, Equatable, Sendable {
     var pattern: String?
     var texture: String?
     var posture: String?
+    // Optional Track A/B silhouette traits (2026-12-13 sprite adapter).
+    // Absent on earlier v2 payloads; never invented client-side.
+    var crest: String? = nil
+    var ears: String? = nil
+    var wings: String? = nil
+    var sideFeature: String? = nil
+    var tailTrail: String? = nil
+    var featureScaleStep: Int? = nil
 }
 
 /// A validated v2 identity: every id resolved in the one catalogue below.
@@ -47,6 +55,7 @@ struct MolibooDNAV2Identity: Equatable, Sendable {
     var pattern: String
     var texture: String
     var posture: MolibooDNAV2Catalogue.PostureSpec
+    var silhouette = MolibooDNAV2Silhouette()
     /// Face bones move a little with the shape; the face never stretches.
     var faceDY: Double { shape.faceY + 0.04 }
 
@@ -72,9 +81,13 @@ struct MolibooDNAV2Identity: Equatable, Sendable {
         if texture == "crystal", ["dapple", "speckle_dust"].contains(pattern) { return nil }
         if texture == "long_tuft", pattern == "scallop_rows" { return nil }
         if texture == "bubble_glass", ["charcoal_plum", "midnight_teal", "deep_tide"].contains(ramp.id) { return nil }
-        return .init(family: family, motif: motif, shape: shape, widthStep: ws, heightStep: hs,
+        guard let silhouette = MolibooSpriteAdapter.silhouette(family: family, traits: t)
+        else { return nil }
+        var identity = MolibooDNAV2Identity(family: family, motif: motif, shape: shape, widthStep: ws, heightStep: hs,
                      eye: eye, mouth: mouth, cheek: cheek, faceMarking: marking, brow: brow,
                      ramp: ramp, pattern: pattern, texture: texture, posture: posture)
+        identity.silhouette = silhouette
+        return identity
     }
 
     /// Face loudness budget: at most one hero and at most two detailed.
