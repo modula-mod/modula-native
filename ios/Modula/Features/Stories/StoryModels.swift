@@ -42,7 +42,7 @@ struct StoryItem: Identifiable, Hashable, Sendable {
     /// My reaction on someone else's item (`reactions` capability; `GET /v1/stories/:groupId`).
     var viewerReaction: String? = nil
     /// P8: who can see this item (`audience` / `visibility` on the payload).
-    var audience: StoryAudience = .everyone
+    var audience: StoryAudience = .unknown
     /// P8: interactive stickers (poll/quiz/question/Add Yours) with live results.
     var stickers: [StorySticker] = []
     /// P8: item-level music reference (never a sticker).
@@ -107,12 +107,11 @@ enum StoryInsightFacts {
 /// blocked, not defaulted to Everyone. Stories have no Only Me audience,
 /// so fail-closed here means no request until the person chooses.
 ///
-/// Deliberately not `StoryAudience`: that existing type is the display
-/// audience, and its parsing initializer defaults anything unrecognised
-/// to Everyone — exactly the substitution publishing must never make.
-/// The known wire values are derived from it so the two cannot drift.
+/// The display audience now fails closed too (unknown stays unknown);
+/// the publishable wire values are its known cases, never unknown, so
+/// the two cannot drift into publishing an audience nobody chose.
 enum StoryPublishAudience {
-    static let known: Set<String> = Set(StoryAudience.allCases.map(\.rawValue))
+    static let known: Set<String> = Set(StoryAudience.allCases.filter { $0 != .unknown }.map(\.rawValue))
     static let unknown = "unknown"
     static let closeFriendsUnavailableMessage = "Close Friends isn’t available right now, so this story wasn’t shared. It stays in your draft — try again, or choose a different audience."
     static let unknownMessage = "Choose who can see this story before sharing it. Your draft is kept."

@@ -334,12 +334,14 @@ struct ModulaGlassSearchField: View {
     /// Accessibility identifier for the field itself (defaults to a generic one).
     var identifier: String = "modula.search"
     @FocusState private var focused: Bool
+    @ModulaLivePalette private var palette
 
     var body: some View {
         HStack(spacing: ModulaSpacing.xs) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").foregroundStyle(palette.secondary)
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
+                .foregroundStyle(palette.primary)
                 .focused($focused)
                 .onChange(of: focused) { _, new in onFocusChange?(new) }
                 .accessibilityIdentifier(identifier)

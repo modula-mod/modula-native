@@ -182,7 +182,9 @@ final class PDFReaderModel {
 
 struct ModulaPDFImmersiveReader: View {
     @State private var model: PDFReaderModel
+    var shareGate: ShareGate = .blocked
     var onDismiss: () -> Void
+    @State private var shareExplanation: ShareSheetItem?
 
     @State private var showsGrid = false
     @State private var showsOutline = false
@@ -194,9 +196,17 @@ struct ModulaPDFImmersiveReader: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
 
-    init(url: URL, key: String, title: String, startPage: Int? = nil, onDismiss: @escaping () -> Void) {
+    init(url: URL, key: String, title: String, startPage: Int? = nil,
+         shareGate: ShareGate = .blocked, onDismiss: @escaping () -> Void) {
         _model = State(initialValue: PDFReaderModel(url: url, key: key, title: title, startPage: startPage))
+        self.shareGate = shareGate
         self.onDismiss = onDismiss
+    }
+
+    private func gated(_ perform: @escaping @MainActor () -> Void) {
+        PostSharing.run(shareGate, app: app, otherwise: { _ in
+            shareExplanation = PostSharing.explanation(for: shareGate).map(ShareSheetItem.init)
+        }, perform: perform)
     }
 
     private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.28) }
@@ -230,6 +240,7 @@ struct ModulaPDFImmersiveReader: View {
         .modulaSensoryFeedback(.impact(weight: .light), trigger: model.zoomTick)
         .modulaSensoryFeedback(.success, trigger: model.bookmarkTick)
         .modulaSensoryFeedback(.success, trigger: copiedTick)
+        .modulaShareSheet(item: $shareExplanation)
         .sheet(isPresented: $showsGrid) {
             Group {
                 // Shared-sheet step 5.
@@ -317,14 +328,20 @@ struct ModulaPDFImmersiveReader: View {
             if !model.outline.isEmpty || !model.bookmarks.isEmpty {
                 Button("Contents & bookmarks", systemImage: "list.bullet.indent") { showsOutline = true }
             }
-            Divider()
-            Button("Share page as image", systemImage: "photo") { sharePageImage() }
-            Button("Copy page text", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = model.currentPageText
-                copiedTick &+= 1
+            if shareGate != .blocked {
+                Divider()
+                // The file itself is an iOS export, but a post's PDF only
+                // leaves after the server post is established public.
+                Button("Share page as image", systemImage: "photo") { gated { sharePageImage() } }
+                Button("Copy page text", systemImage: "doc.on.doc") {
+                    gated {
+                        UIPasteboard.general.string = model.currentPageText
+                        copiedTick &+= 1
+                    }
+                }
+                .disabled(model.currentPageText.isEmpty)
+                Button("Save or share PDF", systemImage: "square.and.arrow.up") { gated { shareItems = [model.url] } }
             }
-            .disabled(model.currentPageText.isEmpty)
-            Button("Save or share PDF", systemImage: "square.and.arrow.up") { shareItems = [model.url] }
         } label: {
             Image(systemName: "ellipsis")
         }

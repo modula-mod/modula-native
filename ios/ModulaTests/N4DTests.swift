@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -727,7 +728,7 @@ final class CollectionsDraftsShareTests: XCTestCase {
     func testSharingKindsAndRoutesAreHonest() {
         XCTAssertEqual(SharePayload.profile(identity: "a", displayName: nil, handle: nil, avatarURL: nil).title, "Identity")
         XCTAssertEqual(SharePayload.profile(identity: "a", displayName: nil, handle: nil, avatarURL: nil).kind, .identity)
-        for kind in [ShareKind.game, .panel, .theme, .moliboo, .feed, .starterPack, .event, .community] {
+        for kind in [ShareKind.game, .panel, .theme, .moliboo, .feed, .starterPack, .event, .media, .plugin] {
             let payload = SharePayload.content(.init(kind: kind, title: "T", url: ModulaShareLink.base))
             XCTAssertEqual(payload.kind, kind)
             XCTAssertFalse(kind.title.isEmpty)
@@ -753,6 +754,117 @@ final class CollectionsDraftsShareTests: XCTestCase {
         XCTAssertLessThan(ShareSheetLayout.peopleHeight(.xxxLarge), ShareSheetLayout.peopleHeight(.accessibility3))
         XCTAssertFalse(ShareSheetLayout.actionsAreRows(.large))
         XCTAssertTrue(ShareSheetLayout.actionsAreRows(.accessibility1))
+    }
+
+    func testSharingDefaultAndFailedCheckOfferNothing() {
+        let forgotten = SharePayload.content(.init(kind: .link, title: "T", url: ModulaShareLink.base))
+        XCTAssertFalse(forgotten.access.allowsLink)
+        XCTAssertTrue(ShareDestinationRegistry.destinations(
+            for: forgotten, messagingSend: true, inMailCompose: true, collectionsAvailable: true).isEmpty)
+        let post = SharePayload.post(id: "p1", authorName: nil, excerpt: nil, hasMedia: false)
+        XCTAssertTrue(ShareDestinationRegistry.destinations(
+            for: post, messagingSend: true, inMailCompose: true, collectionsAvailable: true,
+            access: .unavailable("Check failed")).isEmpty,
+            "a failed check does not even offer a save for an unestablished id")
+    }
+
+    func testPostGateOnlyPublicServerCopyIsALink() {
+        func server(_ visibility: PostVisibility) -> SocialPost {
+            SocialPost(id: "p1", author: nil, createdAt: Date(), editedAt: nil, feed: nil,
+                       text: "Hi", kind: .text, visibility: visibility, audience: nil,
+                       media: [], link: nil, module: nil, glowColour: nil,
+                       engagement: PostEngagement(liked: false, saved: false, reposted: false,
+                           viewerReaction: nil, likeCount: 0, replyCount: 0, repostCount: 0,
+                           quoteCount: 0, reactionCount: 0))
+        }
+        XCTAssertEqual(PostSharing.access(serverPost: server(.public)), .link)
+        XCTAssertTrue(PostSharing.access(serverPost: server(.followers)).isKnownRestriction)
+        XCTAssertTrue(PostSharing.access(serverPost: server(.private)).isKnownRestriction)
+        XCTAssertFalse(PostSharing.access(serverPost: server(.unknown)).allowsLink)
+        XCTAssertFalse(PostSharing.access(serverPost: server(.unknown)).isKnownRestriction)
+        XCTAssertFalse(PostSharing.access(serverPost: nil).allowsLink)
+    }
+
+    func testMyIdentityIsRealOrNothing() {
+        XCTAssertFalse(SharePayload.route(.me).access.allowsLink)
+        XCTAssertFalse(SharePayload.from(.profile("me")).access.allowsLink)
+        XCTAssertFalse(SharePayload.myIdentity(handle: "@me", displayName: nil, avatarURL: nil).access.allowsLink)
+        XCTAssertFalse(SharePayload.myIdentity(handle: " ", displayName: nil, avatarURL: nil).access.allowsLink)
+        let own = SharePayload.myIdentity(handle: "@andrei", displayName: "Andrei", avatarURL: nil)
+        XCTAssertEqual(SharePayload.route(.me, ownIdentity: own).canonicalURL.absoluteString,
+                       "https://modula.digital/profile/andrei")
+        XCTAssertEqual(SharePayload.from(.profile("me"), ownIdentity: own).title, "Andrei")
+        let bad = SharePayload.from(.link("not a link"))
+        XCTAssertFalse(bad.access.allowsLink)
+        XCTAssertTrue(ShareDestinationRegistry.destinations(
+            for: bad, messagingSend: true, inMailCompose: true, collectionsAvailable: true).isEmpty)
+        XCTAssertFalse(SharePayload.webLink(URL(string: "modula://post/1")!).access.allowsLink)
+    }
+
+    func testUnknownStoryFailsClosed() {
+        for raw in [nil, "", "everyone", "something-new"] as [String?] {
+            XCTAssertEqual(StoryAudience(parsing: raw), .unknown)
+            XCTAssertFalse(StoryAudience(parsing: raw).shareAccess.allowsLink)
+        }
+        XCTAssertEqual(StoryAudience(parsing: "public").shareAccess, .link)
+        XCTAssertTrue(StoryAudience(parsing: "followers").shareAccess.isKnownRestriction)
+        XCTAssertTrue(StoryAudience(parsing: "close").shareAccess.isKnownRestriction)
+        XCTAssertFalse(StoryPublishAudience.known.contains("unknown"))
+    }
+
+    func testProductShareOnlyPublishedRecordsKindTrue() {
+        func product(kind: String = "plugin", version: String? = "1.0.0",
+                     status: String = "published", beta: String? = nil,
+                     name: String = "Real", id: String = "real.id") -> CatalogueProduct {
+            CatalogueProduct(moduleId: id, productKind: kind, name: name, description: "",
+                             publisherId: "p", publisherName: "Pub", latestVersion: version,
+                             status: status, installable: true, platforms: [],
+                             betaClassification: beta, installability: nil)
+        }
+        XCTAssertNil(ProductShare.payload(nil))
+        XCTAssertNil(ProductShare.payload(product(version: nil)))
+        XCTAssertNil(ProductShare.payload(product(version: " ")))
+        XCTAssertNil(ProductShare.payload(product(beta: "local-development")))
+        XCTAssertNil(ProductShare.payload(product(status: "planned")))
+        XCTAssertNil(ProductShare.payload(product(status: "coming-soon")))
+        XCTAssertNil(ProductShare.payload(product(name: "")))
+        XCTAssertNil(ProductShare.payload(product(id: "")))
+        XCTAssertEqual(ProductShare.payload(product())?.kind, .plugin)
+        XCTAssertEqual(ProductShare.payload(product(kind: "browser-extension"))?.kind, .browserExtension)
+        XCTAssertEqual(ProductShare.payload(product(kind: "browser-extension"))?.kindTitle, "Browser extension")
+        XCTAssertEqual(ProductShare.payload(product(kind: "power-up"))?.kindTitle, "Power-Up")
+        XCTAssertEqual(ProductShare.payload(product(kind: "widgets"))?.kind, .widget)
+        XCTAssertEqual(ProductShare.payload(product(kind: "connector"))?.kind, .connector)
+        XCTAssertEqual(ProductShare.payload(product(kind: "games"))?.kind, .game)
+        XCTAssertEqual(ProductShare.payload(product(kind: "sound-pack"))?.kindTitle, "Sound Pack")
+        XCTAssertFalse(SharePayload.route(.productHub(.module("x", .overview))).access.allowsLink)
+    }
+
+    func testShareSheetAXFitScrollsInsteadOfClipping() {
+        let full = ShareSheetLayout.Content(postPillCount: 2, linkActionCount: 4)
+        // Normal text hugs its content on ordinary phones: no scroll, no void.
+        XCTAssertNil(ShareSheetLayout.scrollViewport(.large, full, screenHeight: 852))
+        XCTAssertNil(ShareSheetLayout.scrollViewport(.large, full, screenHeight: 667))
+        // Large accessibility text on a small phone scrolls in bounds.
+        let viewport = ShareSheetLayout.scrollViewport(.accessibility5, full, screenHeight: 667)
+        XCTAssertNotNil(viewport)
+        XCTAssertLessThanOrEqual(viewport ?? 0, ShareSheetLayout.maximumViewport(screenHeight: 667))
+        // Every size on every phone: fits, or a bounded viewport exists.
+        for size in DynamicTypeSize.allCases {
+            for screen in [667.0, 852.0, 932.0] {
+                let estimated = ShareSheetLayout.estimatedHeight(size, full)
+                let maximum = ShareSheetLayout.maximumViewport(screenHeight: screen)
+                if estimated <= maximum {
+                    XCTAssertNil(ShareSheetLayout.scrollViewport(size, full, screenHeight: screen))
+                } else {
+                    XCTAssertEqual(ShareSheetLayout.scrollViewport(size, full, screenHeight: screen), maximum)
+                }
+            }
+        }
+        let rails = [DynamicTypeSize.accessibility1, .accessibility2, .accessibility3,
+                     .accessibility4, .accessibility5].map(ShareSheetLayout.peopleHeight)
+        XCTAssertEqual(rails, rails.sorted())
+        XCTAssertLessThan(rails.first ?? 0, rails.last ?? 0)
     }
 
     func testPeoplePickerSelectionSemantics() {

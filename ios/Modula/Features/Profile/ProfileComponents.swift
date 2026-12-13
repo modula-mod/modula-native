@@ -3728,6 +3728,7 @@ struct ProfileLinkPreviewMenu: ViewModifier {
     let url: URL?
     let app: AppEnvironment
     let open: () -> Void
+    @State private var shareItem: ShareSheetItem?
 
     func body(content: Content) -> some View {
         if let url {
@@ -3737,13 +3738,16 @@ struct ProfileLinkPreviewMenu: ViewModifier {
                     UIPasteboard.general.url = url
                     HapticEngine.shared.play(.success)
                 }
-                ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+                Button { shareItem = ShareSheetItem(.webLink(url)) } label: {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
             } preview: {
                 ModulaRichLinkCard(url: url)
                     .environment(app)
                     .frame(width: 320)
                     .padding(12)
             }
+            .modulaShareSheet(item: $shareItem)
         } else {
             content
         }

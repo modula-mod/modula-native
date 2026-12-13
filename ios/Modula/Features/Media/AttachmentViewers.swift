@@ -31,6 +31,9 @@ struct AttachmentViewerRouter: View {
     /// Round 11: shown under each photo in the viewer (usually the post's text). A photo's own
     /// alt text wins when it has one.
     var caption: String? = nil
+    /// Blocked unless the caller establishes the audience: a post
+    /// attachment carries its post, the person's own mail is established.
+    var shareGate: ShareGate = .blocked
     var onDismiss: () -> Void
 
     var body: some View {
@@ -41,16 +44,16 @@ struct AttachmentViewerRouter: View {
             let pages = imageGallery.filter { ($0.kind == .image || $0.kind == .video) && $0.isAvailable }
             let gallery = pages.contains(where: { $0.id == attachment.id }) ? pages : [attachment]
             ModulaMediaViewer(
-                items: gallery.map { Self.viewerItem($0, caption: caption) },
+                items: gallery.map { Self.viewerItem($0, caption: caption, shareGate: shareGate) },
                 initialID: attachment.id,
                 onDismiss: onDismiss
             )
         case .video:
-            ModulaVideoViewer(attachment: attachment, onDismiss: onDismiss)
+            ModulaVideoViewer(attachment: attachment, shareGate: shareGate, onDismiss: onDismiss)
         case .pdf:
-            ModulaPDFViewer(attachment: attachment, onDismiss: onDismiss)
+            ModulaPDFViewer(attachment: attachment, shareGate: shareGate, onDismiss: onDismiss)
         case .document:
-            ModulaDocumentPreview(attachment: attachment, onDismiss: onDismiss)
+            ModulaDocumentPreview(attachment: attachment, shareGate: shareGate, onDismiss: onDismiss)
         case .audio:
             ModulaAudioViewer(attachment: attachment, onDismiss: onDismiss)
                 .modulaPullDownToDismiss(onDismiss)
@@ -70,7 +73,7 @@ struct AttachmentViewerRouter: View {
 }
 
 extension AttachmentViewerRouter {
-    static func viewerItem(_ attachment: ModulaAttachment, caption: String?) -> ModulaMediaViewerItem {
+    static func viewerItem(_ attachment: ModulaAttachment, caption: String?, shareGate: ShareGate = .blocked) -> ModulaMediaViewerItem {
         let alt = attachment.accessibilityDescription?.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = (alt?.isEmpty == false) ? alt : caption
         let source: ModulaMediaViewerSource?
@@ -84,7 +87,8 @@ extension AttachmentViewerRouter {
             title: attachment.displayName,
             source: source,
             accessibilityDescription: attachment.accessibilityLabel,
-            caption: text
+            caption: text,
+            shareGate: shareGate
         )
     }
 }
@@ -92,6 +96,7 @@ extension AttachmentViewerRouter {
 struct ModulaVideoViewer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let attachment: ModulaAttachment
+    var shareGate: ShareGate = .blocked
     var onDismiss: () -> Void
     @State private var controller = ModulaVideoPlaybackController()
     @State private var download = AttachmentDownloadModel()
@@ -165,7 +170,7 @@ struct ModulaVideoViewer: View {
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { chromeHidden.toggle() }
                     }
                     .overlay(alignment: .bottom) {
-                        if !chromeHidden { ModulaFullscreenVideoControls(controller: controller, title: attachment.displayName, onDocked: onDismiss) }
+                        if !chromeHidden { ModulaFullscreenVideoControls(controller: controller, title: attachment.displayName, shareGate: shareGate, onDocked: onDismiss) }
                     }
                     .onAppear {
                         controller.autoplayAllowed = false
@@ -233,6 +238,7 @@ struct ModulaVideoViewer: View {
 
 struct ModulaPDFViewer: View {
     let attachment: ModulaAttachment
+    var shareGate: ShareGate = .blocked
     var onDismiss: () -> Void
     @State private var download = AttachmentDownloadModel()
     @State private var startPage: Int?
@@ -242,7 +248,7 @@ struct ModulaPDFViewer: View {
         Group {
             switch download.state {
             case .downloaded(let url):
-                ModulaPDFImmersiveReader(url: url, key: attachment.id, title: attachment.displayName, startPage: startPage, onDismiss: onDismiss)
+                ModulaPDFImmersiveReader(url: url, key: attachment.id, title: attachment.displayName, startPage: startPage, shareGate: shareGate, onDismiss: onDismiss)
             case .downloading, .notDownloaded:
                 ZStack { Color.black.ignoresSafeArea(); ProgressView("Preparing PDF…").tint(.white).foregroundStyle(.white) }
             case .failed(let message):
@@ -335,7 +341,9 @@ private struct PDFKitView: UIViewRepresentable {
 
 struct ModulaDocumentPreview: View {
     let attachment: ModulaAttachment
+    var shareGate: ShareGate = .blocked
     var onDismiss: () -> Void
+    @State private var shareItem: ShareSheetItem?
     @State private var download = AttachmentDownloadModel()
     @Environment(AppEnvironment.self) private var app
 
@@ -364,11 +372,21 @@ struct ModulaDocumentPreview: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", action: onDismiss) }
-                if case .downloaded(let url) = download.state {
-                    ToolbarItem(placement: .primaryAction) { ShareLink(item: url) }
+                if case .downloaded(let url) = download.state, shareGate != .blocked {
+                    ToolbarItem(placement: .primaryAction) {
+                        // A file goes to the iOS sheet, but a post's file
+                        // only after the server post is established public.
+                        Button {
+                            PostSharing.run(shareGate, app: app, otherwise: { _ in
+                                shareItem = PostSharing.explanation(for: shareGate).map(ShareSheetItem.init)
+                            }) { _ = PostSharing.presentSystemSheet(items: [url]) }
+                        } label: { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("Share document")
+                    }
                 }
             }
         }
+        .modulaShareSheet(item: $shareItem)
         .task(id: attachment.id) { download.prepare(attachment, downloadsRemote: true, manager: app.attachmentDownloads) }
         .onDisappear { download.cancel(attachment.id) }
     }
@@ -544,7 +562,10 @@ final class RaiseToListenRouter {
 struct ModulaFullscreenVideoControls: View {
     let controller: ModulaVideoPlaybackController
     var title: String
+    var shareGate: ShareGate = .blocked
     var onDocked: () -> Void
+    @Environment(AppEnvironment.self) private var app
+    @State private var shareItem: ShareSheetItem?
     @State private var scrubbing: Double?
     @AppStorage("video.viewer.loop") private var loops = false
 
@@ -589,8 +610,12 @@ struct ModulaFullscreenVideoControls: View {
                     .frame(width: 44, height: 44)
                     .accessibilityLabel("AirPlay")
                 Spacer()
-                if let file = controller.currentURL, file.isFileURL {
-                    ShareLink(item: file) {
+                if let file = controller.currentURL, file.isFileURL, shareGate != .blocked {
+                    Button {
+                        PostSharing.run(shareGate, app: app, otherwise: { _ in
+                            shareItem = PostSharing.explanation(for: shareGate).map(ShareSheetItem.init)
+                        }) { _ = PostSharing.presentSystemSheet(items: [file]) }
+                    } label: {
                         Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Share video")
@@ -616,6 +641,7 @@ struct ModulaFullscreenVideoControls: View {
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, tint: .black.opacity(0.3))
         .padding(.horizontal, ModulaSpacing.sm).padding(.bottom, ModulaSpacing.sm)
         .transition(.opacity)
+        .modulaShareSheet(item: $shareItem)
     }
 
     private var aspect: CGFloat {

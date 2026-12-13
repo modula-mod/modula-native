@@ -222,7 +222,7 @@ struct ModulaPostContentRenderer: View {
             case .video(let value):
                 ModulaVideoSurface(attachment: value.attachment, coordinator: videoCoordinator) { onOpenAttachment(value.attachment) }
             case .pdf(let value):
-                ModulaPDFSurface(attachment: value.attachment, onOpen: { onOpenAttachment(value.attachment) }, embedded: embeddedAttachments)
+                ModulaPDFSurface(attachment: value.attachment, onOpen: { onOpenAttachment(value.attachment) }, embedded: embeddedAttachments, shareGate: .post(post.id))
             case .document(let value):
                 ModulaDocumentCard(attachment: value.attachment, onOpen: { onOpenAttachment(value.attachment) }, embedded: embeddedAttachments)
             case .audio(let value):
@@ -799,6 +799,7 @@ struct ModulaPDFSurface: View {
     var onOpen: () -> Void
     /// When true, sits flush inside a parent card (no second-card chrome).
     var embedded = false
+    var shareGate: ShareGate = .blocked
     @Environment(AppEnvironment.self) private var app
     @State private var download = AttachmentDownloadModel()
     @State private var reader: PDFReaderLaunch?
@@ -831,6 +832,7 @@ struct ModulaPDFSurface: View {
                 }
             },
             readingVersion: readingVersion,
+            shareGate: shareGate,
             onOpen: { page in
                 // Open our own immersive reader (zoom morph from the card); fall back to the host viewer.
                 if let fileURL { reader = PDFReaderLaunch(url: fileURL, page: page) }
@@ -850,7 +852,7 @@ struct ModulaPDFSurface: View {
         }
         .onDisappear { if reader == nil { download.cancel(attachment.id) } }
         .fullScreenCover(item: $reader, onDismiss: { readingVersion &+= 1 }) { launch in
-            let content = ModulaPDFImmersiveReader(url: launch.url, key: attachment.id, title: attachment.displayName, startPage: launch.page) { reader = nil }
+            let content = ModulaPDFImmersiveReader(url: launch.url, key: attachment.id, title: attachment.displayName, startPage: launch.page, shareGate: shareGate) { reader = nil }
             if reduceMotion {
                 content
             } else {

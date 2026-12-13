@@ -332,7 +332,8 @@ struct CommandCenterView: View {
         let outcome = CommandExecutor.execute(
             command,
             navigation: app.navigation,
-            signedIn: app.auth.isSignedIn
+            signedIn: app.auth.isSignedIn,
+            ownIdentity: app.ownIdentitySharePayload
         ) { presentation in
             app.navigation.presented = presentation
         }
@@ -707,7 +708,8 @@ struct CreateActionPicker: View {
         let outcome = CommandExecutor.execute(
             command,
             navigation: app.navigation,
-            signedIn: app.auth.isSignedIn
+            signedIn: app.auth.isSignedIn,
+            ownIdentity: app.ownIdentitySharePayload
         ) { presentation in
             app.navigation.presented = presentation
         }

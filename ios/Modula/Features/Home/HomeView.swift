@@ -1521,9 +1521,7 @@ struct HomeView: View {
             app.navigation.presented = .collectionPicker(postID: post.id)
             HapticEngine.shared.play(.contextOpen)
         case "copy-link":
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            HapticEngine.shared.play(.lightImpact)
-            app.navigation.flash("Link copied", symbol: "link")
+            PostSharing.copyLink(post, app: app)
         case "share":
             app.navigation.presented = .universalShare(.post(
                 id: post.id,

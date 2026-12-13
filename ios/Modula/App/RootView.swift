@@ -652,7 +652,7 @@ struct PresentationView: View {
             // The one sharing sheet, for shell routes too. A conversation
             // or a screen with no address says so there, instead of the
             // system sheet handing out a chat URL or the home page.
-            ModulaShareSheet(payload: .route(route))
+            ModulaShareSheet(payload: .route(route, ownIdentity: app.ownIdentitySharePayload))
                 .accessibilityIdentifier("share.sheet")
         case .appearancePicker(let route): AppearanceSettingsView(focus: route)
         case .activitySummary: ActivitySummarySheet()

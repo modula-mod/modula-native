@@ -204,7 +204,7 @@ struct ImmersivePostCard: View {
             .modulaGlassPresentation()
         }
         .fullScreenCover(item: $viewer) { item in
-            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText)) { viewer = nil }
+            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText), shareGate: .post(post.id)) { viewer = nil }
                 .environment(app)
                 .modulaZoomDestination(id: "viewer", namespace: viewerZoom, reduceMotion: calm)
         }
@@ -1121,7 +1121,7 @@ struct ImmersivePostCard: View {
         if let onContextAction { onContextAction(action); return }
         switch action.id {
         case "share": share()
-        case "copy-link": UIPasteboard.general.string = post.shareURL.absoluteString
+        case "copy-link": PostSharing.copyLink(post, app: app)
         case "save": onSave()
         case "save-collection": app.navigation.presented = .collectionPicker(postID: post.id)
         default: break

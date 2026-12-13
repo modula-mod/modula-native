@@ -197,8 +197,7 @@ struct ProfilePostGrid: View {
                 .contextMenu {
                     Button("Open post", systemImage: "arrow.up.forward.square") { onOpen(post) }
                     Button("Copy link", systemImage: "link") {
-                        UIPasteboard.general.url = ModulaShareLink.post(post.id)
-                        HapticEngine.shared.play(.success)
+                        PostSharing.copyLink(post, app: app)
                     }
                 } preview: {
                     ProfilePostPeek(post: post, tint: tint)

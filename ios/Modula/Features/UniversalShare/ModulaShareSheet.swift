@@ -1,4 +1,25 @@
 import SwiftUI
+import UIKit
+
+/// A share presented from inside another sheet, cover or menu, where the
+/// root presentation would be swallowed. Same sheet, same measured
+/// sizing, one door for every local caller.
+struct ShareSheetItem: Identifiable {
+    let id = UUID()
+    let payload: SharePayload
+    init(_ payload: SharePayload) { self.payload = payload }
+}
+
+extension View {
+    func modulaShareSheet(item: Binding<ShareSheetItem?>) -> some View {
+        sheet(item: item) { item in
+            Group {
+                ModulaSheet(sizing: .content()) { ModulaShareSheet(payload: item.payload) }
+            }
+            .modulaSheetStyle()
+        }
+    }
+}
 
 /// Share-sheet layout maths, pure so the tests can pin it. The sheet hugs
 /// its content (one measured detent, no medium/large void), the people
@@ -6,13 +27,30 @@ import SwiftUI
 /// it jumps or clips, and every size grows with Dynamic Type instead of
 /// clipping names. Supersedes the narrow clipping fix in #736.
 enum ShareSheetLayout {
+    /// Grows at every accessibility step, not one fixed rail: the caption
+    /// under the avatar is Dynamic Type text and would clip otherwise.
     static func peopleHeight(_ size: DynamicTypeSize) -> CGFloat {
-        if size.isAccessibilitySize { return 168 }
         switch size {
-        case .xLarge: return 112
-        case .xxLarge: return 120
-        case .xxxLarge: return 130
-        default: return 104
+        case .accessibility1: 168
+        case .accessibility2: 188
+        case .accessibility3: 212
+        case .accessibility4: 240
+        case .accessibility5: 272
+        case .xLarge: 112
+        case .xxLarge: 120
+        case .xxxLarge: 130
+        default: 104
+        }
+    }
+
+    static func peopleCellWidth(_ size: DynamicTypeSize) -> CGFloat {
+        switch size {
+        case .accessibility1: 92
+        case .accessibility2: 104
+        case .accessibility3: 118
+        case .accessibility4: 134
+        case .accessibility5: 152
+        default: 72
         }
     }
 
@@ -21,6 +59,82 @@ enum ShareSheetLayout {
     static func actionsAreRows(_ size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
 
     static func previewArt(_ size: DynamicTypeSize) -> CGFloat { size.isAccessibilitySize ? 64 : 52 }
+
+    /// What the column currently holds, so the fit decision is the real
+    /// sheet's shape rather than a hope about one phone.
+    struct Content: Equatable, Sendable {
+        var showsPreview = true
+        var showsPeople = true
+        var postPillCount = 0
+        var linkActionCount = 4
+        var showsSendBar = false
+        var showsPrivacy = false
+        var showsChecking = false
+    }
+
+    /// Text growth the fixed pieces must keep up with, deliberately
+    /// generous: over-estimating only means the sheet scrolls a little
+    /// sooner, under-estimating would clip an action off the screen.
+    static func textScale(_ size: DynamicTypeSize) -> CGFloat {
+        switch size {
+        case .xSmall, .small: 0.92
+        case .medium: 0.96
+        case .large: 1
+        case .xLarge: 1.1
+        case .xxLarge: 1.2
+        case .xxxLarge: 1.32
+        case .accessibility1: 1.55
+        case .accessibility2: 1.8
+        case .accessibility3: 2.05
+        case .accessibility4: 2.35
+        case .accessibility5: 2.7
+        @unknown default: 2.7
+        }
+    }
+
+    static func estimatedHeight(_ size: DynamicTypeSize, _ content: Content) -> CGFloat {
+        let scale = textScale(size)
+        var height: CGFloat = 16 + 38 * scale // padding + header
+        if content.showsPreview {
+            height += 14 + max(previewArt(size), 78 * scale) + 24
+        }
+        if content.showsChecking { height += 14 + 44 * scale }
+        if content.showsPrivacy { height += 14 + 92 * scale }
+        if content.showsPeople {
+            height += 14 + 48 * scale + 8 + peopleHeight(size)
+        }
+        if content.postPillCount > 0 {
+            // Pills wrap to a column when they cannot sit side by side.
+            let pill = 44 * scale
+            height += 10 + (actionsAreRows(size)
+                ? pill * CGFloat(content.postPillCount) + 8 * CGFloat(max(0, content.postPillCount - 1))
+                : pill)
+        }
+        if content.linkActionCount > 0 {
+            height += 10 + (actionsAreRows(size)
+                ? (62 * scale) * CGFloat(content.linkActionCount)
+                    + 4 * CGFloat(max(0, content.linkActionCount - 1))
+                : 88 * max(1, scale * 0.9))
+        }
+        if content.showsSendBar { height += 14 + 58 * scale }
+        return height
+    }
+
+    /// The tallest a measured sheet may be on this screen, leaving the
+    /// drag indicator, home indicator and a visible strip of the page.
+    static func maximumViewport(screenHeight: CGFloat) -> CGFloat {
+        max(320, screenHeight - 96)
+    }
+
+    /// Nil when the column fits and hugs its content with no void; a
+    /// bounded viewport when it does not, and then the column scrolls
+    /// inside it so every action stays reachable at every text size.
+    static func scrollViewport(_ size: DynamicTypeSize, _ content: Content,
+                               screenHeight: CGFloat) -> CGFloat? {
+        let estimated = estimatedHeight(size, content)
+        let maximum = maximumViewport(screenHeight: screenHeight)
+        return estimated <= maximum ? nil : maximum
+    }
 }
 
 /// THE sharing sheet. Every content share in Modula — identity, post,
@@ -127,12 +241,78 @@ struct ModulaShareSheet: View {
     private var hasRecipients: Bool { canMessage && !selectedKeys.isEmpty }
     private var canSend: Bool { hasRecipients && !sending }
 
+    private var layoutContent: ShareSheetLayout.Content {
+        ShareSheetLayout.Content(
+            showsPreview: !searchFocused,
+            showsPeople: access.allowsLink && canMessage,
+            postPillCount: (canRepost ? 1 : 0) + (canSaveToCollection ? 1 : 0),
+            linkActionCount: access.allowsLink && selectedKeys.isEmpty
+                ? 2 + (has(.qr) ? 1 : 0) + (has(.inMail) ? 1 : 0) : 0,
+            showsSendBar: access.allowsLink && !selectedKeys.isEmpty,
+            showsPrivacy: access.reason != nil,
+            showsChecking: access == .checking)
+    }
+
     var body: some View {
-        // Intrinsic height, no ScrollView and no navigation bar: the
-        // measured .content detent is exactly this column, so there is no
-        // clipped first detent and no void to pull up into. Search focus
-        // folds the preview away, so the keyboard cannot bury the people
-        // or the actions.
+        // Intrinsic height and no navigation bar while the column fits:
+        // the measured .content detent is exactly this column, so there
+        // is no clipped first detent and no void to pull up into. When
+        // the estimated column is taller than this screen can show
+        // (accessibility text sizes, small phones) the same column
+        // scrolls inside a bounded viewport instead of being capped
+        // with its actions unreachable. Search focus folds the preview
+        // away, so the keyboard cannot bury the people or the actions.
+        Group {
+            if let viewport = ShareSheetLayout.scrollViewport(
+                dynamicTypeSize, layoutContent, screenHeight: UIScreen.main.bounds.height) {
+                ScrollView { column }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: viewport)
+                    .accessibilityIdentifier("share.scroll")
+            } else {
+                column
+            }
+        }
+        .task { await loadPeople() }
+        .task(id: query) { await search() }
+        .onChange(of: audience.map(\.key)) { _, _ in remember(audience) }
+        .sheet(isPresented: $showCode) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ModulaCodeView(subject: codeSubject ?? ModulaCodeSubject(payload: payload)) { showCode = false }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showCollectionPicker) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if case .post(let id, _, _, _) = payload {
+                        CollectionPicker(postID: id)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showPeoplePicker) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    PeoplePicker(mode: .inMail, selectionLimit: 1, supplied: suggestions + searchPeople) { people in
+                        guard let person = people.first else { return }
+                        var draft = ShareCoordinator.inMailPrefill(for: payload)
+                        draft.toHandle = person.handle ?? person.id
+                        app.inMail.draft = draft
+                        dismiss()
+                        app.navigation.open(.messages(.inMail(.compose)))
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .accessibilityIdentifier("share.universal")
+    }
+
+    private var column: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
             if !searchFocused {
@@ -151,6 +331,10 @@ struct ModulaShareSheet: View {
             case .restricted(let why):
                 privacyState(why)
                 if canSaveToCollection { actionRows }
+            case .unavailable(let why):
+                // Nothing established, so nothing offered — not even a
+                // save for an id that may not exist.
+                privacyState(why)
             case .link:
                 if canMessage { peopleSection }
                 if selectedKeys.isEmpty {
@@ -166,46 +350,6 @@ struct ModulaShareSheet: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task { await loadPeople() }
-        .task(id: query) { await search() }
-        .onChange(of: audience.map(\.key)) { _, _ in remember(audience) }
-        .sheet(isPresented: $showCode) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
-                    ModulaCodeView(subject: codeSubject ?? ModulaCodeSubject(payload: payload)) { showCode = false }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(isPresented: $showCollectionPicker) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
-                    if case .post(let id, _, _, _) = payload {
-                        CollectionPicker(postID: id)
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(isPresented: $showPeoplePicker) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
-                    PeoplePicker(mode: .inMail, selectionLimit: 1) { people in
-                        guard let person = people.first else { return }
-                        var draft = ShareCoordinator.inMailPrefill(for: payload)
-                        draft.toHandle = person.handle ?? person.id
-                        app.inMail.draft = draft
-                        dismiss()
-                        app.navigation.open(.messages(.inMail(.compose)))
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .accessibilityIdentifier("share.universal")
     }
 
     private var header: some View {
@@ -254,10 +398,11 @@ struct ModulaShareSheet: View {
             if visiblePeople.isEmpty {
                 Text(emptyPeopleCopy)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: ShareSheetLayout.peopleHeight(dynamicTypeSize), alignment: .topLeading)
-                    .padding(.top, 8)
                     .accessibilityIdentifier("share.people.empty")
             } else {
                 // Enhancements-50: dense horizontal people row (avatar + name, check badge).
@@ -306,10 +451,10 @@ struct ModulaShareSheet: View {
                     .scaleEffect(on && !reduceMotion ? 0.94 : 1)
                 Text(person.displayName)
                     .font(.caption)
-                    .foregroundStyle(on ? .primary : .secondary)
+                    .foregroundStyle(on ? palette.primary : palette.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                    .frame(width: 72)
+                    .frame(width: ShareSheetLayout.peopleCellWidth(dynamicTypeSize))
             }
             .padding(.horizontal, ModulaSpacing.hairline)
             .contentShape(Rectangle())
@@ -378,6 +523,7 @@ struct ModulaShareSheet: View {
         TextField("Write a message", text: $note, axis: .vertical)
             .lineLimit(1...3)
             .textFieldStyle(.plain)
+            .foregroundStyle(palette.primary)
             .focused($noteFocused)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -481,7 +627,16 @@ struct ModulaShareSheet: View {
     /// Post-only, real actions as quiet pills above the link row, so the
     /// four link actions keep their balance on every kind of content.
     private var postExtras: some View {
-        HStack(spacing: 8) {
+        // Side by side while they fit, a column when they do not: a
+        // non-wrapping row squeezed "Save to collection" off the sheet
+        // at accessibility sizes.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { pills; Spacer(minLength: 0) }
+            VStack(alignment: .leading, spacing: 8) { pills }
+        }
+    }
+
+    @ViewBuilder private var pills: some View {
             if canRepost, let post {
                 let reposted = app.postActions.resolved(post).reposted
                 extraPill(reposted ? "Reposted" : "Repost", "arrow.2.squarepath", on: reposted) {
@@ -496,14 +651,13 @@ struct ModulaShareSheet: View {
                 }
                 .accessibilityIdentifier("share.destination.saveToCollection")
             }
-            Spacer(minLength: 0)
-        }
     }
 
     private func extraPill(_ title: String, _ symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(on ? accent : palette.primary)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 40)
@@ -522,16 +676,9 @@ struct ModulaShareSheet: View {
         // code or a message. Followers-only, private, unknown and a failed
         // check all fail closed in plain words.
         if case .post(let id, _, _, _) = payload, post == nil {
-            post = try? await app.postActions.loadPost(id: id)
-            switch post?.visibility {
-            case .public: resolvedAccess = .link
-            case .followers:
-                resolvedAccess = .restricted("This post is for followers only, so Modula will not turn it into a link or a QR code.")
-            case .private:
-                resolvedAccess = .restricted("This post is private, so Modula will not turn it into a link or a QR code.")
-            case .unknown, nil:
-                resolvedAccess = .restricted("Modula could not check who can see this post, so no link was made.")
-            }
+            let checked = await PostSharing.checked(postID: id, app: app)
+            post = checked.post
+            resolvedAccess = checked.access
         }
         guard access.allowsLink else { peopleLoaded = true; return }
         await app.messaging.loadInboxIfNeeded()
@@ -759,7 +906,7 @@ private struct ShareHeroPreview: View {
                 HStack(spacing: 6) {
                     Image(systemName: payload.kind.symbol)
                         .font(.caption2.weight(.bold)).foregroundStyle(palette.secondary)
-                    Text(payload.kind.title.uppercased())
+                    Text(payload.kindTitle.uppercased())
                         .font(.caption2.weight(.bold)).tracking(0.8)
                         .foregroundStyle(palette.secondary)
                 }
@@ -781,7 +928,7 @@ private struct ShareHeroPreview: View {
         .overlay(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
             .strokeBorder(palette.separator, lineWidth: 0.5))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Share preview, \(payload.kind.title), \(payload.title)")
+        .accessibilityLabel("Share preview, \(payload.kindTitle), \(payload.title)")
         .accessibilityIdentifier("share.preview")
     }
 
@@ -892,6 +1039,9 @@ struct PeoplePickerPerson: Identifiable, Hashable, Sendable {
 struct PeoplePicker: View {
     var mode: PeoplePickerMode
     var selectionLimit: Int = 1
+    /// People the presenting sheet already fetched, so In-Mail never
+    /// opens empty just because Discover was not loaded first.
+    var supplied: [DiscoverPerson] = []
     var onSelect: ([PeoplePickerPerson]) -> Void
 
     @Environment(AppEnvironment.self) private var app
@@ -906,7 +1056,8 @@ struct PeoplePicker: View {
         // Reuse Discover/profile search surfaces — no new people API.
         let fromList = app.discover.people.items
         let fromDashboard = app.discover.trending.dashboard?.people ?? []
-        let merged = fromList.isEmpty ? fromDashboard : fromList
+        var seen = Set<String>()
+        let merged = (supplied + fromList + fromDashboard).filter { seen.insert($0.id).inserted }
         let mapped = merged.map {
             PeoplePickerPerson(id: $0.id, displayName: $0.displayName, handle: $0.handle, avatarURL: $0.avatarURL)
         }

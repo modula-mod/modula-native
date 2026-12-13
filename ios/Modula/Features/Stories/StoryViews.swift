@@ -901,7 +901,7 @@ struct StoryViewer: View {
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .fullScreenCover(item: $expandedVideo) { attachment in
-            AttachmentViewerRouter(attachment: attachment, onDismiss: { expandedVideo = nil })
+            AttachmentViewerRouter(attachment: attachment, shareGate: item?.audience == .everyone ? .established : .blocked, onDismiss: { expandedVideo = nil })
         }
         .confirmationDialog("Mute \(item?.author.displayName ?? "this person")?", isPresented: $confirmMute, titleVisibility: .visible) {
             Button("Mute", role: .destructive) {
@@ -1614,8 +1614,8 @@ struct StoryViewer: View {
         app.navigation.presented = .universalShare(.content(.init(
             kind: .story, title: "\(item.author.displayName)’s story",
             subtitle: item.text, url: ModulaShareLink.story(item.id),
-            imageURL: item.media?.posterURL ?? (item.kind == .image ? item.media?.url : nil), access: item.audience == .everyone ? .link
-                : .restricted("This story was shared with a smaller audience, so Modula will not turn it into a link or a QR code."))))
+            imageURL: item.media?.posterURL ?? (item.kind == .image ? item.media?.url : nil),
+            access: item.audience.shareAccess)))
         if !reduceMotion { HapticEngine.shared.play(.selection) }
     }
 

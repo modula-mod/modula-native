@@ -164,6 +164,7 @@ struct ModulaPDFInlineCarousel: View {
     var onRetry: () -> Void = {}
     /// Bumped by the host when the reader closes so "Continue reading" refreshes.
     var readingVersion = 0
+    var shareGate: ShareGate = .blocked
     var onOpen: (Int) -> Void
 
     @State private var pageCount = 0
@@ -368,7 +369,12 @@ struct ModulaPDFInlineCarousel: View {
                 if let fileURL {
                     ModulaGlassGroup(spacing: 6) {
                         HStack(spacing: 6) {
-                            ShareLink(item: fileURL) {
+                            if shareGate != .blocked {
+                            Button {
+                                PostSharing.run(shareGate, app: app) {
+                                    _ = PostSharing.presentSystemSheet(items: [fileURL])
+                                }
+                            } label: {
                                 Image(systemName: "arrow.down.to.line")
                                     .font(.system(size: 15, weight: .semibold))
                                     .frame(width: 34, height: 34)
@@ -378,6 +384,7 @@ struct ModulaPDFInlineCarousel: View {
                             .modulaGlass(in: Circle(), specular: true)
                             .accessibilityLabel("Save or share PDF")
                             .accessibilityIdentifier("pdf.inline.save")
+                            }
                             Button { onOpen(PDFCarouselMath.pageIndex(forSlide: currentSlide) ?? 0) } label: {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                                     .font(.system(size: 14, weight: .semibold))

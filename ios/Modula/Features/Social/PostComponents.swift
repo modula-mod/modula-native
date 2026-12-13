@@ -460,7 +460,7 @@ struct PostBody: View {
                     }
                 // Rich preview for the first web link when the post has no structured link card.
                 if post.link == nil, !post.hasMedia, let url = ModulaLinkDetector.firstWebURL(in: ModulaRichText.redactingHiddenContent(in: text)) {
-                    ModulaRichLinkCard(url: url)
+                    ModulaRichLinkCard(url: url, shareGate: .post(post.id))
                         .environment(\.openURL, OpenURLAction { ModulaLinkRouter.handle($0, source: linkSourceResolvingTap()) })
                 }
                 if allowsCollapse && text.count > collapseThreshold {
@@ -1056,9 +1056,7 @@ struct SharedFeedPostCard: View {
             app.navigation.presented = .collectionPicker(postID: post.id)
             HapticEngine.shared.play(.contextOpen)
         case "copy-link":
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            HapticEngine.shared.play(.lightImpact)
-            app.navigation.flash("Link copied", symbol: "link")
+            PostSharing.copyLink(post, app: app)
         case "share":
             app.navigation.presented = .universalShare(.post(
                 id: post.id, authorName: post.author?.displayName, excerpt: post.text, hasMedia: !post.media.isEmpty

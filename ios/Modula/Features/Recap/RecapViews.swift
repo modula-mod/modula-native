@@ -48,6 +48,7 @@ struct RecapViewerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selection = 0
     @State private var shareImage: UIImage?
+    @State private var shareItem: ShareSheetItem?
 
     private var recap: YearRecap? { app.recap.recap }
     private var year: Int { app.recap.currentYear }
@@ -69,6 +70,9 @@ struct RecapViewerView: View {
                 failedView(message)
             }
         }
+        // Presented from this full-screen viewer, not the root: a root
+        // sheet can be swallowed behind the cover.
+        .modulaShareSheet(item: $shareItem)
         .task { await app.recap.loadIfNeeded(year: year) }
     }
 
@@ -204,8 +208,8 @@ struct RecapViewerView: View {
             }
             if let url = recap.shareURL {
                 Button {
-                    app.navigation.presented = .universalShare(.content(.init(
-                        kind: .link, title: "Your year in review", url: url)))
+                    shareItem = ShareSheetItem(.content(.init(
+                        kind: .link, title: "Your year in review", url: url, access: .link)))
                 } label: {
                     Label("Share review", systemImage: "link")
                         .font(.subheadline.weight(.semibold))

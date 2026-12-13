@@ -245,6 +245,13 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         ModulaShareLink.profile(routeID)
     }
 
+    /// Identity art shares the identity's canonical address, never the
+    /// raw media URL.
+    func mediaSharePayload(title: String, imageURL: URL?) -> SharePayload {
+        .content(.init(kind: .media, title: title, subtitle: displayName,
+                       url: shareURL, imageURL: imageURL, access: .link))
+    }
+
     var publicLinks: [ProfileLink] {
         var items = links.filter { ProfileFieldPrivacy.isPublic($0.visibility) }
         if let website, ProfileFieldPrivacy.isPublic(website.visibility), !items.contains(where: { $0.id == website.id }) {

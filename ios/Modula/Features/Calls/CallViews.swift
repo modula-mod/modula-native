@@ -1226,7 +1226,10 @@ struct CallsContact: Identifiable, Hashable {
               first.isLetter, first.isASCII else { return "#" }
         return String(first).uppercased()
     }
-    var profileLink: URL? { handle.isEmpty ? nil : URL(string: "https://modula.digital/@\(handle)") }
+    var profileLink: URL? { handle.isEmpty ? nil : ModulaShareLink.profile(handle) }
+    var sharePayload: SharePayload? {
+        handle.isEmpty ? nil : .profile(identity: handle, displayName: name, handle: handle, avatarURL: avatarURL)
+    }
 }
 
 @MainActor
@@ -1912,8 +1915,8 @@ struct CallsContactMenu: View {
         if !contact.handle.isEmpty {
             Button("Copy Handle", systemImage: "doc.on.doc") { CallsActions.copyHandle(contact, app: app) }
         }
-        if let link = contact.profileLink {
-            ShareLink(item: link, subject: Text(contact.name), message: Text("\(contact.name) on Modula")) {
+        if let payload = contact.sharePayload {
+            Button { app.navigation.presented = .universalShare(payload) } label: {
                 Label("Share Contact", systemImage: "square.and.arrow.up")
             }
         }
@@ -2218,6 +2221,7 @@ struct CallsMyCardQRSheet: View {
     let link: URL
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @State private var shareItem: ShareSheetItem?
 
     var body: some View {
         NavigationStack {
@@ -2229,7 +2233,9 @@ struct CallsMyCardQRSheet: View {
                         Text("@\(handle)").foregroundStyle(.secondary)
                         if let callID { Text("Call ID \(CallsKeypadFormat.format(callID))").font(.subheadline.weight(.semibold)) }
                     }
-                    ShareLink(item: link, subject: Text(name), message: Text("Call me on Modula: @\(handle)")) {
+                    Button {
+                        shareItem = ShareSheetItem(.myIdentity(handle: handle, displayName: name, avatarURL: nil))
+                    } label: {
                         Label("Share My Card", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.modulaPrimary)
@@ -2245,6 +2251,7 @@ struct CallsMyCardQRSheet: View {
                 .padding(.top, 12)
                 .padding(.bottom, 24)
             }
+            .modulaShareSheet(item: $shareItem)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button { dismiss() } label: {
@@ -2334,6 +2341,7 @@ struct CallsContactCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmBlock = false
     @State private var showsAllCalls = false
+    @State private var shareItem: ShareSheetItem?
 
     private var recents: [CallRecord] {
         app.calls.recents.filter { $0.conversationID == contact.conversationID || $0.other.id == contact.personID }
@@ -2471,8 +2479,8 @@ struct CallsContactCard: View {
             }
             row("View Identity", "person.crop.circle") { navigate { CallsActions.profile(contact, app: app) } }
             if !contact.handle.isEmpty { row("Copy Handle", "doc.on.doc") { CallsActions.copyHandle(contact, app: app) } }
-            if let link = contact.profileLink {
-                ShareLink(item: link, subject: Text(contact.name), message: Text("\(contact.name) on Modula")) {
+            if let payload = contact.sharePayload {
+                Button { shareItem = ShareSheetItem(payload) } label: {
                     rowLabel("Share Contact", "square.and.arrow.up")
                 }
                 .buttonStyle(.plain)
@@ -2485,6 +2493,7 @@ struct CallsContactCard: View {
                 row("Block \(contact.name)", "hand.raised") { confirmBlock = true }
             }
         }
+        .modulaShareSheet(item: $shareItem)
     }
 
     private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
@@ -4389,6 +4398,7 @@ struct ModulaNumberSheet: View {
     @State private var showsQR = false
     @State private var copied = false
     @State private var shareBounce = 0
+    @State private var shareItem: ShareSheetItem?
     @State private var qrBounce = 0
     @State private var revealSecret = false
     @State private var glow = false
@@ -4541,12 +4551,19 @@ struct ModulaNumberSheet: View {
                     withAnimation(reduceMotion ? nil : .snappy) { copied = false }
                 }
             }
-            ShareLink(item: store.shareLink, subject: Text("My Modula Number"),
-                      message: Text("Reach me on Modula: \(ModulaNumberStore.grouped(store.number))")) {
+            Button {
+                shareBounce += 1
+                shareItem = ShareSheetItem(.content(.init(
+                    kind: .link, title: "My Modula Number",
+                    subtitle: ModulaNumberStore.grouped(store.number),
+                    url: store.shareLink, access: .link)))
+            } label: {
                 actionLabel("Share", "square.and.arrow.up", bounce: shareBounce)
             }
             .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: .selection))
-            .simultaneousGesture(TapGesture().onEnded { shareBounce += 1 })
+            // A preview number is generated on this device and reaches
+            // nobody; it never becomes a shared link.
+            .disabled(isPreview)
             .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
             actionButton("QR", "qrcode", bounce: qrBounce) {
                 qrBounce += 1
@@ -4556,6 +4573,7 @@ struct ModulaNumberSheet: View {
         }
         .disabled(!store.enabled)
         .opacity(store.enabled ? 1 : 0.45)
+        .modulaShareSheet(item: $shareItem)
     }
 
     private func actionLabel(_ title: String, _ symbol: String, bounce: Int) -> some View {

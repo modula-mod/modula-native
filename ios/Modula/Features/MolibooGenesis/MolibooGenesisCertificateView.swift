@@ -393,7 +393,7 @@ struct MolibooGenesisCertificateView: View {
                         Button {
                             app.navigation.presented = .universalShare(.content(.init(
                                 kind: .moliboo, title: "Moliboo certificate",
-                                subtitle: "Registry verification", url: url)))
+                                subtitle: "Registry verification", url: url, access: .link)))
                         } label: {
                             Label("Share verification link", systemImage: "square.and.arrow.up")
                                 .font(.footnote.weight(.semibold))

@@ -61,7 +61,7 @@ struct PostDetailView: View {
             .modulaSheetStyle()
         }
         .fullScreenCover(item: $attachmentViewerItem) { item in
-            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText)) { attachmentViewerItem = nil }
+            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText), shareGate: .post(postID)) { attachmentViewerItem = nil }
         }
         .confirmationDialog("Delete this post?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Post", role: .destructive) {
@@ -428,15 +428,8 @@ struct PostDetailView: View {
             app.navigation.presented = .collectionPicker(postID: post.id)
             HapticEngine.shared.play(.contextOpen)
         case "copy-link":
-            // Not established public: the sheet explains, no link is copied.
-            if post.visibility == .public {
-                UIPasteboard.general.string = post.shareURL.absoluteString
-            } else {
-                app.navigation.presented = .universalShare(.post(
-                    id: post.id, authorName: post.author?.displayName,
-                    excerpt: post.text, hasMedia: !post.media.isEmpty))
-            }
-            HapticEngine.shared.play(.lightImpact)
+            // Server copy first; a cached public visibility is not proof.
+            PostSharing.copyLink(post, app: app)
         case "share":
             app.navigation.presented = .universalShare(.post(
                 id: post.id,

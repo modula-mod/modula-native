@@ -18,6 +18,13 @@ struct ModulaMediaViewerItem: Identifiable, Hashable, Sendable {
     let source: ModulaMediaViewerSource?
     let accessibilityDescription: String
     var allowsShare: Bool = true
+    /// No audience travelled with the media, no share door. A post
+    /// attachment carries its post; public identity art and the person's
+    /// own files are established.
+    var shareGate: ShareGate = .blocked
+    /// Established media with a canonical address (identity art) shares
+    /// that address in the shared sheet, never a raw media URL.
+    var sharePayload: SharePayload? = nil
     /// Round 11: caption under the media (post text or the photo's alt text). Never truncated:
     /// long captions scroll inside their panel.
     var caption: String? = nil
@@ -41,23 +48,30 @@ struct ModulaMediaViewerItem: Identifiable, Hashable, Sendable {
         source: ModulaMediaViewerSource?,
         accessibilityDescription: String,
         allowsShare: Bool = true,
-        caption: String? = nil
+        caption: String? = nil,
+        shareGate: ShareGate = .blocked,
+        sharePayload: SharePayload? = nil
     ) {
         self.id = id ?? "\(title)|\(String(describing: source))"
         self.title = title
         self.source = source
         self.accessibilityDescription = accessibilityDescription
         self.allowsShare = allowsShare
+        self.shareGate = shareGate
+        self.sharePayload = sharePayload
         let trimmed = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.caption = (trimmed?.isEmpty ?? true) ? nil : trimmed
     }
 
-    init(title: String, url: URL?, accessibilityDescription: String, allowsShare: Bool = true) {
+    init(title: String, url: URL?, accessibilityDescription: String, allowsShare: Bool = true,
+         shareGate: ShareGate = .blocked, sharePayload: SharePayload? = nil) {
         self.init(
             title: title,
             source: url.map(ModulaMediaViewerSource.remote),
             accessibilityDescription: accessibilityDescription,
-            allowsShare: allowsShare
+            allowsShare: allowsShare,
+            shareGate: shareGate,
+            sharePayload: sharePayload
         )
     }
 }
@@ -74,6 +88,8 @@ struct ModulaMediaViewerControls: View {
     var count: Int
     var shareURL: URL?
     var allowsShare: Bool
+    var shareGate: ShareGate = .blocked
+    var sharePayload: SharePayload? = nil
     var isVideo: Bool = false
     var caption: String? = nil
     /// True only once on-device analysis actually found text on this page:
@@ -82,7 +98,15 @@ struct ModulaMediaViewerControls: View {
     var onSelectText: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppEnvironment.self) private var app
     @State private var captionExpanded = false
+    @State private var shareItem: ShareSheetItem?
+
+    private func gated(_ perform: @escaping @MainActor () -> Void) {
+        PostSharing.run(shareGate, app: app, otherwise: { _ in
+            shareItem = PostSharing.explanation(for: shareGate).map(ShareSheetItem.init)
+        }, perform: perform)
+    }
 
     var body: some View {
         VStack {
@@ -100,24 +124,36 @@ struct ModulaMediaViewerControls: View {
                     }
                 }
                 Spacer()
-                if allowsShare, let shareURL {
-                    // Share, plus Save to Photos / Copy image (same permission as sharing).
+                if allowsShare, shareGate != .blocked, let shareURL {
+                    // Share, plus Save to Photos / Copy image (same checked
+                    // permission). Post media shares the post's canonical
+                    // address in the shared sheet, never the raw media URL;
+                    // only the person's own file, with no canonical address,
+                    // goes to the iOS sheet as a file.
                     Menu {
-                        ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                        if case .post(let id) = shareGate {
+                            Button {
+                                gated {
+                                    shareItem = ShareSheetItem(.content(.init(
+                                        kind: .media, title: title,
+                                        url: ModulaShareLink.post(id),
+                                        imageURL: isVideo ? nil : shareURL, access: .link)))
+                                }
+                            } label: { Label("Share", systemImage: "square.and.arrow.up") }
+                        } else if let sharePayload {
+                            Button { shareItem = ShareSheetItem(sharePayload) } label: {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                            }
+                        } else {
+                            ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                        }
                         if !isVideo {
-                            Button { Task { await ModulaImageActions.saveToPhotos(shareURL) } } label: {
+                            Button { gated { Task { await ModulaImageActions.saveToPhotos(shareURL) } } } label: {
                                 Label("Save to Photos", systemImage: "square.and.arrow.down")
                             }
-                            Button { Task { await ModulaImageActions.copy(shareURL) } } label: {
+                            Button { gated { Task { await ModulaImageActions.copy(shareURL) } } } label: {
                                 Label("Copy image", systemImage: "doc.on.doc")
                             }
-                        }
-                        Button {
-                            UIPasteboard.general.url = shareURL
-                            HapticEngine.shared.play(.success)
-                            ModulaToastCenter.shared.show("Link copied", symbol: "link")
-                        } label: {
-                            Label("Copy link", systemImage: "link")
                         }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
@@ -171,6 +207,7 @@ struct ModulaMediaViewerControls: View {
             }
         }
         .allowsHitTesting(true)
+        .modulaShareSheet(item: $shareItem)
         .onChange(of: index) { _, _ in captionExpanded = false }
     }
 
@@ -297,6 +334,8 @@ struct ModulaMediaViewer: View {
                     count: items.count,
                     shareURL: currentItem.url,
                     allowsShare: currentItem.allowsShare,
+                    shareGate: currentItem.shareGate,
+                    sharePayload: currentItem.sharePayload,
                     isVideo: currentItem.isVideo,
                     caption: currentItem.caption,
                     showsSelectText: liveTextAvailablePageID == currentItem.id,
