@@ -1688,7 +1688,7 @@ struct MascotProfileSettingsSection: View {
         } header: {
             Text("Profile Moliboo")
         } footer: {
-            Text("Your Moliboo’s DNA figure appears on your Profile. Long-press it there to open the Studio. Wardrobe dressing is not ready yet.")
+            Text("Your Moliboo’s DNA figure appears on your Profile. Long-press it there to open the Studio and wardrobe.")
         }
     }
 }

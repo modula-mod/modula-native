@@ -471,20 +471,30 @@ struct MolibooStickerSheet: View {
     }
 }
 
-/// The resident's Studio door (A0): their DNA figure, identity and
-/// certificate. Dressing a DNA resident does not exist yet and is said
-/// plainly — the old kind wardrobe is Andrei's legacy decision, never
-/// silently applied to this being, and a preview cannot be dressed here.
+/// The resident's Studio door: the real wardrobe (wearables V2A), identity
+/// and certificate. This wrapper owns scrolling, navigation, the store and
+/// the certificate; the content view itself is explicit values only. The
+/// old kind wardrobe is never applied to this being, and a catalogue
+/// preview cannot reach this view.
 struct MolibooResidentStudioView: View {
     let resident: MolibooGenesisCompanion
+    @State private var wardrobe = MolibooResidentWardrobeStore.shared
+    @State private var bounceToken = 0
+    private var family: String {
+        AliveMolibooResidentFigure.resolve(dna: resident.dna)?.rig.family ?? ""
+    }
     var body: some View {
         ScrollView {
-            VStack(spacing: ModulaSpacing.md) {
-                if let dna = resident.dna { MolibooGenesisDNAFigure(dna: dna, size: 180).frame(height: 220) }
-                Text(resident.displayName).font(.title2.weight(.bold))
-                Text(resident.isNamed ? "Yours · bonded" : "Not named yet · yours · bonded").foregroundStyle(.secondary)
-                Text("Wardrobe dressing for your DNA Moliboo is not ready yet. Nothing from the catalogue is put on them, and the figure above is still for now.")
-                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                MolibooResidentWardrobeContent(
+                    companion: resident,
+                    outfit: wardrobe.outfit(registryID: resident.registryID, family: family),
+                    scene: wardrobe.scene(registryID: resident.registryID),
+                    bounceToken: bounceToken,
+                    onToggle: { wardrobe.toggle(item: $0, registryID: resident.registryID, family: family) },
+                    onScene: { wardrobe.setScene($0, registryID: resident.registryID) },
+                    onNatural: { wardrobe.clearItems(registryID: resident.registryID) },
+                    onSeeItMove: { bounceToken += 1 })
                 MolibooGenesisCertificateEntry(characterID: resident.registryID)
             }
             .padding(ModulaSpacing.lg)
@@ -498,10 +508,17 @@ struct MolibooResidentStudioView: View {
 struct MolibooResidentPhotoView: View {
     let resident: MolibooGenesisCompanion
     @State private var copied = false
+    @State private var wardrobe = MolibooResidentWardrobeStore.shared
     private var picture: some View {
         ZStack {
             Color(uiColor: .secondarySystemBackground)
-            if let dna = resident.dna { MolibooGenesisDNAFigure(dna: dna, size: 220) }
+            if let dna = resident.dna {
+                MolibooGenesisDNAFigure(
+                    dna: dna, size: 220,
+                    outfit: wardrobe.outfit(
+                        registryID: resident.registryID,
+                        family: AliveMolibooResidentFigure.resolve(dna: dna)?.rig.family ?? ""))
+            }
         }
     }
     var body: some View {

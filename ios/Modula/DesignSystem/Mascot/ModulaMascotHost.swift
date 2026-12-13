@@ -1328,7 +1328,7 @@ struct ComposerMascotSettingsSection: View {
                     Label("Assistant & keywords", systemImage: "bubble.left.and.text.bubble.right")
                 }
             } footer: {
-                Text("Your Moliboo's identity and certificate, and keyword draft-replies for comments on your posts. DNA wardrobe dressing is not ready yet.")
+                Text("Your Moliboo's wardrobe, identity and certificate, and keyword draft-replies for comments on your posts.")
             }
             MascotProfileSettingsSection()
         }

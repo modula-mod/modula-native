@@ -539,7 +539,7 @@ struct MolibooWelcomeSheet: View {
     }
     private let pages: [(String, String, String)] = [
         ("Little friends, big feelings.", "These are Moliboos to meet, preview only. Your own is born to your identity — nobody else has them.", "heart.fill"),
-        ("Yours, from their DNA.", "Your Moliboo is drawn from their own DNA and is still for now. Wardrobe dressing is not ready yet.", "sparkles"),
+        ("Yours, from their DNA.", "Your Moliboo is drawn from their own DNA. Their World figure is alive where their body has a rig, and the Studio holds their wardrobe.", "sparkles"),
         ("Care for them.", "Play, feed and tuck them in. Their mood and your bond grow day by day.", "leaf.fill")
     ]
 

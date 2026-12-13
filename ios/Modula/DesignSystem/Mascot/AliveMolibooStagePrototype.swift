@@ -155,6 +155,11 @@ struct AliveMolibooStagePrototypeView: View {
     /// The World's bounce counter. A change is a real reaction (care
     /// play/feed/dance, a game, a surprise) and plays the jump clip.
     var bounceToken = 0
+    /// Cosmetic wearables, an explicit value — the renderer never reads a store.
+    var outfit: ResidentOutfit = .bare
+    /// Wardrobe fitting turns ambient life off: it still idles and blinks,
+    /// but never walks away or teases while someone is fitting a scarf.
+    var ambientLife = true
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
@@ -200,7 +205,8 @@ struct AliveMolibooStagePrototypeView: View {
          compact: Bool = false, forceReduceMotion: Bool = false,
          restingExpression: AliveMolibooExpression = .smile,
          externalGaze: Double? = nil, dozing: Bool = false,
-         transientExpression: AliveMolibooExpression? = nil, bounceToken: Int = 0) {
+         transientExpression: AliveMolibooExpression? = nil, bounceToken: Int = 0,
+         outfit: ResidentOutfit = .bare, ambientLife: Bool = true) {
         self.rig = rig
         self.providedName = providedName
         self.signal = signal
@@ -217,6 +223,8 @@ struct AliveMolibooStagePrototypeView: View {
         self.dozing = dozing
         self.transientExpression = transientExpression
         self.bounceToken = bounceToken
+        self.outfit = outfit
+        self.ambientLife = ambientLife
     }
 
     private var name: String { AliveMolibooNaming.displayName(provided: providedName) }
@@ -250,7 +258,7 @@ struct AliveMolibooStagePrototypeView: View {
             compact: compact, signal: signal, focusOrDND: focusOrDND,
             dozing: dozing, reduceMotion: reduceMotion, lowPower: lowPower,
             teasing: teasing, restingExpression: restingExpression,
-            sceneActive: scenePhase == .active, words: words)
+            sceneActive: scenePhase == .active, words: words, ambientLife: ambientLife)
     }
 
     var body: some View {
@@ -409,7 +417,11 @@ struct AliveMolibooStagePrototypeView: View {
                                                      in: context, size: size,
                                                      centreFraction: scene.centreFraction,
                                                      facing: facing, style: style,
-                                                     drawsGround: !compact, largeFigure: compact)
+                                                     drawsGround: !compact, largeFigure: compact,
+                                                     outfit: outfit,
+                                                     motion: WearableMotion(
+                                                        time: timeline.date.timeIntervalSinceReferenceDate,
+                                                        animated: !reduceMotion, lowPower: lowPower))
                     }
                     .accessibilityLabel("\(name). \(scene.plan.statusLabel).")
                     if !compact { Text(scene.plan.statusLabel)
@@ -579,7 +591,7 @@ struct AliveMolibooStagePrototypeView: View {
     private func region(at point: CGPoint, scene: Scene, size: CGSize) -> String? {
         // The figure as drawn: compact draws it larger, and hit
         // testing the smaller size missed the body the person tapped.
-        let figure = AliveMolibooRigRenderer.figureSize(in: size, largeFigure: compact)
+        let figure = AliveMolibooRigRenderer.effectiveFigureSize(in: size, largeFigure: compact, outfit: outfit, family: rig.family)
         let centre = AliveMolibooRigRenderer.centre(in: size, fraction: scene.centreFraction,
                                                     largeFigure: compact)
         // Undo the facing flip so the rig is hit in its own coordinates.
@@ -592,7 +604,7 @@ struct AliveMolibooStagePrototypeView: View {
     private func look(toward point: CGPoint, in size: CGSize, from scene: Scene) {
         let centre = AliveMolibooRigRenderer.centre(in: size, fraction: scene.centreFraction,
                                                     largeFigure: compact)
-        let figure = AliveMolibooRigRenderer.figureSize(in: size, largeFigure: compact)
+        let figure = AliveMolibooRigRenderer.effectiveFigureSize(in: size, largeFigure: compact, outfit: outfit, family: rig.family)
         gazeFrom = scene.gaze
         gazeTo = MolibooRigPoint(
             x: min(1, max(-1, Double(point.x - centre.x) / (figure * 1.4) * facing)),
@@ -650,9 +662,11 @@ struct AliveMolibooStagePrototypeView: View {
                 Button("Tease") { show(.tease, for: 1.0) }
                     .disabled(teasing == .off || focusOrDND || signal.isReal)
             }
+            #if canImport(UIKit)
             ModulaSegmentedControl("Teasing", selection: Binding(
                                        get: { teasing }, set: { teasingRaw = $0.rawValue }),
                                    options: AliveMolibooTeasing.allCases) { $0.label }
+            #endif
             Text("Tap the stage to go there, tap the figure to poke it, rub its belly to tickle it. Resting, working and celebrations only come from real signals — nothing here is mimed, and teasing is yours to turn off.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -703,6 +717,42 @@ enum AliveMolibooRigRenderer {
                       width: CGFloat(1.44 * f), height: CGFloat(1.46 * f))
     }
 
+    /// Outfit-aware bounds: bare envelope ∪ the sanitised items' extents.
+    static func figureBounds(in size: CGSize, largeFigure: Bool = false,
+                             outfit: ResidentOutfit, family: String) -> CGRect {
+        let f = effectiveFigureSize(in: size, largeFigure: largeFigure, outfit: outfit, family: family)
+        let c = centre(in: size, fraction: 0.5, largeFigure: largeFigure)
+        let e = ResidentWearablesCatalogue.outfitExtent(outfit, family: family)
+        return CGRect(x: c.x + e.minX * CGFloat(f), y: c.y + e.minY * CGFloat(f),
+                      width: e.width * CGFloat(f), height: e.height * CGFloat(f))
+    }
+
+    /// Static per-outfit fit: the largest scale ≤ 1 (floor 0.85) whose
+    /// outfit bounds fit the canvas with a small margin. Never per frame,
+    /// so a jump cannot pump the figure's size; hit-testing uses the same
+    /// effective size the canvas draws.
+    static func fitScale(in size: CGSize, largeFigure: Bool = false,
+                         outfit: ResidentOutfit, family: String) -> Double {
+        let clean = outfit.sanitised(family: family)
+        guard !clean.isBare else { return 1 }
+        let f = figureSize(in: size, largeFigure: largeFigure)
+        let c = centre(in: size, fraction: 0.5, largeFigure: largeFigure)
+        let e = ResidentWearablesCatalogue.outfitExtent(clean, family: family)
+        let margin = 4.0
+        var s = 1.0
+        if e.minX < 0 { s = min(s, (Double(c.x) - margin) / (-Double(e.minX) * f)) }
+        if e.maxX > 0 { s = min(s, (Double(size.width - c.x) - margin) / (Double(e.maxX) * f)) }
+        if e.minY < 0 { s = min(s, (Double(c.y) - margin) / (-Double(e.minY) * f)) }
+        if e.maxY > 0 { s = min(s, (Double(size.height - c.y) - margin) / (Double(e.maxY) * f)) }
+        return min(1, max(0.85, s))
+    }
+
+    static func effectiveFigureSize(in size: CGSize, largeFigure: Bool = false,
+                                    outfit: ResidentOutfit, family: String) -> Double {
+        figureSize(in: size, largeFigure: largeFigure)
+            * fitScale(in: size, largeFigure: largeFigure, outfit: outfit, family: family)
+    }
+
     /// Brows are an expression, never furniture: they draw only for the
     /// tease (one narrow eye, one bead). Rest, smile, laugh and sleepy
     /// have no brows and no lashes, whatever an older rig defaults to.
@@ -716,8 +766,13 @@ enum AliveMolibooRigRenderer {
     static func draw(rig: MolibooRig, frame: MolibooRigFrame, in context: GraphicsContext,
                      size: CGSize, centreFraction: Double, facing: Double,
                      style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
-                     drawsGround: Bool = true, largeFigure: Bool = false) {
-        let figure = figureSize(in: size, largeFigure: largeFigure)
+                     drawsGround: Bool = true, largeFigure: Bool = false,
+                     outfit: ResidentOutfit = .bare,
+                     motion: WearableMotion = .still) {
+        // The renderer itself refuses an unfit item, whoever the caller was.
+        let outfit = outfit.sanitised(family: rig.family)
+        let figure = effectiveFigureSize(in: size, largeFigure: largeFigure,
+                                         outfit: outfit, family: rig.family)
         let centre = centre(in: size, fraction: centreFraction, largeFigure: largeFigure)
 
         if drawsGround {
@@ -741,30 +796,65 @@ enum AliveMolibooRigRenderer {
             startRadius: 0, endRadius: CGFloat(shadowW / 2)))
 
         let parts = Dictionary((rig.parts ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        let slots = (rig.slots ?? []).enumerated().sorted {
-            $0.element.drawOrder == $1.element.drawOrder
-                ? $0.offset < $1.offset : $0.element.drawOrder < $1.element.drawOrder
-        }
         let brows = showsBrows(slots: frame.slots)
-        for entry in slots {
-            let slot = entry.element
-            if (slot.id == "browL" || slot.id == "browR"), !brows { continue }
-            guard let partID = frame.slots[slot.id] ?? nil, let part = parts[partID],
-                  part.size.count == 2, let world = frame.world[slot.bone] else { continue }
-            var ctx = context
-            // Silhouette shapes the body and where appendages sit — never
-            // the face, whose proportions are the being's own.
-            var x = world.x, y = world.y
-            var w = part.size[0] * figure, h = part.size[1] * figure
-            if slot.id == "body" { w *= style.scaleX; h *= style.scaleY }
-            if ["armL", "armR", "wingL", "wingR", "earL", "earR", "tail"].contains(slot.id) { x *= style.scaleX }
-            if slot.id == "crest" { y *= style.scaleY }
-            ctx.translateBy(x: centre.x + CGFloat(x * figure * facing),
-                            y: centre.y + CGFloat(y * figure))
-            ctx.rotate(by: .degrees(world.rotationDeg * facing))
-            ctx.scaleBy(x: CGFloat(world.scaleX * facing), y: CGFloat(world.scaleY))
-            ctx.opacity = world.opacity
-            draw(part: part, slot: slot.id, in: ctx, style: style, width: w, height: h)
+        // One display list: rig slots and wearable layers together, sorted
+        // by (drawOrder, stable index). Cape behind the tail, scarf front
+        // under the face, boots between feet and body — one table, no passes
+        // painted around the rig.
+        enum Entry {
+            case slot(MolibooRig.Slot)
+            case wearable(ResidentWearableItem, ResidentWearableItem.Layer)
+        }
+        var list: [(order: Double, index: Int, entry: Entry)] = []
+        for (i, slot) in (rig.slots ?? []).enumerated() {
+            list.append((slot.drawOrder, i, .slot(slot)))
+        }
+        var next = list.count
+        for item in ResidentWearablesCatalogue.items where outfit.items[item.slot] == item.id {
+            for layer in item.layers {
+                list.append((layer.drawOrder, next, .wearable(item, layer))); next += 1
+            }
+        }
+        list.sort { $0.order == $1.order ? $0.index < $1.index : $0.order < $1.order }
+        for entry in list {
+            switch entry.entry {
+            case .slot(let slot):
+                if (slot.id == "browL" || slot.id == "browR"), !brows { continue }
+                guard let partID = frame.slots[slot.id] ?? nil, let part = parts[partID],
+                      part.size.count == 2, let world = frame.world[slot.bone] else { continue }
+                var ctx = context
+                // Silhouette shapes the body and where appendages sit — never
+                // the face, whose proportions are the being's own.
+                var x = world.x, y = world.y
+                var w = part.size[0] * figure, h = part.size[1] * figure
+                if slot.id == "body" { w *= style.scaleX; h *= style.scaleY }
+                if ["armL", "armR", "wingL", "wingR", "earL", "earR", "tail"].contains(slot.id) { x *= style.scaleX }
+                if slot.id == "crest" { y *= style.scaleY }
+                ctx.translateBy(x: centre.x + CGFloat(x * figure * facing),
+                                y: centre.y + CGFloat(y * figure))
+                ctx.rotate(by: .degrees(world.rotationDeg * facing))
+                ctx.scaleBy(x: CGFloat(world.scaleX * facing), y: CGFloat(world.scaleY))
+                ctx.opacity = world.opacity
+                draw(part: part, slot: slot.id, in: ctx, style: style, width: w, height: h)
+            case .wearable(_, let layer):
+                guard let anchor = ResidentWearableAnchors.world(
+                        layer.anchor, rig: rig, frame: frame, style: style) else { continue }
+                let offset = layer.familyOffsets[rig.family] ?? layer.offset
+                let world = ResidentWearableAnchors.applying(offset, to: anchor)
+                var ctx = context
+                var w = (layer.familyWidths[rig.family] ?? layer.width) * figure
+                if layer.widthFollowsSilhouette { w *= style.scaleX }
+                let h = layer.height * figure
+                ctx.translateBy(x: centre.x + CGFloat(world.x * figure * facing),
+                                y: centre.y + CGFloat(world.y * figure))
+                ctx.rotate(by: .degrees(world.rotationDeg * layer.rotation * facing))
+                // Squash damping: cloth rides the bounce, a lantern stays a lantern.
+                ctx.scaleBy(x: CGFloat((1 + (world.scaleX - 1) * layer.squash) * facing),
+                            y: CGFloat(1 + (world.scaleY - 1) * layer.squash))
+                ctx.opacity = world.opacity
+                ResidentWearablePainter.draw(ref: layer.ref, in: ctx, w: w, h: h, f: figure,
+                                             style: style, family: rig.family, motion: motion)
+            }
         }
     }
 
@@ -840,24 +930,39 @@ enum AliveMolibooRigRenderer {
             startPoint: CGPoint(x: -w / 2, y: -h / 2), endPoint: CGPoint(x: w / 2, y: h / 2)),
             lineWidth: max(2, w * 0.045))
         clipped.stroke(path, with: .linearGradient(
-            Gradient(colors: [.white.opacity(0.65), .clear]),
+            Gradient(colors: [Color(red: 1, green: 0.94, blue: 0.82).opacity(0.34), .clear]),
             startPoint: CGPoint(x: 0, y: -h / 2), endPoint: CGPoint(x: 0, y: 0)),
             lineWidth: max(1.5, w * 0.028))
-        // Blush: bounded warm pink, soft radial, low on the cheeks.
-        for side in [-1.0, 1.0] {
-            clipped.fill(Path(ellipseIn: rect(w * 0.19, h * 0.12, dx: side * w * 0.30, dy: h * 0.14)),
-                         with: radial([(pal.blush.color.opacity(0.62), 0),
-                                       (pal.blush.color.opacity(0.32), 0.65), (.clear, 1)],
-                                      centre: CGPoint(x: side * w * 0.30, y: h * 0.14), radius: w * 0.10))
+        // Matte pigment, not vinyl (2026-12-13): a few fixed soft blotches
+        // and edge darkening, no hard specular dot, sheen kept faint and
+        // warm. This is still Canvas vector, plainer than watercolour.
+        for (x, y, r, dark) in [(-0.30, 0.26, 0.20, true), (0.34, -0.18, 0.16, false),
+                                (0.12, 0.38, 0.18, true), (-0.38, -0.08, 0.13, false),
+                                (0.40, 0.30, 0.12, true)] {
+            clipped.fill(Path(ellipseIn: rect(w * r * 2, h * r * 1.4, dx: w * x, dy: h * y)),
+                         with: radial([((dark ? pal.dark : pal.light).color.opacity(0.13), 0), (.clear, 1)],
+                                      centre: CGPoint(x: w * x, y: h * y), radius: w * r))
         }
-        // Specular: soft sheen + one small dot.
-        clipped.fill(Path(ellipseIn: rect(w * 0.30, h * 0.16, dx: -w * 0.19, dy: -h * 0.33)),
-                     with: radial([(.white.opacity(0.55), 0), (.clear, 1)],
-                                  centre: CGPoint(x: -w * 0.19, y: -h * 0.33), radius: w * 0.16))
-        ctx.stroke(path, with: .color(pal.outline.color.opacity(0.78)),
-                   lineWidth: max(1.2, w * 0.014))
-        ctx.fill(Path(ellipseIn: rect(w * 0.045, w * 0.045, dx: -w * 0.05, dy: -h * 0.41)),
-                 with: .color(.white.opacity(0.9)))
+        // Blush: two warm lobes, low on the cheeks.
+        for side in [-1.0, 1.0] {
+            for (dx, dy, r, a) in [(0.30, 0.15, 0.105, 0.58), (0.24, 0.08, 0.065, 0.38)] {
+                clipped.fill(Path(ellipseIn: rect(w * r * 2, h * r * 1.25, dx: side * w * dx, dy: h * dy)),
+                             with: radial([(pal.blush.color.opacity(a), 0),
+                                           (pal.blush.color.opacity(a * 0.5), 0.65), (.clear, 1)],
+                                          centre: CGPoint(x: side * w * dx, y: h * dy), radius: w * r))
+            }
+        }
+        clipped.fill(Path(ellipseIn: rect(w * 0.34, h * 0.18, dx: -w * 0.18, dy: -h * 0.32)),
+                     with: radial([(Color(red: 1, green: 0.96, blue: 0.88).opacity(0.17), 0), (.clear, 1)],
+                                  centre: CGPoint(x: -w * 0.18, y: -h * 0.32), radius: w * 0.18))
+        // Variable warm line: a soft full outline, stronger on the shade side.
+        ctx.stroke(path, with: .color(pal.outline.color.opacity(0.42)),
+                   lineWidth: max(1.2, w * 0.013))
+        ctx.stroke(path, with: .linearGradient(
+            Gradient(stops: [.init(color: .clear, location: 0.30),
+                             .init(color: pal.outline.color.opacity(0.72), location: 1)]),
+            startPoint: CGPoint(x: -w / 2, y: -h / 2), endPoint: CGPoint(x: w / 2, y: h / 2)),
+            lineWidth: max(1.6, w * 0.018))
     }
 
     private static func shadedEllipse(w: Double, h: Double, pal: AliveMolibooPalette,
@@ -893,6 +998,7 @@ enum AliveMolibooRigRenderer {
             // Glossy bead: radial ink, iris glow from below, pupil, two
             // catchlights. Sleepy DNA lowers the lid (a shorter eye) —
             // never an arc struck through it, never lashes.
+            let w = w * 1.14, h = h * 1.10
             let eh = style.eyeSet == "sleepy" ? h * 0.76 : h
             let eye = Path(ellipseIn: rect(w, eh, dy: (h - eh) * 0.25))
             ctx.fill(eye, with: radial([(Color(red: 0.14, green: 0.19, blue: 0.26), 0),
@@ -1101,6 +1207,8 @@ struct AliveMolibooResidentView: View {
     var dozing = false
     var transientExpression: AliveMolibooExpression?
     var bounceToken = 0
+    var outfit: ResidentOutfit = .bare
+    var ambientLife = true
 
     var body: some View {
         if let figure = AliveMolibooResidentFigure.resolve(dna: companion.dna) {
@@ -1112,7 +1220,7 @@ struct AliveMolibooResidentView: View {
                 compact: compact, forceReduceMotion: forceReduceMotion,
                 restingExpression: restingExpression, externalGaze: externalGaze,
                 dozing: dozing, transientExpression: transientExpression,
-                bounceToken: bounceToken)
+                bounceToken: bounceToken, outfit: outfit, ambientLife: ambientLife)
         } else if let dna = companion.dna {
             VStack(spacing: 8) {
                 MolibooGenesisDNAFigure(dna: dna, size: compact ? 190 : 180)

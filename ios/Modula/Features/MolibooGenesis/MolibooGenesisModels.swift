@@ -531,3 +531,13 @@ struct MolibooLegacyMigrationInventory: Equatable, Sendable {
                 .filter { !$0.hasPrefix("MLB-GEN-") }.sorted())
     }
 }
+
+// Load phase lives with the models it describes (wearables closure, 2026-12-13).
+enum MolibooGenesisLoadPhase: Equatable, Sendable {
+    case idle
+    case loading
+    /// Server answered, but no companion exists for this account yet.
+    case notBorn
+    case loaded
+    case failed
+}

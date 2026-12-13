@@ -368,6 +368,30 @@
       "y": 0,
       "drawOrder": -30,
       "inheritSpring": false
+    },
+    {
+      "id": "handL",
+      "bone": "armL",
+      "x": 0,
+      "y": 0.11,
+      "drawOrder": 30,
+      "inheritSpring": false
+    },
+    {
+      "id": "handR",
+      "bone": "armR",
+      "x": 0,
+      "y": 0.11,
+      "drawOrder": 30,
+      "inheritSpring": false
+    },
+    {
+      "id": "waist",
+      "bone": "body",
+      "x": 0,
+      "y": 0.3,
+      "drawOrder": 15,
+      "inheritSpring": false
     }
   ],
   "hitRegions": [

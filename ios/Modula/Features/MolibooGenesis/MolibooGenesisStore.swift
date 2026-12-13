@@ -134,15 +134,6 @@ final class MolibooGenesisStore {
     }
 }
 
-enum MolibooGenesisLoadPhase: Equatable, Sendable {
-    case idle
-    case loading
-    /// Server answered, but no companion exists for this account yet.
-    case notBorn
-    case loaded
-    case failed
-}
-
 // MARK: - Local reveal-completion flag (device-local, per account)
 
 /// Mirrors `FirstRunCompletionStore`: UserDefaults, per-account key, never

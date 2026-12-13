@@ -346,6 +346,7 @@ struct AliveMolibooAmbientFences: Equatable, Sendable {
     var restingExpression: AliveMolibooExpression
     var sceneActive: Bool
     var words: AliveMolibooLocomotionWords
+    var ambientLife: Bool = true
 
     /// The scheduler context these fences describe. The resting
     /// expression rides in `expression`, so a tired or lonely resting
@@ -361,7 +362,7 @@ struct AliveMolibooAmbientFences: Equatable, Sendable {
     /// fenced task settles the figure and ends; because the task is
     /// keyed on this value, clearing the fence is what starts it again.
     var allowsAmbient: Bool {
-        compact && sceneActive
+        compact && ambientLife && sceneActive
             && AliveMolibooAmbientScheduler.isAllowed(
                 context: context(ignoredTeases: 0), dozing: dozing)
     }
