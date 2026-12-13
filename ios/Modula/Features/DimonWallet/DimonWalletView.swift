@@ -106,6 +106,9 @@ struct DimonWalletView: View {
     @State private var errorText: String?
     @State private var copied = false
     @State private var confirmingDelete = false
+    #if DEBUG
+    @State private var confirmingDebugCreate = false
+    #endif
 
     private var store: DimonWalletStore? { accountId.map { DimonWalletStore(accountId: $0) } }
     private var gate: DimonAgeGate { .current() }
@@ -236,23 +239,69 @@ struct DimonWalletView: View {
                 Button("Create test wallet") { createWallet() }
                     .buttonStyle(.modulaPrimary)
                     .frame(minHeight: ModulaLayout.minimumTouch)
+            } else if gate == .unknown, store != nil {
+                unverifiedCreation
             } else {
-                // Fail closed, and say why in plain words. No verified
-                // age signal exists in Modula yet (Live and FamilyCentre
-                // age state are both self-declared; see DimonAgeGate),
-                // so creation is closed for everyone rather than guessed at.
-                Label {
-                    Text(gate == .minor
-                         ? "Dimon wallets are for adults, so one cannot be created on this account."
-                         : "Wallet creation is closed for now: Modula cannot yet verify that an account belongs to an adult, and Dimon fails closed rather than guessing. The surface is here to see; no key is created.")
-                        .font(.subheadline)
-                } icon: {
-                    Image(systemName: "lock.fill").foregroundStyle(.secondary)
-                }
+                closedCreation
             }
         }
         .card()
     }
+
+    /// Unknown age. Release fails closed exactly like a minor; only a
+    /// Debug build compiles the test-creation offer below.
+    @ViewBuilder
+    private var unverifiedCreation: some View {
+        #if DEBUG
+        debugTestCreation
+        #else
+        closedCreation
+        #endif
+    }
+
+    private var closedCreation: some View {
+        // Fail closed, and say why in plain words. No verified age
+        // signal exists in Modula yet (Live and FamilyCentre age state
+        // are both self-declared; see DimonAgeGate), so creation is
+        // closed rather than guessed at.
+        Label {
+            Text(gate == .minor
+                 ? "Dimon wallets are for adults, so one cannot be created on this account."
+                 : "Wallet creation is closed for now: Modula cannot yet verify that an account belongs to an adult, and Dimon fails closed rather than guessing. The surface is here to see; no key is created.")
+                .font(.subheadline)
+        } icon: {
+            Image(systemName: "lock.fill").foregroundStyle(.secondary)
+        }
+    }
+
+    #if DEBUG
+    /// Debug only, and honest about it: the age is NOT verified, this
+    /// verifies nothing, and creation needs an explicit tap plus the
+    /// confirmation below. No network call, no balance, no sending,
+    /// buying or selling — one real key on this iPhone and its address.
+    private var debugTestCreation: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            Text("Your age has not been verified. This Debug build can create a test-only wallet for development; that does not verify your age, and wallet creation stays closed in Release.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Text("Test only · devnet not reachable · no value. The balance will be Unknown, and there is no sending, buying or selling.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("Create test wallet (Debug)") { confirmingDebugCreate = true }
+                .buttonStyle(.modulaPrimary)
+                .frame(minHeight: ModulaLayout.minimumTouch)
+        }
+        .confirmationDialog("Create a Debug test wallet?", isPresented: $confirmingDebugCreate, titleVisibility: .visible) {
+            Button("Create test wallet") { createDebugTestWallet() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Test only: the devnet is not reachable and nothing has value. Your age has not been verified. The real Ed25519 key will exist only on this iPhone, with no recovery phrase — deleting it, signing out or switching account loses it.")
+        }
+    }
+
+    private func createDebugTestWallet() {
+        do { wallet = try store?.createDebugTestWallet(); errorText = nil }
+        catch { errorText = "The test wallet could not be created. Nothing was stored." }
+    }
+    #endif
 
     private var custodyCard: some View {
         section("Your key, this iPhone",

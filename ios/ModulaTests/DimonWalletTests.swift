@@ -68,7 +68,8 @@ final class DimonWalletTests: XCTestCase {
     // MARK: Age gate
 
     func testAgeGateFailsClosedToday() {
-        // No verified-age signal exists in native; Debug included.
+        // No verified-age signal exists in native, and the NORMAL path
+        // refuses unknown and minor in every build, Debug included.
         XCTAssertEqual(DimonAgeGate.current(), .unknown)
         for gate in [DimonAgeGate.unknown, .minor] {
             let store = DimonWalletStore(accountId: accountId, ageGate: gate)
@@ -78,6 +79,52 @@ final class DimonWalletTests: XCTestCase {
             XCTAssertNil(try store.wallet())
         }
     }
+
+    func testCreationPolicyTable() {
+        typealias Policy = DimonWalletCreationPolicy
+        // Verified adult: both builds. Minor: neither, ever.
+        for build in [Policy.BuildConfiguration.debug, .release] {
+            XCTAssertTrue(Policy.allowsCreation(ageGate: .verifiedAdult, build: build))
+            XCTAssertFalse(Policy.allowsCreation(ageGate: .minor, build: build))
+        }
+        // Unknown in Release: refused. This is the pin that matters —
+        // the tests run in Debug, so the pure table is what proves the
+        // Release refusal.
+        XCTAssertFalse(Policy.allowsCreation(ageGate: .unknown, build: .release))
+        #if DEBUG
+        XCTAssertTrue(Policy.allowsCreation(ageGate: .unknown, build: .debug))
+        #else
+        // Compiled without DEBUG, even being handed .debug refuses:
+        // no bypass exists in the binary to reach.
+        XCTAssertFalse(Policy.allowsCreation(ageGate: .unknown, build: .debug))
+        #endif
+    }
+
+    #if DEBUG
+    func testDebugTestWalletUnknownOnly() throws {
+        // A known minor is refused in Debug too, and nothing is stored.
+        let minor = DimonWalletStore(accountId: accountId, ageGate: .minor)
+        XCTAssertThrowsError(try minor.createDebugTestWallet()) {
+            XCTAssertEqual($0 as? DimonWalletStore.Failure, .ageGateClosed)
+        }
+        XCTAssertNil(try minor.wallet())
+        // A verified adult uses the normal path, not the Debug one.
+        let adult = DimonWalletStore(accountId: accountId + "-adult", ageGate: .verifiedAdult)
+        defer { try? adult.deleteWallet() }
+        XCTAssertThrowsError(try adult.createDebugTestWallet()) {
+            XCTAssertEqual($0 as? DimonWalletStore.Failure, .ageGateClosed)
+        }
+        // Unknown age: one real key, a valid dmn1 address, persisted in
+        // the same Keychain store, never silently replaced.
+        let store = DimonWalletStore(accountId: accountId, ageGate: .unknown)
+        let created = try store.createDebugTestWallet()
+        XCTAssertTrue(DimonAddress.isValid(created.address))
+        XCTAssertEqual(try store.wallet(), created)
+        XCTAssertThrowsError(try store.createDebugTestWallet()) {
+            XCTAssertEqual($0 as? DimonWalletStore.Failure, .walletAlreadyExists)
+        }
+    }
+    #endif
 
     // MARK: Custody, purge, linking
 

@@ -18,15 +18,19 @@ import Security
 /// reused here, and `TeenAge` must never be wired in as verified age.
 /// Fail-closed stands until a real verified-age signal exists.
 ///
-/// Minors and unknown age therefore fail closed in EVERY build, Debug
-/// included: there is no Debug or developer bypass in this code. The
-/// wallet entry stays visible and honestly labelled Test so the surface
-/// can be seen and reviewed, but `current()` can only become
+/// Minors and unknown age therefore fail closed on the normal creation
+/// path in every build, and in Release there is no other path at all.
+/// The wallet entry stays visible and honestly labelled Test so the
+/// surface can be seen and reviewed, but `current()` can only become
 /// `.verifiedAdult` when a real verified-age signal exists and is wired
-/// in deliberately. Creating a wallet in a Debug build on a phone whose
-/// Modula account age is unverified requires Andrei's explicit go-ahead
-/// first; without that go-ahead no key may be generated for an
-/// unverified-age account on any build.
+/// in deliberately.
+///
+/// The one exception is compile-time fenced, not a runtime flag: Andrei
+/// explicitly authorised a Debug-only test wallet for his own phone on
+/// 2026-12-13. That path exists only inside `#if DEBUG`, only for
+/// `.unknown` age (never a known minor), and only after an explicit tap
+/// and confirmation. It does not verify anyone's age, and no Debug
+/// creation entry point or UI is compiled into Release.
 enum DimonAgeGate: Equatable, Sendable {
     case verifiedAdult
     case minor
@@ -38,6 +42,38 @@ enum DimonAgeGate: Equatable, Sendable {
     }
 
     var mayCreateWallet: Bool { self == .verifiedAdult }
+}
+
+/// The creation policy as a pure table, so the Release refusal can be
+/// pinned by tests that themselves run in Debug.
+///
+/// This type grants nothing by itself. Normal creation never consults
+/// the Debug allowance — `createWallet()` stays verified-adult only —
+/// and the only call site that can act on it is inside `#if DEBUG`. The
+/// allowance is fenced here too: a Release binary returns false for
+/// unknown age whatever configuration it is handed, so there is no
+/// bypass in Release to reach, by flag, defaults or otherwise.
+enum DimonWalletCreationPolicy {
+    enum BuildConfiguration: Equatable, Sendable {
+        case debug
+        case release
+    }
+
+    static func allowsCreation(ageGate: DimonAgeGate,
+                               build: BuildConfiguration) -> Bool {
+        switch ageGate {
+        case .verifiedAdult:
+            return true
+        case .minor:
+            return false
+        case .unknown:
+            #if DEBUG
+            return build == .debug
+            #else
+            return false
+            #endif
+        }
+    }
 }
 
 /// A self-custody Dimon test wallet: one Ed25519 key, generated on this
@@ -86,12 +122,37 @@ struct DimonWalletStore: Sendable {
         return Wallet(address: try DimonAddress.fromPublicKey(publicKey), publicKey: publicKey)
     }
 
-    /// Generates a real Ed25519 key with CryptoKit and stores it in the
-    /// Keychain. Refuses when the age gate is closed or a wallet already
-    /// exists — creating never silently replaces a key.
+    /// The normal creation path, unchanged in every build: verified
+    /// adults only. Refuses when the age gate is closed or a wallet
+    /// already exists — creating never silently replaces a key.
     @discardableResult
     func createWallet() throws -> Wallet {
         guard ageGate.mayCreateWallet else { throw Failure.ageGateClosed }
+        return try createKey()
+    }
+
+    #if DEBUG
+    /// Debug-only test creation, authorised by Andrei on 2026-12-13 for
+    /// his own phone. Compile-time fenced: this entry point does not
+    /// exist in Release. Unknown age only — a known minor is refused in
+    /// Debug too, and a verified adult uses the normal path — and the
+    /// UI reaches it only through an explicit tap and a confirmation
+    /// that says the age is not verified, the devnet is not reachable
+    /// and nothing has value. Same real Ed25519 Keychain key and `dmn1`
+    /// address as the normal path; no network call, no balance.
+    @discardableResult
+    func createDebugTestWallet() throws -> Wallet {
+        guard ageGate == .unknown,
+              DimonWalletCreationPolicy.allowsCreation(ageGate: ageGate, build: .debug)
+        else { throw Failure.ageGateClosed }
+        return try createKey()
+    }
+    #endif
+
+    /// Generates a real Ed25519 key with CryptoKit and stores it in the
+    /// Keychain. Private, so every caller above has already passed its
+    /// own gate; refuses to silently replace an existing key.
+    private func createKey() throws -> Wallet {
         guard try loadKey() == nil else { throw Failure.walletAlreadyExists }
         let key = Curve25519.Signing.PrivateKey()
         var attributes = query
