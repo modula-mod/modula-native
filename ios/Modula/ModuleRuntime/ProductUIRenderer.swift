@@ -835,6 +835,13 @@ struct ProductUINode: View {
             field
         case "canvas":
             ProductUICanvasView(node: node, runtime: runtime)
+        case "utilityTimer", "utilityCalculator", "utilityConverter":
+            if let capability = ProductUIDocument.advancedComponents[type],
+               ModuleCapabilityBroker.isGranted(capability, granted: runtime.session.grantedCapabilities) {
+                ProductUIUtilityView(node: node, runtime: runtime)
+            } else {
+                unavailable(ProductUIDocument.advancedComponents[type] ?? type)
+            }
         case "list":
             capabilityList
         case "listRow":
@@ -1503,6 +1510,346 @@ private struct ProductUIFieldIdentifier: ViewModifier {
             content.accessibilityIdentifier("product-ui.field.\(id)")
         } else {
             content
+        }
+    }
+}
+
+
+// MARK: - Shell-owned utility panels (Tier D)
+//
+// Downloaded packages declare only a bounded utility kind and small,
+// validated options. All behaviour below is reviewed shell code: there is
+// no expression language, no downloaded code, no network, no device
+// service and no access to another contribution. Private state lives in
+// the verified package's per-account module directory, so the existing
+// account-change purge and module removal delete it, while update and
+// rollback (which replace release slots, not the module directory) keep
+// it. Modula is one identity per device; this is per-account storage, not
+// a claim of separation between identities inside one account.
+
+enum UtilityPanelLogic {
+    static let maxTimerSeconds = 86_400.0
+
+    static func calculate(_ lhs: Double, _ operation: String, _ rhs: Double) -> Double? {
+        guard lhs.isFinite, rhs.isFinite else { return nil }
+        let result: Double
+        switch operation {
+        case "+": result = lhs + rhs
+        case "-": result = lhs - rhs
+        case "×": result = lhs * rhs
+        case "÷":
+            guard rhs != 0 else { return nil }
+            result = lhs / rhs
+        default: return nil
+        }
+        return result.isFinite ? result : nil
+    }
+
+    /// Shell-owned conversion table. Packages choose a category only; they
+    /// cannot supply factors, so a package cannot ship wrong arithmetic.
+    static func units(for category: String) -> [String] {
+        switch category {
+        case "length": ["m", "km", "cm", "mi", "ft"]
+        case "mass": ["kg", "g", "lb"]
+        case "temperature": ["°C", "°F"]
+        default: []
+        }
+    }
+
+    static func convert(_ value: Double, from: String, to: String) -> Double? {
+        guard value.isFinite else { return nil }
+        if from == to { return value }
+        if from == "°C", to == "°F" {
+            let result = value * 9 / 5 + 32
+            return result.isFinite ? result : nil
+        }
+        if from == "°F", to == "°C" {
+            let result = (value - 32) * 5 / 9
+            return result.isFinite ? result : nil
+        }
+        let factors: [String: Double] = [
+            "m": 1, "km": 1_000, "cm": 0.01, "mi": 1_609.344, "ft": 0.3048,
+            "kg": 1, "g": 0.001, "lb": 0.45359237,
+        ]
+        let length: Set<String> = ["m", "km", "cm", "mi", "ft"]
+        guard let source = factors[from], let target = factors[to],
+              length.contains(from) == length.contains(to) else { return nil }
+        let result = value * source / target
+        return result.isFinite ? result : nil
+    }
+
+    /// Bounded and always parseable back with `Double(_:)`: 12 significant
+    /// digits, scientific past that, a decimal point in every locale (the
+    /// keypad has one). A huge result can no longer become 300 digits that
+    /// the 500-character state cap then truncates mid-line.
+    static func format(_ value: Double) -> String {
+        value == 0 ? "0" : String(format: "%.12g", value)
+    }
+
+    /// Newest first, at most 10 lines, and whole oldest lines dropped to
+    /// fit the state value cap — never a line cut in half.
+    static func history(adding line: String, to existing: String?) -> String {
+        var lines = Array(([line] + (existing ?? "").split(separator: "\n").map(String.init)).prefix(10))
+        while lines.count > 1, lines.joined(separator: "\n").count > 500 { lines.removeLast() }
+        return lines.joined(separator: "\n")
+    }
+
+    static func clock(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded(.up)))
+        let hours = total / 3_600, minutes = (total % 3_600) / 60, rest = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, rest)
+            : String(format: "%02d:%02d", minutes, rest)
+    }
+}
+
+struct UtilityPanelStateStore {
+    let fileURL: URL?
+
+    init(accountID: String?, moduleID: String, cacheRoot: URL? = nil) {
+        guard let accountID, !accountID.isEmpty else { fileURL = nil; return }
+        fileURL = ModuleArtifactStore(root: cacheRoot)
+            .moduleRoot(accountID: accountID, moduleId: moduleID)
+            .appendingPathComponent("utility-state.json")
+    }
+
+    /// Deterministic bounds, never a Dictionary's arbitrary order: keys in
+    /// sorted order, values capped. Keys the caller just wrote are always
+    /// kept; if stale ids from older releases push the file over 64 keys,
+    /// the lexicographically last other keys go, the same ones every time.
+    private static func bounded(_ values: [String: String], keeping written: Set<String> = []) -> [String: String] {
+        var kept: [String: String] = [:]
+        for key in written.sorted() + values.keys.sorted() where kept.count < 64 {
+            if kept[key] == nil { kept[key] = values[key] }
+        }
+        return kept.mapValues { String($0.prefix(500)) }
+    }
+
+    func load() -> [String: String] {
+        guard let fileURL, let data = try? Data(contentsOf: fileURL), data.count <= 32_768,
+              let values = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return Self.bounded(values)
+    }
+
+    /// Merge on save, never whole-state: every utility view holds only a
+    /// snapshot, so writing that snapshot back would delete whatever a
+    /// sibling utility persisted since it loaded. Re-read the file, apply
+    /// just this change (nil deletes a key), write, and hand back the
+    /// merged state so the caller's snapshot is current too. All callers
+    /// are SwiftUI view actions on the main actor, so no two merges race
+    /// in process; with no account there is no file and the caller's own
+    /// in-memory state is the whole truth.
+    @discardableResult
+    func update(_ changes: [String: String?], current: [String: String]) -> [String: String] {
+        var values = fileURL == nil ? current : load()
+        for (key, value) in changes { values[key] = value }
+        values = Self.bounded(values, keeping: Set(changes.keys))
+        guard let fileURL, let data = try? JSONEncoder().encode(values) else { return values }
+        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+        return values
+    }
+}
+
+struct ProductUIUtilityView: View {
+    let node: JSONValue
+    let runtime: ProductUIRuntime
+    @State private var state: [String: String] = [:]
+    @State private var loaded = false
+    @State private var now = Date()
+    @State private var display = "0"
+    @State private var amount = ""
+    @State private var fromUnit = ""
+    @State private var toUnit = ""
+    /// A digit was entered since the last operator, so chaining computes
+    /// `2 + 3 +` instead of dropping work, while `2 + ×` only swaps the
+    /// operator.
+    @State private var hasEntry = false
+
+    private var type: String { node["type"]?.string ?? "" }
+    private var id: String { node["id"]?.string ?? type }
+    private var title: String { node["text"]?.string ?? "Utility" }
+    private var store: UtilityPanelStateStore {
+        UtilityPanelStateStore(accountID: runtime.session.accountID, moduleID: runtime.session.manifest.id)
+    }
+    private func value(_ key: String) -> String? { state["\(id).\(key)"] }
+    private func set(_ key: String, _ newValue: String?) { set([key: newValue]) }
+    private func set(_ changes: [String: String?]) {
+        state = store.update(
+            Dictionary(uniqueKeysWithValues: changes.map { ("\(id).\($0.key)", $0.value) }),
+            current: state
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            switch type {
+            case "utilityTimer": timer
+            case "utilityCalculator": calculator
+            case "utilityConverter": converter
+            default: Text("This utility is not available.").foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("product-ui.utility.\(id)")
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            state = store.load()
+            // Restored units only if the declared category still has them:
+            // a category-changing update must not leave an invalid picker
+            // quietly converting the old units.
+            let units = UtilityPanelLogic.units(for: node["category"]?.string ?? "")
+            fromUnit = value("from").flatMap { units.contains($0) ? $0 : nil } ?? units.first ?? ""
+            toUnit = value("to").flatMap { units.contains($0) ? $0 : nil } ?? units.dropFirst().first ?? units.first ?? ""
+            amount = value("amount") ?? ""
+        }
+        // Only a running timer ticks, and only until its end time:
+        // calculators, converters and idle or finished timers never
+        // re-render on a clock. The task restarts when the end changes.
+        .task(id: type == "utilityTimer" ? value("end") : nil) {
+            guard type == "utilityTimer",
+                  let end = value("end").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+            else { return }
+            while !Task.isCancelled {
+                now = Date()
+                if now >= end { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    // Countdown only, and honest about it: the end time is persisted, so
+    // leaving and returning shows the true remaining time, but no
+    // notification is promised or sent by this host.
+    @ViewBuilder private var timer: some View {
+        let presets = (node["presets"]?.array ?? []).compactMap(\.number)
+            .filter { $0 >= 1 && $0 <= UtilityPanelLogic.maxTimerSeconds }
+        let choices = presets.isEmpty ? [60.0, 300, 600, 900] : Array(presets.prefix(8))
+        let end = value("end").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+        let paused = value("paused").flatMap(Double.init)
+        let remaining = end.map { $0.timeIntervalSince(now) } ?? paused ?? (value("duration").flatMap(Double.init) ?? choices[0])
+        Text(UtilityPanelLogic.clock(remaining))
+            .font(.system(.largeTitle, design: .rounded).monospacedDigit())
+            .accessibilityLabel("Time remaining \(UtilityPanelLogic.clock(remaining))")
+        if end != nil, remaining <= 0 {
+            Text("Finished").font(.headline).accessibilityAddTraits(.updatesFrequently)
+        }
+        HStack {
+            ForEach(Array(choices.enumerated()), id: \.offset) { _, seconds in
+                Button(UtilityPanelLogic.clock(seconds)) {
+                    set(["duration": String(seconds), "end": nil, "paused": nil])
+                }
+                .buttonStyle(.modulaSecondary)
+                .frame(minHeight: ModulaLayout.minimumTouch)
+            }
+        }
+        HStack {
+            if end == nil {
+                Button(paused == nil ? "Start" : "Resume") {
+                    set(["end": String(Date().addingTimeInterval(max(0, remaining)).timeIntervalSince1970), "paused": nil])
+                }.buttonStyle(.modulaPrimary)
+            } else if remaining > 0 {
+                Button("Pause") { set(["paused": String(remaining), "end": nil]) }
+                    .buttonStyle(.modulaSecondary)
+            }
+            Button("Reset") { set(["end": nil, "paused": nil]) }.buttonStyle(.modulaSecondary)
+        }
+        Text("The timer keeps its end time on this device. It does not send a notification.")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var calculator: some View {
+        Text(display)
+            .font(.system(.title, design: .rounded).monospacedDigit())
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityLabel("Calculator display \(display)")
+        ForEach([["7", "8", "9", "÷"], ["4", "5", "6", "×"], ["1", "2", "3", "-"],
+                 ["0", ".", "C", "+"], ["⌫", "="]], id: \.self) { row in
+            HStack {
+                ForEach(row, id: \.self) { key in
+                    Button(key) { press(key) }
+                        .buttonStyle(.modulaSecondary)
+                        .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityLabel(key == "⌫" ? "Delete last digit" : key == "C" ? "Clear" : key)
+                }
+            }
+        }
+        let history = (value("history") ?? "").split(separator: "\n").map(String.init)
+        if !history.isEmpty {
+            Text("Recent").font(.subheadline.weight(.semibold))
+            ForEach(Array(history.enumerated()), id: \.offset) { _, line in Text(line).font(.footnote).foregroundStyle(.secondary) }
+            Button("Clear history") { set("history", nil) }
+        }
+    }
+
+    private func press(_ key: String) {
+        switch key {
+        case "C":
+            display = "0"; hasEntry = false; set(["operand": nil, "operation": nil])
+        case "⌫":
+            display = display.count > 1 && display != "Error" ? String(display.dropLast()) : "0"
+        case "+", "-", "×", "÷":
+            // Chaining keeps the work: `2 + 3 +` carries 5 forward. With no
+            // digit since the last operator, only the operator changes.
+            if hasEntry, let operand = value("operand").flatMap(Double.init),
+               let operation = value("operation"), let rhs = Double(display) {
+                guard let result = UtilityPanelLogic.calculate(operand, operation, rhs) else {
+                    display = "Error"; hasEntry = false; set(["operand": nil, "operation": nil]); return
+                }
+                set(["operand": String(result), "operation": key])
+            } else if value("operand") != nil, !hasEntry {
+                set("operation", key)
+            } else {
+                guard Double(display) != nil else { return }
+                set(["operand": display, "operation": key])
+            }
+            display = "0"; hasEntry = false
+        case "=":
+            guard let operand = value("operand").flatMap(Double.init),
+                  let operation = value("operation"),
+                  let rhs = Double(display) else { return }
+            guard let result = UtilityPanelLogic.calculate(operand, operation, rhs) else {
+                display = "Error"; hasEntry = false; return
+            }
+            let line = "\(UtilityPanelLogic.format(operand)) \(operation) \(UtilityPanelLogic.format(rhs)) = \(UtilityPanelLogic.format(result))"
+            set(["history": UtilityPanelLogic.history(adding: line, to: value("history")),
+                 "operand": nil, "operation": nil])
+            display = UtilityPanelLogic.format(result)
+            hasEntry = false
+        case ".":
+            if !display.contains("."), !display.contains("e") {
+                display = (display == "Error" ? "0" : display) + "."
+                hasEntry = true
+            }
+        default:
+            guard display.count < 16 || !hasEntry else { return }
+            display = !hasEntry || display == "0" || display == "Error" ? key : display + key
+            hasEntry = true
+        }
+    }
+
+    @ViewBuilder private var converter: some View {
+        let units = UtilityPanelLogic.units(for: node["category"]?.string ?? "")
+        TextField("Amount", text: $amount)
+            .keyboardType(.decimalPad)
+            .textFieldStyle(.roundedBorder)
+            .accessibilityLabel("Amount to convert")
+            .onChange(of: amount) { _, new in set("amount", new) }
+        HStack {
+            Picker("From", selection: $fromUnit) { ForEach(units, id: \.self) { Text($0).tag($0) } }
+            Picker("To", selection: $toUnit) { ForEach(units, id: \.self) { Text($0).tag($0) } }
+        }
+        .onChange(of: fromUnit) { _, new in set("from", new) }
+        .onChange(of: toUnit) { _, new in set("to", new) }
+        if let number = Double(amount.replacingOccurrences(of: ",", with: ".")),
+           let result = UtilityPanelLogic.convert(number, from: fromUnit, to: toUnit) {
+            Text("\(UtilityPanelLogic.format(result)) \(toUnit)")
+                .font(.title3.weight(.semibold))
+                .accessibilityLabel("Result \(UtilityPanelLogic.format(result)) \(toUnit)")
+        } else if !amount.isEmpty {
+            Text("Enter a number to convert.").font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
