@@ -18,6 +18,19 @@ import SwiftUI
 // The app behind goes soft; the identity itself is never blurred (see
 // `blursContentInTransit` below) — its cover and cards stay sharp,
 // opaque objects on the frost.
+//
+// Corrected the same evening, from Andrei's own video of that build
+// (22:24: "when opening the profile ( swipe right ) I want to open
+// nicely, some rounded corners, more nicer effect"). The crossfade
+// was a double exposure on a page: cover, name and cards at half
+// opacity with Home's text sharp through them. Menus keep the frost
+// in place; identity now travels as one opaque surface
+// (`travelsAsSurface`): finger-tracked one for one, leading corners
+// rounded and the page pulled in a little top and bottom in flight,
+// both melting to full bleed as it lands, shadow over Home frosting
+// and dimming behind it. Same panel, same progress, same drag and
+// settle rules -- a second presentation of the one motion, not a
+// second sheet.
 
 /// Context for views rendered inside a spatial sheet.
 struct SpatialSheetContext: Equatable, Sendable {
@@ -159,6 +172,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
                               },
                               isSummonTracking: summonTracking,
                               blursContentInTransit: false,
+                              travelsAsSurface: true,
                               dismissDragAllowed: { point in
                                   atPanelRoot && !spatial.isExcluded(point)
                               }) {
@@ -247,7 +261,9 @@ struct SpatialSurfaceContainer<Content: View>: View {
     /// short fast swipe opens identity, a slow one let go gently, or one
     /// dragged back to the edge, falls closed. Nothing parks half-frosted.
     private func edgeOpenGesture(width: CGFloat) -> some Gesture {
-        let distance = FullBodyPanelMath.interactionDistance(container: width)
+        // The surface's own width: its leading edge stays under the
+        // finger one for one (see `surfaceInteractionDistance`).
+        let distance = FullBodyPanelMath.surfaceInteractionDistance(container: width)
         return DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { value in
                 // Reduce Motion never tracks a partial panel: the swipe
@@ -502,6 +518,59 @@ extension View {
     func fullBodyPanelHeader() -> some View { modifier(FullBodyPanelHeaderModifier()) }
 }
 
+/// A travelling surface's silhouette: full height, pulled in a little
+/// top and bottom and rounded on its leading corners in flight, a
+/// plain full-bleed rectangle settled. Progress is the animatable
+/// data, so a tap or a spring settle melts the corners frame by frame
+/// with the offset, never in one step at the end. The extensions let
+/// the same silhouette clip content that lives in the safe area (its
+/// cover already bleeds past the top) and the full-screen surface
+/// behind it, so the two edges can never disagree.
+struct FullBodyPanelSurfaceShape: Shape {
+    var progress: CGFloat
+    /// Trailing panel: its left corners lead. Leading panel: its right.
+    let roundsLeadingCorners: Bool
+    var topExtension: CGFloat = 0
+    var bottomExtension: CGFloat = 0
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let inset = FullBodyPanelMath.surfaceVerticalInset(progress: progress)
+        let radius = FullBodyPanelMath.surfaceCornerRadius(progress: progress)
+        let frame = CGRect(x: rect.minX,
+                           y: rect.minY - topExtension + inset,
+                           width: rect.width,
+                           height: max(rect.height + topExtension + bottomExtension - 2 * inset, 0))
+        guard radius > 0.5 else { return Path(frame) }
+        let corners: UIRectCorner = roundsLeadingCorners ? [.topLeft, .bottomLeft]
+                                                          : [.topRight, .bottomRight]
+        return Path(UIBezierPath(roundedRect: frame, byRoundingCorners: corners,
+                                 cornerRadii: CGSize(width: radius, height: radius)).cgPath)
+    }
+}
+
+/// Clips a travelling panel's content to its surface. A no-op -- the
+/// exact same view, no clip at all -- for the frost-in-place panels,
+/// whose rows and shadows must keep every point they had. Which branch
+/// a panel is on is fixed for its whole mount (its edge, its
+/// presentation, Reduce Motion), so this never flips under a finger.
+private struct FullBodyPanelSurfaceClip: ViewModifier {
+    let active: Bool
+    let shape: FullBodyPanelSurfaceShape
+
+    func body(content: Content) -> some View {
+        if active {
+            content.clipShape(shape)
+        } else {
+            content
+        }
+    }
+}
+
 /// The shared full-body panel. This view drives `progress` — from the open
 /// state, a summon drag, or the dismiss drag — and turns it into the
 /// backdrop's frosting and the content's offset, fade and de-blur.
@@ -541,8 +610,17 @@ struct FullBodyPanel<Content: View>: View {
     /// gesture) and inside a horizontal gallery; the other panels have
     /// no stack or gallery to yield to and always allow it.
     var dismissDragAllowed: (CGPoint) -> Bool = { _ in true }
+    /// Travel as one opaque rounded surface instead of cross-fading in
+    /// place (identity, 2026-12-13; the maths and the filmed fault are
+    /// in `FullBodyPanelMath`). Horizontal panels only: Modules and
+    /// Search are menus arriving in focus, and a vertical surface
+    /// would be the sheet Andrei refused. Reduce Motion ignores it --
+    /// a fade, like every other panel.
+    var travelsAsSurface: Bool = false
     @ViewBuilder var content: Content
 
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Kept true while the panel animates out, so the fade plays.
     @State private var shown = false
@@ -558,9 +636,22 @@ struct FullBodyPanel<Content: View>: View {
 
     private enum DragPhase { case idle, engaged, rejected }
 
-    /// Finger distance for the whole focus change (see the math).
+    /// Finger distance for the whole focus change (see the math). A
+    /// travelling surface is hauled its own width, one for one.
     private var interactionDistance: CGFloat {
-        FullBodyPanelMath.interactionDistance(container: edge.isHorizontal ? containerWidth : containerHeight)
+        if travelsAsSurface, edge.isHorizontal {
+            return FullBodyPanelMath.surfaceInteractionDistance(container: containerWidth)
+        }
+        return FullBodyPanelMath.interactionDistance(container: edge.isHorizontal ? containerWidth : containerHeight)
+    }
+
+    /// In flight as a surface right now: asked for, horizontal, and
+    /// motion allowed. Fixed for the mount, so no modifier below can
+    /// flip kind mid-gesture.
+    private var travelling: Bool { travelsAsSurface && edge.isHorizontal && !reduceMotion }
+
+    private var surfaceOffsetX: CGFloat {
+        FullBodyPanelMath.surfaceOffset(progress: progress, edge: edge, container: containerWidth)
     }
 
     var body: some View {
@@ -575,8 +666,40 @@ struct FullBodyPanel<Content: View>: View {
                 // its short fade rather than re-laying itself out.
                 FullBodyPanelBackdrop(reduceTransparency: reduceTransparency)
                     .ignoresSafeArea()
-                    .opacity(FullBodyPanelMath.backdropOpacity(progress: progress))
+                    .opacity(travelling ? FullBodyPanelMath.surfaceBackdropOpacity(progress: progress)
+                                        : FullBodyPanelMath.backdropOpacity(progress: progress))
                     .accessibilityHidden(true)
+
+                if travelling {
+                    // Depth, then the page itself: Home dims under its
+                    // frost, and one opaque theme-canvas surface -- the
+                    // identity tab's own canvas, every theme, OLED
+                    // included -- travels with a hairline and a shadow
+                    // that die as it lands full bleed. The content below
+                    // is clipped to this exact silhouette and offset by
+                    // this exact number, so surface, cover and cards are
+                    // one object; nothing transparent ever floats over
+                    // Home, which was the filmed double exposure.
+                    Color.black
+                        .ignoresSafeArea()
+                        .opacity(FullBodyPanelMath.surfaceDimOpacity(progress: progress))
+                        .accessibilityHidden(true)
+
+                    let shape = FullBodyPanelSurfaceShape(progress: progress,
+                                                          roundsLeadingCorners: edge == .trailing)
+                    shape
+                        .fill(ModulaPalette.resolve(app.appearance, scheme: scheme).canvas)
+                        .overlay {
+                            shape.stroke(Color.primary.opacity(
+                                0.10 * Double(FullBodyPanelMath.surfaceMorph(progress: progress))),
+                                lineWidth: 1)
+                        }
+                        .shadow(color: .black.opacity(FullBodyPanelMath.surfaceShadowOpacity(progress: progress)),
+                                radius: 28, x: -12 * edge.towardClosedSign, y: 0)
+                        .ignoresSafeArea()
+                        .offset(x: surfaceOffsetX)
+                        .accessibilityHidden(true)
+                }
 
                 content
                     .environment(\.fullBodyPanelScrollState, scroll)
@@ -605,17 +728,30 @@ struct FullBodyPanel<Content: View>: View {
                     // The whole panel takes the dismiss drag, including
                     // the clear space between rows over the frosting.
                     .contentShape(Rectangle())
-                    // Direction from the content, not a travelling slab:
-                    // it rises / descends a little while it fades in and
-                    // sharpens, all from the backdrop's one progress.
-                    // Reduce Motion keeps only the fade.
-                    .offset(x: edge.isHorizontal && !reduceMotion
+                    // Menus: direction from the content, not a travelling
+                    // slab -- it rises / descends a little while it fades
+                    // in and sharpens, all from the backdrop's one
+                    // progress. A travelling page instead keeps its
+                    // layout untouched and is only clipped and carried:
+                    // the surface's silhouette (extended past the safe
+                    // area its cover bleeds into), the surface's offset,
+                    // and opacity 1 at every progress. Reduce Motion
+                    // keeps only the fade, either way.
+                    .modifier(FullBodyPanelSurfaceClip(
+                        active: travelling,
+                        shape: FullBodyPanelSurfaceShape(progress: progress,
+                                                         roundsLeadingCorners: edge == .trailing,
+                                                         topExtension: topInset,
+                                                         bottomExtension: bottomInset)))
+                    .offset(x: travelling ? surfaceOffsetX
+                                : edge.isHorizontal && !reduceMotion
                                 ? FullBodyPanelMath.contentOffset(progress: progress, edge: edge) : 0,
                             y: !edge.isHorizontal && !reduceMotion
                                 ? FullBodyPanelMath.contentOffset(progress: progress, edge: edge) : 0)
                     .blur(radius: reduceMotion || !blursContentInTransit ? 0
                           : FullBodyPanelMath.contentBlurRadius(progress: progress))
-                    .opacity(FullBodyPanelMath.contentOpacity(progress: progress))
+                    .opacity(travelling ? FullBodyPanelMath.surfaceOpacity(progress: progress)
+                                        : FullBodyPanelMath.contentOpacity(progress: progress))
                     // No allowsHitTesting(isOpen): stable while mounted,
                     // see the backdrop. The dismiss drag itself refuses a
                     // finger while the panel is not open.
