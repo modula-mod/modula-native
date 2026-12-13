@@ -21,7 +21,10 @@ name: iOS unit tests
 # failures (secureStorage / pending sign-up / session recovery / module store).
 # Unsigned is only a fallback if the ad-hoc build hits a signing error.
 #
-# Time: a normal run is ~32 min (build ~11, tests ~18). Steps carry their own
+# Time: on 12 Dec 2026 cold-cache hosted runs needed over 35 min just to
+# build for testing (PRs 702 and 705 were killed by that step limit with no
+# compiler error, and package resolution took 14m33s of its 15 min limit),
+# so the resolve/build/job limits carry real headroom. Steps carry their own
 # timeouts and tests a per-test allowance, so a hang fails that step with logs
 # and the xcresult still uploads, instead of the whole job being killed at the
 # job limit (ae9a9eb7, 29 Nov 2026: test step ran 46 min, then the job was
@@ -65,8 +68,8 @@ jobs:
   simulator-unit:
     name: Xcode 27.1 / iOS 27.0 / iPhone 18 Pro
     runs-on: xcode-27
-    # Sum of the step timeouts below plus setup; normal runs take ~32 min.
-    timeout-minutes: 110
+    # Sum of the step timeouts below plus setup.
+    timeout-minutes: 180
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       NODE_VERSION: "22.21.0"
@@ -153,7 +156,7 @@ jobs:
           fi
 
       - name: Resolve Swift packages
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs "${SWIFT_PACKAGE_DIR}"
@@ -247,7 +250,7 @@ jobs:
 
       - name: Build for testing
         id: build
-        timeout-minutes: 35
+        timeout-minutes: 60
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs artifacts/DerivedData "${SWIFT_PACKAGE_DIR}"
