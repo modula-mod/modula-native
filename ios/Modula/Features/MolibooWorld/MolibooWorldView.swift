@@ -136,7 +136,7 @@ struct MolibooWorldView: View {
             }
         }
     }
-    enum Route: Hashable { case studio, inventory, photo, preview(String), districts, cards, settings }
+    enum Route: Hashable { case studio, inventory, photo, together, preview(String), districts, cards, settings }
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
@@ -1416,6 +1416,23 @@ struct MolibooWorldView: View {
             .accessibilityIdentifier("world.goals.card")
             Text("Activities").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooActionGrid(life: life, asleep: careState.asleep, columns: 4) { performAction($0) }
+            Button { route = .together } label: {
+                HStack(spacing: ModulaSpacing.sm) {
+                    Image(systemName: "heart.circle.fill")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Together").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        Text("Your day noticed, tiny rituals, keepsakes, dress rehearsal and a photo.")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(ModulaSpacing.sm)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("world.together.open")
             Text("Mini-games").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooGamesRow { game = $0 }
             Text("How are you feeling?").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
@@ -1543,6 +1560,15 @@ struct MolibooWorldView: View {
             if let resident { MolibooResidentPhotoView(resident: resident) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
         case .preview(let id):
             if let kind = ModulaMascotKind(rawValue: id) { MolibooCharacterDetailView(kind: kind) } else { ContentUnavailableView("Not yet available", systemImage: "sparkles") }
+        case .together:
+            if let resident {
+                MolibooTogetherView(resident: resident, outfit: residentOutfit, family: residentFamily,
+                                    homeScene: residentScene, life: care.life(for: careID),
+                                    bonding: bondingStore?.state, focusKind: focusKind,
+                                    quiet: focusKind == .doNotDisturb || focusSession.quietActive(now: Date()),
+                                    focusPosture: currentMode == .focus,
+                                    resting: stage.dozing || careState.asleep)
+            } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "heart") }
         case .districts: MolibooDistrictsView(resident: resident)
         case .cards: MolibooCardsHomeView()
         case .settings: MolibooSettingsView()
