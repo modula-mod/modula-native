@@ -129,7 +129,9 @@ struct AliveMolibooStagePrototypeView: View {
     @AppStorage("moliboo.alive.teasing") private var teasingRaw = AliveMolibooTeasing.gentle.rawValue
     private var teasing: AliveMolibooTeasing { AliveMolibooTeasing(rawValue: teasingRaw) ?? .gentle }
     @State private var movement: AliveMolibooMovement = .rest
-    @State private var expression: AliveMolibooExpression = .smile
+    /// Only ever drawn while `expressionUntil` is still ahead; nil (as
+    /// on appear) means the resting face, or sleepy when dozing.
+    @State private var expression: AliveMolibooExpression = .neutral
     @State private var movementStartedAt = Date()
     @State private var expressionStartedAt = Date()
     @State private var expressionUntil: Date?
@@ -149,6 +151,10 @@ struct AliveMolibooStagePrototypeView: View {
     /// Ambient life yields to the person: no beat starts within a few
     /// seconds of a tap, a care reaction or a bounce.
     @State private var lastInteractionAt: Date?
+    /// Where the ambient cycle has got to this visit. State, not a
+    /// loop local, so a fence change restarting the task continues
+    /// the cycle instead of replaying the greeting jump every time.
+    @State private var ambientIndex = 0
 
     init(rig: MolibooRig, providedName: String? = nil, signal: AliveMolibooSignal = .none,
          focusOrDND: Bool = false, style: AliveMolibooFigureStyle = AliveMolibooFigureStyle(),
@@ -199,6 +205,18 @@ struct AliveMolibooStagePrototypeView: View {
             reduceMotion: reduceMotion, lowPower: lowPower, words: words)
     }
 
+    /// The ambient task's identity: every plain input it decides from,
+    /// current as of this body. Keying the task on it is what keeps a
+    /// struct view honest — the loop can never run on the fences some
+    /// earlier body happened to capture.
+    private var ambientFences: AliveMolibooAmbientFences {
+        AliveMolibooAmbientFences(
+            compact: compact, signal: signal, focusOrDND: focusOrDND,
+            dozing: dozing, reduceMotion: reduceMotion, lowPower: lowPower,
+            teasing: teasing, restingExpression: restingExpression,
+            sceneActive: scenePhase == .active, words: words)
+    }
+
     var body: some View {
         Group {
             if compact {
@@ -235,6 +253,13 @@ struct AliveMolibooStagePrototypeView: View {
             if !permitted { settle() }
         }
         .onChange(of: dozing) { _, isDozing in if isDozing { settle() } }
+        .onChange(of: focusOrDND) { _, fenced in
+            // The plan fences only teasing for Focus/DND, so roaming
+            // still reads permitted and the handler above never fires:
+            // switching to Focus on the mode rail must stop a journey
+            // already started here, not only in the ambient task.
+            if fenced { settle(); expressionUntil = nil }
+        }
         .onChange(of: transientExpression) { _, reaction in
             // The World's real reaction, worn by the rig instead of
             // discarded. The plan still fences it (quiet, work and a
@@ -251,45 +276,54 @@ struct AliveMolibooStagePrototypeView: View {
             movement = .jump
             movementStartedAt = Date()
         }
-        .task { await runAmbient() }
+        .task(id: ambientFences) { await runAmbient(fences: ambientFences) }
     }
 
     // MARK: - Ambient life (compact World stage)
 
     /// Plays the pure scheduler's cycle while the World stage is on
-    /// screen. Every fence is re-read before every beat, so quiet
-    /// hours, Focus, dozing, Reduce Motion, Low Power, work, a blocked
-    /// chat or a celebration stop ambient life within a second and the
-    /// plan's own state stands. A beat never interrupts the person:
+    /// screen, under exactly the fences this task was keyed on. Any
+    /// fence change — a saved Focus arriving after load, the mode
+    /// rail, DND, dozing, a real signal, Reduce Motion, Low Power,
+    /// teasing, the resting emotion, the scene — cancels this loop
+    /// and starts one holding the current value, so no beat is ever
+    /// decided from a captured earlier body. Fenced, the task settles
+    /// the figure where it stands, drops any beat face still showing,
+    /// and ends: clearing the fence changes the identity, and that is
+    /// what starts life again. A beat never interrupts the person:
     /// taps and care reactions hold the cycle for a few seconds.
-    private func runAmbient() async {
-        guard compact else { return }
+    private func runAmbient(fences: AliveMolibooAmbientFences) async {
+        guard fences.compact else { return }
         #if DEBUG
         // The same hook that silences the World's launch wake, so UI
         // snapshots never race the greeting jump.
         if ProcessInfo.processInfo.arguments.contains("-MOLWorldNoLaunchWake") { return }
         #endif
-        var index = 0
+        guard fences.allowsAmbient else {
+            settle()
+            expressionUntil = nil
+            return
+        }
         while !Task.isCancelled {
-            if scenePhase != .active {
-                try? await Task.sleep(for: .seconds(1))
-                continue
-            }
             if let lastInteractionAt, Date().timeIntervalSince(lastInteractionAt) < 4 {
                 try? await Task.sleep(for: .seconds(0.5))
                 continue
             }
-            guard let beat = AliveMolibooAmbientScheduler.beat(
-                index: index,
-                context: behaviourContext(movement: .rest, expression: restingExpression),
-                dozing: dozing) else {
-                try? await Task.sleep(for: .seconds(1))
+            // A reaction face still showing is not ours to paint over,
+            // even when its arrival is what restarted this task.
+            if let expressionUntil, expressionUntil > Date() {
+                try? await Task.sleep(for: .seconds(0.25))
                 continue
             }
+            guard !Task.isCancelled, let beat = AliveMolibooAmbientScheduler.beat(
+                index: ambientIndex,
+                context: fences.context(ignoredTeases: ignoredTeases),
+                dozing: fences.dozing) else { return }
             let beatStartedAt = Date()
             applyAmbient(beat)
-            index += 1
-            try? await Task.sleep(for: .seconds(beat.holdSeconds))
+            ambientIndex += 1
+            do { try await Task.sleep(for: .seconds(beat.holdSeconds)) }
+            catch { return } // Cancelled: the next fences own the stage.
             // A tease nobody answered counts once, after it has been
             // seen. Gentle then stops teasing this visit; any tap or
             // care reaction resets the count.
@@ -374,8 +408,9 @@ struct AliveMolibooStagePrototypeView: View {
         if movement == .jump, date.timeIntervalSince(movementStartedAt) > 0.85 {
             effectiveMovement = .rest
         }
-        let effectiveExpression = (expressionUntil.map { date > $0 } ?? false)
-            ? (dozing ? .sleepy : restingExpression) : expression
+        let effectiveExpression = AliveMolibooBehaviour.effectiveExpression(
+            shown: expression, until: expressionUntil, at: date,
+            dozing: dozing, resting: restingExpression)
         let plan = AliveMolibooBehaviour.plan(
             behaviourContext(movement: dozing ? .rest : effectiveMovement,
                              expression: effectiveExpression))

@@ -220,6 +220,20 @@ enum AliveMolibooBehaviour {
         return .tease
     }
 
+    /// The face to draw at one instant. No beat or reaction playing
+    /// (`until` nil, as on appear) means the resting expression — and
+    /// dozing is sleepy — never whatever initial value a view happened
+    /// to seed its state with, worn indefinitely. A shown expression
+    /// stands only until its own expiry; dozing outranks even an
+    /// unexpired beat, so falling asleep mid-smile still reads asleep.
+    static func effectiveExpression(shown: AliveMolibooExpression, until: Date?,
+                                    at date: Date, dozing: Bool,
+                                    resting: AliveMolibooExpression) -> AliveMolibooExpression {
+        if dozing { return .sleepy }
+        guard let until, date <= until else { return resting }
+        return shown
+    }
+
     private static func clip(for expression: AliveMolibooExpression) -> [String] {
         expression == .neutral ? [] : [expression.rawValue]
     }
@@ -310,6 +324,49 @@ struct AliveMolibooAmbientBeat: Equatable, Sendable {
     var holdSeconds: Double
 }
 
+/// Every plain input the ambient loop decides from, as one Equatable
+/// value. The stage is a struct, so an unkeyed task would keep the
+/// view value it captured on appear and never see a later Focus, DND,
+/// signal, dozing, motion, battery, teasing or resting-emotion change
+/// (review 6319324348: a fenced figure kept sliding, and clearing a
+/// fence never started life). The stage keys its task on this value
+/// instead: any change cancels the old loop and starts one holding
+/// the current fences. Live view state the loop also reads — the
+/// cycle index, ignored teases, the last interaction — deliberately
+/// stays out, so a restart continues the cycle rather than greeting
+/// again, and an unanswered tease does not restart anything.
+struct AliveMolibooAmbientFences: Equatable, Sendable {
+    var compact: Bool
+    var signal: AliveMolibooSignal
+    var focusOrDND: Bool
+    var dozing: Bool
+    var reduceMotion: Bool
+    var lowPower: Bool
+    var teasing: AliveMolibooTeasing
+    var restingExpression: AliveMolibooExpression
+    var sceneActive: Bool
+    var words: AliveMolibooLocomotionWords
+
+    /// The scheduler context these fences describe. The resting
+    /// expression rides in `expression`, so a tired or lonely resting
+    /// state gets its own quieter cycle, not the smiling one.
+    func context(ignoredTeases: Int) -> AliveMolibooContext {
+        AliveMolibooContext(
+            movement: .rest, expression: restingExpression, signal: signal,
+            teasing: teasing, ignoredTeases: ignoredTeases, focusOrDND: focusOrDND,
+            reduceMotion: reduceMotion, lowPower: lowPower, words: words)
+    }
+
+    /// Whether ambient life may run at all under these fences. A
+    /// fenced task settles the figure and ends; because the task is
+    /// keyed on this value, clearing the fence is what starts it again.
+    var allowsAmbient: Bool {
+        compact && sceneActive
+            && AliveMolibooAmbientScheduler.isAllowed(
+                context: context(ignoredTeases: 0), dozing: dozing)
+    }
+}
+
 /// The compact World stage's ambient cycle, pure and deterministic.
 ///
 /// Opening the World greets with a jump and a smile, then the cycle
@@ -331,10 +388,14 @@ enum AliveMolibooAmbientScheduler {
     }
 
     /// The beat for a cycle index, or nil when ambient life is fenced
-    /// off. `context.movement`/`expression` are ignored: the fences
-    /// (signal, Focus, motion, battery, teasing) are the input.
-    /// Teasing Off, or an ignored tease past the person's limit, turns
-    /// the tease beat into a smiling pause — never a louder tease.
+    /// off. `context.movement` is ignored; `context.expression` is the
+    /// resting expression, and it is honoured: a sleepy (tired),
+    /// neutral (lonely, curious, thinking) or shy resting state gets
+    /// a subdued cycle of slow walks and rests in that same face —
+    /// never the full smiling, laughing, teasing show between rests,
+    /// and no sad face is invented for it either. Teasing Off, or an
+    /// ignored tease past the person's limit, turns the tease beat
+    /// into a smiling pause — never a louder tease.
     static func beat(index: Int, context: AliveMolibooContext,
                      dozing: Bool) -> AliveMolibooAmbientBeat? {
         guard isAllowed(context: context, dozing: dozing) else { return nil }
@@ -347,7 +408,28 @@ enum AliveMolibooAmbientScheduler {
                 targetFraction: target.map { min(stageBounds.upperBound, max(stageBounds.lowerBound, $0)) },
                 travelSeconds: travel, expressionSeconds: expressionSeconds, holdSeconds: hold)
         }
-        switch ((index % cycleLength) + cycleLength) % cycleLength {
+        let step = ((index % cycleLength) + cycleLength) % cycleLength
+        if context.expression == .sleepy || context.expression == .neutral
+            || context.expression == .shy {
+            // Subdued, not frozen: it still crosses its stage, slowly,
+            // and rests longer — in the face the World actually gave it.
+            let face = context.expression
+            switch step {
+            case 1:
+                return beat(.walk, face, target: 0.58, travel: 2.4, expressionSeconds: 4.0, hold: 4.0)
+            case 4:
+                return beat(.walk, face, target: 0.42, travel: 2.4, expressionSeconds: 4.0, hold: 4.0)
+            case 6:
+                return beat(.walk, face, target: 0.50, travel: 2.0, expressionSeconds: 4.0, hold: 4.0)
+            case 0:
+                return beat(.rest, face, expressionSeconds: 3.0, hold: 3.0)
+            case 7:
+                return beat(.rest, face, expressionSeconds: 6.0, hold: 6.0)
+            default:
+                return beat(.rest, face, expressionSeconds: 5.0, hold: 5.0)
+            }
+        }
+        switch step {
         case 0: // The greeting: seen the moment the World opens.
             return beat(.jump, .smile, expressionSeconds: 1.6, hold: 2.0)
         case 1:
