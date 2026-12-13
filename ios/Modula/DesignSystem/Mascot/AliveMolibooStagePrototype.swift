@@ -415,6 +415,10 @@ struct AliveMolibooStagePrototypeView: View {
                                 startPoint: .top, endPoint: .bottom))
                     }
                     Canvas { context, size in
+                        if let sprite = scene.sprite {
+                            drawSprite(sprite, in: context, size: size,
+                                       centreFraction: scene.centreFraction)
+                        } else {
                         AliveMolibooRigRenderer.draw(rig: rig, frame: scene.frame,
                                                      in: context, size: size,
                                                      centreFraction: scene.centreFraction,
@@ -424,6 +428,7 @@ struct AliveMolibooStagePrototypeView: View {
                                                      motion: WearableMotion(
                                                         time: timeline.date.timeIntervalSinceReferenceDate,
                                                         animated: !reduceMotion, lowPower: lowPower))
+                        }
                     }
                     .accessibilityLabel("\(name). \(scene.plan.statusLabel).")
                     if !compact { Text(scene.plan.statusLabel)
@@ -447,6 +452,61 @@ struct AliveMolibooStagePrototypeView: View {
         var frame: MolibooRigFrame
         var centreFraction: Double
         var gaze: MolibooRigPoint
+        var sprite: (look: MolibooSpriteLook, pose: MolibooSpritePose)?
+    }
+
+    /// Clean sprite for a bare DNA v2 being (2026-12-13). A worn outfit
+    /// keeps the rig until the wearables track refits items onto
+    /// `MolibooSpriteAnchors` — an outfit is never silently dropped, and
+    /// that track flips exactly this condition by passing the painter's
+    /// `wearable` closure. v1 keeps the rig: changing a born being's look
+    /// is Andrei's call.
+    private func spriteScene(plan: AliveMolibooPlan, gaze: MolibooRigPoint,
+                             at date: Date) -> (look: MolibooSpriteLook, pose: MolibooSpritePose)? {
+        guard let identity = style.identity,
+              outfit.sanitised(family: rig.family).isBare else { return nil }
+        let look = MolibooSpriteAdapter.look(identity)
+        let state = MolibooSpriteAdapter.state(plan: plan, signal: signal, dozing: dozing)
+        if state == .idle, !reduceMotion, hypot(gaze.x, gaze.y) > 0.45,
+           let degrees = MolibooSpriteClips.lookDegrees(dx: gaze.x, dy: gaze.y) {
+            var pose = MolibooSpriteClips.look(degrees: degrees, family: look.family)
+            pose.facing = facing; pose.tiltDeg *= facing
+            return (look, pose)
+        }
+        let started = [.run, .jump].contains(state) ? movementStartedAt : expressionStartedAt
+        var pose = MolibooSpriteClips.pose(
+            state: state, family: look.family,
+            at: max(0, date.timeIntervalSince(state == .idle ? movementStartedAt : started)),
+            facing: facing,
+            tempo: personality.tempo * (plan.clipIDs.first == "walk" ? 0.72 : 1),
+            blink: AliveMolibooBehaviour.blink(
+                at: date.timeIntervalSinceReferenceDate,
+                interval: personality.blinkInterval,
+                enabled: !reduceMotion && signal != .quietHours) > 0.5,
+            reduceMotion: plan.isStill, lowPower: lowPower)
+        if plan.clipIDs.contains("shy") { pose.gazeY = 0.7; pose.tiltDeg += 3 * facing }
+        return (look, pose)
+    }
+
+    private func drawSprite(_ sprite: (look: MolibooSpriteLook, pose: MolibooSpritePose),
+                            in context: GraphicsContext, size: CGSize,
+                            centreFraction: Double) {
+        let figure = AliveMolibooRigRenderer.figureSize(in: size, largeFigure: compact)
+        let centre = AliveMolibooRigRenderer.centre(in: size, fraction: centreFraction,
+                                                    largeFigure: compact)
+        if !compact {
+            context.fill(Path(ellipseIn: CGRect(x: size.width * 0.06, y: centre.y + CGFloat(figure * 0.46),
+                                                 width: size.width * 0.88, height: CGFloat(figure * 0.20))),
+                         with: .color(Color(red: 0.72, green: 0.84, blue: 0.68).opacity(0.65)))
+        }
+        var c = context
+        c.translateBy(x: centre.x, y: centre.y + CGFloat(figure * 0.52))
+        let u = figure * 0.85
+        let k = max(0.35, 1 - sprite.pose.lift * 1.4)
+        c.fill(Path(ellipseIn: CGRect(x: -0.30 * u * k, y: -0.025 * u,
+                                      width: 0.60 * u * k, height: 0.07 * u)),
+               with: .color(Color(red: 0.20, green: 0.16, blue: 0.35).opacity(0.16 * k)))
+        MolibooSpritePainter.draw(sprite.look, pose: sprite.pose, u: u, in: c)
     }
 
     private func makeScene(at date: Date) -> Scene {
@@ -497,7 +557,8 @@ struct AliveMolibooStagePrototypeView: View {
                 interval: personality.blinkInterval,
                 enabled: !reduceMotion && signal != .quietHours),
             springOffsets: reduceMotion ? [:] : springOffsets(at: date)))
-        return Scene(plan: plan, frame: frame, centreFraction: centre, gaze: gaze)
+        return Scene(plan: plan, frame: frame, centreFraction: centre, gaze: gaze,
+                     sprite: spriteScene(plan: plan, gaze: gaze, at: date))
     }
 
     private func smoothedGaze(at date: Date) -> MolibooRigPoint {
