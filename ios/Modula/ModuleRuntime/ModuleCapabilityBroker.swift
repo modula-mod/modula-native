@@ -77,7 +77,14 @@ enum ModuleCapabilityBroker {
         "ui.attachments@1", "ui.propertyEditor@1", "ui.referencePicker@1",
         "ui.recordTable@1", "ui.recordBoard@1", "ui.commandMenu@1",
         // Shell-owned utilities: no network, device service, notification
-        // or other contribution; state is the package own scoped directory.
+        // or other contribution. The one exception to "no account data"
+        // above, named plainly: a utility persists its own small state
+        // (timer end, calculator history, converter amount) in the
+        // package's per-account directory, deleted with the module or the
+        // account. Declaring is the grant here, so the renderer's grant
+        // check is not an independent gate, and the install surface that
+        // eventually lists panels must say this state exists rather than
+        // presenting utilities as storing nothing.
         "ui.utilityTimer@1", "ui.utilityCalculator@1", "ui.utilityConverter@1",
     ]
 

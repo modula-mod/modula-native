@@ -1559,8 +1559,14 @@ enum UtilityPanelLogic {
     static func convert(_ value: Double, from: String, to: String) -> Double? {
         guard value.isFinite else { return nil }
         if from == to { return value }
-        if from == "°C", to == "°F" { return value * 9 / 5 + 32 }
-        if from == "°F", to == "°C" { return (value - 32) * 5 / 9 }
+        if from == "°C", to == "°F" {
+            let result = value * 9 / 5 + 32
+            return result.isFinite ? result : nil
+        }
+        if from == "°F", to == "°C" {
+            let result = (value - 32) * 5 / 9
+            return result.isFinite ? result : nil
+        }
         let factors: [String: Double] = [
             "m": 1, "km": 1_000, "cm": 0.01, "mi": 1_609.344, "ft": 0.3048,
             "kg": 1, "g": 0.001, "lb": 0.45359237,
@@ -1572,8 +1578,20 @@ enum UtilityPanelLogic {
         return result.isFinite ? result : nil
     }
 
+    /// Bounded and always parseable back with `Double(_:)`: 12 significant
+    /// digits, scientific past that, a decimal point in every locale (the
+    /// keypad has one). A huge result can no longer become 300 digits that
+    /// the 500-character state cap then truncates mid-line.
     static func format(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...8)).grouping(.never))
+        value == 0 ? "0" : String(format: "%.12g", value)
+    }
+
+    /// Newest first, at most 10 lines, and whole oldest lines dropped to
+    /// fit the state value cap — never a line cut in half.
+    static func history(adding line: String, to existing: String?) -> String {
+        var lines = Array(([line] + (existing ?? "").split(separator: "\n").map(String.init)).prefix(10))
+        while lines.count > 1, lines.joined(separator: "\n").count > 500 { lines.removeLast() }
+        return lines.joined(separator: "\n")
     }
 
     static func clock(_ seconds: Double) -> String {
@@ -1595,18 +1613,41 @@ struct UtilityPanelStateStore {
             .appendingPathComponent("utility-state.json")
     }
 
+    /// Deterministic bounds, never a Dictionary's arbitrary order: keys in
+    /// sorted order, values capped. Keys the caller just wrote are always
+    /// kept; if stale ids from older releases push the file over 64 keys,
+    /// the lexicographically last other keys go, the same ones every time.
+    private static func bounded(_ values: [String: String], keeping written: Set<String> = []) -> [String: String] {
+        var kept: [String: String] = [:]
+        for key in written.sorted() + values.keys.sorted() where kept.count < 64 {
+            if kept[key] == nil { kept[key] = values[key] }
+        }
+        return kept.mapValues { String($0.prefix(500)) }
+    }
+
     func load() -> [String: String] {
         guard let fileURL, let data = try? Data(contentsOf: fileURL), data.count <= 32_768,
               let values = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
-        return Dictionary(uniqueKeysWithValues: values.prefix(64).map { ($0.key, String($0.value.prefix(500))) })
+        return Self.bounded(values)
     }
 
-    func save(_ values: [String: String]) {
-        guard let fileURL else { return }
-        let bounded = Dictionary(uniqueKeysWithValues: values.prefix(64).map { ($0.key, String($0.value.prefix(500))) })
-        guard let data = try? JSONEncoder().encode(bounded) else { return }
+    /// Merge on save, never whole-state: every utility view holds only a
+    /// snapshot, so writing that snapshot back would delete whatever a
+    /// sibling utility persisted since it loaded. Re-read the file, apply
+    /// just this change (nil deletes a key), write, and hand back the
+    /// merged state so the caller's snapshot is current too. All callers
+    /// are SwiftUI view actions on the main actor, so no two merges race
+    /// in process; with no account there is no file and the caller's own
+    /// in-memory state is the whole truth.
+    @discardableResult
+    func update(_ changes: [String: String?], current: [String: String]) -> [String: String] {
+        var values = fileURL == nil ? current : load()
+        for (key, value) in changes { values[key] = value }
+        values = Self.bounded(values, keeping: Set(changes.keys))
+        guard let fileURL, let data = try? JSONEncoder().encode(values) else { return values }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+        return values
     }
 }
 
@@ -1620,6 +1661,10 @@ struct ProductUIUtilityView: View {
     @State private var amount = ""
     @State private var fromUnit = ""
     @State private var toUnit = ""
+    /// A digit was entered since the last operator, so chaining computes
+    /// `2 + 3 +` instead of dropping work, while `2 + ×` only swaps the
+    /// operator.
+    @State private var hasEntry = false
 
     private var type: String { node["type"]?.string ?? "" }
     private var id: String { node["id"]?.string ?? type }
@@ -1628,9 +1673,12 @@ struct ProductUIUtilityView: View {
         UtilityPanelStateStore(accountID: runtime.session.accountID, moduleID: runtime.session.manifest.id)
     }
     private func value(_ key: String) -> String? { state["\(id).\(key)"] }
-    private func set(_ key: String, _ newValue: String?) {
-        state["\(id).\(key)"] = newValue
-        store.save(state)
+    private func set(_ key: String, _ newValue: String?) { set([key: newValue]) }
+    private func set(_ changes: [String: String?]) {
+        state = store.update(
+            Dictionary(uniqueKeysWithValues: changes.map { ("\(id).\($0.key)", $0.value) }),
+            current: state
+        )
     }
 
     var body: some View {
@@ -1649,14 +1697,24 @@ struct ProductUIUtilityView: View {
             guard !loaded else { return }
             loaded = true
             state = store.load()
+            // Restored units only if the declared category still has them:
+            // a category-changing update must not leave an invalid picker
+            // quietly converting the old units.
             let units = UtilityPanelLogic.units(for: node["category"]?.string ?? "")
-            fromUnit = value("from") ?? units.first ?? ""
-            toUnit = value("to") ?? units.dropFirst().first ?? units.first ?? ""
+            fromUnit = value("from").flatMap { units.contains($0) ? $0 : nil } ?? units.first ?? ""
+            toUnit = value("to").flatMap { units.contains($0) ? $0 : nil } ?? units.dropFirst().first ?? units.first ?? ""
             amount = value("amount") ?? ""
         }
-        .task {
+        // Only a running timer ticks, and only until its end time:
+        // calculators, converters and idle or finished timers never
+        // re-render on a clock. The task restarts when the end changes.
+        .task(id: type == "utilityTimer" ? value("end") : nil) {
+            guard type == "utilityTimer",
+                  let end = value("end").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+            else { return }
             while !Task.isCancelled {
                 now = Date()
+                if now >= end { break }
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
@@ -1681,7 +1739,7 @@ struct ProductUIUtilityView: View {
         HStack {
             ForEach(Array(choices.enumerated()), id: \.offset) { _, seconds in
                 Button(UtilityPanelLogic.clock(seconds)) {
-                    set("duration", String(seconds)); set("end", nil); set("paused", nil)
+                    set(["duration": String(seconds), "end": nil, "paused": nil])
                 }
                 .buttonStyle(.modulaSecondary)
                 .frame(minHeight: ModulaLayout.minimumTouch)
@@ -1690,14 +1748,13 @@ struct ProductUIUtilityView: View {
         HStack {
             if end == nil {
                 Button(paused == nil ? "Start" : "Resume") {
-                    set("end", String(Date().addingTimeInterval(max(0, remaining)).timeIntervalSince1970))
-                    set("paused", nil)
+                    set(["end": String(Date().addingTimeInterval(max(0, remaining)).timeIntervalSince1970), "paused": nil])
                 }.buttonStyle(.modulaPrimary)
             } else if remaining > 0 {
-                Button("Pause") { set("paused", String(remaining)); set("end", nil) }
+                Button("Pause") { set(["paused": String(remaining), "end": nil]) }
                     .buttonStyle(.modulaSecondary)
             }
-            Button("Reset") { set("end", nil); set("paused", nil) }.buttonStyle(.modulaSecondary)
+            Button("Reset") { set(["end": nil, "paused": nil]) }.buttonStyle(.modulaSecondary)
         }
         Text("The timer keeps its end time on this device. It does not send a notification.")
             .font(.footnote).foregroundStyle(.secondary)
@@ -1730,28 +1787,46 @@ struct ProductUIUtilityView: View {
     private func press(_ key: String) {
         switch key {
         case "C":
-            display = "0"; set("operand", nil); set("operation", nil)
+            display = "0"; hasEntry = false; set(["operand": nil, "operation": nil])
         case "⌫":
-            display = display.count > 1 ? String(display.dropLast()) : "0"
+            display = display.count > 1 && display != "Error" ? String(display.dropLast()) : "0"
         case "+", "-", "×", "÷":
-            set("operand", display); set("operation", key); display = "0"
+            // Chaining keeps the work: `2 + 3 +` carries 5 forward. With no
+            // digit since the last operator, only the operator changes.
+            if hasEntry, let operand = value("operand").flatMap(Double.init),
+               let operation = value("operation"), let rhs = Double(display) {
+                guard let result = UtilityPanelLogic.calculate(operand, operation, rhs) else {
+                    display = "Error"; hasEntry = false; set(["operand": nil, "operation": nil]); return
+                }
+                set(["operand": String(result), "operation": key])
+            } else if value("operand") != nil, !hasEntry {
+                set("operation", key)
+            } else {
+                guard Double(display) != nil else { return }
+                set(["operand": display, "operation": key])
+            }
+            display = "0"; hasEntry = false
         case "=":
             guard let operand = value("operand").flatMap(Double.init),
                   let operation = value("operation"),
                   let rhs = Double(display) else { return }
             guard let result = UtilityPanelLogic.calculate(operand, operation, rhs) else {
-                display = "Error"; return
+                display = "Error"; hasEntry = false; return
             }
             let line = "\(UtilityPanelLogic.format(operand)) \(operation) \(UtilityPanelLogic.format(rhs)) = \(UtilityPanelLogic.format(result))"
-            let old = (value("history") ?? "").split(separator: "\n").map(String.init)
-            set("history", ([line] + old).prefix(10).joined(separator: "\n"))
+            set(["history": UtilityPanelLogic.history(adding: line, to: value("history")),
+                 "operand": nil, "operation": nil])
             display = UtilityPanelLogic.format(result)
-            set("operand", nil); set("operation", nil)
+            hasEntry = false
         case ".":
-            if !display.contains(".") { display = (display == "Error" ? "0" : display) + "." }
+            if !display.contains("."), !display.contains("e") {
+                display = (display == "Error" ? "0" : display) + "."
+                hasEntry = true
+            }
         default:
-            guard display.count < 16 else { return }
-            display = display == "0" || display == "Error" ? key : display + key
+            guard display.count < 16 || !hasEntry else { return }
+            display = !hasEntry || display == "0" || display == "Error" ? key : display + key
+            hasEntry = true
         }
     }
 
