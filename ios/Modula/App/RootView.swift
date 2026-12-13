@@ -193,6 +193,9 @@ struct RootView: View {
                 app.refreshQuickActions()
             } else if phase == .background {
                 app.runtime.lifecycle("backgrounded")
+                // Appearance writes debounce 200 ms; backgrounding must
+                // not lose the last choice inside that window.
+                app.appearance.flushPendingSave()
                 ModulaPlayerPool.shared.releasePrepared()
             } else {
                 app.runtime.lifecycle("inactive")

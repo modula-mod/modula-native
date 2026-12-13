@@ -370,9 +370,11 @@ final class SettingsRouteTests: XCTestCase {
     }
 
     func testEligibilityLedgerCounts() {
-        // The M08 ledger over the 170 destinations: registering the
-        // Nodus six changed no Release offer (106 available and 9
-        // unavailable, as in S06); they join the hidden developer set.
+        // The M08 ledger over the 171 destinations (the count pinned
+        // above): registering the Nodus six changed no Release offer;
+        // they join the hidden developer set. Extensions
+        // (/settings/modules/extensions), available in both builds,
+        // took the ledger from 170 to 171.
         func counts(developerMode: Bool) -> [SettingsEligibility.Decision: Int] {
             var out: [SettingsEligibility.Decision: Int] = [:]
             for destination in SettingsRegistry.destinations {
@@ -381,9 +383,9 @@ final class SettingsRouteTests: XCTestCase {
             return out
         }
         XCTAssertEqual(counts(developerMode: false),
-                       [.available: 106, .unavailable: 9, .hidden: 55])
+                       [.available: 107, .unavailable: 9, .hidden: 55])
         XCTAssertEqual(counts(developerMode: true),
-                       [.available: 119, .unavailable: 17, .developerOnly: 34])
+                       [.available: 120, .unavailable: 17, .developerOnly: 34])
     }
 
     func testSuggestionsVocabularyFollowsEligibility() {

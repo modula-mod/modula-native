@@ -285,7 +285,7 @@ enum StarterPackPayloadDecoder {
                 .flatMap(URL.init(string:)),
             members: decodedMembers.members,
             feeds: decodeFeeds(from: value),
-            followCount: value["followCount"]?.int ?? value["follow_count"]?.int ?? value["followerCount"]?.int ?? 0,
+            followCount: value["followCount"]?.int ?? value["follow_count"]?.int ?? value["followerCount"]?.int ?? value["follower_count"]?.int ?? 0,
             createdAt: decodeDate(value["createdAt"]?.string ?? value["created_at"]?.string),
             updatedAt: decodeDate(value["updatedAt"]?.string ?? value["updated_at"]?.string),
             pendingMemberKeys: decodedMembers.pendingKeys
