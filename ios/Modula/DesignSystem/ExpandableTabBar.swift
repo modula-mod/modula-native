@@ -22,8 +22,8 @@ import SwiftUI
 /// navigation or a policy change; Suppressed restores Resting only.
 enum ExpandableBarState: Equatable, Sendable {
     case resting
-    /// The accessory bar grown into its panel: every enabled context at
-    /// once, anchored where the bar was. Never open at the same time as
+    /// The accessory bar grown into its blurred region, rising from
+    /// where the bar was. Never open at the same time as
     /// the identity panel: one state means the expansions exclude each
     /// other. (Was `.tools`, the hidden tray; renamed honestly in v2.)
     case accessories
@@ -48,6 +48,15 @@ final class ExpandableTabBarStore {
     /// confirmed (DESIGN §2.2 failure honesty).
     var actingIdentityName: String?
     var actingIdentityAvatarURL: URL?
+
+    /// The accessory context the user swiped or tapped to, this visit.
+    /// Nil means the resting one: the first enabled context this route
+    /// can perform, because order is the default. Reset on navigation
+    /// and on a customisation change, never stored. On the store, not
+    /// the bar, because the blurred Accessories region is hosted by the
+    /// shell (it bleeds behind the capsule) and the two must never
+    /// disagree about the current context.
+    var accessoryContext: AccessoryBarContext?
 
     func toggleAccessories() {
         switch state {
@@ -651,6 +660,170 @@ struct ExpandableBottomChrome: View {
     }
 }
 
+// MARK: - Accessories blurred region, hosted by the shell
+
+/// Hosts the open Accessories region at shell level, between the tabs
+/// and the chrome: the frost has to bleed to both screen edges and
+/// behind the tab capsule, which the chrome's own margins and bottom
+/// offset would have cut into a card again. The capsule is drawn after
+/// this layer and stays cleanly present and interactive in front of
+/// the blur; the sharp app above the fade is covered by one clear
+/// catcher, so a tap there closes instead of triggering what is
+/// underneath, and the tiles -- drawn after the catcher -- keep every
+/// tap of their own.
+///
+/// Motion is the full-body family's: one progress number, the panel
+/// spring in and out, content arriving faded and blurred then
+/// sharpening, Reduce Motion a plain fade. The region stays mounted
+/// for its close, on a snapshot of the route and contexts it opened
+/// with, so a tile that navigates never re-pages the frost mid-fade.
+struct AccessoriesBlurLayer: View {
+    let route: AppRoute
+    let showsAccessory: Bool
+    let store: ExpandableTabBarStore
+
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var progress: CGFloat = 0
+    @State private var shown = false
+    @State private var hideGeneration = 0
+    @State private var snapshot: Snapshot?
+
+    private struct Snapshot {
+        var route: AppRoute
+        var contexts: [AccessoryBarContext]
+        var current: AccessoryBarContext
+    }
+
+    private var isHome: Bool {
+        if case .home = route { return true }
+        return false
+    }
+    private var contexts: [AccessoryBarContext] {
+        app.appearance.accessoryBar.availableContexts(isHome: isHome)
+    }
+    private var current: AccessoryBarContext? {
+        AccessoriesRegionLayout.selected(store.accessoryContext, in: contexts)
+    }
+    private var isOpen: Bool { showsAccessory && store.state == .accessories && current != nil }
+
+    /// What the content must clear, from the same metrics the chrome
+    /// draws with: the capsule, the offset it floats at, the accessory
+    /// gap, and the acting-as pill while one is actually shown above it.
+    private var bottomClearance: CGFloat {
+        ShellTabBarMetrics.barHeight(for: dynamicTypeSize)
+            + ShellTabBarMetrics.bottomOffset
+            + ShellTabBarMetrics.accessoryGap
+            + (app.actingActor.actingIdentityName != nil
+                ? ShellChromeMetrics.actingPillHeight(for: dynamicTypeSize) : 0)
+    }
+
+    private func barHaptic(_ semantic: HapticSemantic) {
+        if TabBarCustomization.shared.haptics { HapticEngine.shared.play(semantic) }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .bottom) {
+                if shown || isOpen, let shownSnapshot = snapshot {
+                    if isOpen {
+                        // The sharp app above the fade: tappable to close,
+                        // never through to the content underneath. Clear,
+                        // so nothing dims; the region below is drawn after
+                        // it and keeps its own taps.
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { close() }
+                            .accessibilityLabel("Hide tools")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { close() }
+                    }
+                    AccessoryBarPanel(
+                        route: shownSnapshot.route, contexts: shownSnapshot.contexts,
+                        current: shownSnapshot.current,
+                        bottomClearance: bottomClearance,
+                        containerHeight: geometry.size.height,
+                        bottomInset: geometry.safeAreaInsets.bottom,
+                        progress: progress,
+                        onSelectContext: { context in
+                            store.accessoryContext = context
+                            // The @State, not the rendered copy above:
+                            // paging rewrites the snapshot the region
+                            // will close on.
+                            if var updated = snapshot {
+                                updated.current = context
+                                snapshot = updated
+                            }
+                            barHaptic(.selection)
+                        },
+                        onClose: { close() },
+                        onAction: { run in
+                            store.collapse()
+                            run()
+                        }
+                    )
+                    .frame(maxWidth: .infinity)
+                    // Modal only while open, like the full-body panels: a
+                    // region on its way out must not hold the tree.
+                    .accessibilityHidden(!isOpen)
+                    // And no finger either: the region stays mounted
+                    // for its 700 ms close over the destination, and
+                    // fading tiles, segments or the header drag must
+                    // never fire over the new screen. The clear
+                    // catcher above exists only while open, so a
+                    // closing region takes nothing at all and the
+                    // destination is live immediately.
+                    .allowsHitTesting(isOpen)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+        .onChange(of: isOpen) { _, open in
+            if open {
+                if let current {
+                    snapshot = Snapshot(route: route, contexts: contexts, current: current)
+                }
+                shown = true
+                withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade
+                                           : SpatialSheetMetrics.panelSpring) { progress = 1 }
+            } else {
+                withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade
+                                           : SpatialSheetMetrics.panelSpring) { progress = 0 }
+                scheduleHide()
+            }
+        }
+        .onAppear {
+            if isOpen, let current {
+                snapshot = Snapshot(route: route, contexts: contexts, current: current)
+                shown = true
+                progress = 1
+            }
+        }
+    }
+
+    private func close() {
+        store.dismiss()
+        barHaptic(.lightImpact)
+    }
+
+    /// Leaves the region mounted until its spring has finished, then
+    /// unmounts it. The generation keeps an earlier close's timer from
+    /// unmounting a region that was reopened and closed again -- the
+    /// full-body panel's own rule.
+    private func scheduleHide() {
+        hideGeneration += 1
+        let generation = hideGeneration
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            if generation == hideGeneration, !isOpen, progress == 0 {
+                shown = false
+                snapshot = nil
+            }
+        }
+    }
+}
+
 // MARK: - The bar
 
 struct ExpandableTabBar: View {
@@ -684,11 +857,6 @@ struct ExpandableTabBar: View {
     /// window expired mid-hold: holding past about 1.05 s collapsed the
     /// panel the long-press had just opened.
     @State private var homeReleaseSuppressed = false
-    /// The accessory context the user swiped or tapped to, this visit.
-    /// Nil means the resting one: the first enabled context this route
-    /// can perform, because order is the default. Reset on navigation
-    /// and on a customisation change, never stored.
-    @State private var accessoryContext: AccessoryBarContext?
 
     private var navigation: NavigationCoordinator { app.navigation }
     private var expanded: Bool { store.state == .panel || store.state == .menu }
@@ -721,10 +889,7 @@ struct ExpandableTabBar: View {
         app.appearance.accessoryBar.availableContexts(isHome: isHome)
     }
     private var currentAccessoryContext: AccessoryBarContext? {
-        if let accessoryContext, accessoryContexts.contains(accessoryContext) {
-            return accessoryContext
-        }
-        return accessoryContexts.first
+        AccessoriesRegionLayout.selected(store.accessoryContext, in: accessoryContexts)
     }
 
     /// Every bar haptic, gated by the user's Custom navigation haptics
@@ -786,46 +951,26 @@ struct ExpandableTabBar: View {
                         .padding(.bottom, ShellTabBarMetrics.expansionGap)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
-                if showsAccessory, let current = currentAccessoryContext {
+                if showsAccessory, store.state != .accessories, let current = currentAccessoryContext {
                     // The accessory layer, visible at rest (v2): a slim
-                    // capsule above the tab capsule, or that same capsule
-                    // grown into its panel — exactly one of the two in the
-                    // hierarchy, sharing one glass identity so it morphs
-                    // rather than teleports. No scrim either way: RootView's
-                    // outside-tap catcher is clear, and the content scrolls
-                    // sharp behind and between all three glass shapes.
-                    Group {
-                        if store.state == .accessories {
-                            AccessoryBarPanel(
-                                route: route, contexts: accessoryContexts, current: current,
-                                onSelectContext: { context in
-                                    accessoryContext = context
-                                    store.dismiss()
-                                    barHaptic(.selection)
-                                },
-                                onClose: {
-                                    store.dismiss()
-                                    barHaptic(.lightImpact)
-                                },
-                                onAction: { run in
-                                    store.collapse()
-                                    run()
-                                }
-                            )
-                        } else {
-                            AccessoryBarView(
-                                route: route, contexts: accessoryContexts, current: current,
-                                onSelect: { context in
-                                    accessoryContext = context
-                                    barHaptic(.selection)
-                                },
-                                onExpand: {
-                                    store.openAccessories()
-                                    barHaptic(.lightImpact)
-                                }
-                            )
+                    // capsule above the tab capsule. Open, it is not here
+                    // at all: the blurred region is hosted by the shell
+                    // (AccessoriesBlurLayer), because its frost bleeds to
+                    // the screen edges and behind this capsule, and the
+                    // chrome's margins would have cut it into a card.
+                    // The capsule below stays present in front of the
+                    // blur either way.
+                    AccessoryBarView(
+                        route: route, contexts: accessoryContexts, current: current,
+                        onSelect: { context in
+                            store.accessoryContext = context
+                            barHaptic(.selection)
+                        },
+                        onExpand: {
+                            store.openAccessories()
+                            barHaptic(.lightImpact)
                         }
-                    }
+                    )
                     .modifier(ExpandableBarMorphID(id: "tab-bar-accessory",
                                                    active: !reduceMotion, namespace: glassMorph))
                     .frame(maxWidth: .infinity)
@@ -852,10 +997,10 @@ struct ExpandableTabBar: View {
         }
         .onChange(of: route) { _, _ in
             // Order is the default: a new route rests on its first context.
-            accessoryContext = nil
+            store.accessoryContext = nil
         }
         .onChange(of: app.appearance.accessoryBar) { _, _ in
-            accessoryContext = nil
+            store.accessoryContext = nil
         }
         .onChange(of: showsAccessory) { _, shows in
             // The bar the user just turned off (or policy just hid) does

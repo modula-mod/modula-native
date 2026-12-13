@@ -443,6 +443,102 @@ final class ExpandableTabBarTests: XCTestCase {
                       "Summary has no other live entry; the bar is its home")
     }
 
+    // MARK: Accessories blurred region (2026-12-13)
+
+    func testAccessoriesRegionIsContentSizedNeverFullScreen() {
+        // A compact page keeps its own height: no screen fraction, so
+        // no dead air for a flexible frame to centre it in (the old
+        // card's 60% maxHeight always took the full 60%).
+        XCTAssertEqual(
+            AccessoriesRegionLayout.visibleContentHeight(
+                measured: 300, containerHeight: 800, bottomClearance: 74), 300)
+        // Accessibility type scrolls inside the blur instead: the cap
+        // leaves the fade and a strip of sharp app above the content.
+        let cap = AccessoriesRegionLayout.contentCap(containerHeight: 800, bottomClearance: 74)
+        XCTAssertEqual(cap, 800 - 74 - AccessoriesRegionLayout.fadeHeight
+                       - AccessoriesRegionLayout.minimumSharpApp)
+        XCTAssertEqual(
+            AccessoriesRegionLayout.visibleContentHeight(
+                measured: 2000, containerHeight: 800, bottomClearance: 74), cap)
+        XCTAssertLessThan(
+            AccessoriesRegionLayout.regionHeight(
+                contentHeight: cap, bottomClearance: 74, bottomInset: 34),
+            800 + 34, "Even capped, the region is not the whole screen")
+        // The frost holds full strength over content and chrome, then
+        // the shared ramp fades the rest to nothing -- no hard edge.
+        let solid = AccessoriesRegionLayout.solidFraction(
+            contentHeight: 300, bottomClearance: 74, bottomInset: 34)
+        XCTAssertEqual(solid, 408.0 / 472.0, accuracy: 0.001)
+        let stops = ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.materialStops(), solid: solid)
+        XCTAssertEqual(stops.first?.opacity, 1)
+        XCTAssertEqual(stops.last?.opacity, 0)
+        XCTAssertEqual(stops.last?.location, 1)
+    }
+
+    func testAccessoriesPagingHonoursEnabledContextsAndOrder() {
+        XCTAssertEqual(AccessoriesRegionLayout.selected(.quick, in: [.quick, .modules]), .quick)
+        XCTAssertEqual(AccessoriesRegionLayout.selected(nil, in: [.quick, .modules]), .quick,
+                       "Order is the default, the user's order")
+        XCTAssertEqual(AccessoriesRegionLayout.selected(.tools, in: [.modules, .quick]), .modules,
+                       "A context this route cannot perform is never paged to")
+        XCTAssertEqual(AccessoriesRegionLayout.selected(.tools, in: [.tools]), .tools,
+                       "One enabled context still resolves")
+        XCTAssertNil(AccessoriesRegionLayout.selected(.tools, in: []))
+    }
+
+    func testAccessoriesTileDetailsAreRealOrAbsent() {
+        func detail(_ id: String, loaded: Bool = true, installed: Int = 0,
+                    updates: Int = 0, drafts: Int = 0) -> String? {
+            AccessoriesRegionLayout.detail(
+                actionID: id, catalogueKnown: loaded, installedCount: installed,
+                updateCount: updates, draftCount: drafts)
+        }
+        XCTAssertNil(detail("installed", loaded: false, installed: 3),
+                     "An unloaded catalogue claims no count")
+        XCTAssertEqual(detail("installed", installed: 3), "3 installed")
+        XCTAssertEqual(detail("installed"), "0 installed")
+        XCTAssertEqual(detail("updates", installed: 3, updates: 1), "1 available")
+        XCTAssertEqual(detail("updates", installed: 3, updates: 2), "2 available")
+        XCTAssertEqual(detail("updates", installed: 3), "Up to date")
+        XCTAssertNil(detail("updates"), "Nothing installed is not up to date")
+        XCTAssertNil(detail("drafts"), "Zero drafts says nothing, not filler")
+        XCTAssertEqual(detail("drafts", drafts: 1), "1 draft")
+        XCTAssertEqual(detail("drafts", drafts: 4), "4 drafts")
+        XCTAssertNil(detail("search", installed: 3, updates: 2, drafts: 4))
+        XCTAssertNil(detail("hub", installed: 3))
+    }
+
+    func testAccessoriesCatalogueKnownNeedsInstallationsFetch() {
+        // The store sets `loaded` when the catalogue lands, before
+        // installations are fetched: that window must claim nothing.
+        XCTAssertFalse(AccessoriesRegionLayout.catalogueKnown(
+            loaded: true, installationsLoaded: false, signedIn: true),
+            "Catalogue loaded but installations not yet fetched is not known")
+        XCTAssertFalse(AccessoriesRegionLayout.catalogueKnown(
+            loaded: false, installationsLoaded: true, signedIn: true))
+        XCTAssertFalse(AccessoriesRegionLayout.catalogueKnown(
+            loaded: true, installationsLoaded: true, signedIn: false),
+            "Signed out claims no installations")
+        XCTAssertTrue(AccessoriesRegionLayout.catalogueKnown(
+            loaded: true, installationsLoaded: true, signedIn: true))
+    }
+
+    func testAccessoriesShortContainerKeepsSharpStrip() {
+        // Landscape/split: no 160 pt floor may take the sharp strip.
+        let cap = AccessoriesRegionLayout.contentCap(containerHeight: 320, bottomClearance: 74)
+        XCTAssertEqual(cap, 320 - 74 - AccessoriesRegionLayout.fadeHeight
+                       - AccessoriesRegionLayout.minimumSharpApp)
+        XCTAssertLessThan(cap, 160, "The old floor exceeded this container's share")
+        XCTAssertEqual(
+            AccessoriesRegionLayout.regionHeight(
+                contentHeight: cap, bottomClearance: 74, bottomInset: 0),
+            320 - AccessoriesRegionLayout.minimumSharpApp,
+            "Even capped in a short container, sharp app stays above")
+        XCTAssertEqual(AccessoriesRegionLayout.contentCap(
+            containerHeight: 120, bottomClearance: 74), 0,
+            "A degenerate container scrolls nothing rather than going full screen")
+    }
+
     // MARK: Tab bar v2 PR2 — Spaces panel, Focus direct, gesture choice
 
     func testFocusOpensDirectlyInMenu() {
