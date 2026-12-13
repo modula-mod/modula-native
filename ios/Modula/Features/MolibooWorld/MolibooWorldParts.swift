@@ -496,6 +496,7 @@ struct MolibooStickerSheet: View {
     let notify: (String) -> Void
     @State private var selectedID: String?
     @State private var shareImage: UIImage?
+    @State private var shareDetent: ModulaSheetDetent = .medium
 
     private var isSprite: Bool {
         MolibooResidentWardrobeOffering.spriteFamily(dna: resident.dna) != nil
@@ -559,8 +560,18 @@ struct MolibooStickerSheet: View {
             .sheet(isPresented: Binding(get: { shareImage != nil },
                                         set: { if !$0 { shareImage = nil } })) {
                 if let shareImage {
-                    ModulaActivityShareView(items: [shareImage]) { self.shareImage = nil }
-                        .presentationDetents([.medium, .large])
+                    // Shared sheet, as the system share in RootView: .form
+                    // is the same medium/large pair, owned by ModulaSheet.
+                    // A real detent binding, reset on each share, so
+                    // dragging to large still works and reopening starts
+                    // at medium again.
+                    Group {
+                        ModulaSheet(sizing: .form, selectedDetent: $shareDetent) {
+                            ModulaActivityShareView(items: [shareImage]) { self.shareImage = nil }
+                                .ignoresSafeArea()
+                        }
+                    }
+                    .modulaSheetStyle()
                 }
             }
         }
@@ -571,7 +582,8 @@ struct MolibooStickerSheet: View {
     /// route exists for a resident sticker yet, so none is shown.
     private var preview: some View {
         HStack(spacing: ModulaSpacing.sm) {
-            art(selected, figureSize: 112)
+            // The DNA figure draws at 1.25x its size, so 100 fits the 132 frame.
+            art(selected, figureSize: 100)
                 .frame(width: 132, height: 132)
                 .background(Color.primary.opacity(0.045),
                             in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -582,9 +594,9 @@ struct MolibooStickerSheet: View {
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.modulaPrimaryWide)
                 .accessibilityIdentifier("stickers.copy")
-                Button { shareImage = render(selected) } label: {
+                Button { shareDetent = .medium; shareImage = render(selected) } label: {
                     Label("Share…", systemImage: "square.and.arrow.up")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
