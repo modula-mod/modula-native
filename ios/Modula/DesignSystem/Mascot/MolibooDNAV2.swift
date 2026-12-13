@@ -447,6 +447,15 @@ enum MolibooDNAV2Painter {
         func dots(_ pts: [(Double, Double, Double)], _ color: Color) {
             for (x, y, r) in pts { c.fill(ellipse(r * 2 * u, r * 1.7 * u, dx: x * u, dy: y * u), with: .color(color)) }
         }
+        func scatter(_ n: Int, _ seed: Double, _ r: Double) -> [(Double, Double, Double)] {
+            var out: [(Double, Double, Double)] = []
+            for i in 0..<n {
+                let x: Double = sin(Double(i) * seed) * 0.46
+                let y: Double = -0.46 + abs(cos(Double(i) * 7.3)) * 0.6
+                if abs(x) > 0.27 || y < -0.24 { out.append((x, y, r + Double(i % 3) * r * 0.3)) }
+            }
+            return out
+        }
         func glyphs(_ pts: [(Double, Double)], _ s: Double = 0.09, _ color: Color? = nil) {
             for (x, y) in pts { glyph(id.motif, at: CGPoint(x: x * u, y: y * u), size: s * u, color: color ?? m.opacity(0.8), in: c) }
         }
@@ -478,15 +487,10 @@ enum MolibooDNAV2Painter {
             dots([(-0.38, -0.24, 0.10), (0.36, -0.30, 0.085), (-0.42, 0.16, 0.09), (0.40, 0.22, 0.11), (0.05, -0.40, 0.07)], m.opacity(0.85))
             belly(id, pal: pal, w: w, h: h, u: u, in: c)
         case "dapple":
-            dots((0..<16).map { i in
-                let a = Double(i) * 2.4
-                return (sin(a) * 0.42, -0.38 + Double(i % 5) * 0.17, 0.055 + Double(i % 3) * 0.018)
-            }.filter { abs($0.0) > 0.24 || $0.1 < -0.24 }, pal.light.color.opacity(0.65))
+            dots(scatter(16, 2.4, 0.06), pal.light.color.opacity(0.65))
             belly(id, pal: pal, w: w, h: h, u: u, in: c)
         case "speckle_dust":
-            dots((0..<42).map { i in
-                (sin(Double(i) * 12.9898) * 0.47, -0.46 + abs(cos(Double(i) * 7.3)) * 0.55, 0.012 + Double(i % 3) * 0.005)
-            }.filter { abs($0.0) > 0.30 || $0.1 < -0.22 }, marking.blended(toward: pal.outline, amount: 0.3).color.opacity(0.8))
+            dots(scatter(42, 12.9898, 0.013), marking.color.opacity(0.85))
             belly(id, pal: pal, w: w, h: h, u: u, in: c)
         case "back_stripes":
             for i in 0..<4 {
@@ -536,8 +540,7 @@ enum MolibooDNAV2Painter {
             belly(id, pal: pal, w: w, h: h, u: u, in: c)
             glyph(id.motif, at: CGPoint(x: 0, y: 0.36 * u), size: 0.20 * u, color: pal.accent.color.opacity(0.95), in: c)
         case "constellation":
-            dots((0..<18).map { (sin(Double($0) * 9.7) * 0.46, -0.46 + abs(sin(Double($0) * 4.1)) * 0.5, 0.014) }
-                .filter { abs($0.0) > 0.28 || $0.1 < -0.24 }, cream.opacity(0.95))
+            dots(scatter(18, 9.7, 0.015), cream.opacity(0.95))
             glyph(id.motif, at: CGPoint(x: 0.34 * u, y: -0.36 * u), size: 0.10 * u, color: pal.accent.color, in: c)
             belly(id, pal: pal, w: w, h: h, u: u, in: c)
         case "forehead_mark":
@@ -582,7 +585,7 @@ enum MolibooDNAV2Painter {
                      CGPoint(x: (x + cos(angle) * len) * u, y: (y + sin(angle) * len) * u), color, width * u)
             }
         }
-        func grains(_ n: Int, r: Double, color: Color, seed: Double = 2) {
+        func grains(_ n: Int, _ r: Double, _ color: Color, seed: Double = 2) {
             for (x, y) in pts(n, seed) { c.fill(ellipse(r * u, r * 0.8 * u, dx: x * u, dy: y * u), with: .color(color)) }
         }
         switch id.texture {
