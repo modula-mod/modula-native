@@ -165,6 +165,24 @@ final class EffectKitTests: XCTestCase {
         XCTAssertEqual(GreenfieldSessionGrouping.others(
             [session("a"), session("b", place: "Paris")]).count, 2)
     }
+
+    func testSessionDecoderDropsDeadRowsAndReadsLastSeen() throws {
+        let json = """
+        [{"sessionId":"live","status":"active","lastSeenAt":"2026-12-12T20:00:00.000Z","expiresAt":"2027-01-01T00:00:00.000Z","revokedAt":null},
+         {"sessionId":"revoked","status":"revoked","expiresAt":"2027-01-01T00:00:00.000Z"},
+         {"sessionId":"revokedAt","status":"active","revokedAt":"2026-12-01T00:00:00.000Z","expiresAt":"2027-01-01T00:00:00.000Z"},
+         {"sessionId":"expired","status":"active","expiresAt":"2026-12-01T00:00:00.000Z"},
+         {"sessionId":"me","status":"active","current":true,"expiresAt":"2027-01-01T00:00:00.000Z"}]
+        """
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        let now = try XCTUnwrap(GreenfieldTimestamp.parse("2026-12-12T22:00:00.000Z"))
+        let sessions = GreenfieldSessionDecoder.decode(value.array ?? [], now: now)
+        XCTAssertEqual(sessions.map(\.id), ["live", "me"])
+        XCTAssertEqual(sessions.first?.lastActive, "2026-12-12T20:00:00.000Z")
+        XCTAssertTrue(GreenfieldSessionDecoder.identifiesCurrent(sessions))
+        XCTAssertFalse(GreenfieldSessionDecoder.identifiesCurrent(Array(sessions.dropLast())),
+                       "no current marker means read-only, never a guess")
+    }
 }
 
 // MARK: - Finds 377 / 381

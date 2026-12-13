@@ -188,6 +188,9 @@ private struct AccountSessionsView: View {
     private var groupedSessions: [GreenfieldSessionGroup] {
         GreenfieldSessionGrouping.others(sessions)
     }
+    /// Sign-out controls exist only when the server identifies this
+    /// device; otherwise a row here could be this iPhone.
+    private var identifiesCurrent: Bool { GreenfieldSessionDecoder.identifiesCurrent(sessions) }
 
     private func deviceName(_ s: GreenfieldSessionInfo) -> String {
         if let p = s.platform, !p.isEmpty, p.lowercased() != "unknown" { return p }
@@ -220,7 +223,7 @@ private struct AccountSessionsView: View {
             
                 }
             }
-            SettingsGroup(title: "Other sessions") {
+            SettingsGroup(title: identifiesCurrent ? "Other sessions" : "Signed-in sessions") {
                 SettingsToggleCard {
                     if !loaded {
                         ModulaSkeletonCards(cards: 2)
@@ -235,6 +238,9 @@ private struct AccountSessionsView: View {
                         )
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                    } else if !identifiesCurrent && groupedSessions.isEmpty {
+                        ModulaNotice(tone: .info,
+                                     message: "The server does not identify which session is this iPhone yet, so session sign-out is unavailable here.")
                     } else if groupedSessions.isEmpty {
                         ModulaEmptyState(
                             title: "Just this device",
@@ -251,6 +257,10 @@ private struct AccountSessionsView: View {
                         if let error {
                             ModulaNotice(tone: .error, message: error, actionTitle: "Try Again",
                                          action: { Task { await load() } })
+                        }
+                        if !identifiesCurrent {
+                            ModulaNotice(tone: .info,
+                                         message: "The server does not identify which session is this iPhone yet, so these sessions are shown read-only. Sign-out controls return when it does.")
                         }
                         // Client-side grouping: identical device/agent/location rows collapse into one
                         // with a count; missing platform reads as "Unknown device".
@@ -281,6 +291,7 @@ private struct AccountSessionsView: View {
                                     if let location = session.location { Text(location).font(.caption).foregroundStyle(.secondary) }
                                 }
                                 Spacer(minLength: 8)
+                                if identifiesCurrent {
                                 Button("Sign out", role: .destructive) {
                                     Task { await revoke(group) }
                                 }
@@ -289,20 +300,11 @@ private struct AccountSessionsView: View {
                                 .accessibilityLabel(group.count > 1
                                     ? "Sign out all \(group.count) sessions on this device"
                                     : "Sign out this session")
-                            }
-                        }
-                        Button("Sign Out All Other Sessions", role: .destructive) {
-                            Task {
-                                do {
-                                    try await app.client.revokeOtherSessions()
-                                    await load()
-                                } catch let api as APIError {
-                                    error = api.userFacingMessage
-                                } catch {
-                                    self.error = "Could not revoke other sessions."
                                 }
                             }
                         }
+                        Text("Signing out all other devices at once is unavailable until the server can do it without also signing out this iPhone.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
             
                 }
