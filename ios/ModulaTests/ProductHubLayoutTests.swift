@@ -841,6 +841,73 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         XCTAssertEqual(ProductHubDistricts.hitWidth, 44)
     }
 
+    /// Shared-reel enhancement (2026-12-13): a host list that
+    /// shrinks or empties under a mounted reel can never strand it
+    /// on a stop that does not exist.
+    func testEdgeReelResolvedIndex() {
+        XCTAssertNil(ProductHubDistricts.resolvedIndex(0, count: 0))
+        XCTAssertEqual(ProductHubDistricts.resolvedIndex(-3, count: 4), 0)
+        XCTAssertEqual(ProductHubDistricts.resolvedIndex(2, count: 4), 2)
+        XCTAssertEqual(ProductHubDistricts.resolvedIndex(9, count: 4), 3)
+    }
+
+    /// Cancelling is drawn by the finger, not teleported: ordinary
+    /// thumb drift moves nothing, the pull ramps through the cancel
+    /// line on either edge, and the drawn position eases home and
+    /// back the same way.
+    func testEdgeReelCancelPullIsContinuous() {
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: -52, side: .right), 0)
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: 80, side: .right), 0,
+                       "Outward is never a cancel.")
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: -80, side: .right), 0.5)
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: 80, side: .left), 0.5)
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: -200, side: .right), 1)
+        XCTAssertEqual(ProductHubDistricts.displayedReelPosition(
+            position: 4, start: 2, cancelProgress: 0), 4)
+        XCTAssertEqual(ProductHubDistricts.displayedReelPosition(
+            position: 4, start: 2, cancelProgress: 0.5), 3)
+        XCTAssertEqual(ProductHubDistricts.displayedReelPosition(
+            position: 4, start: 2, cancelProgress: 1), 2)
+        // The release rule itself is unchanged.
+        XCTAssertFalse(ProductHubDistricts.isCancel(translationX: -72, side: .right))
+        XCTAssertTrue(ProductHubDistricts.isCancel(translationX: -73, side: .right))
+    }
+
+    /// The pill's own ends are its door, however long its name; a
+    /// short pill keeps a full-size one. A settle is given the time
+    /// its travel needs and no more.
+    func testEdgeReelTapDoorAndSettle() {
+        // 112pt pill in a 220pt notch: 55pt from centre is the name.
+        XCTAssertNil(ProductHubDistricts.tapStep(locationY: 165, pillHeight: 112))
+        XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 180, pillHeight: 112), 1)
+        XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 40, pillHeight: 112), -1)
+        XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 160, pillHeight: 72), 1)
+        XCTAssertEqual(ProductHubDistricts.settleResponse(distance: 0), 0.26, accuracy: 0.0001)
+        XCTAssertGreaterThan(ProductHubDistricts.settleResponse(distance: 1.5),
+                             ProductHubDistricts.settleResponse(distance: 0.2))
+        XCTAssertEqual(ProductHubDistricts.settleResponse(distance: -10),
+                       ProductHubDistricts.settleResponse(distance: 10), accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(ProductHubDistricts.settleResponse(distance: 10), 0.39)
+    }
+
+    /// Quiet silences the tick on every surface; touch still
+    /// answers unless the person turned it off. Larger type gets
+    /// taller named rows, still capped at the notch.
+    func testEdgeReelFeedbackFencesAndPanelType() {
+        XCTAssertEqual(ModulaEdgeReelFeedback.resolve(haptics: true, sounds: true, quiet: false),
+                       ModulaEdgeReelFeedback(haptics: true, sounds: true))
+        XCTAssertEqual(ModulaEdgeReelFeedback.resolve(haptics: true, sounds: true, quiet: true),
+                       ModulaEdgeReelFeedback(haptics: true, sounds: false))
+        XCTAssertEqual(ModulaEdgeReelFeedback.resolve(haptics: false, sounds: false, quiet: false),
+                       ModulaEdgeReelFeedback(haptics: false, sounds: false))
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 3, row: 56), 168)
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 4, row: 56),
+                       ProductHubDistricts.notchHeight)
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 3, row: 20),
+                       3 * ProductHubDistricts.rowHeight,
+                       "A row never shrinks below a full target.")
+    }
+
     // MARK: Polish P1-P3 (POLISH-SELECTION)
 
     /// A settled scroll is an item id, the top is a real answer, and a
