@@ -78,7 +78,7 @@ enum MolibooSpriteClips {
         case .idle:
             // 6 drawings, slow breath. Crest lags the bob, never with it.
             return .init(frames: [
-                f(0.32, crest: -3, tail: -4),
+                f(0.32, tail: -4, crest: -3),
                 f(0.28, lift: 0.008, sx: 0.992, sy: 1.015, armL: 4, armR: 4, wing: 4, tail: 0, crest: -5),
                 f(0.34, lift: 0.014, sx: 0.988, sy: 1.024, armL: 7, armR: 7, wing: 7, tail: 5, crest: 2),
                 f(0.28, lift: 0.008, sx: 0.992, sy: 1.015, armL: 4, armR: 4, wing: 4, tail: 7, crest: 5),

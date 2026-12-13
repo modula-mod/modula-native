@@ -438,13 +438,7 @@ enum MolibooSpritePainter {
                     c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.95, lineCap: .round))
                 default:
                     let eye: (Double, Double) = switch look.eyeClass {
-                    case "cat":
-                for s in [-1.0, 1.0] {
-                    var p = Path(); p.move(to: pt(gx, my - 0.005))
-                    p.addQuadCurve(to: pt(gx + s * 0.055, my - 0.005), control: pt(gx + s * 0.028, my + 0.045))
-                    c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.85, lineCap: .round))
-                }
-            case "small": (0.032, 0.044)
+                    case "small": (0.032, 0.044)
                     case "lidded": (0.048, 0.036)
                     case "large": (0.052, 0.070)
                     default: (0.042, 0.058)
