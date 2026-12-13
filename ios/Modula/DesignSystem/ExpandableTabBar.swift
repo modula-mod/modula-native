@@ -748,7 +748,10 @@ struct AccessoriesBlurLayer: View {
                         progress: progress,
                         onSelectContext: { context in
                             store.accessoryContext = context
-                            self.snapshot?.current = context
+                            if var updated = snapshot {
+                                updated.current = context
+                                snapshot = updated
+                            }
                             barHaptic(.selection)
                         },
                         onClose: { close() },
