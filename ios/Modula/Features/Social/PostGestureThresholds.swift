@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Bubbles reaction/emoji picker presentation up to `PostSwipeActions` so share/save pans disable.
 struct PostReactionPickerPresentedKey: PreferenceKey {
@@ -64,4 +65,184 @@ enum PostGestureThresholds {
 
     /// Leave the trailing edge to the Edge Picker scrub.
     static let swipeTrailingExclusion: CGFloat = 48
+}
+
+// MARK: - Gesture arbitration (2026-12-13 P0: posts would neither scroll nor swipe)
+//
+// Root cause, in one place. Every post card carried a SwiftUI
+// simultaneous DragGesture (the link tap-tracker, minimumDistance 8),
+// the feed carried another simultaneous DragGesture for the pull
+// chooser, the identity panel carried a third for its dismiss drag,
+// and the comment strips carried exclusive DragGestures. On iOS 26 a
+// SwiftUI DragGesture in a ScrollView's subtree starves the scroll
+// view's own pan even when it is declared simultaneous, so a finger
+// that started on a post could not scroll the feed -- while taps,
+// which need no pan, kept working, and scrolling from the gaps
+// between cards still moved a little. The same arena starved the
+// post swipe: its UIKit pan also required failure of any scroll
+// view whose content was wider than its bounds, which misclassifies
+// a vertical feed with edge-to-edge rails as a horizontal gallery,
+// so swipe-to-save/share waited forever for the feed pan to fail.
+// The earlier fixes never removed either mechanism: the reaction
+// scrim/watchdog (#466), the tap-tracker minimumDistance (#469) and
+// simultaneous recognition on the swipe pan (#468) all left the
+// SwiftUI drags on every card and the failure requirement in place.
+//
+// The rule now: no SwiftUI DragGesture spanning a whole post or
+// the scroll views that carry posts (bounded scrub bars keep theirs). Tracking drags are UIKit
+// recognizers that recognize simultaneously with everything and
+// cancel no touches, and the swipe decides its axis once, from
+// translation, with scrolling winning every diagonal.
+
+/// Pure arbitration maths, so the decisions are testable without a finger.
+enum PostGestureArbitration {
+    enum Axis: Equatable {
+        case undecided
+        case horizontal
+        case vertical
+    }
+
+    /// One decision per finger, taken once the finger has clearly moved.
+    /// Horizontal needs a clear lead; every diagonal is scrolling's, so
+    /// a scroll can never turn into a swipe halfway through and a swipe
+    /// can never be stolen back by later vertical drift.
+    static func axis(translation: CGSize, current: Axis) -> Axis {
+        guard current == .undecided else { return current }
+        guard max(abs(translation.width), abs(translation.height))
+            >= PostGestureThresholds.dragActivationDistance else { return .undecided }
+        return abs(translation.width) > abs(translation.height) * 1.5 ? .horizontal : .vertical
+    }
+
+    /// Both screen edges belong to the shell (sidebar / back on the
+    /// leading edge, identity on the trailing edge), never to a post.
+    static func startIsExcluded(x: CGFloat, windowWidth: CGFloat) -> Bool {
+        x < PostGestureThresholds.swipeLeadingExclusion
+            || x > windowWidth - PostGestureThresholds.swipeTrailingExclusion
+    }
+
+    /// A horizontal gallery scrolls sideways and not vertically. Width
+    /// alone misclassifies the vertical feed, whose edge-to-edge rails
+    /// make its content wider than its bounds -- that misclassification
+    /// is what made the old swipe pan wait for the feed to fail.
+    static func isHorizontalScroll(contentSize: CGSize, boundsSize: CGSize) -> Bool {
+        contentSize.width > boundsSize.width + 1 && contentSize.height <= boundsSize.height + 1
+    }
+
+    /// Distance commits; a shorter flick commits only in the direction
+    /// the card actually travelled, never against it.
+    static func commits(translationX: CGFloat, velocityX: CGFloat, threshold: CGFloat) -> Bool {
+        if abs(translationX) > threshold { return true }
+        return abs(translationX) > 50 && abs(velocityX) > 1000
+            && (translationX < 0) == (velocityX < 0)
+    }
+
+    /// A closed panel nobody is summoning always unmounts, whatever
+    /// progress a cancelled drag left behind: its full-screen shield
+    /// must never outlive the panel.
+    static func panelShouldHide(isOpen: Bool, isSummonTracking: Bool) -> Bool {
+        !isOpen && !isSummonTracking
+    }
+}
+
+/// A tracking drag that can never starve a scroll view: a zero-duration
+/// UIKit long-press with unlimited movement, recognizing simultaneously
+/// with every other recognizer and cancelling no touches. This replaces
+/// SwiftUI DragGesture for the link tap-tracker, the pull chooser's
+/// direction, the comment strips and the full-body panels' dismiss
+/// drag -- same gestures, same thresholds, none of them able to block
+/// the feed's pan on iOS 26. Cancellation is delivered as an end, so
+/// no state can latch on a finger the system took away.
+struct ModulaSimultaneousDrag: UIGestureRecognizerRepresentable {
+    struct DragValue {
+        var startLocation: CGPoint
+        var location: CGPoint
+        var translation: CGSize
+        var velocity: CGSize
+    }
+
+    var minimumDistance: CGFloat = 0
+    var onChanged: (DragValue) -> Void = { _ in }
+    var onEnded: ((DragValue) -> Void)? = nil
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0
+        recognizer.allowableMovement = .greatestFiniteMagnitude
+        recognizer.cancelsTouchesInView = false
+        recognizer.delegate = context.coordinator
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        let coordinator = context.coordinator
+        let location = recognizer.location(in: recognizer.view?.window)
+        switch recognizer.state {
+        case .began:
+            coordinator.begin(at: location)
+            if minimumDistance <= 0 {
+                coordinator.delivered = true
+                onChanged(coordinator.value(at: location))
+            }
+        case .changed:
+            coordinator.track(location)
+            let value = coordinator.value(at: location)
+            if coordinator.delivered || hypot(value.translation.width, value.translation.height) >= minimumDistance {
+                coordinator.delivered = true
+                onChanged(value)
+            }
+        case .ended, .cancelled, .failed:
+            coordinator.track(location)
+            let value = coordinator.value(at: location)
+            let wasDelivered = coordinator.delivered
+            coordinator.reset()
+            if wasDelivered { onEnded?(value) }
+        default:
+            break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private var start: CGPoint?
+        private var lastLocation: CGPoint?
+        private var lastTime: TimeInterval = 0
+        private var velocity: CGSize = .zero
+        var delivered = false
+
+        func begin(at location: CGPoint) {
+            start = location
+            lastLocation = location
+            lastTime = Date().timeIntervalSinceReferenceDate
+            velocity = .zero
+            delivered = false
+        }
+
+        func track(_ location: CGPoint) {
+            let now = Date().timeIntervalSinceReferenceDate
+            if let lastLocation, now - lastTime > 0.001 {
+                velocity = CGSize(width: (location.x - lastLocation.x) / (now - lastTime),
+                                  height: (location.y - lastLocation.y) / (now - lastTime))
+            }
+            lastLocation = location
+            lastTime = now
+        }
+
+        func value(at location: CGPoint) -> DragValue {
+            let start = start ?? location
+            return DragValue(startLocation: start, location: location,
+                         translation: CGSize(width: location.x - start.x, height: location.y - start.y),
+                         velocity: velocity)
+        }
+
+        func reset() {
+            start = nil
+            lastLocation = nil
+            velocity = .zero
+            delivered = false
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
 }

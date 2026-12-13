@@ -160,18 +160,13 @@ struct PostCard: View {
         // Preview/options live on post chrome; the like control owns reaction long-press.
         // Links in this post open in the Modula browser; the post itself becomes its drawer.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frameBox.frame = $0 }
-        // Tap tracker: records the finger's touch-down point (global) so a link tap
-        // can morph out of the actual link. Simultaneous so scrolling and the body's
-        // own tap gesture are unaffected; onChanged fires on touch-down, before the
-        // link's openURL action runs.
-        // minimumDistance 8: see the card tap tracker.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                .onChanged { value in
-                    frameBox.tapPoint = value.location
-                    frameBox.tapDate = Date()
-                }
-        )
+        // Tap tracker: records the finger's touch point (global) so a link tap
+        // can morph out of the actual link. UIKit simultaneous, never a
+        // SwiftUI DragGesture -- see ImmersivePostCard (2026-12-13 P0).
+        .gesture(ModulaSimultaneousDrag(onChanged: { value in
+            frameBox.tapPoint = value.location
+            frameBox.tapDate = Date()
+        }))
         .environment(\.modulaLinkSource, linkSource(for: post))
         .environment(\.openURL, OpenURLAction { url in
             if let route = PostTextLinks.route(for: url) {
