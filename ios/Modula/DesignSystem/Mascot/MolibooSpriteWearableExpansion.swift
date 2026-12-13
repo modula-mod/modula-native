@@ -255,6 +255,20 @@ enum MolibooSpriteWearableExpansion {
         var note: String
     }
 
+    /// The only way a set may reach a person: pieces this family can
+    /// really wear, one per slot, unknown ids gone. A set left with
+    /// fewer than two legal pieces is not offered at all — never a
+    /// greyed-out impossible outfit, never a silent substitution.
+    static func legalSets(family: String) -> [OutfitSet] {
+        sets.compactMap { set in
+            var seen = Set<MolibooSpriteWearableSlot>()
+            let legal = set.itemIDs.compactMap { MolibooSpriteOutfit.wearable(id: $0) }
+                .filter { $0.families.contains(family) && seen.insert($0.slot).inserted }
+            guard legal.count >= 2 else { return nil }
+            return OutfitSet(id: set.id, name: set.name, itemIDs: legal.map(\.id), note: set.note)
+        }
+    }
+
     /// Designed sets: at most 4 slots, chin exclusivity respected (never
     /// neck + capelet + cape clasp together), one loud piece each. These
     /// are suggestions over ordinary ids, not bundles, prices or locks.
@@ -299,7 +313,7 @@ enum MolibooSpriteWearableExpansion {
         .init(id: "district-mosslight", name: "Mosslight Grove", itemIDs: ["hedgerow-mushroom-cap", "mosslight-flower-garland", "hedgerow-seedling", "meadow-butterflies"], note: "Mushroom, flowers, seedling."),
         .init(id: "district-aurora", name: "Aurora Vale", itemIDs: ["prism-shard-circlet", "aurora-ribbon-scarf", "cinder-snowfall"], note: "Crystal, aurora ribbon, snow."),
         .init(id: "district-clocklings", name: "Clocklings", itemIDs: ["geargarden-goggles", "clocklings-wrench", "geargarden-brass-sparks"], note: "Goggles, wrench, gears."),
-        .init(id: "district-sugarvale", name: "Sugarvale", itemIDs: ["sugarvale-cupcake-cap", "duskpaper-big-bow-tie", "honeycrumb-apron"], note: "Cupcake, bow, apron."),
+        .init(id: "district-sugarvale", name: "Sugarvale", itemIDs: ["sugarvale-cupcake-cap", "honeycrumb-apron"], note: "Cupcake and apron. One joke at a time."),
         .init(id: "district-inkbound", name: "Inkbound Atelier", itemIDs: ["inkbound-quill", "hedgerow-post-bag", "observatory-pages"], note: "Quill, satchel, pages."),
         .init(id: "district-neon", name: "Neon Arcade", itemIDs: ["neon-headset", "neon-controller", "cinder-music-notes"], note: "Headset and controller."),
         .init(id: "district-lantern", name: "Lantern Parade", itemIDs: ["duskpaper-fan-circlet", "lantern-star-scarf", "duskpaper-tail-lantern", "cinder-music-notes"], note: "Fan, stars, lantern."),
@@ -309,7 +323,7 @@ enum MolibooSpriteWearableExpansion {
         .init(id: "citizen-tideborn-jelly", name: "Tideborn jelly", itemIDs: ["tideborn-jelly-bell", "tidepool-pearl-necklace", "tidepool-bubbles"], note: "Jelly bell, pearls, bubbles."),
         .init(id: "citizen-skyweavers-pinwheel", name: "Skyweavers pinwheel", itemIDs: ["skyweavers-pinwheel-antennae", "skyweavers-compass", "meadow-kite"], note: "Pinwheels, compass, kite."),
         .init(id: "citizen-clocklings-tinker", name: "Clocklings tinker", itemIDs: ["clocklings-gear-ears", "clocklings-wrench", "clocklings-pendulum-tail"], note: "Gear ears, wrench, pendulum."),
-        .init(id: "citizen-sugarvale-bakery", name: "Sugarvale bakery", itemIDs: ["sugarvale-lemon-slice-ears", "sugarvale-biscuit-satchel", "sugarvale-candy-bead-necklace"], note: "Lemon, biscuit, beads."),
+        .init(id: "citizen-sugarvale-bakery", name: "Sugarvale bakery", itemIDs: ["sugarvale-lemon-slice-ears", "sugarvale-biscuit-satchel"], note: "Lemon and biscuit; the beads stay in the wardrobe."),
         .init(id: "citizen-inkbound-paper", name: "Inkbound paper", itemIDs: ["inkbound-paper-ears", "inkbound-quill", "inkbound-parchment-curl-tail"], note: "Paper ears, quill, parchment."),
         .init(id: "citizen-neon-pixel", name: "Neon pixel", itemIDs: ["neon-pixel-ears", "neon-controller", "neon-pixel-trail"], note: "Pixel ears and trail."),
         .init(id: "citizen-lantern-carnival", name: "Lantern carnival", itemIDs: ["lantern-ribbon-curl-antennae", "lantern-carnival-mask", "lantern-confetti-aura"], note: "Ribbons, brow mask, confetti; eyes clear."),
@@ -761,10 +775,10 @@ enum MolibooSpriteWearableExpansion {
                 }
                 dot(0, -0.32, 0.048, C.cream)
             case "mosslight-flower-garland":
-                curve((-0.22, -0.36), (0, -0.16), (0.22, -0.36), 0.022, C.leaf)
-                for (x, y, col) in [(-0.20, -0.34, C.pink), (-0.12, -0.285, C.cream),
-                                    (0.0, -0.255, C.pink), (0.12, -0.285, C.cream),
-                                    (0.20, -0.34, C.pink)] {
+                // Three flowers, low and clear of the mouth — five was a pile.
+                curve((-0.22, -0.35), (0, -0.20), (0.22, -0.35), 0.022, C.leaf)
+                for (x, y, col) in [(-0.17, -0.30, C.pink), (0.0, -0.245, C.cream),
+                                    (0.17, -0.30, C.pink)] {
                     for i in 0..<5 {
                         let a = Double(i) / 5 * 2 * .pi
                         dot(x + cos(a) * 0.038, y + sin(a) * 0.038, 0.034, col)
@@ -811,7 +825,7 @@ enum MolibooSpriteWearableExpansion {
             case "hedgerow-leaf-cheeks":
                 let col = look.body.luminance > 0.42 ? C.leaf : C.mint
                 for s in [-1.0, 1.0] {
-                    fill(petal(s * 0.17, -0.43, s * 1.9, 0.13, 0.045), col, stroke: false)
+                    fill(petal(s * 0.16, -0.43, s * 1.9, 0.17, 0.065), col)
                     inkLine((s * 0.175, -0.435), (s * 0.27, -0.475), 0.55)
                 }
             case "duskpaper-star-spectacles", "geargarden-monocle":
@@ -877,15 +891,15 @@ enum MolibooSpriteWearableExpansion {
             case "underground-paint-splash-cheeks":
                 for s in [-1.0, 1.0] {
                     let col = s < 0 ? C.teal : C.rose
-                    dot(s * 0.23, -0.465, 0.045, col, stroke: false)
+                    dot(s * 0.23, -0.465, 0.062, col, stroke: false)
                     dot(s * 0.285, -0.44, 0.028, col, stroke: false)
                     dot(s * 0.20, -0.42, 0.022, C.gold, stroke: false)
                     seg((s * 0.24, -0.44), (s * 0.24, -0.375), 0.026, col)
                 }
             case "cinderlings-coal-crack-cheeks":
                 for s in [-1.0, 1.0] {
-                    seg((s * 0.22, -0.50), (s * 0.27, -0.46), 0.024, C.amber)
-                    seg((s * 0.27, -0.46), (s * 0.25, -0.40), 0.024, C.amber)
+                    seg((s * 0.22, -0.50), (s * 0.27, -0.46), 0.038, C.amber)
+                    seg((s * 0.27, -0.46), (s * 0.25, -0.40), 0.038, C.amber)
                     seg((s * 0.27, -0.46), (s * 0.33, -0.44), 0.020, C.coral)
                     dot(s * 0.27, -0.46, 0.020, C.gold, stroke: false)
                 }
@@ -1332,7 +1346,7 @@ enum MolibooSpriteWearableExpansion {
                         let a = Double(i) * .pi / 4
                         dot(x + cos(a) * 0.105, y + sin(a) * 0.105, 0.042, C.gold)
                     }
-                    dot(x, y, 0.105, C.gold); dot(x, y, 0.068, C.cream); dot(x, y, 0.032, C.rust)
+                    dot(x, y, 0.125, C.gold); dot(x, y, 0.082, C.cream); dot(x, y, 0.032, C.rust)
                 }
             case "clocklings-spring-crown":
                 band(0.045, C.gold, y: -0.60, lift: 0.05, half: 0.25)
@@ -1347,7 +1361,7 @@ enum MolibooSpriteWearableExpansion {
             case "sugarvale-lemon-slice-ears":
                 for s in [-1.0, 1.0] {
                     let x = s * 0.32, y = -0.70
-                    dot(x, y, 0.135, C.cream); dot(x, y, 0.112, C.gold)
+                    dot(x, y, 0.155, C.cream); dot(x, y, 0.130, C.gold)
                     for i in 0..<6 {
                         let a = Double(i) * .pi / 3 + 0.3
                         seg((x, y), (x + cos(a) * 0.10, y + sin(a) * 0.10), 0.018, C.cream)

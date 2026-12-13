@@ -145,8 +145,12 @@ enum MolibooSpritePainter {
                 for s in [-1.0, 1.0] {
                     switch look.side {
                     case "lop":
-                        fill(ellipse(s * 0.35, -0.52, 0.105 * k, 0.27 * k, rot: s * -0.14), look.body, c)
-                        fill(ellipse(s * 0.35, -0.52, 0.055 * k, 0.20 * k, rot: s * -0.14), look.accent, c, stroke: false)
+                        // A real droop, not stiff ovals glued to the cheeks:
+                        // high root, out over the cheek, soft tip below it.
+                        limb((s * 0.20, top + 0.07), (s * 0.40, -0.64), (s * 0.37, -0.25),
+                             width: 0.13 * k, color: look.body, c)
+                        limb((s * 0.25, top + 0.10), (s * 0.38, -0.60), (s * 0.36, -0.30),
+                             width: 0.065 * k, color: look.accent, c)
                     case "tall":
                         fill(petal(s * 0.17, top + 0.08, s * 0.38, 0.42 * k, 0.105 * k), look.body, c)
                         fill(petal(s * 0.18, top + 0.07, s * 0.38, 0.30 * k, 0.055 * k), look.accent, c, stroke: false)
@@ -205,10 +209,9 @@ enum MolibooSpritePainter {
                             fill(ellipse(s * dx * k, dy, 0.055 * k, 0.055 * k), look.accent, r)
                         }
                     case "streamers":
-                        limb((s * base, -0.42), (s * 0.48, -0.50), (s * 0.58 * k, -0.28),
-                             width: 0.065, color: look.body, r)
-                        limb((s * base, -0.32), (s * 0.42, -0.24), (s * 0.52 * k, -0.06),
-                             width: 0.055, color: look.body, r)
+                        // Two broad ribbons, not spidery legs.
+                        fill(petal(s * base, -0.44, s * 1.85, 0.34 * k, 0.105 * k), look.body, r)
+                        fill(petal(s * base, -0.34, s * 2.35, 0.28 * k, 0.085 * k), look.accent, r)
                     default:  // tufts; an orb's tuft is its one satin fin
                         if look.family == "orb" {
                             fill(petal(s * base, -0.38, s * 1.45, 0.42 * k, 0.14 * k), look.body, r)
@@ -400,7 +403,7 @@ enum MolibooSpritePainter {
             if look.family == "cub" {
                 for s in [-1.0, 1.0] {
                     let ph = s * pose.legPhase
-                    let fx = s * 0.15 + ph * 0.10, fy = -0.025 - max(0, ph) * 0.07
+                    let fx = s * 0.15 + ph * 0.135, fy = -0.025 - max(0, ph) * 0.11
                     limb((s * 0.13, -0.10), (s * 0.15 + ph * 0.05, -0.06), (fx, fy),
                          width: 0.09, color: look.body, c)
                     fill(ellipse(fx + s * 0.02, fy, 0.095, 0.055, rot: s * 0.1), look.body, c)

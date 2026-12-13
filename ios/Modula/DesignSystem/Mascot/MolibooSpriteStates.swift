@@ -102,14 +102,14 @@ enum MolibooSpriteClips {
             // and crest stream back. Feet leave the ground in frames 2/6
             // — a run with no airborne drawing is a fast walk.
             return .init(frames: [
-                f(0.075, sx: 1.05, sy: 0.955, tilt: 6, armL: -38, armR: 42, leg: 1, wing: -18, tail: -16, crest: -12, mouth: "open", gx: 0.75),
-                f(0.075, lift: 0.050, sx: 0.97, sy: 1.05, tilt: 8, armL: -12, armR: 14, leg: 0.4, wing: 10, tail: -20, crest: -16, mouth: "open", gx: 0.75),
-                f(0.075, lift: 0.095, sx: 0.965, sy: 1.065, tilt: 9, armL: 18, armR: -16, leg: -0.3, wing: 28, tail: -14, crest: -10, mouth: "open", gx: 0.75),
-                f(0.075, lift: 0.045, tilt: 8, armL: 40, armR: -36, leg: -1, wing: 6, tail: -18, crest: -14, mouth: "open", gx: 0.75),
-                f(0.075, sx: 1.05, sy: 0.955, tilt: 6, armL: 42, armR: -38, leg: -1, wing: -18, tail: -16, crest: -12, mouth: "open", gx: 0.75),
-                f(0.075, lift: 0.050, sx: 0.97, sy: 1.05, tilt: 8, armL: 14, armR: -12, leg: -0.4, wing: 10, tail: -20, crest: -16, mouth: "open", gx: 0.75),
-                f(0.075, lift: 0.095, sx: 0.965, sy: 1.065, tilt: 9, armL: -16, armR: 18, leg: 0.3, wing: 28, tail: -14, crest: -10, mouth: "open", gx: 0.75),
-                f(0.075, lift: 0.045, tilt: 8, armL: -36, armR: 40, leg: 1, wing: 6, tail: -18, crest: -14, mouth: "open", gx: 0.75),
+                f(0.075, sx: 1.05, sy: 0.955, tilt: 11, armL: -38, armR: 42, leg: 1, wing: -18, tail: -16, crest: -12, mouth: "open", gx: 0.95),
+                f(0.075, lift: 0.050, sx: 0.97, sy: 1.05, tilt: 13, armL: -12, armR: 14, leg: 0.4, wing: 10, tail: -20, crest: -16, mouth: "open", gx: 0.95),
+                f(0.075, lift: 0.095, sx: 0.965, sy: 1.065, tilt: 14, armL: 18, armR: -16, leg: -0.3, wing: 28, tail: -14, crest: -10, mouth: "open", gx: 0.95),
+                f(0.075, lift: 0.045, tilt: 13, armL: 40, armR: -36, leg: -1, wing: 6, tail: -18, crest: -14, mouth: "open", gx: 0.95),
+                f(0.075, sx: 1.05, sy: 0.955, tilt: 11, armL: 42, armR: -38, leg: -1, wing: -18, tail: -16, crest: -12, mouth: "open", gx: 0.95),
+                f(0.075, lift: 0.050, sx: 0.97, sy: 1.05, tilt: 13, armL: 14, armR: -12, leg: -0.4, wing: 10, tail: -20, crest: -16, mouth: "open", gx: 0.95),
+                f(0.075, lift: 0.095, sx: 0.965, sy: 1.065, tilt: 14, armL: -16, armR: 18, leg: 0.3, wing: 28, tail: -14, crest: -10, mouth: "open", gx: 0.95),
+                f(0.075, lift: 0.045, tilt: 13, armL: -36, armR: 40, leg: 1, wing: 6, tail: -18, crest: -14, mouth: "open", gx: 0.95),
             ], loops: true, stillIndex: 2)
 
         case .wave:
@@ -203,7 +203,7 @@ enum MolibooSpriteClips {
             // nothing here claims a wink.
             return .init(frames: [
                 f(0.14, sx: 1.04, sy: 0.96, tilt: 5, armL: -10, armR: 40, tail: 10, crest: 8, mouth: "small", gx: 0.4),
-                f(0.13, lift: 0.030, sx: 0.97, sy: 1.05, tilt: 8, armL: 14, armR: 112, wing: 16, tail: 18, crest: -10, eyes: "happy", mouth: "open", gx: 0.5),
+                f(0.13, lift: 0.030, sx: 0.97, sy: 1.05, tilt: 13, armL: 14, armR: 112, wing: 16, tail: 18, crest: -10, eyes: "happy", mouth: "open", gx: 0.5),
                 f(0.13, lift: 0.012, tilt: 6, armL: 10, armR: 88, wing: 8, tail: 12, crest: 5, eyes: "happy", mouth: "open", gx: 0.5),
                 f(0.13, lift: 0.032, sx: 0.97, sy: 1.05, tilt: 9, armL: 14, armR: 116, wing: 18, tail: 20, crest: -11, eyes: "happy", mouth: "open", gx: 0.5),
                 f(0.18, tilt: -4, armL: 22, armR: 26, tail: 14, crest: -7, eyes: "happy"),
@@ -470,6 +470,16 @@ enum MolibooSpriteClips {
         p.tiltDeg *= p.facing
         if blink, !reduceMotion, p.eyes == "open" { p.eyes = "blink" }
         return p
+    }
+
+    /// How long a clip really stands on the wall clock at this tempo.
+    /// Reaction windows must use this, never a fixed guess: sampling
+    /// divides by tempo and stretches in Low Power, so a fixed window
+    /// cut a slow Moliboo's wake-stretch before its last drawing.
+    static func wallDuration(_ state: MolibooSpriteState, tempo: Double = 1,
+                             lowPower: Bool = false, cycles: Double = 1) -> Double {
+        let rate = min(1.4, max(0.7, tempo.isFinite ? tempo : 1)) / (lowPower ? 1.7 : 1)
+        return clip(state).duration * max(0, cycles) / rate
     }
 
     /// Frame index at a time, for sheets and tests that must show every

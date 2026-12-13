@@ -75,22 +75,16 @@ struct MolibooDistrictContent: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text("\(district.visibleCitizens.count) citizens")
                 .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(district.previewCitizens) { MolibooCitizenThumb(citizen: $0, size: 76) }
+                Spacer(minLength: 0)
+            }
         }
         .padding(ModulaSpacing.md)
         .frame(maxWidth: .infinity, minHeight: 128, alignment: .bottomLeading)
         .background {
-            ZStack {
-                RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
-                    .fill(LinearGradient(colors: [accent.opacity(0.34),
-                                                  MolibooDistrictStyle.secondary(district).opacity(0.14),
-                                                  Color(uiColor: .secondarySystemGroupedBackground)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                Circle().fill(accent.opacity(0.16)).frame(width: 190, height: 190)
-                    .offset(x: 160, y: -80)
-                Circle().fill(accent.opacity(0.10)).frame(width: 90, height: 90)
-                    .offset(x: 90, y: 60)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+            MolibooPosterScene(accent: accent, secondary: MolibooDistrictStyle.secondary(district))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         }
         .overlay(
             RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
