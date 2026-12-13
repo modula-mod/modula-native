@@ -194,7 +194,7 @@ struct MolibooSceneAmbience: View {
         }
     }
 
-    static func sparkle(_ ctx: inout GraphicsContext, at p: CGPoint,
+    nonisolated static func sparkle(_ ctx: inout GraphicsContext, at p: CGPoint,
                         r: Double, color: Color) {
         var path = Path()
         for i in 0..<8 {
