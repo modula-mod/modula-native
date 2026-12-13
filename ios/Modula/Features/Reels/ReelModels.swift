@@ -74,14 +74,16 @@ struct ReelBackendCapabilities: Sendable, Equatable {
         static let seed = "/v1/reels"
         static func feed(scope: ReelFeedTab) -> String { "/v1/reels?scope=\(scope.rawValue)" }
         static func reel(_ id: String) -> String { "/v1/reels/\(escape(id))" }
-        /// P7 contract (sibling server PR 366, migration 141). Every call
-        /// below treats a 404 as "not live yet" and falls back to on-device
-        /// storage — the client never assumes these routes exist.
+        /// P7 contract. A missing route is typed unavailable; only a
+        /// never-sent series create may become device-only, and refusals,
+        /// unknown outcomes and 5xx never silently fall back.
         static let templates = "/v1/reels/templates"
         static let series = "/v1/reels/series"
         static func remix(_ id: String) -> String { "/v1/reels/\(escape(id))/remixes" }
+        static func remixSettings(_ id: String) -> String { "/v1/reels/\(escape(id))/remix-settings" }
         static func trial(_ id: String) -> String { "/v1/reels/\(escape(id))/trial" }
         static func seriesItems(_ id: String) -> String { "/v1/reels/series/\(escape(id))/items" }
+        static func seriesItem(_ id: String, reelID: String) -> String { "/v1/reels/series/\(escape(id))/items/\(escape(reelID))" }
         static func views(_ id: String) -> String { "/v1/reels/\(escape(id))/views" }
         private static func escape(_ value: String) -> String {
             value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
@@ -204,78 +206,100 @@ actor GreenfieldReelRepository {
         }
     }
 
-    /// P7: server-published templates, when the sibling server PR lands.
-    /// Nil means "not live yet" — the caller uses the built-in catalogue.
-    func templates() async -> [ReelTemplate]? {
+    /// CM2: every remix / trial / series call returns a typed outcome.
+    /// Flattening to false/nil hid the difference between a creator's "no",
+    /// a conflict, rejected details, a missing route and being offline.
+
+    /// The source creator's per-kind permission, checked before editing.
+    /// A response without all three flags is not permission.
+    func remixSettings(reelID: String) async -> ReelValueOutcome<ReelRemixSettings> {
+        do {
+            let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.remixSettings(reelID))
+            guard let settings = ReelRemixSettings.decode(from: value, expectedReelID: reelID) else {
+                return .failed(.invalidResponse)
+            }
+            return .success(settings)
+        } catch {
+            return .failed(ReelServerFailure.from(error))
+        }
+    }
+
+    /// Server-published templates. An empty success is a real empty
+    /// catalogue; a failure is reported, not masked as built-ins.
+    func templates() async -> ReelValueOutcome<[ReelTemplate]> {
         do {
             let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.templates)
-            let items = value["items"]?.array ?? value["templates"]?.array ?? value.array ?? []
-            let decoded = items.compactMap(ReelTemplate.decode(from:))
-            return decoded.isEmpty ? nil : decoded
-        } catch APIError.rejected(let status, _) where status == 404 {
-            return nil
+            guard let templates = ReelTemplate.decodeList(from: value) else { return .failed(.invalidResponse) }
+            return .success(templates)
         } catch {
-            return nil
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    /// P7: link a published video post back to the reel it derives from.
-    /// False means the server does not have the route yet — the draft stays
-    /// local with `serverLinked == false`.
-    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> Bool {
+    /// Link a published standalone video back to the reel it derives from.
+    /// This is a metadata link only: no original media is composed into the
+    /// published video, and no clip window is invented for a stitch (the
+    /// editor blocks that handoff until real composition exists).
+    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> ReelActionOutcome {
         do {
-            // Canonical sibling route: POST /v1/reels/:id/remixes with reelId.
             let body: JSONValue = .object(["reelId": .string(remixReelID), "kind": .string(kind.rawValue)])
             _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.remix(sourceID), body: body)
-            return true
+            return .success
         } catch {
-            return false
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    /// P7: ask the server to treat a reel as a Trial Reel (non-followers first).
-    func requestTrial(reelID: String, durationHours: Int = 24) async -> Bool {
+    /// Ask the server to treat a reel as a Trial Reel (non-followers first).
+    func requestTrial(reelID: String, durationHours: Int = 24) async -> ReelActionOutcome {
         do {
-            // Sibling route: POST /v1/reels/:id/trial with durationHours
-            // (the server defaults to 24 when omitted).
             let body: JSONValue = .object(["durationHours": .number(Double(durationHours))])
             _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.trial(reelID), body: body)
-            return true
+            return .success
         } catch {
-            return false
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    /// P7: server-side series, when the sibling server PR lands.
-    func series() async -> [ReelSeries]? {
+    func series() async -> ReelValueOutcome<[ReelSeries]> {
         do {
             let value: JSONValue = try await client.authenticatedJSON("GET", path: ReelBackendCapabilities.Paths.series)
-            let items = value["items"]?.array ?? value["series"]?.array ?? value.array ?? []
-            return items.compactMap(ReelSeries.decode(from:))
-        } catch APIError.rejected(let status, _) where status == 404 {
-            return nil
+            guard let series = ReelSeries.decodeList(from: value) else { return .failed(.invalidResponse) }
+            return .success(series)
         } catch {
-            return nil
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    func createSeries(title: String, detail: String) async -> ReelSeries? {
+    func createSeries(title: String, detail: String) async -> ReelValueOutcome<ReelSeries> {
         do {
             let body: JSONValue = .object(["title": .string(title), "description": .string(detail)])
             let value: JSONValue = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.series, body: body)
-            return ReelSeries.decode(from: value["series"] ?? value)
+            guard let series = ReelSeries.decode(from: value) else {
+                return .failed(.invalidResponse)
+            }
+            return .success(series)
         } catch {
-            return nil
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    func addToSeries(seriesID: String, reelID: String) async -> Bool {
+    func addToSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
         do {
             let body: JSONValue = .object(["reelId": .string(reelID)])
             _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.seriesItems(seriesID), body: body)
-            return true
+            return .success
         } catch {
-            return false
+            return .failed(ReelServerFailure.from(error))
+        }
+    }
+
+    func removeFromSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
+        do {
+            _ = try await client.authenticatedJSON("DELETE", path: ReelBackendCapabilities.Paths.seriesItem(seriesID, reelID: reelID))
+            return .success
+        } catch {
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
@@ -299,6 +323,8 @@ actor GreenfieldReelRepository {
 @MainActor @Observable
 final class ReelStore {
     private let repository: GreenfieldReelRepository
+    private let client: GreenfieldClient
+    private(set) var accountGeneration = 0
     let capabilities: ReelBackendCapabilities
     private(set) var items: [Reel] = []
     private(set) var loadState: MessagingLoadState = .idle
@@ -309,6 +335,7 @@ final class ReelStore {
 
     init(client: GreenfieldClient, capabilities: ReelBackendCapabilities = .production) {
         self.repository = GreenfieldReelRepository(client: client, capabilities: capabilities)
+        self.client = client
         self.capabilities = capabilities
     }
 
@@ -333,6 +360,7 @@ final class ReelStore {
     /// first reel publish inside the 4-hour window would consume it and mark the
     /// previous account's remix draft published with the new account's post id.
     func resetForAccountChange() {
+        accountGeneration += 1
         items = []
         loadState = .idle
         activeID = nil
@@ -431,17 +459,32 @@ final class ReelStore {
         return false
     }
 
-    // MARK: - P7 server sync (best-effort; nil/false = not live yet)
+    // MARK: - Remix / trial / series (typed outcomes, CM2)
 
-    func fetchServerTemplates() async -> [ReelTemplate]? {
+    func captureAccountScope() async -> ReelAccountScope {
+        ReelAccountScope(generation: accountGeneration, binding: await client.currentAccountBinding())
+    }
+
+    /// Re-check after every await, immediately before a synchronous local
+    /// write. Generation is checked again after the client await.
+    func isCurrent(_ scope: ReelAccountScope) async -> Bool {
+        let binding = await client.currentAccountBinding()
+        return scope.matches(generation: accountGeneration, binding: binding)
+    }
+
+    func fetchRemixSettings(reelID: String) async -> ReelValueOutcome<ReelRemixSettings> {
+        await repository.remixSettings(reelID: reelID)
+    }
+
+    func fetchServerTemplates() async -> ReelValueOutcome<[ReelTemplate]> {
         await repository.templates()
     }
 
-    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> Bool {
+    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> ReelActionOutcome {
         await repository.linkRemix(sourceID: sourceID, remixReelID: remixReelID, kind: kind)
     }
 
-    func requestTrial(reelID: String, durationHours: Int = 24) async -> Bool {
+    func requestTrial(reelID: String, durationHours: Int = 24) async -> ReelActionOutcome {
         await repository.requestTrial(reelID: reelID, durationHours: durationHours)
     }
 
@@ -449,16 +492,20 @@ final class ReelStore {
         await repository.recordView(reelID: reelID, watchMs: watchMs, durationMs: durationMs)
     }
 
-    func fetchServerSeries() async -> [ReelSeries]? {
+    func fetchServerSeries() async -> ReelValueOutcome<[ReelSeries]> {
         await repository.series()
     }
 
-    func createServerSeries(title: String, detail: String) async -> ReelSeries? {
+    func createServerSeries(title: String, detail: String) async -> ReelValueOutcome<ReelSeries> {
         await repository.createSeries(title: title, detail: detail)
     }
 
-    func addToServerSeries(seriesID: String, reelID: String) async -> Bool {
+    func addToServerSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
         await repository.addToSeries(seriesID: seriesID, reelID: reelID)
+    }
+
+    func removeFromServerSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
+        await repository.removeFromSeries(seriesID: seriesID, reelID: reelID)
     }
 
     /// The remix draft waiting to be linked once its published reel lands.
@@ -474,36 +521,107 @@ final class ReelStore {
         pendingRemixHandoffAt = Date()
     }
 
-    /// Link a just-published reel back to the draft it was remixed from,
-    /// and start its Trial when the draft asked for one. No-op unless the
-    /// remix editor handed a draft off to the composer for this publish.
-    /// Returns true when the draft is now linked to the server.
+    /// Record a public publish as a link *candidate* only. The owned
+    /// composer reports public videos only, so a private/scheduled
+    /// publish leaves the handoff in place and the next public video may
+    /// be unrelated — it must never auto-link. The composer ingests the
+    /// published post immediately before this call, so the candidate is
+    /// snapshotted from that reel (caption, publish time, thumbnail and
+    /// duration when present); if the published reel is not here, nothing
+    /// is recorded, because an unidentified video must never be offered
+    /// for confirmation. Always returns false because nothing has linked:
+    /// the sole caller discards the result and flashes only that the post
+    /// was posted, never a link failure.
     @discardableResult
     func linkPublishedRemix(postID: String) async -> Bool {
         guard let draftID = pendingRemixDraftID else { return false }
         pendingRemixDraftID = nil
         let handoffAt = pendingRemixHandoffAt
         pendingRemixHandoffAt = nil
-        guard let handoffAt, Date().timeIntervalSince(handoffAt) < 4 * 60 * 60,
+        // Snapshot before any await, while the just-ingested reel is here.
+        let published = items.first { $0.id == postID } ?? pendingOwn.first { $0.id == postID }
+        let scope = await captureAccountScope()
+        guard await isCurrent(scope), let handoffAt, let published,
+              Date().timeIntervalSince(handoffAt) < 4 * 60 * 60,
               var draft = ReelRemixDraftStore.shared.draft(id: draftID),
-              !draft.serverLinked else { return false }
-        let linked = await linkRemix(sourceID: draft.sourceReelID, remixReelID: postID, kind: draft.kind)
-        draft.publishedPostID = postID
-        draft.serverLinked = linked
-        draft.status = linked ? .published : .serverPending
+              !draft.isImmutable else { return false }
+        draft.linkCandidate = ReelLinkCandidate(reel: published)
         ReelRemixDraftStore.shared.upsert(draft)
-        if linked, draft.trial {
-            _ = await requestTrial(reelID: postID)
-        }
-        return linked
+        return false
     }
 
-    /// Pull the server's series into the local store so the Series hub and
-    /// the add-to-series sheet show server series, not just local ones.
-    /// Nil (route not live yet) leaves the local list untouched.
-    func syncServerSeries() async {
-        guard let server = await fetchServerSeries() else { return }
-        for item in server { ReelSeriesStore.shared.upsert(item) }
+    func rejectRemixLinkCandidate(draftID: String) {
+        guard var draft = ReelRemixDraftStore.shared.draft(id: draftID),
+              draft.status == .draft else { return }
+        draft.linkCandidate = nil
+        ReelRemixDraftStore.shared.upsert(draft)
+    }
+
+    /// Link only after explicit confirmation of the identified candidate
+    /// video, and only inside its 24-hour window. An expired candidate is
+    /// refused locally and left visible until the person dismisses it.
+    /// Every post-await write re-checks account scope and that the exact
+    /// draft still exists, so a switch/purge/delete cannot resurrect it.
+    @discardableResult
+    func confirmRemixLink(draftID: String) async -> ReelServerFailure? {
+        let scope = await captureAccountScope()
+        guard scope.binding != nil else { return .unauthenticated }
+        guard let original = ReelRemixDraftStore.shared.draft(id: draftID),
+              original.status == .draft, let candidate = original.linkCandidate
+        else { return .notFound }
+        guard !candidate.isExpired() else { return .candidateExpired }
+        let postID = candidate.postID
+        let outcome = await linkRemix(sourceID: original.sourceReelID, remixReelID: postID, kind: original.kind)
+        guard await isCurrent(scope),
+              ReelRemixDraftStore.shared.draft(id: draftID) == original
+        else { return .accountChanged }
+        if outcome.failure == .accountChanged { return .accountChanged }
+        var draft = original
+        draft.linkCandidate = nil
+        draft.publishedPostID = postID
+        draft.serverLinked = outcome.succeeded
+        draft.linkFailure = outcome.failure
+        draft.status = outcome.succeeded ? .published : .serverPending
+        if draft.trial {
+            if outcome.succeeded {
+                let trial = await requestTrial(reelID: postID)
+                guard await isCurrent(scope),
+                      ReelRemixDraftStore.shared.draft(id: draftID) == original
+                else { return .accountChanged }
+                if trial.failure == .accountChanged { return .accountChanged }
+                draft.trialState = trial.succeeded ? .started : .notStarted
+                draft.trialFailure = trial.failure
+                draft.trialStartedAt = trial.succeeded ? Date() : nil
+            } else {
+                draft.trialState = .notAttempted
+                draft.trialFailure = nil
+            }
+        }
+        ReelRemixDraftStore.shared.upsert(draft)
+        return outcome.failure
+    }
+
+    /// Pull the server's complete series list and reconcile it. Pull only.
+    /// If a local mutation lands while fetching, the stale answer is
+    /// discarded and refetched rather than erasing a quick add.
+    @discardableResult
+    func syncServerSeries() async -> ReelServerFailure? {
+        let scope = await captureAccountScope()
+        guard scope.binding != nil else { return .unauthenticated }
+        for _ in 0..<3 {
+            let generation = ReelSeriesStore.shared.mutationGeneration
+            switch await fetchServerSeries() {
+            case .success(let server):
+                guard await isCurrent(scope) else { return .accountChanged }
+                guard ReelSeriesStore.shared.mutationGeneration == generation else { continue }
+                ReelSeriesStore.shared.replaceAll(
+                    ReelSeries.reconciled(local: ReelSeriesStore.shared.series, server: server))
+                return nil
+            case .failed(let failure):
+                return await isCurrent(scope) ? failure : .accountChanged
+            }
+        }
+        return .outcomeUnknown
     }
 
     func index(of id: ReelID) -> Int? { items.firstIndex { $0.id == id } }
