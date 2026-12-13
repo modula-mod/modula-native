@@ -132,7 +132,14 @@ final class AliveMolibooRigTests: XCTestCase {
         XCTAssertEqual(AliveMolibooBehaviour.plan(context).clipIDs, ["idle"])
         XCTAssertEqual(AliveMolibooBehaviour.plan(context).statusLabel, "Working")
         context.signal = .blocked
-        XCTAssertTrue(AliveMolibooBehaviour.plan(context).isStill)
+        XCTAssertEqual(AliveMolibooBehaviour.plan(context).clipIDs, ["idle", "smile"],
+                       "a blocked chat is calm idle, never a frozen companion")
+        XCTAssertFalse(AliveMolibooBehaviour.plan(context).isStill)
+        XCTAssertFalse(AliveMolibooBehaviour.plan(context).allowsRoaming)
+        context.reduceMotion = true
+        XCTAssertTrue(AliveMolibooBehaviour.plan(context).isStill,
+                      "Reduce Motion still holds the blocked pose")
+        context.reduceMotion = false
         context.signal = .milestone(id: "first-module")
         XCTAssertEqual(AliveMolibooBehaviour.plan(context).clipIDs, ["jump", "laugh"])
         context.reduceMotion = true
@@ -274,6 +281,200 @@ final class AliveMolibooRigTests: XCTestCase {
             movement: .run, reduceMotion: true, words: wisp.words)).isStill)
         XCTAssertFalse(AliveMolibooBehaviour.plan(AliveMolibooContext(
             movement: .run, lowPower: true, words: wisp.words)).allowsRoaming)
+    }
+
+    // MARK: - Ambient life (2026-12-13: the stage read as no difference)
+
+    private func ambientBeat(_ index: Int, _ mutate: (inout AliveMolibooContext) -> Void = { _ in },
+                             dozing: Bool = false) -> AliveMolibooAmbientBeat? {
+        var context = AliveMolibooContext(expression: .smile)
+        mutate(&context)
+        return AliveMolibooAmbientScheduler.beat(index: index, context: context, dozing: dozing)
+    }
+
+    func testAmbientCycleGreetsWalksTeasesRunsAndRests() throws {
+        let beats = try (0..<AliveMolibooAmbientScheduler.cycleLength).map {
+            try XCTUnwrap(ambientBeat($0), "beat \($0)")
+        }
+        XCTAssertEqual(beats[0].movement, .jump, "opening the World is greeted, visibly")
+        XCTAssertEqual(beats[0].expression, .smile)
+        XCTAssertEqual(beats.map(\.movement), [.jump, .walk, .rest, .run, .jump, .walk, .rest, .rest])
+        XCTAssertEqual(beats[2].expression, .tease, "Gentle is the default and it teases")
+        XCTAssertEqual(beats[4].expression, .laugh)
+        // Travel is real travel, bounded clear of the edges and rail.
+        for beat in beats {
+            if let target = beat.targetFraction {
+                XCTAssertTrue(AliveMolibooAmbientScheduler.stageBounds.contains(target))
+                XCTAssertGreaterThan(beat.travelSeconds, 0)
+            }
+            XCTAssertGreaterThanOrEqual(beat.holdSeconds, 2, "alive, not frantic")
+        }
+        let run = try XCTUnwrap(beats[3].targetFraction)
+        let walked = try XCTUnwrap(beats[1].targetFraction)
+        XCTAssertGreaterThanOrEqual(abs(walked - run), 0.3,
+                                    "the run crosses a visible share of the stage")
+        XCTAssertEqual(ambientBeat(AliveMolibooAmbientScheduler.cycleLength), beats[0],
+                       "the cycle repeats")
+        XCTAssertEqual(ambientBeat(-1), beats.last, "a negative index still lands in the cycle")
+        // Every beat plays through the plan as real clips.
+        for beat in beats {
+            let plan = AliveMolibooBehaviour.plan(AliveMolibooContext(
+                movement: beat.movement, expression: beat.expression))
+            XCTAssertFalse(plan.isStill)
+            XCTAssertEqual(plan.allowsRoaming, beat.movement == .walk || beat.movement == .run)
+        }
+    }
+
+    func testAmbientTeasingObeysThePersonsSetting() {
+        XCTAssertEqual(ambientBeat(2) { $0.teasing = .off }?.expression, .smile,
+                       "Off means off: a smiling pause, never a tease")
+        XCTAssertEqual(ambientBeat(2) { $0.teasing = .gentle; $0.ignoredTeases = 1 }?.expression,
+                       .smile, "Gentle stops after one unanswered tease")
+        XCTAssertEqual(ambientBeat(2) { $0.teasing = .playful; $0.ignoredTeases = 1 }?.expression,
+                       .tease)
+        XCTAssertEqual(ambientBeat(2) { $0.teasing = .playful; $0.ignoredTeases = 2 }?.expression,
+                       .smile, "Playful still stops")
+        // The rest of the cycle is untouched by the Teasing setting.
+        XCTAssertEqual(ambientBeat(3) { $0.teasing = .off }?.movement, .run)
+    }
+
+    func testAmbientLifeStopsForEveryRealFence() {
+        for index in 0..<AliveMolibooAmbientScheduler.cycleLength {
+            XCTAssertNil(ambientBeat(index) { $0.reduceMotion = true }, "Reduce Motion \(index)")
+            XCTAssertNil(ambientBeat(index) { $0.lowPower = true }, "Low Power \(index)")
+            XCTAssertNil(ambientBeat(index) { $0.focusOrDND = true }, "Focus/DND \(index)")
+            XCTAssertNil(ambientBeat(index, dozing: true), "dozing \(index)")
+            for signal in [AliveMolibooSignal.quietHours, .working(runID: "chat-1"),
+                           .milestone(id: "m-1"), .blocked] {
+                XCTAssertNil(ambientBeat(index) { $0.signal = signal }, "\(signal) \(index)")
+            }
+        }
+        // An unidentified signal is no signal, so life goes on.
+        XCTAssertNotNil(ambientBeat(0) { $0.signal = .working(runID: "") })
+        // What stands instead: a held smile, idle, sleepy, calm idle.
+        let reduced = AliveMolibooBehaviour.plan(AliveMolibooContext(
+            movement: .run, expression: .smile, reduceMotion: true))
+        XCTAssertEqual(reduced.clipIDs, ["idle", "smile"]); XCTAssertTrue(reduced.isStill)
+        let low = AliveMolibooBehaviour.plan(AliveMolibooContext(
+            movement: .run, expression: .smile, lowPower: true))
+        XCTAssertEqual(low.clipIDs, ["idle", "smile"]); XCTAssertFalse(low.allowsRoaming)
+        XCTAssertEqual(AliveMolibooBehaviour.plan(AliveMolibooContext(
+            expression: .smile, signal: .quietHours)).clipIDs, ["idle", "sleepy"],
+            "DND and quiet hours are sleepy, not a show")
+        XCTAssertEqual(AliveMolibooBehaviour.plan(AliveMolibooContext(
+            expression: .sleepy)).statusLabel, "Resting")
+    }
+
+    // Review 6319324348: the ambient task is keyed on this value, so
+    // every input that can change under it must change the identity,
+    // and every fence must read fenced in it — that seam is what a
+    // struct view's captured task could never see.
+    func testAmbientFenceIdentityChangesWithEveryInput() {
+        let base = AliveMolibooAmbientFences(
+            compact: true, signal: .none, focusOrDND: false, dozing: false,
+            reduceMotion: false, lowPower: false, teasing: .gentle,
+            restingExpression: .smile, sceneActive: true, words: .grounded)
+        XCTAssertTrue(base.allowsAmbient)
+        XCTAssertEqual(base, base, "an unchanged body keeps its task")
+        var variants: [(String, AliveMolibooAmbientFences)] = []
+        func variant(_ name: String, _ mutate: (inout AliveMolibooAmbientFences) -> Void) {
+            var fences = base; mutate(&fences); variants.append((name, fences))
+        }
+        variant("compact") { $0.compact = false }
+        variant("signal") { $0.signal = .blocked }
+        variant("working") { $0.signal = .working(runID: "chat-1") }
+        variant("focus") { $0.focusOrDND = true }
+        variant("dozing") { $0.dozing = true }
+        variant("reduceMotion") { $0.reduceMotion = true }
+        variant("lowPower") { $0.lowPower = true }
+        variant("scene") { $0.sceneActive = false }
+        for (name, fences) in variants {
+            XCTAssertNotEqual(fences, base, "\(name) must restart the task")
+            XCTAssertFalse(fences.allowsAmbient, "\(name) must fence ambient life")
+            // Clearing the fence is the identity change that starts it.
+            XCTAssertTrue(base.allowsAmbient, "\(name) cleared")
+            for index in 0..<AliveMolibooAmbientScheduler.cycleLength
+            where name != "compact" && name != "scene" {
+                XCTAssertNil(AliveMolibooAmbientScheduler.beat(
+                    index: index, context: fences.context(ignoredTeases: 0),
+                    dozing: fences.dozing), "\(name) beat \(index)")
+            }
+        }
+        // Allowed changes still restart, so the loop never decides a
+        // beat from a stale teasing setting, resting emotion or body.
+        variant("teasing") { $0.teasing = .off }
+        variant("resting") { $0.restingExpression = .sleepy }
+        variant("words") { $0.words.slow = "Gliding" }
+        for (name, fences) in variants.suffix(3) {
+            XCTAssertNotEqual(fences, base, "\(name) must restart the task")
+            XCTAssertTrue(fences.allowsAmbient, name)
+        }
+        // The context a restarted loop decides from is the new fences,
+        // with the live ignored count the view keeps in state.
+        var fenced = base; fenced.focusOrDND = true; fenced.restingExpression = .sleepy
+        XCTAssertEqual(fenced.context(ignoredTeases: 1).focusOrDND, true)
+        XCTAssertEqual(fenced.context(ignoredTeases: 1).expression, .sleepy)
+        XCTAssertEqual(fenced.context(ignoredTeases: 1).ignoredTeases, 1)
+    }
+
+    func testNoBeatPlayingMeansTheRestingFace() {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000)
+        // On appear nothing is showing: fenced or not, the resting
+        // face stands, and dozing is sleepy — never a seeded smile.
+        XCTAssertEqual(AliveMolibooBehaviour.effectiveExpression(
+            shown: .smile, until: nil, at: now, dozing: false, resting: .sleepy), .sleepy)
+        XCTAssertEqual(AliveMolibooBehaviour.effectiveExpression(
+            shown: .smile, until: nil, at: now, dozing: false, resting: .neutral), .neutral)
+        XCTAssertEqual(AliveMolibooBehaviour.effectiveExpression(
+            shown: .smile, until: nil, at: now, dozing: true, resting: .smile), .sleepy)
+        // A showing face stands to its expiry, then resting returns.
+        XCTAssertEqual(AliveMolibooBehaviour.effectiveExpression(
+            shown: .laugh, until: now.addingTimeInterval(1), at: now,
+            dozing: false, resting: .neutral), .laugh)
+        XCTAssertEqual(AliveMolibooBehaviour.effectiveExpression(
+            shown: .laugh, until: now.addingTimeInterval(-1), at: now,
+            dozing: false, resting: .neutral), .neutral)
+        // Falling asleep mid-beat still reads asleep.
+        XCTAssertEqual(AliveMolibooBehaviour.effectiveExpression(
+            shown: .laugh, until: now.addingTimeInterval(10), at: now,
+            dozing: true, resting: .smile), .sleepy)
+    }
+
+    func testTiredOrLonelyRestingGetsASubduedCycleNotTheShow() throws {
+        for resting in [AliveMolibooExpression.sleepy, .neutral, .shy] {
+            let beats = try (0..<AliveMolibooAmbientScheduler.cycleLength).map {
+                try XCTUnwrap(ambientBeat($0) { $0.expression = resting }, "\(resting) \($0)")
+            }
+            XCTAssertTrue(beats.allSatisfy { $0.expression == resting },
+                          "\(resting): no smiling or laughing between rests")
+            XCTAssertTrue(beats.allSatisfy { $0.movement == .rest || $0.movement == .walk },
+                          "\(resting): no run, jump or tease")
+            XCTAssertTrue(beats.contains { $0.movement == .walk },
+                          "\(resting): subdued, not frozen")
+            for beat in beats {
+                if let target = beat.targetFraction {
+                    XCTAssertTrue(AliveMolibooAmbientScheduler.stageBounds.contains(target))
+                    XCTAssertGreaterThanOrEqual(beat.travelSeconds, 2, "a slow crossing")
+                }
+                XCTAssertGreaterThanOrEqual(beat.holdSeconds, 3)
+            }
+        }
+        // Excited keeps the full cycle, exactly as a smile does.
+        XCTAssertEqual(ambientBeat(4) { $0.expression = .laugh }?.expression, .laugh)
+        XCTAssertEqual(ambientBeat(3) { $0.expression = .laugh }?.movement, .run)
+    }
+
+    func testWorldEmotionMapsOnlyToClipsTheArtCarries() {
+        XCTAssertEqual(MolibooEmotion.calm.aliveExpression, .smile)
+        XCTAssertEqual(MolibooEmotion.happy.aliveExpression, .smile)
+        XCTAssertEqual(MolibooEmotion.excited.aliveExpression, .laugh)
+        XCTAssertEqual(MolibooEmotion.sleepy.aliveExpression, .sleepy)
+        XCTAssertEqual(MolibooEmotion.tired.aliveExpression, .sleepy)
+        XCTAssertEqual(MolibooEmotion.sad.aliveExpression, .neutral,
+                       "no sad-face punishment")
+        XCTAssertEqual(MolibooEmotion.thinking.aliveExpression, .neutral,
+                       "no thinking face exists yet; none is faked")
+        XCTAssertEqual(MolibooEmotion.curious.aliveExpression, .neutral)
     }
 
     // MARK: - 2026-12-13 art overhaul
