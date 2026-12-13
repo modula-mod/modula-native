@@ -231,7 +231,11 @@ struct MolibooGenesisCertificateView: View {
             ZStack {
                 Circle().fill(accent.opacity(colorScheme == .dark ? 0.26 : 0.16))
                 Circle().strokeBorder(accent.opacity(0.45), lineWidth: 1)
-                if let companionKind {
+                if let dna = genesis.dna {
+                    // This being, from their own DNA — never a sparkle
+                    // standing where the portrait belongs.
+                    MolibooGenesisDNAFigure(dna: dna, size: 92).frame(width: 104, height: 104)
+                } else if let companionKind {
                     ModulaMascotFigure(kind: companionKind, pose: .still(.happy), size: 44)
                         .frame(width: 88, height: 84)
                 } else {
@@ -240,7 +244,7 @@ struct MolibooGenesisCertificateView: View {
                         .foregroundStyle(.primary)
                 }
             }
-            .frame(width: 96, height: 96)
+            .frame(width: 124, height: 124)
             .accessibilityHidden(true)
             Text(certificate?.isOriginCertificate == false ? "Issued for" : "This certifies the birth of")
                 .font(.subheadline)
@@ -267,8 +271,19 @@ struct MolibooGenesisCertificateView: View {
             ? [GridItem(.flexible(), alignment: .topLeading)]
             : [GridItem(.flexible(), spacing: ModulaSpacing.md, alignment: .topLeading),
                GridItem(.flexible(), spacing: ModulaSpacing.md, alignment: .topLeading)]
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: ModulaSpacing.sm) {
-            ForEach(fields) { field in
+        // Long IDs get the whole width in small mono; crushing a UUID
+        // into half a phone was the certificate's worst line.
+        return VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+          ForEach(fields.filter(\.copyable)) { field in fieldCell(field) }
+          LazyVGrid(columns: columns, alignment: .leading, spacing: ModulaSpacing.sm) {
+            ForEach(fields.filter { !$0.copyable }) { field in fieldCell(field) }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func fieldCell(_ field: MolibooCertificatePresentation.Field) -> some View {
+            Group {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(field.label.uppercased())
                         .font(.caption2.weight(.bold))
@@ -301,7 +316,6 @@ struct MolibooGenesisCertificateView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: field.copyable ? .contain : .combine)
             }
-        }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -450,13 +464,13 @@ struct MolibooCertificateQRCodeView: View {
                 Image(uiImage: image)
                     .interpolation(.none)
                     .resizable()
-                    .frame(width: 96, height: 96)
+                    .frame(width: 124, height: 124)
                     .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityLabel("QR code linking to the certificate verification page")
             } else {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(.secondary.opacity(0.15))
-                    .frame(width: 96, height: 96)
+                    .frame(width: 124, height: 124)
                     .overlay { Image(systemName: "qrcode").font(.title) }
                     .accessibilityLabel("Verification QR code unavailable")
             }

@@ -557,14 +557,13 @@ struct MolibooModeRail: View {
             .background(Circle().fill(accent.opacity(isSelected ? 0.28 : 0.10)))
             .overlay(Circle().strokeBorder(accent.opacity(isSelected ? 0.85 : 0.25),
                                            lineWidth: isSelected ? 1.6 : 0.8))
-            if isSelected {
-                Text(mode.title)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-            }
+            // Every posture named: an unlabelled glass icon is a guess.
+            Text(mode.title)
+                .font(.caption2.weight(isSelected ? .bold : .semibold))
+                .foregroundStyle(isSelected ? .primary : .secondary)
+                .lineLimit(1).minimumScaleFactor(0.75)
         }
-        .frame(width: 52)
+        .frame(width: 68, height: 64)
         .contentShape(Rectangle())
     }
 }

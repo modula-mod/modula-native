@@ -92,6 +92,17 @@ enum AliveMolibooExpression: String, Equatable, Sendable {
     case neutral, smile, laugh, tease, shy, sleepy
 }
 
+/// A care action that really completed, typed so the stage can answer
+/// the thing the person just did instead of guessing from a bounce.
+/// Only completed actions may be handed in; blocked, asleep and
+/// too-tired actions produce no token at all. The counter makes a
+/// second identical action a new event.
+struct AliveMolibooCareReaction: Equatable, Sendable {
+    enum Kind: String, Equatable, Sendable { case dance, feed, cuddle, bath }
+    var kind: Kind
+    var token: Int
+}
+
 /// How this body actually moves, in words. A wisp glides and a sprite
 /// flutters; the plan must never label them walking or running.
 struct AliveMolibooLocomotionWords: Equatable, Sendable {

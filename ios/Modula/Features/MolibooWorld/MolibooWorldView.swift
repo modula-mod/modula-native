@@ -7,13 +7,14 @@ import UIKit
 struct MolibooWorldView: View {
     enum Section: String, CaseIterable, Identifiable {
         // Home · Studio · Stickers. Wardrobe lives inside Studio; Care is Activities on Home.
-        case home, studio, stickers
+        case home, studio, inventory, stickers
         var id: String { rawValue }
         var title: String { rawValue.capitalized }
         var symbol: String {
             switch self {
             case .home: "house"
             case .studio: "paintbrush.pointed"
+            case .inventory: "backpack"
             case .stickers: "face.smiling"
             }
         }
@@ -21,6 +22,7 @@ struct MolibooWorldView: View {
             switch self {
             case .home: "house.fill"
             case .studio: "paintbrush.pointed.fill"
+            case .inventory: "backpack.fill"
             case .stickers: "face.smiling.inverse"
             }
         }
@@ -28,11 +30,12 @@ struct MolibooWorldView: View {
             switch self {
             case .home: "Your Moliboo's home"
             case .studio: "Opens the Studio and wardrobe"
+            case .inventory: "Opens your inventory"
             case .stickers: "Opens stickers"
             }
         }
     }
-    enum Route: Hashable { case studio, photo, preview(String), districts, cards, settings }
+    enum Route: Hashable { case studio, inventory, photo, preview(String), districts, cards, settings }
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
@@ -617,7 +620,9 @@ struct MolibooWorldView: View {
                                                      dozing: stage.dozing,
                                                      transientExpression: stage.transient?.aliveExpression,
                                                      bounceToken: stage.bounceToken,
-                                                     outfit: residentOutfit)
+                                                     careReaction: stage.careReaction,
+                                                     outfit: residentOutfit,
+                                                     onReaction: { stage.noteReaction($0, for: $1) })
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: "pawprint.fill").font(.system(size: 56)).foregroundStyle(.secondary)
@@ -646,7 +651,7 @@ struct MolibooWorldView: View {
                         .onTapGesture { guard residentState.isResident else { return }; rippleTick += 1; joyPulseTick += 1; care.interact(careID, mood: 1, bond: 1); say(emotion.speech) }
                         .onLongPressGesture(minimumDuration: 0.5) { showSwitcher = true }
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(displayName), \(emotion.label)")
+                        .accessibilityLabel("\(displayName), \(stage.reactionLabel ?? emotion.label)")
                         .accessibilityHint(residentState.isResident ? "Tap your Moliboo to poke or tickle it, tap the stage to send it there, double-tap to chat, hold to preview the catalogue." : "Hold to preview the catalogue")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("world.stage")
@@ -789,7 +794,7 @@ struct MolibooWorldView: View {
                                options: Section.allCases, symbol: { $0.symbol },
                                identifier: { "world.nav.\($0.rawValue)" }) { $0.title }
             .frame(height: 44)
-        .frame(maxWidth: 320)
+        .frame(maxWidth: 400)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Moliboo sections")
@@ -1297,6 +1302,16 @@ struct MolibooWorldView: View {
             HapticEngine.shared.play(a == .dance || a == .play ? .mediumImpact : .drop)
             joyPulseTick += 1
             if a == .play || a == .dance || a == .feed { stage.bounce(allowed: motionAllowed) }
+            // Typed, completed care only: the sprite answers the real
+            // action. Play keeps its bounce, nap its sleepy face and
+            // photo its camera; no clip is invented for them.
+            switch a {
+            case .dance: stage.care(.dance, allowed: motionAllowed)
+            case .feed: stage.care(.feed, allowed: motionAllowed)
+            case .cuddle: stage.care(.cuddle, allowed: motionAllowed)
+            case .bath: stage.care(.bath, allowed: motionAllowed)
+            case .play, .nap, .photo: break
+            }
             stage.react(a == .nap ? (careState.asleep ? .sleepy : .happy) : a.reaction, allowed: motionAllowed)
             say(line)
             if a == .photo { route = .photo }
@@ -1344,6 +1359,8 @@ struct MolibooWorldView: View {
         case .home: break
         case .studio:
             if residentState.isResident { route = .studio } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
+        case .inventory:
+            if residentState.isResident { route = .inventory } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
         case .stickers:
             if residentState.isResident { sheet = .stickers } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
         }
@@ -1353,6 +1370,8 @@ struct MolibooWorldView: View {
         switch r {
         case .studio:
             if let resident { MolibooResidentStudioView(resident: resident) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
+        case .inventory:
+            if let resident { MolibooBagView(resident: resident, client: app.client, outfit: residentOutfit, scene: residentScene, family: residentFamily) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "backpack") }
         case .photo:
             if let resident { MolibooResidentPhotoView(resident: resident) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
         case .preview(let id):
@@ -1367,7 +1386,7 @@ struct MolibooWorldView: View {
         switch s {
         case .stickers:
             if let resident { MolibooStickerSheet(resident: resident) { flash($0) } }
-        case .home, .studio: EmptyView()
+        case .home, .studio, .inventory: EmptyView()
         }
     }
 
@@ -1458,6 +1477,21 @@ final class MolibooStageState {
     private(set) var awake = false
     private(set) var transient: MolibooEmotion?
     private(set) var bounceToken = 0
+    private(set) var careReaction: AliveMolibooCareReaction?
+    /// What the sprite is really doing, while it is doing it — the
+    /// World owns the stage's VoiceOver element, so the reaction
+    /// label has to reach here or it is never heard.
+    private(set) var reactionLabel: String?
+    @ObservationIgnored private var reactionTask: Task<Void, Never>?
+    func noteReaction(_ label: String, for seconds: Double) {
+        reactionLabel = label; reactionTask?.cancel()
+        reactionTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.reactionLabel = nil
+        }
+    }
+    private var careToken = 0
     private(set) var bounces = 0
     private(set) var blinkToken = 0
     /// Presence S1 idle machine (sleep / Focus-calm / gaze), driven by the
@@ -1517,6 +1551,12 @@ final class MolibooStageState {
 
     func sleepNow() {
         awake = false; settleTask?.cancel(); blinkTask?.cancel(); blinkTask = nil
+    }
+
+    func care(_ kind: AliveMolibooCareReaction.Kind, allowed: Bool) {
+        careToken += 1
+        careReaction = AliveMolibooCareReaction(kind: kind, token: careToken)
+        wake(allowed: allowed)
     }
 
     func bounce(allowed: Bool) {

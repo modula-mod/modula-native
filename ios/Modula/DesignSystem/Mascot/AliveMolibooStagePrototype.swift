@@ -157,11 +157,17 @@ struct AliveMolibooStagePrototypeView: View {
     /// The World's bounce counter. A change is a real reaction (care
     /// play/feed/dance, a game, a surprise) and plays the jump clip.
     var bounceToken = 0
+    /// The last care action that really completed, typed. The sprite
+    /// dances, munches, nuzzles or shakes dry for exactly that action;
+    /// the rig keeps its expression and bounce.
+    var careReaction: AliveMolibooCareReaction?
     /// Cosmetic wearables, an explicit value — the renderer never reads a store.
     var outfit: ResidentOutfit = .bare
     /// Wardrobe fitting turns ambient life off: it still idles and blinks,
     /// but never walks away or teases while someone is fitting a scarf.
     var ambientLife = true
+    /// Reaction actually drawn, for a parent that owns the VoiceOver element.
+    var onReaction: ((String, Double) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
@@ -213,7 +219,8 @@ struct AliveMolibooStagePrototypeView: View {
          restingExpression: AliveMolibooExpression = .smile,
          externalGaze: Double? = nil, dozing: Bool = false,
          transientExpression: AliveMolibooExpression? = nil, bounceToken: Int = 0,
-         outfit: ResidentOutfit = .bare, ambientLife: Bool = true) {
+         careReaction: AliveMolibooCareReaction? = nil, outfit: ResidentOutfit = .bare, ambientLife: Bool = true,
+         onReaction: ((String, Double) -> Void)? = nil) {
         self.rig = rig
         self.providedName = providedName
         self.signal = signal
@@ -230,8 +237,10 @@ struct AliveMolibooStagePrototypeView: View {
         self.dozing = dozing
         self.transientExpression = transientExpression
         self.bounceToken = bounceToken
+        self.careReaction = careReaction
         self.outfit = outfit
         self.ambientLife = ambientLife
+        self.onReaction = onReaction
     }
 
     private var name: String { AliveMolibooNaming.displayName(provided: providedName) }
@@ -306,7 +315,7 @@ struct AliveMolibooStagePrototypeView: View {
         }
                 .onChange(of: dozing) { was, isDozing in
             if isDozing { settle(); spriteReaction = nil; spriteReactionUntil = nil }
-            else if was, compact, !signal.isReal, !focusOrDND { react(.wakeStretch, for: 1.55) }
+            else if was, compact, !signal.isReal, !focusOrDND { react(.wakeStretch) }
         }
         .onChange(of: focusOrDND) { _, fenced in
             // The plan fences only teasing for Focus/DND, so roaming
@@ -322,6 +331,16 @@ struct AliveMolibooStagePrototypeView: View {
             guard compact, let reaction else { return }
             lastInteractionAt = Date()
             show(reaction, for: 2.5)
+        }
+        .onChange(of: careReaction) { _, care in
+            guard compact, !dozing, !signal.isReal, let care else { return }
+            lastInteractionAt = Date(); ignoredTeases = 0; settle()
+            switch care.kind {
+            case .dance: react(.dance, cycles: 2)
+            case .feed: react(.munch)
+            case .cuddle: react(.nuzzle)
+            case .bath: react(.shakeDry)
+            }
         }
         .onChange(of: bounceToken) { _, _ in
             guard compact, !dozing, !signal.isReal else { return }
@@ -375,7 +394,21 @@ struct AliveMolibooStagePrototypeView: View {
                 context: fences.context(ignoredTeases: ignoredTeases),
                 dozing: fences.dozing) else { return }
             let beatStartedAt = Date()
-            applyAmbient(beat)
+            // Q13: one wave, on the first beat of the visit only.
+            // ambientIndex is visit state, so a fence restart or a
+            // later cycle can never replay it, and allowsAmbient has
+            // already fenced Focus/DND, dozing, real signals, Reduce
+            // Motion and Low Power. A sleepy or shy resting face keeps
+            // its subdued greeting rather than performing cheer.
+            if ambientIndex == 0, spriteCapable {
+                settle()
+                if ![.sleepy, .shy].contains(fences.restingExpression) {
+                    show(.smile, for: beat.expressionSeconds)
+                }
+                react(.wave)
+            } else {
+                applyAmbient(beat)
+            }
             ambientIndex += 1
             do { try await Task.sleep(for: .seconds(beat.holdSeconds)) }
             catch { return } // Cancelled: the next fences own the stage.
@@ -387,6 +420,11 @@ struct AliveMolibooStagePrototypeView: View {
                 ignoredTeases += 1
             }
         }
+    }
+
+    private var spriteCapable: Bool {
+        guard let identity = style.identity else { return false }
+        return MolibooSpriteOutfit.resolve(outfit, family: identity.family) != nil
     }
 
     private func applyAmbient(_ beat: AliveMolibooAmbientBeat) {
@@ -439,8 +477,8 @@ struct AliveMolibooStagePrototypeView: View {
                                                         animated: !reduceMotion, lowPower: lowPower))
                         }
                     }
-                    .accessibilityLabel("\(name). \(scene.plan.statusLabel).")
-                    if !compact { Text(scene.plan.statusLabel)
+                    .accessibilityLabel("\(name). \(scene.statusLabel).")
+                    if !compact { Text(scene.statusLabel)
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.thinMaterial, in: Capsule())
@@ -462,6 +500,10 @@ struct AliveMolibooStagePrototypeView: View {
         var centreFraction: Double
         var gaze: MolibooRigPoint
         var sprite: (look: MolibooSpriteLook, pose: MolibooSpritePose, items: [String])?
+        /// What is actually drawn, in words. A standing sprite reaction
+        /// names itself, so VoiceOver hears Dancing or Waking up rather
+        /// than the resting plan underneath it.
+        var statusLabel: String
     }
 
     /// Clean sprite for a DNA v2 being, dressed or bare (2026-12-13).
@@ -583,8 +625,12 @@ struct AliveMolibooStagePrototypeView: View {
                 interval: personality.blinkInterval,
                 enabled: !reduceMotion && signal != .quietHours),
             springOffsets: reduceMotion ? [:] : springOffsets(at: date)))
+        let sprite = spriteScene(plan: plan, gaze: gaze, at: date)
+        let reactionLabel = (sprite != nil && !signal.isReal && !dozing
+            && (spriteReactionUntil.map { $0 > date } ?? false))
+            ? spriteReaction?.label : nil
         return Scene(plan: plan, frame: frame, centreFraction: centre, gaze: gaze,
-                     sprite: spriteScene(plan: plan, gaze: gaze, at: date))
+                     sprite: sprite, statusLabel: reactionLabel ?? plan.statusLabel)
     }
 
     private func smoothedGaze(at date: Date) -> MolibooRigPoint {
@@ -634,7 +680,7 @@ struct AliveMolibooStagePrototypeView: View {
                 lastTickleAt = now
                 noteInteraction()
                 apply(AliveMolibooBehaviour.tickle(burstCount: tickleBurst), for: 1.2)
-                if tickleBurst < 4 { react(.tickle, for: 0.7) } else { spriteReaction = nil }
+                if tickleBurst < 4 { react(.tickle) } else { spriteReaction = nil }
             }
             .onEnded { value in
                 guard hypot(value.translation.width, value.translation.height) < 10 else { return }
@@ -670,11 +716,10 @@ struct AliveMolibooStagePrototypeView: View {
                 tickleBurst += 1
                 lastTickleAt = now
                 apply(AliveMolibooBehaviour.tickle(burstCount: tickleBurst), for: 1.2)
-                if tickleBurst < 4 { react(.tickle, for: 0.7) } else { spriteReaction = nil }
+                if tickleBurst < 4 { react(.tickle) } else { spriteReaction = nil }
             } else if let response = AliveMolibooBehaviour.poke(region: region) {
                 apply(response, for: 1.0)
-                react(region == "head" ? .pokeHead : region == "belly" ? .pokeBelly : .pokeFeet,
-                      for: 0.75)
+                react(region == "head" ? .pokeHead : region == "belly" ? .pokeBelly : .pokeFeet)
             }
         } else if roamingPermitted {
             travel(toFraction: Double(point.x / max(size.width, 1)), fast: nil)
@@ -705,10 +750,18 @@ struct AliveMolibooStagePrototypeView: View {
         gazeChangedAt = Date()
     }
 
-    private func react(_ state: MolibooSpriteState, for seconds: Double) {
+    private func react(_ state: MolibooSpriteState, cycles: Double = 1) {
         spriteReaction = state
         spriteReactionStartedAt = Date()
-        spriteReactionUntil = Date().addingTimeInterval(seconds)
+        // The window is the clip's real wall-clock length at this
+        // Moliboo's tempo (and Low Power stretch), plus a breath of
+        // the final drawing — never a fixed guess that cuts a slow
+        // being off mid-gesture. Reduce Motion holds the still pose
+        // for the same readable span.
+        let span = MolibooSpriteClips.wallDuration(state, tempo: personality.tempo,
+                                                   lowPower: lowPower, cycles: cycles) + 0.15
+        spriteReactionUntil = Date().addingTimeInterval(span)
+        if spriteCapable { onReaction?(state.label, span) }
     }
 
     private func apply(_ response: AliveMolibooBehaviour.TouchResponse, for seconds: Double) {
@@ -1356,8 +1409,10 @@ struct AliveMolibooResidentView: View {
     var dozing = false
     var transientExpression: AliveMolibooExpression?
     var bounceToken = 0
+    var careReaction: AliveMolibooCareReaction?
     var outfit: ResidentOutfit = .bare
     var ambientLife = true
+    var onReaction: ((String, Double) -> Void)?
 
     var body: some View {
         if let figure = AliveMolibooResidentFigure.resolve(dna: companion.dna) {
@@ -1369,7 +1424,7 @@ struct AliveMolibooResidentView: View {
                 compact: compact, forceReduceMotion: forceReduceMotion,
                 restingExpression: restingExpression, externalGaze: externalGaze,
                 dozing: dozing, transientExpression: transientExpression,
-                bounceToken: bounceToken, outfit: outfit, ambientLife: ambientLife)
+                bounceToken: bounceToken, careReaction: careReaction, outfit: outfit, ambientLife: ambientLife, onReaction: onReaction)
         } else if let dna = companion.dna {
             VStack(spacing: 8) {
                 MolibooGenesisDNAFigure(dna: dna, size: compact ? 190 : 180)
