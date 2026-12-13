@@ -356,7 +356,7 @@ enum ActivityDebugFixture {
                 createdAt: now.addingTimeInterval(-minutes * 60), isRead: read,
                 subject: post.map { ActivitySubject(kind: .post, id: $0, title: text) },
                 preview: (text != nil || t != nil) ? ActivityPreview(text: text, thumbnailURL: t) : nil,
-                destination: post.map { .post($0) } ?? (actors.first.map { .profile($0.id) } ?? .none),
+                destination: post.map { .post($0) } ?? (actors.first.map { .profile($0.routeID) } ?? .none),
                 descriptionText: desc, groupHint: nil, requestID: kind.isRequest ? "fixture-\(id)" : nil
             )
         }

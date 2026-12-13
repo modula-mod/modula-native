@@ -126,7 +126,7 @@ struct ProfileView: View {
                     .accessibilityIdentifier("profile.banner")
             }
         }
-        .confirmationDialog("Block this profile?", isPresented: $confirmsBlock, titleVisibility: .visible) {
+        .confirmationDialog("Block this identity?", isPresented: $confirmsBlock, titleVisibility: .visible) {
             Button("Block", role: .destructive) {
                 Task {
                     await app.profile.block(identity: identity, handleHint: profile?.handle ?? accountHandle)
@@ -134,7 +134,7 @@ struct ProfileView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Report this profile?", isPresented: $confirmsReport, titleVisibility: .visible) {
+        .confirmationDialog("Report this identity?", isPresented: $confirmsReport, titleVisibility: .visible) {
             Button("Report spam", role: .destructive) {
                 Task { await reportProfile(category: "spam") }
             }
@@ -306,8 +306,8 @@ struct ProfileView: View {
                 }
         } else {
             ModulaEmptyState(
-                title: "Can’t edit this profile",
-                message: "You can only edit your own profile.",
+                title: "Can’t edit this identity",
+                message: "You can only edit your own identity.",
                 symbol: "pencil.slash"
             )
             .modulaCanvas()
@@ -472,16 +472,20 @@ struct ProfileView: View {
                             } label: {
                                 Image(systemName: "pencil")
                             }
-                            .accessibilityLabel("Edit Profile")
+                            .accessibilityLabel("Edit Identity")
                             .accessibilityIdentifier("profile.edit.toolbar")
                         }
-                        // Notes-style: a row of three icon actions on top, then grouped lists.
+                        // The one identity menu (2026-12-13 video: a second
+                        // hero menu duplicated it with different labels and
+                        // material). Plain full-label sections, no icon
+                        // ControlGroup: short labels over cover art were
+                        // the low-contrast half of the fault.
                         Menu {
                             let menu = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(isOwn: isOwnProfile), isOwn: isOwnProfile)
                             if !menu.row.isEmpty {
-                                ControlGroup {
+                                Section {
                                     ForEach(menu.row) { action in
-                                        moreMenuButton(action, profile: profile, short: true)
+                                        moreMenuButton(action, profile: profile, short: false)
                                     }
                                 }
                             }
@@ -566,7 +570,7 @@ struct ProfileView: View {
     }
 
     private var compactTitle: String {
-        profile?.displayName ?? (isOwnProfile ? "Profile" : "Profile")
+        profile?.displayName ?? (isOwnProfile ? "Identity" : "Identity")
     }
 
     // MARK: - Content
@@ -585,15 +589,15 @@ struct ProfileView: View {
             .padding(.horizontal, ModulaLayout.contentInset)
         case .notFound where profile == nil:
             ModulaEmptyState(
-                title: "Profile not found",
-                message: "This profile doesn’t exist or is no longer available.",
+                title: "Identity not found",
+                message: "This identity doesn’t exist or is no longer available.",
                 symbol: "person.crop.circle.badge.questionmark"
             )
             .padding(.top, 120)
             .padding(.horizontal, ModulaLayout.contentInset)
         case .unavailable where profile == nil:
             ModulaEmptyState(
-                title: "This profile isn’t available.",
+                title: "This identity isn’t available.",
                 message: "It may be private, restricted, or no longer shared with you.",
                 symbol: "eye.slash"
             )
@@ -833,7 +837,7 @@ struct ProfileView: View {
     private func heroMedia(_ profile: ModulaProfile) -> some View {
         let avatarSize = ProfileIdentityMetrics.avatarSize(sizeClass: sizeClass)
         return VStack(alignment: .leading, spacing: 0) {
-            // Same header as Edit Profile: the avatar nests in a notch cut into the cover.
+            // Same header as Edit Identity: the avatar nests in a notch cut into the cover.
             ProfileCover(
                 coverURL: profile.coverURL,
                 coverColour: profile.coverColour,
@@ -860,7 +864,7 @@ struct ProfileView: View {
                     contextActions: avatarActions(profile),
                     onContextAction: { handleContextAction($0, profile: profile) }
                 )
-                // Rigid, like Edit Profile: the avatar never scales or shifts, so it stays seated in
+                // Rigid, like Edit Identity: the avatar never scales or shifts, so it stays seated in
                 // its notch on pull-down and scroll for own and other profiles alike. The old
                 // bottom-anchored shrink (driven by a `.global` frame) slid the photo down out of the
                 // cut-out. It only fades as it slides under the header (the bar avatar takes over),
@@ -895,7 +899,6 @@ struct ProfileView: View {
             isFollowing: profile.isFollowing,
             followBusy: followBusy,
             messageTitle: messageActionTitle,
-            moreActions: isOwnProfile ? [] : ProfileContextActions.moreMenu(isOwn: false),
             onEdit: { openSection(.edit) },
             onShare: { presentShare(profile) },
             onCode: {
@@ -906,7 +909,6 @@ struct ProfileView: View {
                 Task { await toggleFollowPrimary(profile) }
             },
             onMessage: { openMessaging(for: profile) },
-            onMore: { handleContextAction($0, profile: profile) }
         )
         .accessibilitySortPriority(90)
     }
@@ -1162,7 +1164,7 @@ struct ProfileView: View {
         let reduce = ModulaEffectGate.reduceMotion(systemReduceMotion)
         return HStack(spacing: 10) {
             // Shared segmented control: 6–7 shelves scroll and the selection auto-centres.
-            ModulaSegmentedControl("Profile shelves", selection: Binding(get: { selected }, set: { tab in
+            ModulaSegmentedControl("Identity shelves", selection: Binding(get: { selected }, set: { tab in
                 selectedCustomTab = nil
                 withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
             }), options: tabs, compact: shelfControlWidth < 388, symbol: { $0.symbol }, identifier: { "profile.tab.\($0.rawValue)" }) { $0.title }
@@ -1264,7 +1266,7 @@ struct ProfileView: View {
             case .reels: postsShelf(profile, mediaOnly: true, videoOnly: true)
             case .replies:
                 // Stub: profile posts carry no reply/parent field, so replies can't be listed yet.
-                ModulaEmptyState(title: "Replies", message: "Replies by this profile will show here.", symbol: "arrowshape.turn.up.left")
+                ModulaEmptyState(title: "Replies", message: "Replies by this identity will show here.", symbol: "arrowshape.turn.up.left")
                     .padding(.vertical, 8)
             case .modules: modulesTab(profile)
             case .saved: savedShelf
@@ -1330,7 +1332,7 @@ struct ProfileView: View {
                         title: videoOnly ? "No reels yet" : "No media yet",
                         message: isOwnProfile
                             ? "Photos and videos you post will collect here."
-                            : "Photos and videos from this profile will appear here.",
+                            : "Photos and videos from this identity will appear here.",
                         symbol: "photo.on.rectangle"
                     )
                     .padding(.vertical, 8)
@@ -1414,7 +1416,7 @@ struct ProfileView: View {
     private var likedShelf: some View {
         ModulaEmptyState(
             title: "Likes aren’t public yet",
-            message: "Posts this profile likes will show here once Modula supports public likes.",
+            message: "Posts this identity likes will show here once Modula supports public likes.",
             symbol: "heart"
         )
         .padding(.vertical, 8)
@@ -1498,7 +1500,7 @@ struct ProfileView: View {
         let tabs = availableTabs(profile)
         let selected = tabs.contains(contentTab) ? contentTab : .posts
         return VStack(alignment: .leading, spacing: 14) {
-            ModulaSegmentedControl("Profile sections", selection: Binding(get: { selected }, set: { contentTab = $0 }),
+            ModulaSegmentedControl("Identity sections", selection: Binding(get: { selected }, set: { contentTab = $0 }),
                                    options: tabs, symbol: { $0.symbol }) { $0.title }
             .accessibilityIdentifier("profile.tabs")
 
@@ -1768,8 +1770,8 @@ struct ProfileView: View {
                     ModulaEmptyState(
                         title: kind == .followers ? "No followers yet" : "Not following anyone yet",
                         message: kind == .followers
-                            ? "When people follow this profile, they’ll show up here."
-                            : "Accounts this profile follows will appear here.",
+                            ? "When people follow this identity, they’ll show up here."
+                            : "Accounts this identity follows will appear here.",
                         symbol: "person.2"
                     )
                     .padding(.top, 20)
@@ -1865,13 +1867,13 @@ struct ProfileView: View {
                     ContentUnavailableView {
                         Label("Add links to the places that matter.", systemImage: "link")
                     } description: {
-                        Text("Links will appear on your public profile when the backend write path lands.")
+                        Text("Links will appear on your public identity when the backend write path lands.")
                     }
                     .padding(.horizontal, ModulaLayout.contentInset)
                 } else {
                     ModulaEmptyState(
                         title: "No public links.",
-                        message: "This profile hasn’t shared any links.",
+                        message: "This identity hasn’t shared any links.",
                         symbol: "link"
                     )
                     .padding(.horizontal, ModulaLayout.contentInset)
@@ -1904,7 +1906,7 @@ struct ProfileView: View {
                     // to intersect; that is not an empty result.
                     ModulaEmptyState(
                         title: "Sign in to see connections",
-                        message: "Connections are the people you follow who also follow this profile.",
+                        message: "Connections are the people you follow who also follow this identity.",
                         symbol: "person.2"
                     )
                     .padding(.top, 20)
@@ -1924,7 +1926,7 @@ struct ProfileView: View {
                             title: "No connections yet",
                             message: isOwnProfile
                                 ? "When someone you follow follows you back, they’ll show up here."
-                                : "People you follow who also follow this profile will show up here.",
+                                : "People you follow who also follow this identity will show up here.",
                             symbol: "person.2"
                         )
                         .padding(.top, 20)
@@ -1963,7 +1965,7 @@ struct ProfileView: View {
     }
 
     /// The two lists Connections intersects: your followers and following on
-    /// your own profile; their followers and the people you follow on theirs.
+    /// your own identity; their followers and the people you follow on theirs.
     private var connectionSources: [ProfileCollectionState<ModulaProfile>] {
         if isOwnProfile { return [session.followers, session.following] }
         return [session.followers, app.profile.session(for: .me, handleHint: accountHandle).following]
@@ -2163,7 +2165,7 @@ struct ProfileView: View {
         } else {
             ModulaEmptyState(
                 title: "No posts yet.",
-                message: "This profile hasn’t shared anything public.",
+                message: "This identity hasn’t shared anything public.",
                 symbol: "text.bubble"
             )
             .padding(.vertical, compact ? 4 : 12)
@@ -2174,7 +2176,7 @@ struct ProfileView: View {
         Group {
             if isOwnProfile {
                 ContentUnavailableView {
-                    Label("Make your profile modular.", systemImage: "shippingbox")
+                    Label("Make your identity modular.", systemImage: "shippingbox")
                 } description: {
                     Text("Feature the modules that represent what you use, build or share.")
                 } actions: {
@@ -2197,7 +2199,7 @@ struct ProfileView: View {
             } else {
                 ModulaEmptyState(
                     title: "No public modules yet.",
-                    message: "This profile hasn’t featured any modules.",
+                    message: "This identity hasn’t featured any modules.",
                     symbol: "shippingbox"
                 )
                 .padding(.vertical, compact ? 4 : 12)
@@ -2364,9 +2366,9 @@ struct ProfileView: View {
 
     private func openAvatarViewer(_ profile: ModulaProfile) {
         mediaViewer = ModulaMediaViewerItem(
-            title: "Profile photo",
+            title: "Identity image",
             url: profile.avatarURL,
-            accessibilityDescription: "\(profile.displayName)'s profile photo"
+            accessibilityDescription: "\(profile.displayName)'s identity image"
         )
     }
 

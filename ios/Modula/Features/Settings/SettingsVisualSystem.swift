@@ -202,7 +202,7 @@ struct SettingsCoverHeader: View {
             cover
             identity
             Button(action: onEdit) {
-                Label("Edit Profile", systemImage: "pencil")
+                Label("Edit Identity", systemImage: "pencil")
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
                     .padding(.horizontal, 18)
