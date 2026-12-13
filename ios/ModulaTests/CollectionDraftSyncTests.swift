@@ -55,6 +55,42 @@ final class CollectionDraftSyncTests: XCTestCase {
         XCTAssertFalse(store.capabilities.serverCollections)
     }
 
+    /// PR #727 review B1: a queued async snapshot must never land after
+    /// the synchronous create that superseded it. The old persistNow
+    /// only cancelled the latest detached task — one already past its
+    /// cancellation check, or the older task it awaited, could still
+    /// write last and drop the just-created collection from disk.
+    @MainActor
+    func testQueuedAsyncPersistCannotOverwriteSynchronousCreate() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = PrivateFileStore(domain: .collections, rootURL: root)
+        let store = CollectionStore(capabilities: CollectionBackendCapabilities(), fileStore: files)
+        store.setAccountID("account-1")
+        let first = try XCTUnwrap(store.create(name: "First"))
+        // An edit burst queued on the utility-priority async path,
+        // immediately followed by an explicit create.
+        for index in 0..<40 {
+            store.rename(id: first.id, name: "First \(index)")
+        }
+        let created = try XCTUnwrap(store.create(name: "Created after the burst"))
+        await store.drainPendingPersistsForTesting()
+
+        // What a relaunch would read: the created collection, its
+        // pending mutation, and the burst's last rename — the newest
+        // snapshot, whole, in both files.
+        let relaunched = CollectionStore(capabilities: CollectionBackendCapabilities(), fileStore: files)
+        relaunched.setAccountID("account-1")
+        XCTAssertEqual(
+            relaunched.collections.first { $0.id == created.id }?.name,
+            "Created after the burst"
+        )
+        XCTAssertTrue(relaunched.pendingMutations.contains {
+            $0.kind == .create && $0.collectionID == created.id
+        })
+        XCTAssertEqual(relaunched.collections.first { $0.id == first.id }?.name, "First 39")
+    }
+
     @MainActor
     func testDraftStoreStaysLocalOnlyWhenFlagOff() {
         let store = DraftStore(

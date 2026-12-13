@@ -197,8 +197,11 @@ enum CameraEffectSpecRenderer {
             // Spec +1 is warm. CITemperatureAndTint cools the frame
             // when the target neutral rises above the source neutral
             // (CI evidence: +1 gave red 0.46 / blue 0.58 on mid grey),
-            // so warmth moves the target DOWN toward 3000 K.
-            filter.targetNeutral = CIVector(x: 6500 - temperature * 3500, y: tint * 100)
+            // so warmth moves the target DOWN toward 3000 K. Duplicate
+            // steps are summed and the validator only ranges each one,
+            // so clamp the sum: two +1 steps must not ask for -500 K.
+            let clampedTemperature = min(max(temperature, -1), 1)
+            filter.targetNeutral = CIVector(x: 6500 - clampedTemperature * 3500, y: tint * 100)
             image = (filter.outputImage ?? image).cropped(to: ci.extent)
         }
         if hasHighlightShadow {
