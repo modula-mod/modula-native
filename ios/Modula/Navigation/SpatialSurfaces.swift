@@ -172,10 +172,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
                               },
                               isSummonTracking: summonTracking,
                               blursContentInTransit: false,
-                              travelsAsSurface: true,
                               dismissDragAllowed: { point in
                                   atPanelRoot && !spatial.isExcluded(point)
-                              }) {
+                              },
+                              travelsAsSurface: true) {
                     if let target = spatial.profileTarget ?? shownTarget {
                         identity(target: target)
                     }
