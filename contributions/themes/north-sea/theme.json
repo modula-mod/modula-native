@@ -11,12 +11,12 @@
     "en-GB": "Deep teal water and sea-glass light.",
     "ro": "Apă adâncă și lumină de sticlă de mare."
   },
-  "accent": "#2E7D8A",
+  "accent": "#2F7F8C",
   "onAccent": "#FFFFFF",
   "light": {
     "canvas": "#EEF5F6",
     "surface": "#FFFFFF",
-    "elevated": "#DCEAEC",
+    "elevated": "#DEECEE",
     "textPrimary": "#10242A",
     "textSecondary": "#3E5A61",
     "textSecondaryHighContrast": "#243E45",
@@ -25,7 +25,7 @@
   "dark": {
     "canvas": "#0C1B20",
     "surface": "#14282F",
-    "elevated": "#1D363F",
+    "elevated": "#172E37",
     "textPrimary": "#EAF5F7",
     "textSecondary": "#B9D2D8",
     "textSecondaryHighContrast": "#D8E9ED",

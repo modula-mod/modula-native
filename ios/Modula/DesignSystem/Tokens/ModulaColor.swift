@@ -68,6 +68,12 @@ enum DownloadedThemeError: Error, Equatable, LocalizedError {
     case revoked
     case digestMismatch
     case notInstalled
+    /// The on-disk index exists but does not decode. Never treated as an
+    /// empty index: that would forget the revocation list on the next save.
+    case corruptIndex
+    /// An account-change purge did not finish. The marker it left keeps
+    /// every theme from running or being written until the purge succeeds.
+    case purgePending
 
     var errorDescription: String? {
         switch self {
@@ -76,6 +82,8 @@ enum DownloadedThemeError: Error, Equatable, LocalizedError {
         case .revoked: "This theme release has been revoked."
         case .digestMismatch: "This theme did not match its verified digest, so it was not installed."
         case .notInstalled: "This theme is not installed."
+        case .corruptIndex: "Downloaded theme data on this iPhone is damaged, so no downloaded theme is running. Built-in canvases are in use."
+        case .purgePending: "Downloaded themes from the previous account could not be removed yet, so none of them is running."
         }
     }
 }
@@ -163,11 +171,58 @@ enum DownloadedThemeValidator {
             throw DownloadedThemeError.invalid("\(mode) high contrast is weaker than standard")
         }
         // Accent is a UI component colour, never the only signal: 3:1 on
-        // canvas and surface, the same floor AppearanceStore holds a
-        // wheel accent to.
-        for background in [tokens.canvas, tokens.surface] where contrast(accent, background) < 3 {
+        // every background, elevated included — accent controls sit on
+        // elevated cards, and the first North Sea package was 2.67:1 there.
+        for background in backgrounds where contrast(accent, background) < 3 {
             throw DownloadedThemeError.invalid("\(mode) accent contrast")
         }
+        // The shell keeps success/warning/danger, so the package must also
+        // prove it cannot swallow them: a saturated orange canvas passed
+        // the text and accent floors above while sitting exactly on the
+        // warning colour. Every shell semantic is floored against every
+        // theme background, and the shell separator (an alpha colour) is
+        // checked as the composite it actually draws.
+        for (field, colour, floor) in shellSemantics(dark: dark) {
+            for background in backgrounds where contrast(colour, background) < floor {
+                throw DownloadedThemeError.invalid("\(mode) shell \(field) contrast")
+            }
+        }
+        for background in backgrounds
+        where contrast(separatorComposite(over: background, dark: dark), background) < 1.15 {
+            throw DownloadedThemeError.invalid("\(mode) shell separator contrast")
+        }
+    }
+
+    /// The shell semantics as they actually draw: `GeneratedDesignContract`
+    /// (and the direct `Color.red`/`.orange`/`.green` surfaces) use UIKit
+    /// systemRed/systemOrange/systemGreen, pinned here at their standard
+    /// values per scheme so validation is deterministic off device too.
+    ///
+    /// Floors are the built-in canvases' own worst cases, rounded up: in
+    /// light, Paper's elevated gives success 1.81, warning 1.79, danger
+    /// 2.89; in dark, Dim's elevated gives 5.47 / 5.38 / 3.24. A theme may
+    /// therefore never make a warning harder to see than a built-in canvas
+    /// does. 3:1 in light is not available to ask for — systemOrange is
+    /// 2.20:1 on white and no light background can reach 3:1 against it —
+    /// so raising that floor is a shell-wide semantic-colour change, not
+    /// something a theme validator can impose on packages alone.
+    static func shellSemantics(dark: Bool) -> [(field: String, hex: String, floor: Double)] {
+        dark
+            ? [("success", "#30D158", 5), ("warning", "#FF9F0A", 5), ("danger", "#FF453A", 3)]
+            : [("success", "#34C759", 1.8), ("warning", "#FF9500", 1.8), ("danger", "#FF3B30", 2.9)]
+    }
+
+    /// The shell separator over a theme background: black at 8% in light,
+    /// white at 10% in dark (the standard `GeneratedDesignContract` themes).
+    static func separatorComposite(over background: String, dark: Bool) -> String {
+        let value = UInt64(background.dropFirst(), radix: 16) ?? 0
+        let ink: Double = dark ? 255 : 0
+        let alpha = dark ? 0.10 : 0.08
+        let channels = [16, 8, 0].map { shift -> Int in
+            let base = Double((value >> UInt64(shift)) & 255)
+            return Int((ink * alpha + base * (1 - alpha)).rounded())
+        }
+        return String(format: "#%02X%02X%02X", channels[0], channels[1], channels[2])
     }
 
     private static func normalized(_ tokens: DownloadedTheme.Tokens, mode: String) throws -> DownloadedTheme.Tokens {
@@ -210,11 +265,16 @@ enum DownloadedThemeValidator {
     }
 
     private static func isValidVersion(_ version: String) -> Bool {
+        // ASCII only, exactly the Node mirror's grammar: Character.isNumber
+        // also accepts non-ASCII digits the builder validator rejects.
+        let digit: (Character) -> Bool = { $0.isASCII && $0.isNumber }
         let parts = version.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
         let core = parts[0].split(separator: ".", omittingEmptySubsequences: false)
-        guard core.count == 3, core.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return false }
+        guard core.count == 3, core.allSatisfy({ !$0.isEmpty && $0.allSatisfy(digit) }) else { return false }
         guard parts.count == 1 else {
-            return !parts[1].isEmpty && parts[1].allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
+            return !parts[1].isEmpty && parts[1].allSatisfy {
+                ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "." || $0 == "-"
+            }
         }
         return true
     }
@@ -254,14 +314,32 @@ struct DownloadedThemeStore: Sendable {
         var release: Release
         var isRevoked: Bool
         var hasPrevious: Bool
+        /// An installed update the person has not chosen yet. It draws
+        /// nothing until `usePendingUpdate` — upgrade only if you want.
+        var pending: Release?
         var id: String { theme.id }
     }
 
     private struct Index: Codable {
         var active: [String: Release] = [:]
         var previous: [String: Release] = [:]
+        var pending: [String: Release] = [:]
         var appliedID: String?
         var revoked: [String] = []
+
+        private enum CodingKeys: String, CodingKey { case active, previous, pending, appliedID, revoked }
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            active = try container.decode([String: Release].self, forKey: .active)
+            previous = try container.decode([String: Release].self, forKey: .previous)
+            // Absent in indexes written before pending updates existed.
+            pending = try container.decodeIfPresent([String: Release].self, forKey: .pending) ?? [:]
+            appliedID = try container.decodeIfPresent(String.self, forKey: .appliedID)
+            revoked = try container.decode([String].self, forKey: .revoked)
+        }
     }
 
     let root: URL
@@ -284,6 +362,11 @@ struct DownloadedThemeStore: Sendable {
     /// verified. Anything less — unverified, revoked, a digest or
     /// id/version that does not match the verified facts, bad tokens —
     /// installs nothing and leaves the current theme untouched.
+    ///
+    /// Installing never changes what is drawn. A first install becomes the
+    /// installed release, unapplied; a different release of an installed
+    /// theme — applied or not — waits as a pending update until the person
+    /// chooses it with `usePendingUpdate`. Change is offered, never imposed.
     @discardableResult
     func install(data: Data, expectedSHA256: String, expectedID: String, expectedVersion: String,
                  trustVerified: Bool, revoked: Bool) throws -> DownloadedTheme {
@@ -295,7 +378,7 @@ struct DownloadedThemeStore: Sendable {
         guard theme.id == expectedID, theme.version == expectedVersion else {
             throw DownloadedThemeError.invalid("package does not match the verified release")
         }
-        var index = loadIndex()
+        var index = try loadIndex()
         guard !index.revoked.contains(revocationKey(id: theme.id, sha256: digest)) else {
             throw DownloadedThemeError.revoked
         }
@@ -308,35 +391,74 @@ struct DownloadedThemeStore: Sendable {
         } else {
             try data.write(to: file, options: .atomic)
         }
-        if let current = index.active[theme.id], current.sha256 != digest {
-            index.previous[theme.id] = current
+        if let current = index.active[theme.id] {
+            // The same bytes again change nothing; anything else waits.
+            if current.sha256 != digest { index.pending[theme.id] = release }
+        } else {
+            index.active[theme.id] = release
+            index.pending[theme.id] = nil
         }
-        index.active[theme.id] = release
         try save(index)
         return theme
     }
 
-    func entries() -> [Entry] {
-        let index = loadIndex()
-        return index.active.values.sorted { $0.id < $1.id }.compactMap { release in
+    /// The person's explicit choice to move to the waiting update. The
+    /// release being left is retained, so going back is the same move in
+    /// reverse. Whether the theme is applied does not change.
+    @discardableResult
+    func usePendingUpdate(id: String) throws -> DownloadedTheme {
+        var index = try loadIndex()
+        guard let current = index.active[id], let pending = index.pending[id] else {
+            throw DownloadedThemeError.notInstalled
+        }
+        guard !index.revoked.contains(revocationKey(id: id, sha256: pending.sha256)) else {
+            throw DownloadedThemeError.revoked
+        }
+        guard let theme = load(pending) else { throw DownloadedThemeError.digestMismatch }
+        index.previous[id] = current
+        index.active[id] = pending
+        index.pending[id] = nil
+        try save(index)
+        return theme
+    }
+
+    /// One index read for both answers. Throws on a corrupt index or a
+    /// pending purge so the caller can say so, instead of presenting an
+    /// empty shelf as if nothing had ever been installed.
+    func snapshot() throws -> (applied: DownloadedTheme?, entries: [Entry]) {
+        let index = try loadIndex()
+        func usable(_ release: Release?) -> Release? {
+            guard let release,
+                  !index.revoked.contains(revocationKey(id: release.id, sha256: release.sha256)),
+                  load(release) != nil else { return nil }
+            return release
+        }
+        let entries = index.active.values.sorted { $0.id < $1.id }.compactMap { release -> Entry? in
             guard let theme = load(release) else { return nil }
             return Entry(theme: theme, release: release,
                          isRevoked: index.revoked.contains(revocationKey(id: release.id, sha256: release.sha256)),
-                         hasPrevious: index.previous[release.id] != nil)
+                         // Only a previous release that could actually run
+                         // earns a button; revoked/missing/tampered do not.
+                         hasPrevious: usable(index.previous[release.id]) != nil,
+                         pending: usable(index.pending[release.id]))
         }
+        // A revoked, missing or tampered applied release resolves to nil,
+        // never to a guess — and never to the pending update.
+        var applied: DownloadedTheme?
+        if let id = index.appliedID, let release = index.active[id],
+           !index.revoked.contains(revocationKey(id: id, sha256: release.sha256)) {
+            applied = load(release)
+        }
+        return (applied, entries)
     }
 
-    /// The applied theme, or nil for the built-in canvases. A revoked,
-    /// missing or tampered release resolves to nil, never to a guess.
-    func applied() -> DownloadedTheme? {
-        let index = loadIndex()
-        guard let id = index.appliedID, let release = index.active[id],
-              !index.revoked.contains(revocationKey(id: id, sha256: release.sha256)) else { return nil }
-        return load(release)
-    }
+    func entries() -> [Entry] { (try? snapshot())?.entries ?? [] }
+
+    /// The applied theme, or nil for the built-in canvases.
+    func applied() -> DownloadedTheme? { (try? snapshot())?.applied ?? nil }
 
     func apply(id: String?) throws {
-        var index = loadIndex()
+        var index = try loadIndex()
         if let id {
             guard let release = index.active[id], load(release) != nil else {
                 throw DownloadedThemeError.notInstalled
@@ -353,7 +475,7 @@ struct DownloadedThemeStore: Sendable {
     /// becomes the previous one, so rolling forward again is the same move.
     @discardableResult
     func rollback(id: String) throws -> DownloadedTheme {
-        var index = loadIndex()
+        var index = try loadIndex()
         guard let current = index.active[id], let previous = index.previous[id] else {
             throw DownloadedThemeError.notInstalled
         }
@@ -370,29 +492,66 @@ struct DownloadedThemeStore: Sendable {
     /// Records a registry revocation. A revoked applied theme stops
     /// running at once and the built-in canvas takes over; the bytes stay
     /// until the person removes them, and the release can never reapply.
+    /// A revoked waiting update stops waiting.
     func revoke(id: String, sha256: String) throws {
-        var index = loadIndex()
-        let key = revocationKey(id: id, sha256: sha256.lowercased())
+        var index = try loadIndex()
+        let digest = sha256.lowercased()
+        let key = revocationKey(id: id, sha256: digest)
         if !index.revoked.contains(key) { index.revoked.append(key) }
-        if index.appliedID == id, index.active[id]?.sha256 == sha256.lowercased() {
+        if index.appliedID == id, index.active[id]?.sha256 == digest {
             index.appliedID = nil
         }
+        if index.pending[id]?.sha256 == digest { index.pending[id] = nil }
         try save(index)
     }
 
+    /// Bytes first, index second, and a failed delete throws with the index
+    /// untouched — never an entry quietly dropped while its bytes stay.
+    /// If the save after a successful delete fails, the entry points at
+    /// missing bytes, which every load already resolves to no theme, and
+    /// removing again finishes the job.
     func remove(id: String) throws {
-        var index = loadIndex()
+        var index = try loadIndex()
         guard index.active[id] != nil else { throw DownloadedThemeError.notInstalled }
-        try? FileManager.default.removeItem(at: root.appendingPathComponent(Self.sha256(Data(id.utf8)), isDirectory: true))
+        let directory = root.appendingPathComponent(Self.sha256(Data(id.utf8)), isDirectory: true)
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
         index.active[id] = nil
         index.previous[id] = nil
+        index.pending[id] = nil
         if index.appliedID == id { index.appliedID = nil }
         try save(index)
     }
 
+    /// Beside the root, not inside it, so it survives a half-finished purge.
+    var purgeMarker: URL {
+        root.deletingLastPathComponent()
+            .appendingPathComponent(root.lastPathComponent + ".purge-pending")
+    }
+
+    /// Account change. The marker lands first: while it exists no theme
+    /// runs and no index is read or written, so a delete that fails cannot
+    /// resurrect the departing identity's themes at the next launch. The
+    /// failure throws to the caller; calling purge again retries, and the
+    /// marker only goes once the bytes are actually gone. This is also the
+    /// person's way out of a corrupt index — it reads no index at all.
     func purge() throws {
+        // A marker that cannot be written must not stop the delete itself;
+        // it only matters when the delete then fails too, and that failure
+        // is the one thrown.
+        do {
+            try FileManager.default.createDirectory(at: root.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: purgeMarker.path) {
+                try Data().write(to: purgeMarker, options: .atomic)
+            }
+        } catch {}
         if FileManager.default.fileExists(atPath: root.path) {
             try FileManager.default.removeItem(at: root)
+        }
+        if FileManager.default.fileExists(atPath: purgeMarker.path) {
+            try FileManager.default.removeItem(at: purgeMarker)
         }
     }
 
@@ -411,9 +570,18 @@ struct DownloadedThemeStore: Sendable {
 
     private func revocationKey(id: String, sha256: String) -> String { "\(id)@\(sha256)" }
 
-    private func loadIndex() -> Index {
-        guard let data = try? Data(contentsOf: root.appendingPathComponent("index.json")),
-              let index = try? JSONDecoder().decode(Index.self, from: data) else { return Index() }
+    /// Absent is empty; present but unreadable is corrupt and throws, so no
+    /// later save can silently drop the revocation list it failed to read.
+    private func loadIndex() throws -> Index {
+        guard !FileManager.default.fileExists(atPath: purgeMarker.path) else {
+            throw DownloadedThemeError.purgePending
+        }
+        let file = root.appendingPathComponent("index.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return Index() }
+        guard let data = try? Data(contentsOf: file),
+              let index = try? JSONDecoder().decode(Index.self, from: data) else {
+            throw DownloadedThemeError.corruptIndex
+        }
         return index
     }
 

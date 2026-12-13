@@ -16,7 +16,7 @@
   "light": {
     "canvas": "#F2EFFA",
     "surface": "#FFFFFF",
-    "elevated": "#E2DBF2",
+    "elevated": "#EDE7F9",
     "textPrimary": "#1D1730",
     "textSecondary": "#50466E",
     "textSecondaryHighContrast": "#362D52",

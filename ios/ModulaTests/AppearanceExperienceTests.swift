@@ -552,9 +552,9 @@ final class ModulaPaletteRootTests: XCTestCase {
         {"schema":"modula.theme.1","id":"digital.modula.themes.north-sea","version":"\(version)","themeAPI":1,
          "name":{"en-GB":"North Sea","ro":"Marea Nordului"},
          "summary":{"en-GB":"Deep teal water and sea-glass light."},
-         "accent":"#2E7D8A","onAccent":"#FFFFFF",
-         "light":{"canvas":"#EEF5F6","surface":"#FFFFFF","elevated":"#DCEAEC","textPrimary":"#10242A","textSecondary":"#3E5A61","textSecondaryHighContrast":"#243E45","textTertiary":"#506C73"},
-         "dark":{"canvas":"#0C1B20","surface":"#14282F","elevated":"#1D363F","textPrimary":"#EAF5F7","textSecondary":"#B9D2D8","textSecondaryHighContrast":"#D8E9ED","textTertiary":"#93B3BB"}}
+         "accent":"#2F7F8C","onAccent":"#FFFFFF",
+         "light":{"canvas":"#EEF5F6","surface":"#FFFFFF","elevated":"#DEECEE","textPrimary":"#10242A","textSecondary":"#3E5A61","textSecondaryHighContrast":"#243E45","textTertiary":"#506C73"},
+         "dark":{"canvas":"#0C1B20","surface":"#14282F","elevated":"#172E37","textPrimary":"#EAF5F7","textSecondary":"#B9D2D8","textSecondaryHighContrast":"#D8E9ED","textTertiary":"#93B3BB"}}
         """
     }
 
@@ -583,9 +583,9 @@ final class ModulaPaletteRootTests: XCTestCase {
                                              with: "\"textTertiary\":\"#506C73\",\"danger\":\"#00FF00\""),
             themeJSON().replacingOccurrences(of: "#EAF5F7", with: "#223333"),
             themeJSON().replacingOccurrences(of: "#EEF5F6", with: "#101418"),
-            themeJSON().replacingOccurrences(of: "\"onAccent\":\"#FFFFFF\"", with: "\"onAccent\":\"#2E7D8A\""),
+            themeJSON().replacingOccurrences(of: "\"onAccent\":\"#FFFFFF\"", with: "\"onAccent\":\"#2F7F8C\""),
             themeJSON().replacingOccurrences(of: "\"themeAPI\":1", with: "\"themeAPI\":2"),
-            themeJSON().replacingOccurrences(of: "#2E7D8A", with: "#2E7D8A80"),
+            themeJSON().replacingOccurrences(of: "#2F7F8C", with: "#2F7F8C80"),
         ] {
             XCTAssertThrowsError(try DownloadedThemeValidator.decode(Data(bad.utf8)), bad)
         }
@@ -616,8 +616,15 @@ final class ModulaPaletteRootTests: XCTestCase {
         let v1 = try installTheme(store)
         try store.apply(id: id)
         XCTAssertEqual(store.applied()?.version, "1.0.0")
+        // An update to the applied theme is installed, never imposed: the
+        // drawn palette stays 1.0.0 until the person chooses 1.1.0.
         try installTheme(store, version: "1.1.0")
+        XCTAssertEqual(store.applied()?.version, "1.0.0")
+        XCTAssertEqual(store.entries().first?.theme.version, "1.0.0")
+        XCTAssertEqual(store.entries().first?.pending?.version, "1.1.0")
+        XCTAssertEqual(try store.usePendingUpdate(id: id).version, "1.1.0")
         XCTAssertEqual(store.applied()?.version, "1.1.0")
+        XCTAssertNil(store.entries().first?.pending)
         XCTAssertEqual(try store.rollback(id: id).version, "1.0.0")
         XCTAssertEqual(store.applied()?.version, "1.0.0")
         // Revocation stops it running and it can never reapply or reinstall.
@@ -656,7 +663,7 @@ final class ModulaPaletteRootTests: XCTestCase {
         XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark).canvas), "#0C1B20")
         XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light).canvas), "#EEF5F6")
         XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark, inApp: .higherContrast).secondary), "#D8E9ED")
-        XCTAssertEqual(store.liveAccentHex, "#2E7D8A")
+        XCTAssertEqual(store.liveAccentHex, "#2F7F8C")
         // The progressive blur settles into the theme canvas, and danger
         // is still the shell's.
         let dark = selection.palette(scheme: .dark)
@@ -670,5 +677,106 @@ final class ModulaPaletteRootTests: XCTestCase {
         XCTAssertEqual(AppearanceStore.hex(from: ModulaPalette.resolve(store, scheme: .dark).canvas), "#16181D")
         store.clearDownloadedThemesForAccountChange()
         XCTAssertTrue(store.downloadedThemeEntries.isEmpty)
+    }
+
+    func testThemeCannotSwallowTheShellSemantics() throws {
+        // The reviewer's crafted package: saturated orange light canvases
+        // that clear every text and accent floor (primary 9.55, accent 3.02)
+        // while sitting on the shell warning colour. It must not install.
+        let orange = """
+        {"schema":"modula.theme.1","id":"digital.modula.themes.orange","version":"1.0.0","themeAPI":1,
+         "name":{"en-GB":"Orange"},"summary":{"en-GB":"Adversarial."},
+         "accent":"#14685C","onAccent":"#FFFFFF",
+         "light":{"canvas":"#FF9500","surface":"#FFA51F","elevated":"#FFC266","textPrimary":"#000000","textSecondary":"#333333","textSecondaryHighContrast":"#1A1A1A","textTertiary":"#333333"},
+         "dark":{"canvas":"#0C1B20","surface":"#14282F","elevated":"#172E37","textPrimary":"#EAF5F7","textSecondary":"#B9D2D8","textSecondaryHighContrast":"#D8E9ED","textTertiary":"#93B3BB"}}
+        """
+        XCTAssertThrowsError(try DownloadedThemeValidator.decode(Data(orange.utf8))) {
+            XCTAssertEqual($0 as? DownloadedThemeError, .invalid("light shell success contrast"))
+        }
+        // Accent is floored on elevated too: the first North Sea dark
+        // elevated was 2.67:1 against its accent.
+        XCTAssertThrowsError(try DownloadedThemeValidator.decode(
+            Data(themeJSON().replacingOccurrences(of: "#172E37", with: "#1D363F").utf8)))
+        // And the shipped package clears every shell floor in both schemes.
+        let theme = try DownloadedThemeValidator.decode(Data(themeJSON().utf8))
+        for (tokens, dark) in [(theme.light, false), (theme.dark, true)] {
+            for background in [tokens.canvas, tokens.surface, tokens.elevated] {
+                XCTAssertGreaterThanOrEqual(DownloadedThemeValidator.contrast(theme.accent, background), 3)
+                for semantic in DownloadedThemeValidator.shellSemantics(dark: dark) {
+                    XCTAssertGreaterThanOrEqual(
+                        DownloadedThemeValidator.contrast(semantic.hex, background), semantic.floor,
+                        "\(semantic.field) on \(background)")
+                }
+            }
+        }
+    }
+
+    func testCorruptIndexAndPendingPurgeFailClosed() throws {
+        let store = temporaryThemeStore()
+        let id = "digital.modula.themes.north-sea"
+        try installTheme(store)
+        try store.apply(id: id)
+        // A purge that did not finish leaves its marker: nothing runs,
+        // nothing writes, and purging again is the way out.
+        try Data().write(to: store.purgeMarker)
+        XCTAssertNil(store.applied())
+        XCTAssertThrowsError(try store.snapshot()) {
+            XCTAssertEqual($0 as? DownloadedThemeError, .purgePending)
+        }
+        XCTAssertThrowsError(try installTheme(store, version: "1.1.0"))
+        try store.purge()
+        XCTAssertTrue(store.entries().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.purgeMarker.path))
+
+        // A corrupt index is not an empty one: no theme runs and no save
+        // may overwrite the revocation list it failed to read.
+        try installTheme(store)
+        try store.apply(id: id)
+        let indexFile = store.root.appendingPathComponent("index.json")
+        try Data("not json".utf8).write(to: indexFile)
+        XCTAssertNil(store.applied())
+        XCTAssertThrowsError(try store.snapshot()) {
+            XCTAssertEqual($0 as? DownloadedThemeError, .corruptIndex)
+        }
+        XCTAssertThrowsError(try installTheme(store, version: "1.1.0"))
+        XCTAssertThrowsError(try store.apply(id: nil))
+        XCTAssertThrowsError(try store.remove(id: id))
+        XCTAssertEqual(try Data(contentsOf: indexFile), Data("not json".utf8))
+        try store.purge()
+        XCTAssertTrue(store.entries().isEmpty)
+    }
+
+    func testFailedThemeDeleteThrowsAndKeepsTheEntry() throws {
+        let store = temporaryThemeStore()
+        let id = "digital.modula.themes.north-sea"
+        try installTheme(store)
+        // Read-only directories make the byte delete fail for real, before
+        // any file goes (a read-only root alone would let the recursive
+        // delete empty the theme first and only then fail).
+        let directories = [store.root] + FileManager.default
+            .enumerator(at: store.root, includingPropertiesForKeys: [.isDirectoryKey])!
+            .compactMap { $0 as? URL }
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+        for directory in directories {
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        }
+        defer {
+            for directory in directories {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            }
+        }
+        XCTAssertThrowsError(try store.remove(id: id))
+        XCTAssertEqual(store.entries().count, 1, "the entry stays while its bytes stay")
+    }
+
+    func testAppearanceNeverPresentsBuiltInsAsSelectedUnderATheme() throws {
+        let view = try source("Modula/Features/Settings/AppearanceSettingsView.swift")
+        XCTAssertTrue(view.contains("selected: store.appliedDownloadedTheme == nil && store.lightStyle == style"))
+        XCTAssertTrue(view.contains("selected: store.appliedDownloadedTheme == nil && store.darkStyle == style"))
+        XCTAssertTrue(view.contains("downloaded: store.appliedDownloadedTheme"),
+                      "mode cards draw the theme palettes")
+        XCTAssertTrue(view.contains(".disabled(themeApplied)"), "the accent picker does not pretend to work")
+        XCTAssertTrue(view.contains("let selected = !themeApplied"), "no stored swatch reads selected")
+        XCTAssertTrue(view.contains("usePendingDownloadedThemeUpdate"), "a waiting update is a choice")
     }
 }

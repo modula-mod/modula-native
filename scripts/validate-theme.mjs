@@ -40,8 +40,28 @@ function mode(t, dark, accent) {
     if (minima[f] < floor) fail(`${name} ${f} contrast ${minima[f].toFixed(2)} < ${floor}`);
   }
   for (const b of bgs) if (contrast(t.textSecondaryHighContrast,b) < contrast(t.textSecondary,b)) fail(`${name} high contrast is weaker`);
-  minima.accent = Math.min(contrast(accent,t.canvas), contrast(accent,t.surface));
-  if (minima.accent < 3) fail(`${name} accent contrast`);
+  minima.accent = Math.min(...bgs.map((b) => contrast(accent, b)));
+  if (minima.accent < 3) fail(`${name} accent contrast ${minima.accent.toFixed(2)} < 3`);
+  // The shell keeps success/warning/danger (UIKit system colours, pinned at
+  // their standard values), so a package must prove it cannot swallow them.
+  // Floors are the built-in canvases' own worst cases rounded up — light
+  // Paper elevated 1.81/1.79/2.89, dark Dim elevated 5.47/5.38/3.24. 3:1 in
+  // light is unreachable: systemOrange is 2.20:1 on white.
+  const shell = dark
+    ? { success: ["#30D158", 5], warning: ["#FF9F0A", 5], danger: ["#FF453A", 3] }
+    : { success: ["#34C759", 1.8], warning: ["#FF9500", 1.8], danger: ["#FF3B30", 2.9] };
+  for (const [f, [colour, floor]] of Object.entries(shell)) {
+    minima[f] = Math.min(...bgs.map((b) => contrast(colour, b)));
+    if (minima[f] < floor) fail(`${name} shell ${f} contrast ${minima[f].toFixed(2)} < ${floor}`);
+  }
+  // Shell separator as drawn: black 8% in light, white 10% in dark.
+  const composite = (bg) => {
+    const n = parseInt(bg.slice(1), 16), ink = dark ? 255 : 0, a = dark ? 0.10 : 0.08;
+    return "#" + [16, 8, 0].map((s) => Math.round(ink * a + ((n >> s) & 255) * (1 - a))
+      .toString(16).padStart(2, "0")).join("").toUpperCase();
+  };
+  minima.separator = Math.min(...bgs.map((b) => contrast(composite(b), b)));
+  if (minima.separator < 1.15) fail(`${name} shell separator contrast ${minima.separator.toFixed(2)} < 1.15`);
   return minima;
 }
 let failed = false;

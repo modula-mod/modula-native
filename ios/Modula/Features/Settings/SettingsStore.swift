@@ -109,6 +109,10 @@ final class AppearanceStore {
     let downloadedThemeStore: DownloadedThemeStore
     var appliedDownloadedTheme: DownloadedTheme?
     var downloadedThemeEntries: [DownloadedThemeStore.Entry] = []
+    /// Why downloaded themes are not running, when the data itself is the
+    /// problem (damaged index, a purge that did not finish). Shown in
+    /// Appearance with a way to discard the data — never swallowed.
+    var downloadedThemeError: String?
 
     var colorScheme: ColorScheme? { switch theme { case .system: nil; case .light: .light; case .dark: .dark } }
     /// Named swatch, or the wheel colour when one is stored. This is the one
@@ -118,8 +122,12 @@ final class AppearanceStore {
     var liveAccentHex: String {
         // An applied theme owns the accent while it is applied: its accent
         // was validated against its own canvases, a wheel colour was not.
-        appliedDownloadedTheme?.accent ?? customAccentHex.flatMap(Self.normalizedHex) ?? accent.hex
+        appliedDownloadedTheme?.accent ?? storedAccentHex
     }
+    /// The person's own accent, theme or no theme: what the built-in
+    /// canvases draw, and what returns when a theme is left.
+    var storedAccentHex: String { customAccentHex.flatMap(Self.normalizedHex) ?? accent.hex }
+    var storedAccent: Color { Color(hex: storedAccentHex) }
     var liveAccent: Color { Color(hex: liveAccentHex) }
     var accentTitle: String { customAccentHex == nil ? accent.title : "Custom" }
 
@@ -238,9 +246,9 @@ final class AppearanceStore {
         tabBar = AppTab.sanitizedBar((saved?.tabBar ?? []).compactMap(AppTab.init(rawValue:)))
         accessoryBar = (saved?.accessoryBar ?? .default).sanitized
         self.downloadedThemeStore = downloadedThemeStore
-        appliedDownloadedTheme = downloadedThemeStore.applied()
-        downloadedThemeEntries = downloadedThemeStore.entries()
+        appliedDownloadedTheme = nil
         if saved == nil, let legacy = LegacyAppearance(rawValue: defaults.string(forKey: "modula.native.appearance.v1") ?? "") { appearance = legacy }
+        refreshDownloadedThemes()
     }
 
     /// Full Appearance reset — includes Edge Picker defaults.
@@ -257,9 +265,13 @@ final class AppearanceStore {
         // glass intensity, effects, media grid and centre-wide layouts.
         // "Restore defaults" used to leave every one of them where it was.
         // Defaults are the built-in canvases; installed themes stay
-        // installed, just no longer applied.
-        try? downloadedThemeStore.apply(id: nil)
+        // installed, just no longer applied. A failure is said, not hidden:
+        // refresh then shows whatever is actually still applied.
+        var failure: String?
+        do { try downloadedThemeStore.apply(id: nil) }
+        catch { failure = Self.themeErrorText(error) }
         refreshDownloadedThemes()
+        if let failure { downloadedThemeError = failure }
         defaults.removeObject(forKey: ModulaGlassIntensity.storageKey)
         defaults.removeObject(forKey: ModulaEffectsIntensity.storageKey)
         defaults.removeObject(forKey: ModulaGridSize.storageKey)
@@ -283,14 +295,31 @@ final class AppearanceStore {
 
     // MARK: Downloadable themes
 
+    static func themeErrorText(_ error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? "Downloaded theme data could not be read."
+    }
+
+    /// One store read. Damaged data means no theme runs and the reason is
+    /// kept for Appearance to show, not an empty shelf pretending nothing
+    /// was ever installed.
     func refreshDownloadedThemes() {
-        appliedDownloadedTheme = downloadedThemeStore.applied()
-        downloadedThemeEntries = downloadedThemeStore.entries()
+        do {
+            let snapshot = try downloadedThemeStore.snapshot()
+            appliedDownloadedTheme = snapshot.applied
+            downloadedThemeEntries = snapshot.entries
+            downloadedThemeError = nil
+        } catch {
+            appliedDownloadedTheme = nil
+            downloadedThemeEntries = []
+            downloadedThemeError = Self.themeErrorText(error)
+        }
     }
 
     /// The one install entry point, for the Hub path once server theme
     /// distribution exists: only registry-verified bytes, exact digest and
-    /// id/version, never a revoked release. Installing does not apply.
+    /// id/version, never a revoked release. Installing changes nothing that
+    /// is drawn — a first install stays unapplied and an update to an
+    /// installed theme waits until the person chooses it.
     @discardableResult
     func installDownloadedTheme(data: Data, expectedSHA256: String, expectedID: String,
                                 expectedVersion: String, trustVerified: Bool, revoked: Bool) throws -> DownloadedTheme {
@@ -303,6 +332,12 @@ final class AppearanceStore {
 
     func applyDownloadedTheme(id: String?) throws {
         try downloadedThemeStore.apply(id: id)
+        refreshDownloadedThemes()
+    }
+
+    /// The explicit choice to move to a waiting update.
+    func usePendingDownloadedThemeUpdate(id: String) throws {
+        try downloadedThemeStore.usePendingUpdate(id: id)
         refreshDownloadedThemes()
     }
 
@@ -323,11 +358,27 @@ final class AppearanceStore {
         refreshDownloadedThemes()
     }
 
-    /// One identity per device: installed themes go with the account.
+    /// One identity per device: installed themes go with the account. The
+    /// store's purge marker lands before the delete, so a delete that fails
+    /// still cannot resurrect them; the failure is kept and shown, and
+    /// discarding the data from Appearance retries the purge.
     func clearDownloadedThemesForAccountChange() {
-        try? downloadedThemeStore.purge()
-        appliedDownloadedTheme = nil
-        downloadedThemeEntries = []
+        var failure: String?
+        do { try downloadedThemeStore.purge() }
+        catch { failure = Self.themeErrorText(error) }
+        refreshDownloadedThemes()
+        if let failure {
+            // Whatever is still on disk, the next identity does not draw it.
+            appliedDownloadedTheme = nil
+            downloadedThemeEntries = []
+            if downloadedThemeError == nil { downloadedThemeError = failure }
+        }
+    }
+
+    /// The person's way out of damaged or half-purged theme data.
+    func discardDownloadedThemeData() throws {
+        try downloadedThemeStore.purge()
+        refreshDownloadedThemes()
     }
 
     /// Coalesces the per-`didSet` writes: flipping accent → tab bar → density
