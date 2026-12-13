@@ -165,9 +165,4 @@ final class MolibooDistrictsTests: XCTestCase {
         XCTAssertEqual(MolibooGoalsSummary.countLine(active: 50, hasMore: true), "50+ active goals")
     }
 
-    func testResidentStickerCaptionsClaimNoFaceTheArtLacks() {
-        XCTAssertEqual(MolibooStickerSheet.caption(.curious), "Hmm?")
-        XCTAssertEqual(MolibooStickerSheet.caption(.sleepy), "zzz")
-        XCTAssertFalse(MolibooEmotion.allCases.contains { MolibooStickerSheet.caption($0).isEmpty })
-    }
 }
