@@ -56,6 +56,17 @@ final class DiscoverPayloadDecoderTests: XCTestCase {
         XCTAssertEqual(dash.media.count, 1)
     }
 
+    func testFeedTrendingTopicRequiresComputedScore() {
+        func item(score: Double?) -> JSONValue {
+            var payload: [String: JSONValue] = ["id": .string("t1"), "label": .string("#modula"), "postCount": .number(3)]
+            if let score { payload["score"] = .number(score) }
+            return .object(["id": .string("i1"), "kind": .string("trending-topic"), "payload": .object(payload)])
+        }
+        XCTAssertNil(FeedsPayloadDecoder.feedItem(from: item(score: 0)), "seed")
+        XCTAssertNil(FeedsPayloadDecoder.feedItem(from: item(score: nil)))
+        XCTAssertNotNil(FeedsPayloadDecoder.feedItem(from: item(score: 2.5)))
+    }
+
     func testSearchHitsDecodeEntityTypes() {
         let payload: JSONValue = .object([
             "results": .array([
