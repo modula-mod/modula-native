@@ -33,6 +33,16 @@ struct MolibooGameAPI: Sendable {
     func inventory() async throws -> MolibooInventory {
         try decode(await client.authenticatedJSON("GET", path: Path.inventory))
     }
+    /// Server #477's read-only wardrobe catalogue. Authenticated so
+    /// `owned` is the caller's own inventory; an undeployed route
+    /// throws `APIError.routeNotFound` and the caller says so plainly
+    /// instead of showing an invented shelf.
+    func wardrobeCatalogue() async throws -> [MolibooWardrobeCatalogueItem] {
+        let catalogue: MolibooWardrobeCatalogue = try decode(
+            await client.authenticatedJSON("GET", path: "/v1/moliboos/wardrobe/catalogue"))
+        guard let items = catalogue.sanitisedItems else { throw APIError.invalidResponse }
+        return items
+    }
     func outfitSets() async throws -> [MolibooCuratedOutfit] {
         try decode(await client.authenticatedJSON("GET", path: Path.outfitSets), as: SetsEnvelope.self).sets
     }

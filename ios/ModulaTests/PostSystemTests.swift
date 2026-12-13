@@ -445,7 +445,8 @@ final class PostSystemTests: XCTestCase {
         let urls = attributed.runs.compactMap(\.link)
         XCTAssertEqual(urls.count, 2)
         XCTAssertEqual(PostTextLinks.route(for: urls[0]), .profile("andrei.modula", .overview))
-        XCTAssertEqual(PostTextLinks.route(for: urls[1]), .search(.section(.posts, "#travel")))
+        // P10: a hashtag has its own canonical timeline, not a search.
+        XCTAssertEqual(PostTextLinks.route(for: urls[1]), .hashtag("travel"))
         XCTAssertNil(PostTextLinks.route(for: URL(string: "https://example.com")!))
     }
 

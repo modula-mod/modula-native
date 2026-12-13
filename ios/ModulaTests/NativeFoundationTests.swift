@@ -91,6 +91,7 @@ final class NativeFoundationTests: XCTestCase {
         let store = SettingsStore(defaults: defaults)
         XCTAssertEqual(store.appearance, .system)
         store.appearance = .oled
+        store.flushPendingSave() // writes debounce 200 ms
         XCTAssertEqual(SettingsStore(defaults: defaults).appearance, .oled)
     }
 
@@ -103,6 +104,7 @@ final class NativeFoundationTests: XCTestCase {
         store.theme = .dark; store.darkStyle = .dim; store.accent = .violet; store.fontFamily = .editorial
         store.textSize = .large; store.density = .comfortable; store.motion = .expressive; store.haptics = .light
         store.contrastTransparency = .higherContrast; store.iconStyle = .filled; store.interfaceShape = .soft; store.moduleBranding = .preferUserAccent
+        store.flushPendingSave() // writes debounce 200 ms
         let restored = AppearanceStore(defaults: defaults)
         XCTAssertEqual(restored.darkStyle, .dim); XCTAssertEqual(restored.accent, .violet); XCTAssertEqual(restored.fontFamily, .editorial)
         XCTAssertEqual(restored.textSize, .large); XCTAssertEqual(restored.density, .comfortable); XCTAssertEqual(restored.motion, .expressive)

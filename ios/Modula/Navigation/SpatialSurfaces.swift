@@ -1,18 +1,33 @@
 import Observation
 import SwiftUI
 
-// MARK: - Spatial surfaces: the Profile sheet from the right
+// MARK: - Spatial surfaces: identity from the right
 //
-// The existing identity, unchanged, presented as a full-body panel that slides in from
-// the right over a dimmed, lightly blurred Home (Andrei, 2026-12-12: identity is a
-// panel, not a floating card — no Home strip, corners or gap). Swipe right at the
-// root, press Escape or the close button to dismiss. Drags only drive
-// offset / opacity / blur (render properties), so tracking stays at display rate.
+// The existing identity, unchanged, in the same full-body panel as the
+// sidebar, Modules and Search — from the trailing edge. Andrei filmed
+// the old one on 2026-12-13: every other panel frosted Home in place,
+// while identity slid in as a fully opaque slab with Home still sharp
+// and undimmed beside it, and slid back the same way. That was a bespoke
+// sheet (its own progress, gestures, springs and always-opaque
+// background, with a weaker ultra-thin frost hidden behind a full-width
+// surface). It is deleted, not imitated: identity is
+// `FullBodyPanel(edge: .trailing)`, so one progress ramps the shared
+// backdrop frost and the content's offset and fade in both directions,
+// a drag can be reversed or cancelled under the finger, and Reduce
+// Motion / Reduce Transparency are the panel family's, not a second copy.
+// The app behind goes soft; the identity itself is never blurred (see
+// `blursContentInTransit` below) — its cover and cards stay sharp,
+// opaque objects on the frost.
 
 /// Context for views rendered inside a spatial sheet.
 struct SpatialSheetContext: Equatable, Sendable {
     /// Root of the sheet's own stack (shows Close instead of the sidebar trigger).
     var isRoot: Bool
+    /// The identity panel's own root, named exactly: that page paints no
+    /// canvas of its own, so the panel frost shows between its cards, and
+    /// its sticky header frosts in the panel material. A pushed identity,
+    /// the identity tab, and anything inside another panel keep the canvas.
+    var isIdentityPanelRoot: Bool = false
 }
 
 private struct SpatialSheetContextKey: EnvironmentKey {
@@ -26,14 +41,6 @@ extension EnvironmentValues {
     }
 }
 
-/// Horizontal drag tracking that locks to an axis once, so a vertical scroll never turns into
-/// a dismiss halfway through (and vice versa).
-struct SpatialDragTrack: Equatable {
-    enum Axis: Equatable { case undecided, horizontal, rejected }
-    var axis: Axis = .undecided
-    var translation: CGFloat = 0
-}
-
 struct SpatialSurfaceContainer<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(AppEnvironment.self) private var app
@@ -41,22 +48,32 @@ struct SpatialSurfaceContainer<Content: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.shellChromeMetrics) private var chromeMetrics
 
-    /// Edge-swipe open (negative = finger moving left from the right edge).
-    @GestureState(resetTransaction: Transaction(animation: SpatialSheetMetrics.settleSpring))
-    private var openDrag: CGFloat = 0
-    @GestureState(resetTransaction: Transaction(animation: SpatialSheetMetrics.settleSpring))
-    private var closeDrag = SpatialDragTrack()
-    /// Keeps the outgoing profile on screen for the dismiss animation.
+    /// The identity last shown, kept for the close: the panel unmounts its
+    /// content itself once the frost is gone, so this is never cleared on
+    /// a timer — a timer that beat the panel's hide would swap another
+    /// person's identity for your own mid-fade. A summon sets it to `.me`
+    /// before the first point of progress, and an open always prefers the
+    /// coordinator's current target, so a kept value can never be the
+    /// wrong page on the way in.
     @State private var shownTarget: SpatialProfileTarget?
     /// Own zoom namespace for the sheet's stack: the tab-root stacks get theirs
     // from RootView, but the sheet lives outside that injection, so without this
     // every hero source inside the sheet (grid tiles, cards) was a no-op.
     @Namespace private var sheetRouteTransitions
-    /// The two full-body panels' progress: one number per panel drives its
-    /// frosting, content offset, fade and de-blur, so they can never drift
-    /// apart mid-drag. The app behind reads none of it — it never moves.
+    /// The full-body panels' progress: one number per panel drives its
+    /// frosting, content offset and fade, so they can never drift apart
+    /// mid-drag. The app behind reads none of it — it never moves.
+    @State private var identityProgress: CGFloat = 0
     @State private var dockProgress: CGFloat = 0
     @State private var searchProgress: CGFloat = 0
+    /// An identity summon finger is still down, even at progress 0.
+    @State private var summonTracking = false
+    /// This finger already failed the summon test: latched until it lifts,
+    /// like the sidebar's, so a mostly vertical edge drag that later turns
+    /// left never engages late and pops the panel in part-frosted.
+    @State private var summonRejected = false
+    /// The summon drag's release velocity (pt/s), consumed once by the panel.
+    @State private var releaseVelocity: CGFloat = 0
 
     private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
     private var reduceTransparency: Bool {
@@ -65,13 +82,13 @@ struct SpatialSurfaceContainer<Content: View>: View {
 
     var body: some View {
         let presented = spatial.isProfileOpen
+        // Read here, not only inside the drag closure, so pushing a screen
+        // rebuilds the panel with the dismiss gate shut.
+        let atPanelRoot = spatial.sheetPath.isEmpty
         GeometryReader { geometry in
             let insets = geometry.safeAreaInsets
             let fullWidth = geometry.size.width + insets.leading + insets.trailing
-            let width = SpatialSheetMetrics.sheetWidth(for: geometry.size.width)
-            let progress = currentProgress(presented: presented, width: width)
-            let visible = presented || progress > 0.001
-            let travel = width + SpatialSheetMetrics.travelPadding
+            let fullHeight = geometry.size.height + insets.top + insets.bottom
 
             // The app behind a full-body panel is deliberately untouched
             // here: no scale, no shift, no black frame at its edges. Each
@@ -81,18 +98,6 @@ struct SpatialSurfaceContainer<Content: View>: View {
 
             ZStack(alignment: .topTrailing) {
                 content
-                    // Lightly frosted Home behind the sheet; opaque dim instead under Reduce Transparency.
-                    // Speed: a GPU-composited material whose opacity follows the drag replaces
-                    // `.blur(radius: 3 * progress)`, which re-rasterised all of Home every frame.
-                    .overlay {
-                        if !reduceTransparency, !reduceMotion, !ModulaGlassSettings.shared.lighter, progress > 0.001 {
-                            Rectangle().fill(.ultraThinMaterial)
-                                .opacity(min(progress * 0.55, 0.55))
-                                .ignoresSafeArea()
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
                     .accessibilityHidden(presented || spatial.isDockOpen || spatial.isSearchOpen)
 
                 if canOpenFromEdge {
@@ -106,7 +111,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
                     SpatialEdgeActivationStrip(
                         width: SpatialSheetMetrics.edgeActivationWidth,
                         side: .right, window: spatial.edgeNotchWindow,
-                        gesture: { edgeOpenGesture(width: width) })
+                        gesture: { edgeOpenGesture(width: fullWidth) })
                         .padding(.top, insets.top + 52)
                         // Derived, not the old magic 120: the accessory
                         // bar made the chrome taller, and the strip must
@@ -130,82 +135,84 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 // dock opened. It was deleted in the shared-sheet build; do not
                 // re-add it: one dock, one coordinator.)
 
-                if visible, let target = shownTarget ?? spatial.profileTarget ?? (openDrag != 0 ? .me : nil) {
-                    sheet(target: target, width: width, progress: progress)
-                        .offset(x: reduceMotion ? 0 : (1 - progress) * travel)
-                        .opacity(reduceMotion ? progress : 1)
-                        // Explicit, never SwiftUI's default fade
-                        // (2026-12-12 video, 0:26-0:27): a tap-opened sheet
-                        // was inserted already settled, so the default
-                        // opacity transition ghosted the whole opaque
-                        // identity surface over Home -- clock, Board and tab
-                        // bar readable through it -- and ghosted it back out
-                        // on close. It slides in and out as one opaque
-                        // surface; a drag still drives `progress` directly,
-                        // and Reduce Motion keeps the fade alone.
-                        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-                        .zIndex(3)
+                // Identity: the shared panel from the right. The frost is
+                // the whole screen from the first frame and ramps with the
+                // finger both ways; the page itself stays sharp, because
+                // what Andrei asked to blur is the app behind it, not a
+                // cover, a name and a grid of posts. Root only for the
+                // dismiss drag: on a pushed screen a rightward swipe is
+                // the system Back gesture, and a drag that starts in a
+                // horizontal gallery is that gallery's. The button route
+                // is untouched — the identity tab and every identity
+                // button open this same panel, its toolbar Close and
+                // Escape close it — so the swipe is never the only way.
+                FullBodyPanel(edge: .trailing, isOpen: presented, progress: $identityProgress,
+                              containerHeight: fullHeight, containerWidth: fullWidth,
+                              topInset: insets.top, bottomInset: insets.bottom,
+                              reduceTransparency: reduceTransparency,
+                              identifier: "spatial.profile.sheet",
+                              close: { close(haptic: true) },
+                              consumeReleaseVelocity: {
+                                  let velocity = releaseVelocity
+                                  releaseVelocity = 0
+                                  return velocity
+                              },
+                              isSummonTracking: summonTracking,
+                              blursContentInTransit: false,
+                              dismissDragAllowed: { point in
+                                  atPanelRoot && !spatial.isExcluded(point)
+                              }) {
+                    if let target = spatial.profileTarget ?? shownTarget {
+                        identity(target: target)
+                    }
                 }
+                .zIndex(3)
 
                 // Modules Dock: a full-body panel up from the bottom bar, same coordinator.
                 SpatialDockLayer(progress: $dockProgress,
-                                 containerHeight: geometry.size.height + insets.top + insets.bottom,
+                                 containerHeight: fullHeight,
                                  containerWidth: fullWidth, topInset: insets.top,
                                  bottomInset: insets.bottom, reduceTransparency: reduceTransparency)
 
                 // Search overlay: down from the Dynamic Island, same coordinator.
                 SpatialSearchLayer(progress: $searchProgress,
-                                   containerHeight: geometry.size.height + insets.top + insets.bottom,
+                                   containerHeight: fullHeight,
                                    containerWidth: fullWidth, topInset: insets.top,
                                    bottomInset: insets.bottom,
                                    reduceTransparency: reduceTransparency)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
-        .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.sheetEntranceSpring, value: presented)
         .onChange(of: spatial.profileTarget) { _, target in
-            if let target { shownTarget = target } else { scheduleClear() }
+            if let target { shownTarget = target }
         }
-        .onAppear { shownTarget = spatial.profileTarget }
+        .onAppear { if let target = spatial.profileTarget { shownTarget = target } }
     }
 
     // MARK: Pieces
 
-    private func sheet(target: SpatialProfileTarget, width: CGFloat, progress: CGFloat) -> some View {
+    private func identity(target: SpatialProfileTarget) -> some View {
         @Bindable var spatial = self.spatial
-        // Full-body: square to every safe-area edge, no card geometry.
-        let shape = Rectangle()
         return NavigationStack(path: $spatial.sheetPath) {
             ProfileView(userID: target.userID, section: target.section)
-                .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
+                .environment(\.spatialSheetContext,
+                             SpatialSheetContext(isRoot: true, isIdentityPanelRoot: true))
+                // The navigation container paints nothing at the root, or
+                // its default opaque background would cover the frosting
+                // however clear the page itself is (the Modules lesson).
+                // Pushed destinations are not given this: they keep their
+                // own canvas, exactly as pushed anywhere else.
+                .fullBodyPanelClearContainer(true)
                 .navigationDestination(for: AppRoute.self) { route in
                     RouteView(route: route)
                         .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: false))
                 }
         }
-        // The sheet slides as one opaque surface. Fading and shrinking the
-        // content inside it left the screen behind ghosting through the
-        // identity card for the whole transition (2026-12-11 video).
         .environment(\.routeTransitionNamespace, sheetRouteTransitions)
         .id(target)
         .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: .policy(for: target.route, isTabRoot: true)))
         .fontDesign(app.appearance.fontDesign)
-        .frame(width: width)
-        .frame(maxHeight: .infinity)
-        .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency) }
-        // In the container's safe area, like the other panels: one system
-        // inset, no captured number re-added, no gap of its own.
-        // Root only: on a pushed screen a rightward swipe is the system Back gesture.
-        .simultaneousGesture(closeGesture(width: width), including: spatial.sheetPath.isEmpty ? .all : .subviews)
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
-        .accessibilityIdentifier("spatial.profile.sheet")
-        .accessibilityAction(.escape) { close(haptic: true) }
-        .accessibilityAction(named: "Close profile") { close(haptic: true) }
-        .onKeyPress(.escape) {
-            close(haptic: true)
-            return .handled
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: State
@@ -224,114 +231,95 @@ struct SpatialSurfaceContainer<Content: View>: View {
         return navigation.selectedTab != .profile
     }
 
-    private func currentProgress(presented: Bool, width: CGFloat) -> CGFloat {
-        if presented {
-            guard closeDrag.axis == .horizontal else { return 1 }
-            return SpatialNavigationCoordinator.progress(translation: closeDrag.translation, width: width,
-                                                         startOpen: true, fromTrailing: true)
-        }
-        guard openDrag != 0 else { return 0 }
-        return SpatialNavigationCoordinator.progress(translation: openDrag, width: width,
-                                                     startOpen: false, fromTrailing: true)
-    }
-
-    private func scheduleClear() {
-        // Leave the content in place until the slide-out has finished.
-        // 700 ms covers the step-5 entrance spring (response 0.45), which settles
-        // slower than the old 0.3 s settle spring.
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(700))
-            if spatial.profileTarget == nil { shownTarget = nil }
-        }
+    private func canBeginSummon(at point: CGPoint) -> Bool {
+        spatial.canBegin(from: .trailingEdge, at: point,
+                         isAtStackRoot: app.navigation.isAtTabRoot,
+                         systemSheetPresented: app.navigation.presented != nil,
+                         enabled: app.navigation.spatialEnabled)
     }
 
     // MARK: Gestures
 
+    /// The right-edge summon, the sidebar's mirrored: progress tracks the
+    /// finger continuously over the panels' interaction distance, so the
+    /// frost ramps in under it and back out if it returns, and the release
+    /// settles by the same flick-or-distance rule as every other panel — a
+    /// short fast swipe opens identity, a slow one let go gently, or one
+    /// dragged back to the edge, falls closed. Nothing parks half-frosted.
     private func edgeOpenGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .global)
-            .updating($openDrag) { value, state, transaction in
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+        let distance = FullBodyPanelMath.interactionDistance(container: width)
+        return DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { value in
+                // Reduce Motion never tracks a partial panel: the swipe
+                // opens like a tap on release, below (the Modules rule).
+                guard !reduceMotion, !summonRejected, !spatial.isProfileOpen else { return }
+                if !summonTracking {
+                    // One decision per finger, taken once: leftward,
+                    // horizontal, and an edge this panel may actually
+                    // begin from -- rejected is latched, never re-tested.
+                    guard value.translation.width < 0,
+                          abs(value.translation.width) > abs(value.translation.height) * 1.2,
+                          canBeginSummon(at: value.startLocation)
+                    else {
+                        summonRejected = true
+                        return
+                    }
+                    summonTracking = true
+                    shownTarget = .me
+                }
+                var transaction = Transaction()
                 transaction.disablesAnimations = true
-                state = min(0, value.translation.width)
+                withTransaction(transaction) {
+                    identityProgress = FullBodyPanelMath.summonProgress(
+                        translation: value.translation.width, distance: distance, edge: .trailing)
+                }
             }
             .onEnded { value in
-                let progress = SpatialNavigationCoordinator.progress(translation: value.translation.width, width: width,
-                                                                     startOpen: false, fromTrailing: true)
-                let predicted = SpatialNavigationCoordinator.progress(translation: value.predictedEndTranslation.width,
-                                                                      width: width, startOpen: false, fromTrailing: true)
-                let horizontal = abs(value.translation.width) > abs(value.translation.height)
-                guard horizontal, spatial.canBegin(from: .trailingEdge, at: value.startLocation,
-                                                   isAtStackRoot: app.navigation.isAtTabRoot,
-                                                   systemSheetPresented: app.navigation.presented != nil,
-                                                   enabled: app.navigation.spatialEnabled),
-                      SpatialNavigationCoordinator.settlesOpen(progress: progress, predicted: predicted) else {
+                let tracked = summonTracking
+                summonTracking = false
+                summonRejected = false
+                guard !spatial.isProfileOpen else { return }
+                if reduceMotion {
+                    guard value.translation.width < -24,
+                          abs(value.translation.width) > abs(value.translation.height) * 1.2,
+                          canBeginSummon(at: value.startLocation) else { return }
+                    shownTarget = .me
+                    spatial.openProfile(.me)
+                    HapticEngine.shared.play(.contextOpen)
                     return
                 }
-                withAnimation(settle) { spatial.openProfile(.me) }
-                HapticEngine.shared.play(.contextOpen)
-            }
-    }
-
-    private func closeGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .updating($closeDrag) { value, state, transaction in
-                if state.axis == .undecided {
-                    let dx = value.translation.width, dy = value.translation.height
-                    guard max(abs(dx), abs(dy)) > 10 else { return }
-                    let horizontal = abs(dx) > abs(dy) * 1.2 && dx > 0
-                    state.axis = horizontal && !spatial.isExcluded(value.startLocation) && spatial.sheetPath.isEmpty
-                        ? .horizontal : .rejected
-                }
-                guard state.axis == .horizontal else { return }
-                transaction.disablesAnimations = true
-                state.translation = max(0, value.translation.width)
-            }
-            .onEnded { value in
-                let dx = value.translation.width, dy = value.translation.height
-                guard dx > 0, abs(dx) > abs(dy) * 1.2, !spatial.isExcluded(value.startLocation),
-                      spatial.sheetPath.isEmpty else { return }
-                let progress = SpatialNavigationCoordinator.progress(translation: dx, width: width,
-                                                                     startOpen: true, fromTrailing: true)
-                let predicted = SpatialNavigationCoordinator.progress(translation: value.predictedEndTranslation.width,
-                                                                      width: width, startOpen: true, fromTrailing: true)
-                if !SpatialNavigationCoordinator.settlesOpen(progress: progress, predicted: predicted) {
-                    close(haptic: true)
+                let velocity = value.velocity.width
+                let opens = tracked && canBeginSummon(at: value.startLocation)
+                    && FullBodyPanelMath.settlesOpen(progress: identityProgress, velocity: velocity,
+                                                     edge: .trailing, startingOpen: false)
+                if opens {
+                    // The panel animates the rest at the finger's speed.
+                    releaseVelocity = velocity
+                    spatial.openProfile(.me)
+                    HapticEngine.shared.play(.contextOpen)
+                } else if identityProgress > 0 {
+                    // Let go short, dragged back, or the stack pushed
+                    // under the finger: settle closed at the speed the
+                    // finger left, the frost ramping back out with it.
+                    withAnimation(SpatialSheetMetrics.panelSettle(
+                        progressVelocity: FullBodyPanelMath.progressVelocity(
+                            velocity: velocity, distance: distance, edge: .trailing),
+                        progress: identityProgress, target: 0)) {
+                        identityProgress = 0
+                    }
                 }
             }
     }
 
-    private var settle: Animation {
-        reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring
-    }
-
+    /// State only (plus its haptic): the panel owns the animation, so the
+    /// close button, Escape, a route change and a drag all move alike.
     private func close(haptic: Bool) {
-        withAnimation(settle) { spatial.close(.profile) }
+        spatial.close(.profile)
         if haptic { HapticEngine.shared.play(.navigation) }
     }
 }
 
-/// Sheet surface: Liquid Glass chrome under the profile's own canvas, or an opaque canvas
-/// under Reduce Transparency. Warm white / soft coral in light, charcoal / muted glass in dark
-/// come from the palette the profile already uses.
-struct SpatialSheetBackground<S: Shape>: View {
-    let shape: S
-    var opaque: Bool
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let canvas = ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
-        // Always opaque, and now the profile sheet only. The full-body
-        // panels must NOT use this: sharing it is exactly why Search and
-        // Modules read as opaque white pages in Andrei's 2026-12-11 video
-        // (they have FullBodyPanelBackdrop, a real frosted material).
-        shape.fill(canvas)
-        .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
-        .accessibilityHidden(true)
-    }
-}
-
-// MARK: - Full-body panels: Modules from the bottom, Search from the top
+// MARK: - Full-body panels: Modules, Search, the sidebar and identity
 //
 // One panel, mirrored (Andrei, 2026-12-06; corrected 2026-12-11 after his
 // video: "Its blury in ChatGPT, and to be better Not an sheet"). The
@@ -341,7 +329,7 @@ struct SpatialSheetBackground<S: Shape>: View {
 // No stroke, shadow, rounded corners, grabber, detent or hard leading edge.
 //
 // #592 had the plain rows and the gestures, but still travelled an opaque
-// full-screen slab (SpatialSheetBackground, always opaque) over a scaled,
+// full-screen slab (the always-opaque sheet background) over a scaled,
 // shifted app with a hairline edge — full height, still a sheet. Now:
 //   - the backdrop is one full-screen system material from the first frame,
 //     its opacity driven by progress, so the container edge does not exist;
@@ -540,6 +528,19 @@ struct FullBodyPanel<Content: View>: View {
     /// (the sidebar's chrome freeze) — never for layout: state flips in
     /// layout-affecting modifiers are what snapped the panels.
     var onDragEngagedChange: (Bool) -> Void = { _ in }
+    /// Whether the content itself de-blurs as it arrives. Lists do: a
+    /// menu coming into focus is the reference. Identity does not -- what
+    /// Andrei asked to blur on 2026-12-13 is the app behind the page, and
+    /// a blurred cover, name and post grid would be the page made
+    /// unreadable to prove a transition. Its frost, offset and fade are
+    /// still this panel's one progress; only the content blur is refused.
+    var blursContentInTransit: Bool = true
+    /// Whether a dismiss drag starting at this global point is the
+    /// panel's at all, asked once when the finger is decided. Identity
+    /// refuses it on a pushed screen (that swipe is the system Back
+    /// gesture) and inside a horizontal gallery; the other panels have
+    /// no stack or gallery to yield to and always allow it.
+    var dismissDragAllowed: (CGPoint) -> Bool = { _ in true }
     @ViewBuilder var content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -612,7 +613,7 @@ struct FullBodyPanel<Content: View>: View {
                                 ? FullBodyPanelMath.contentOffset(progress: progress, edge: edge) : 0,
                             y: !edge.isHorizontal && !reduceMotion
                                 ? FullBodyPanelMath.contentOffset(progress: progress, edge: edge) : 0)
-                    .blur(radius: reduceMotion ? 0
+                    .blur(radius: reduceMotion || !blursContentInTransit ? 0
                           : FullBodyPanelMath.contentBlurRadius(progress: progress))
                     .opacity(FullBodyPanelMath.contentOpacity(progress: progress))
                     // No allowsHitTesting(isOpen): stable while mounted,
@@ -745,23 +746,30 @@ struct FullBodyPanel<Content: View>: View {
             }
     }
 
-    /// A gesture size along the panel's axis: x for the sidebar, y for
-    /// Modules and Search.
+    /// A gesture size along the panel's axis: x for the sidebar and
+    /// identity, y for Modules and Search.
     private func axis(_ size: CGSize) -> CGFloat {
         edge.isHorizontal ? size.width : size.height
     }
 
     /// One decision per finger, taken once. Vertical panels: vertical,
     /// towards closed, and either on the fixed header or a pull the scroll
-    /// view cannot use. The sidebar: a leftward horizontal drag, which a
-    /// vertical list can never use, so it is the panel's wherever it starts.
+    /// view cannot use. Horizontal panels: a drag towards their own edge
+    /// -- leftward for the sidebar, rightward for identity, never the
+    /// sidebar's direction borrowed -- which a vertical list can never
+    /// use, so it is the panel's wherever it may start at all.
     /// A rejected drag is never reconsidered halfway through, so a scroll
     /// that reaches its edge does not turn into a dismiss under the finger.
     private func decide(_ value: DragGesture.Value) {
         let dy = value.translation.height
         let dx = value.translation.width
+        guard dismissDragAllowed(value.startLocation) else {
+            dragPhase = .rejected
+            return
+        }
         if edge.isHorizontal {
-            guard isOpen, !reduceMotion, dx < 0, abs(dx) > abs(dy) * 1.2 else {
+            guard isOpen, !reduceMotion, dx * edge.towardClosedSign > 0,
+                  abs(dx) > abs(dy) * 1.2 else {
                 dragPhase = .rejected
                 return
             }
@@ -770,7 +778,7 @@ struct FullBodyPanel<Content: View>: View {
             onDragEngagedChange(true)
             return
         }
-        let towardClosed = edge == .bottom ? dy > 0 : dy < 0
+        let towardClosed = dy * edge.towardClosedSign > 0
         let onHeader = scroll.headerHeight > 0
             && value.startLocation.y <= topInset + scroll.headerHeight
         let scrollCannotUse = edge == .bottom ? scroll.atTop : scroll.atBottom

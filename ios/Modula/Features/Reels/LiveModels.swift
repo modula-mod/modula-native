@@ -570,7 +570,11 @@ enum LivePayloadDecoder {
     static func host(from object: JSONValue) -> LiveHost? {
         let nested = object["host"]
         let source = nested ?? object
-        guard let actorId = source["actorId"]?.string ?? source["hostActorId"]?.string ?? source["id"]?.string else {
+        // "id" is a host id only inside the nested host object; on a
+        // flattened stream it is the STREAM id, and taking it invented
+        // a host for a host-less payload instead of failing closed.
+        guard let actorId = source["actorId"]?.string ?? source["hostActorId"]?.string
+                ?? (nested != nil ? source["id"]?.string : nil) else {
             return nil
         }
         let handle = source["handle"]?.string ?? source["hostHandle"]?.string ?? source["primaryHandle"]?.string ?? ""

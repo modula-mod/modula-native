@@ -29,6 +29,7 @@ final class AppearanceExperienceTests: XCTestCase {
         XCTAssertEqual(AppearanceStore.hex(from: store.liveAccent), "#D66056")
         store.selectCustomAccent(hex: "nope")
         XCTAssertEqual(store.customAccentHex, "#D66056")
+        store.flushPendingSave() // writes debounce 200 ms
 
         let restored = AppearanceStore(defaults: defaults)
         XCTAssertEqual(restored.theme, .light)
