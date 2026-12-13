@@ -1268,10 +1268,15 @@ struct MolibooWorldView: View {
     /// previews and ticks; the posture changes once, on release
     /// (`ModulaEdgeReelSelectionTiming.onRelease`), so Focus, Do Not
     /// Disturb and dozing fences are never toggled by a finger passing
-    /// through, and the tick itself stays silent in all three.
+    /// through, and the tick itself stays silent in all three. At
+    /// accessibility type sizes it is not built at all -- the same
+    /// rule the Product Hub follows -- because a flag that large
+    /// would cover the Moliboo it names; the At home card's named
+    /// mode menu and the composer mode mark remain, at full size.
     @ViewBuilder private var modeEdgeReel: some View {
         let side = ProductHubSpineSide(rawValue: modeReelSide) ?? .right
-        if side != .off, shows("stage"), residentState.isResident, !showWelcome,
+        if side != .off, dynamicTypeSize < .accessibility1,
+           shows("stage"), residentState.isResident, !showWelcome,
            celebrationStore?.presented == nil, route == nil, sheet == nil, game == nil,
            !showSwitcher, !showCareSheet, !showAlivePlay, !showGoalsSheet {
             GeometryReader { geometry in
