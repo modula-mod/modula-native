@@ -37,6 +37,9 @@ struct ProductUIDocument: Equatable, Sendable {
         "recordBoard": "ui.recordBoard@1",
         "commandMenu": "ui.commandMenu@1",
         "canvas": "ui.canvas@1",
+        "utilityTimer": "ui.utilityTimer@1",
+        "utilityCalculator": "ui.utilityCalculator@1",
+        "utilityConverter": "ui.utilityConverter@1",
     ]
 
     let productId: String
@@ -166,6 +169,7 @@ struct ProductUIDocument: Equatable, Sendable {
         case missingEntry
         case unsupportedSchema
         case missingAccessibility
+        case invalidUtility(String)
 
         var errorDescription: String? {
             switch self {
@@ -176,6 +180,7 @@ struct ProductUIDocument: Equatable, Sendable {
             case .missingEntry: "The module frontend is missing its entry view."
             case .unsupportedSchema: "This module frontend uses an unsupported Product UI schema."
             case .missingAccessibility: "The module frontend is missing the host accessibility baseline."
+            case .invalidUtility(let id): "The utility panel \(id) is not valid."
             }
         }
     }
@@ -209,6 +214,32 @@ struct ProductUIDocument: Equatable, Sendable {
                   let path = item["path"]?.string, !path.isEmpty,
                   let sha256 = item["sha256"]?.string, sha256.count == 64 else { return nil }
             return ProductUIResource(id: id, path: path, sha256: sha256, alt: item["alt"]?.string)
+        }
+        // Utility panels are bounded declarations, never programs: a known
+        // kind, a safe id, its capability declared, shell-owned options in
+        // range, and no children, actions or bindings smuggled inside.
+        let declared = Set(required + optional)
+        func checkUtility(_ node: JSONValue) throws {
+            let type = node["type"]?.string ?? ""
+            if let capability = advancedComponents[type], type.hasPrefix("utility") {
+                let id = node["id"]?.string ?? ""
+                guard id.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil,
+                      declared.contains(capability),
+                      node["children"] == nil, node["action"] == nil, node["binding"] == nil
+                else { throw ParseError.invalidUtility(id.isEmpty ? type : id) }
+                if type == "utilityTimer", let presets = node["presets"]?.array {
+                    guard presets.count <= 8, presets.allSatisfy({ ($0.number ?? 0) >= 1 && ($0.number ?? 0) <= 86_400 })
+                    else { throw ParseError.invalidUtility(id) }
+                }
+                if type == "utilityConverter" {
+                    guard ["length", "mass", "temperature"].contains(node["category"]?.string ?? "")
+                    else { throw ParseError.invalidUtility(id) }
+                }
+            }
+            for child in node["children"]?.array ?? [] { try checkUtility(child) }
+        }
+        for view in raw["views"]?.array ?? [] {
+            if let root = view["root"] { try checkUtility(root) }
         }
         return ProductUIDocument(
             productId: productId,

@@ -6032,3 +6032,26 @@ final class InMailPlainTextLinksTests: XCTestCase {
         XCTAssertEqual(String(InMailPlainTextLinks.attributed(text).characters), text)
     }
 }
+
+final class UtilityPanelHostTests: XCTestCase {
+    func testBoundedArithmeticAndConversions() {
+        XCTAssertEqual(UtilityPanelLogic.calculate(2, "+", 3), 5)
+        XCTAssertNil(UtilityPanelLogic.calculate(1, "÷", 0))
+        XCTAssertNil(UtilityPanelLogic.calculate(1, "eval", 1))
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "km", to: "m"), 1_000)
+        XCTAssertEqual(UtilityPanelLogic.convert(0, from: "°C", to: "°F"), 32)
+        XCTAssertNil(UtilityPanelLogic.convert(1, from: "km", to: "kg"))
+        XCTAssertEqual(UtilityPanelLogic.clock(61), "01:01")
+    }
+
+    func testPrivateStateIsScopedAndPurgedWithAccount() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = UtilityPanelStateStore(accountID: "a", moduleID: "timer", cacheRoot: root)
+        store.save(["timer.end": "123"])
+        XCTAssertEqual(store.load()["timer.end"], "123")
+        XCTAssertTrue(UtilityPanelStateStore(accountID: "b", moduleID: "timer", cacheRoot: root).load().isEmpty)
+        XCTAssertTrue(UtilityPanelStateStore(accountID: nil, moduleID: "timer", cacheRoot: root).load().isEmpty)
+        try ModuleArtifactStore(root: root).purgeAllAccounts()
+        XCTAssertTrue(store.load().isEmpty)
+    }
+}
