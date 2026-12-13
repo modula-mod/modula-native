@@ -149,7 +149,7 @@ enum DimonLinkChallenge {
 
     static func bytes(for fields: Fields) throws -> Data {
         guard fields.chainID == DimonAddress.chainID,
-              !fields.subjectRef.isEmpty, fields.subjectRef.count <= 128,
+              !fields.subjectRef.isEmpty, fields.subjectRef.utf16.count <= 128, // bridge JS string length (UTF-16 units), not Swift characters
               fields.subjectRef.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F }),
               (try? DimonAddress.parse(fields.address)) == DimonAddress.versionSingleSigner,
               (32...128).contains(fields.nonce.count), fields.nonce.count.isMultiple(of: 2),

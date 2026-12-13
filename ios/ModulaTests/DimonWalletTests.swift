@@ -91,14 +91,14 @@ final class DimonWalletTests: XCTestCase {
         }
         // Account-keyed: another account sees no wallet.
         XCTAssertNil(try DimonWalletStore(accountId: accountId + "-other").wallet())
-        // The central account-change purge deletes the key.
-        var purged = false
+        // The central account-change purge deletes the key through its
+        // DEFAULT dimonWalletPurge (not injected here, so the default
+        // parameter itself is pinned).
         AccountScopedDefaultsPurge.purge(
             defaults: UserDefaults(suiteName: "dimon-tests-\(UUID().uuidString)")!,
             widgetDefaults: nil, diskDirectories: [],
             temporaryDirectory: FileManager.default.temporaryDirectory,
-            spotlightPurge: {}, dimonWalletPurge: { purged = true; DimonWalletStore.purgeAll() })
-        XCTAssertTrue(purged)
+            spotlightPurge: {})
         XCTAssertNil(try store.wallet())
     }
 
@@ -122,6 +122,10 @@ final class DimonWalletTests: XCTestCase {
                                       nonce: "ab", expiresAtMilliseconds: 1),
             DimonLinkChallenge.Fields(chainID: "dimon-devnet-1", subjectRef: "s\u{0}x", address: wallet.address,
                                       nonce: fields.nonce, expiresAtMilliseconds: 1),
+            // 65 Swift characters but 130 UTF-16 units: the bridge JS
+            // length limit (128) must refuse it here too.
+            DimonLinkChallenge.Fields(chainID: "dimon-devnet-1", subjectRef: String(repeating: "😀", count: 65),
+                                      address: wallet.address, nonce: fields.nonce, expiresAtMilliseconds: 1),
         ] { XCTAssertThrowsError(try DimonLinkChallenge.bytes(for: bad)) }
     }
 

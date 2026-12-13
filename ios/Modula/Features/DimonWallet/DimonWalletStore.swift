@@ -5,11 +5,18 @@ import Security
 /// Who may create a Dimon wallet.
 ///
 /// Age truth in native today (checked 2026-12-13): there is NO verified
-/// age signal. The only age-shaped state is Live's self-declared
-/// birthdate (`LiveBirthdateDefaults`, captured at first go-live for the
-/// server's Live rule, stored in UserDefaults and purged on account
-/// change). A self-declaration made for another purpose is not proof of
-/// adulthood, so it is deliberately not reused here.
+/// age signal. Both age-shaped sources are self-declared:
+/// - Live's birthdate (`LiveBirthdateDefaults`, captured at first go-live
+///   for the server's Live rule, stored in UserDefaults and purged on
+///   account change).
+/// - FamilyCentre's server `TeenAge` / `ageGroup`
+///   (adult/teen/young-teen/unknown), derived from a set-once date of
+///   birth the user enters in a picker. `parentAgeVerified` there only
+///   means a date of birth on file says 18+ — despite the name, it is not
+///   identity-verified adulthood.
+/// A self-declaration is not proof of adulthood, so neither source is
+/// reused here, and `TeenAge` must never be wired in as verified age.
+/// Fail-closed stands until a real verified-age signal exists.
 ///
 /// Minors and unknown age therefore fail closed in EVERY build, Debug
 /// included: there is no Debug or developer bypass in this code. The

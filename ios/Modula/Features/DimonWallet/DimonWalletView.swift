@@ -50,6 +50,7 @@ struct DimonWalletPanelRow: View {
     let accountId: String?
     let action: () -> Void
     @State private var address: String?
+    @State private var loadFailed = false
 
     var body: some View {
         Button(action: action) {
@@ -60,7 +61,8 @@ struct DimonWalletPanelRow: View {
                         Text("Dimon wallet").font(.body.weight(.semibold)).lineLimit(1)
                         DimonTestPill()
                     }
-                    Text(address.map { "\(DimonAddress.shortened($0)) · Balance unknown" }
+                    Text(loadFailed ? "Wallet could not be read"
+                         : address.map { "\(DimonAddress.shortened($0)) · Balance unknown" }
                          ?? "Devnet not reachable · no value")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -81,7 +83,11 @@ struct DimonWalletPanelRow: View {
             : "Dimon wallet, test, balance unknown")
         .accessibilityHint("Opens the Dimon test wallet")
         .task(id: accountId) {
-            if let accountId { address = (try? DimonWalletStore(accountId: accountId).wallet())??.address }
+            address = nil
+            loadFailed = false
+            guard let accountId else { return }
+            do { address = try DimonWalletStore(accountId: accountId).wallet()?.address }
+            catch { loadFailed = true }
         }
     }
 }
@@ -96,6 +102,7 @@ struct DimonWalletView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var wallet: DimonWalletStore.Wallet?
     @State private var loaded = false
+    @State private var loadFailed = false
     @State private var errorText: String?
     @State private var copied = false
     @State private var confirmingDelete = false
@@ -111,6 +118,10 @@ struct DimonWalletView: View {
                 if let wallet {
                     balanceCard
                     receiveCard(wallet)
+                } else if loadFailed {
+                    section("Wallet could not be read",
+                            symbol: "exclamationmark.triangle",
+                            text: "The Keychain could not be read, so this phone cannot say whether a test wallet exists. That is not treated as no wallet, and nothing is replaced.")
                 } else if loaded {
                     createCard
                 }
@@ -140,7 +151,13 @@ struct DimonWalletView: View {
             }
         }
         .task(id: accountId) {
-            wallet = (try? store?.wallet()) ?? nil
+            loaded = false
+            loadFailed = false
+            wallet = nil
+            if let store {
+                do { wallet = try store.wallet() }
+                catch { loadFailed = true }
+            }
             loaded = true
         }
         .confirmationDialog("Delete this test wallet?", isPresented: $confirmingDelete, titleVisibility: .visible) {
@@ -191,16 +208,7 @@ struct DimonWalletView: View {
     private func receiveCard(_ wallet: DimonWalletStore.Wallet) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Your Dimon address").font(.headline)
-            if let qr = Self.qrImage(for: wallet.address) {
-                Image(uiImage: qr)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: 176, height: 176)
-                    .padding(ModulaSpacing.sm)
-                    .background(.white, in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel("QR code of your Dimon test address")
-            }
+            DimonQRCodeView(address: wallet.address)
             Text(DimonAddress.grouped(wallet.address))
                 .font(.footnote.monospaced())
                 .textSelection(.enabled)
@@ -226,12 +234,13 @@ struct DimonWalletView: View {
                 Text("Creating one makes a real key on this iPhone only. Modula never sees or holds it.")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button("Create test wallet") { createWallet() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.modulaPrimary)
                     .frame(minHeight: ModulaLayout.minimumTouch)
             } else {
                 // Fail closed, and say why in plain words. No verified
-                // age signal exists in Modula yet, so creation is closed
-                // for everyone rather than guessed at.
+                // age signal exists in Modula yet (Live and FamilyCentre
+                // age state are both self-declared; see DimonAgeGate),
+                // so creation is closed for everyone rather than guessed at.
                 Label {
                     Text(gate == .minor
                          ? "Dimon wallets are for adults, so one cannot be created on this account."
@@ -284,6 +293,28 @@ struct DimonWalletView: View {
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
         guard let cg = CIContext().createCGImage(scaled, from: scaled.extent) else { return nil }
         return UIImage(cgImage: cg)
+    }
+}
+
+/// QR generated once per address, not on every render.
+private struct DimonQRCodeView: View {
+    let address: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 176, height: 176)
+                    .padding(ModulaSpacing.sm)
+                    .background(.white, in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("QR code of your Dimon test address")
+            }
+        }
+        .task(id: address) { image = DimonWalletView.qrImage(for: address) }
     }
 }
 
