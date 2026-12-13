@@ -37,10 +37,11 @@ enum ProfileVisibility: String, Hashable, Sendable {
     init(parsing raw: String?) {
         switch (raw ?? "").lowercased() {
         case "followers": self = .followers
-        // The server contract still carries a legacy "teams" scope, but no
-        // Teams feature exists (E-D1): a teams-scoped item is visible to no
-        // team, so the truthful client reading is private.
-        case "teams": self = .private
+        // Greenfield enforces the legacy "teams" identity scope exactly
+        // like followers. Reading it as private would tell the owner a
+        // privacy story the server does not keep; unchanged visibility
+        // is never rewritten, so the stored scope itself is preserved.
+        case "teams": self = .followers
         case "private": self = .private
         default: self = .public
         }
@@ -326,6 +327,7 @@ struct ProfileEditDraft: Equatable, Sendable {
     var pronouns: String = ""
     var location: String = ""
     var website: String = ""
+    var websiteLabel: String = "Website"
 
     static func from(_ profile: ModulaProfile) -> Self {
         Self(
@@ -339,7 +341,8 @@ struct ProfileEditDraft: Equatable, Sendable {
             links: profile.links,
             pronouns: profile.pronouns ?? "",
             location: profile.location?.label ?? "",
-            website: profile.website?.url?.absoluteString ?? ""
+            website: profile.website?.url?.absoluteString ?? "",
+            websiteLabel: profile.website?.label ?? "Website"
         )
     }
 }

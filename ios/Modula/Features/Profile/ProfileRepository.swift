@@ -392,7 +392,7 @@ enum ProfileEditPayload {
         if changed(draft.website, original?.website),
            let value = ProfileWebsiteRule.normalized(draft.website) {
             body["website"] = value.isEmpty ? .null : .object([
-                "url": .string(value), "label": .string("Website"), "visibility": .string("public")
+                "url": .string(value), "label": .string(draft.websiteLabel), "visibility": .string("public")
             ])
         }
         if let version = draft.expectedVersion {

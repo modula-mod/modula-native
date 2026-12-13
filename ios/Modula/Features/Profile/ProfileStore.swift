@@ -601,7 +601,7 @@ final class ProfileStore {
             editing.error = "Your name is required."
             return false
         }
-        guard ProfileWebsiteRule.isValid(draft.website) else {
+        guard draft.website == editing.original?.website || ProfileWebsiteRule.isValid(draft.website) else {
             editing.status = .failed
             editing.error = "That website doesn’t look like a web address."
             return false
@@ -737,6 +737,9 @@ final class ProfileStore {
         if editing.profileID == profile.id {
             editing.draft?.expectedVersion = profile.version
             editing.original?.expectedVersion = profile.version
+            // The stored autosave must carry the rebased version too, or
+            // killing the app after a media change drops unsaved text.
+            if editing.draft != nil { autosaveDraft() }
         }
         let key = sessionKey(.me, handleHint: profile.handle)
         var state = sessions[key] ?? ProfileSessionState()

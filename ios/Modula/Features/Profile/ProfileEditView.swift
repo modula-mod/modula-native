@@ -47,7 +47,7 @@ struct ProfileEditView: View {
     private var nameIsEmpty: Bool {
         draft?.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
     }
-    private var websiteIsValid: Bool { ProfileWebsiteRule.isValid(draft?.website ?? "") }
+    private var websiteIsValid: Bool { draft?.website == originalDraft?.website || ProfileWebsiteRule.isValid(draft?.website ?? "") }
     private var canSave: Bool {
         hasUnsavedChanges && editing.status != .saving && !nameIsEmpty && websiteIsValid
     }
@@ -75,7 +75,7 @@ struct ProfileEditView: View {
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 12)
                     .padding(.bottom, 40)
-                    .modulaReadableWidth()
+                    .disabled(editing.status == .saving)
                 }
             }
         }
@@ -98,6 +98,7 @@ struct ProfileEditView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { attemptDismiss() }
+                    .disabled(editing.status == .saving)
                     .tint(.primary)
                     .accessibilityIdentifier("profile.edit.cancel")
             }
@@ -171,6 +172,17 @@ struct ProfileEditView: View {
                 app.navigation.close()
             }
             Button("Keep Editing", role: .cancel) {}
+        }
+        .task(id: app.auth.account?.primaryHandle) {
+            // Returning from the real handle change: the own session is
+            // already loaded under the old handle, so refresh it in place.
+            // The draft lives in the store and is not touched.
+            guard let handle = app.auth.account?.primaryHandle,
+                  let liveProfile, liveProfile.handle != handle else { return }
+            await app.profile.refresh(
+                .me, handleHint: handle, accountHandle: handle,
+                catalogue: app.catalogue.products, background: true
+            )
         }
         .accessibilityIdentifier("profile.edit")
     }
@@ -483,7 +495,7 @@ struct ProfileEditView: View {
             Text(visibilityConsequence)
                 .font(.caption)
                 .foregroundStyle(palette.secondary)
-                .lineLimit(2, reservesSpace: true)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2, reservesSpace: !dynamicTypeSize.isAccessibilitySize)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
                 .animation(spring, value: draft?.visibility)
@@ -594,9 +606,33 @@ struct ProfileEditView: View {
     private var linksSection: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             ModulaSectionHeader(title: "Links", style: .compact)
-            ProfileLinksEditor(links: liveProfile?.links ?? [], writable: false)
-                .padding(.horizontal, ModulaSpacing.md)
-                .padding(.vertical, 6)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array((liveProfile?.links ?? []).enumerated()), id: \.element.id) { index, link in
+                    if index > 0 { Divider().overlay(palette.separator).padding(.leading, 52) }
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Image(systemName: "link")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.secondary)
+                            .frame(width: 36, height: 36)
+                            .background(palette.elevated, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(link.label)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.primary)
+                            Text(link.domain ?? link.url?.host ?? "")
+                                .font(.caption)
+                                .foregroundStyle(palette.tertiary)
+                        }
+                        Spacer()
+                        Text(link.visibility.displayTitle)
+                            .font(.caption)
+                            .foregroundStyle(palette.secondary)
+                    }
+                    .frame(minHeight: 56)
+                }
+            }
+            .padding(.horizontal, ModulaSpacing.md)
+            .padding(.vertical, 6)
                 .identitySurface(palette: palette, shape: app.appearance.interfaceShape)
         }
     }
@@ -630,7 +666,9 @@ struct ProfileEditView: View {
     }
 
     private var featuredModules: [CatalogueProduct] {
-        (liveProfile?.featuredModuleIds ?? [])
+        var seen = Set<String>()
+        return (liveProfile?.featuredModuleIds ?? [])
+            .filter { seen.insert($0).inserted }
             .compactMap { id in app.catalogue.products.first { $0.moduleId == id } }
     }
 

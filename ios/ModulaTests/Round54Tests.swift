@@ -72,4 +72,13 @@ final class Round54Tests: XCTestCase {
         XCTAssertNil(ProfileWebsiteRule.normalized("javascript://modula.digital"))
         XCTAssertNil(ProfileWebsiteRule.normalized("https://localhost"))
     }
+
+    func testUnchangedServerWebsiteNeverBlocksOrRewrites() {
+        var original = draft()
+        original.website = "http://localhost:3000"
+        var edited = original
+        edited.displayName = "Andy B"
+        let body = ProfileEditPayload.make(draft: edited, original: original)
+        XCTAssertEqual(body, ["displayName": .string("Andy B")])
+    }
 }
