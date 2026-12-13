@@ -240,6 +240,9 @@ struct ProductUIDocument: Equatable, Sendable {
         }
         for view in raw["views"]?.array ?? [] {
             if let root = view["root"] { try checkUtility(root) }
+            if case .object(let states)? = view["states"] {
+                for state in states.values { try checkUtility(state) }
+            }
         }
         return ProductUIDocument(
             productId: productId,

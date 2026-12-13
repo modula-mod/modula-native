@@ -1679,7 +1679,7 @@ struct ProductUIUtilityView: View {
             Text("Finished").font(.headline).accessibilityAddTraits(.updatesFrequently)
         }
         HStack {
-            ForEach(choices, id: \.self) { seconds in
+            ForEach(Array(choices.enumerated()), id: \.offset) { _, seconds in
                 Button(UtilityPanelLogic.clock(seconds)) {
                     set("duration", String(seconds)); set("end", nil); set("paused", nil)
                 }
@@ -1722,7 +1722,7 @@ struct ProductUIUtilityView: View {
         let history = (value("history") ?? "").split(separator: "\n").map(String.init)
         if !history.isEmpty {
             Text("Recent").font(.subheadline.weight(.semibold))
-            ForEach(history, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
+            ForEach(Array(history.enumerated()), id: \.offset) { _, line in Text(line).font(.footnote).foregroundStyle(.secondary) }
             Button("Clear history") { set("history", nil) }
         }
     }
