@@ -445,21 +445,17 @@ final class ExpandableTabBarTests: XCTestCase {
 
     // MARK: Accessories blurred region (2026-12-13)
 
-    func testAccessoriesRegionIsContentSizedNeverFullScreen() {
-        // A compact page keeps its own height: no screen fraction, so
-        // no dead air for a flexible frame to centre it in (the old
-        // card's 60% maxHeight always took the full 60%).
-        XCTAssertEqual(
-            AccessoriesRegionLayout.visibleContentHeight(
-                measured: 300, containerHeight: 800, bottomClearance: 74), 300)
+    func testAccessoriesRegionIsNeverFullScreen() {
         // Accessibility type scrolls inside the blur instead: the cap
         // leaves the fade and a strip of sharp app above the content.
         let cap = AccessoriesRegionLayout.contentCap(containerHeight: 800, bottomClearance: 74)
         XCTAssertEqual(cap, 800 - 74 - AccessoriesRegionLayout.fadeHeight
                        - AccessoriesRegionLayout.minimumSharpApp)
         XCTAssertEqual(
-            AccessoriesRegionLayout.visibleContentHeight(
-                measured: 2000, containerHeight: 800, bottomClearance: 74), cap)
+            AccessoriesRegionLayout.stableContentHeight(
+                pages: [.init(itemCount: 40)], contextCount: 3, typeSize: .large,
+                compactHeight: false, containerHeight: 800, bottomClearance: 74), cap,
+            "A page longer than the region scrolls; the region never grows past the cap")
         XCTAssertLessThan(
             AccessoriesRegionLayout.regionHeight(
                 contentHeight: cap, bottomClearance: 74, bottomInset: 34),
@@ -475,6 +471,102 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(stops.last?.location, 1)
     }
 
+    func testAccessoriesOneStableHeightAcrossTabs() {
+        // Andrei's video, as pages: Modules (three tiles and the
+        // installed rail), Quick (two prominent, two ordinary), Tools
+        // (three tiles). The current tab is not an input, so the order
+        // the pages arrive in cannot change the height either.
+        let modules = AccessoriesRegionLayout.Page(itemCount: 3, includesInstalledRail: true)
+        let quick = AccessoriesRegionLayout.Page(itemCount: 4, leadingProminentCount: 2)
+        let tools = AccessoriesRegionLayout.Page(itemCount: 3)
+        func height(_ pages: [AccessoriesRegionLayout.Page],
+                    typeSize: DynamicTypeSize = .large, compact: Bool = false,
+                    container: CGFloat = 800) -> CGFloat {
+            AccessoriesRegionLayout.stableContentHeight(
+                pages: pages, contextCount: pages.count, typeSize: typeSize,
+                compactHeight: compact, containerHeight: container, bottomClearance: 74)
+        }
+        let stable = height([modules, quick, tools])
+        XCTAssertEqual(height([quick, tools, modules]), stable)
+        XCTAssertEqual(height([tools, modules, quick]), stable)
+        // The tallest page sets it, exactly: top padding, the pinned
+        // 44 pt header, Modules, and the scroll's bottom padding. No
+        // screen fraction, so no dead air to centre a page in.
+        XCTAssertEqual(stable, ModulaSpacing.xs + 44 + ModulaSpacing.sm
+                       + AccessoriesRegionLayout.pageHeight(modules, typeSize: .large)
+                       + ModulaSpacing.xs)
+        XCTAssertGreaterThan(AccessoriesRegionLayout.pageHeight(modules, typeSize: .large),
+                             AccessoriesRegionLayout.pageHeight(quick, typeSize: .large))
+        XCTAssertGreaterThan(AccessoriesRegionLayout.pageHeight(quick, typeSize: .large),
+                             AccessoriesRegionLayout.pageHeight(tools, typeSize: .large))
+        // Without the rail, Quick is tallest and the region is shorter:
+        // the height follows the enabled pages, never a fixed detent.
+        let noRail = height([.init(itemCount: 3), quick, tools])
+        XCTAssertLessThan(noRail, stable)
+        XCTAssertEqual(noRail, ModulaSpacing.xs + 44 + ModulaSpacing.sm
+                       + AccessoriesRegionLayout.pageHeight(quick, typeSize: .large)
+                       + ModulaSpacing.xs)
+        // Larger type gets a taller region until the cap, then scrolls.
+        XCTAssertGreaterThan(height([modules, quick, tools], typeSize: .xxxLarge), stable)
+        XCTAssertEqual(height([modules, quick, tools], typeSize: .accessibility3),
+                       AccessoriesRegionLayout.contentCap(containerHeight: 800,
+                                                          bottomClearance: 74),
+                       "Accessibility sizes cap and scroll inside the one height")
+        // Landscape: capped, sharp app kept, and the header stays a row
+        // so the capped region still has room to scroll under it.
+        let landscape = height([modules, quick, tools], typeSize: .accessibility3,
+                               compact: true, container: 380)
+        XCTAssertEqual(landscape, AccessoriesRegionLayout.contentCap(
+            containerHeight: 380, bottomClearance: 74))
+        XCTAssertLessThan(
+            AccessoriesRegionLayout.headerHeight(contextCount: 3,
+                                                 typeSize: .accessibility3,
+                                                 compactHeight: true),
+            AccessoriesRegionLayout.headerHeight(contextCount: 3,
+                                                 typeSize: .accessibility3,
+                                                 compactHeight: false))
+        XCTAssertGreaterThan(landscape
+                             - AccessoriesRegionLayout.headerHeight(
+                                contextCount: 3, typeSize: .accessibility3,
+                                compactHeight: true), 80,
+                             "A pinned landscape header still leaves a scroll")
+        // One enabled context is its own tallest page.
+        XCTAssertEqual(height([tools]), ModulaSpacing.xs + 44 + ModulaSpacing.sm
+                       + AccessoriesRegionLayout.pageHeight(tools, typeSize: .large)
+                       + ModulaSpacing.xs)
+    }
+
+    func testPanelEdgeFadesShowOnlyWhereContentIsHidden() {
+        // A little blur, and only at an edge that still hides rows: the
+        // first and last rows rest fully readable, with no added inset.
+        XCTAssertEqual(FullBodyPanelEdgeFadeMetrics.height, 28)
+        XCTAssertFalse(FullBodyPanelEdgeFadeMetrics.showsTop(
+            contentOffsetY: 0, contentInsetTop: 0))
+        XCTAssertFalse(FullBodyPanelEdgeFadeMetrics.showsTop(
+            contentOffsetY: -59, contentInsetTop: 59),
+            "Resting under a safe-area inset is still the top")
+        XCTAssertTrue(FullBodyPanelEdgeFadeMetrics.showsTop(
+            contentOffsetY: 40, contentInsetTop: 0))
+        // Content longer than the frame: the bottom fade shows at rest
+        // (the sidebar's Builder row dissolves instead of clipping)
+        // and leaves at the end, bottom inset included.
+        XCTAssertTrue(FullBodyPanelEdgeFadeMetrics.showsBottom(
+            contentOffsetY: 0, containerHeight: 500,
+            contentHeight: 800, contentInsetBottom: 24))
+        XCTAssertFalse(FullBodyPanelEdgeFadeMetrics.showsBottom(
+            contentOffsetY: 324, containerHeight: 500,
+            contentHeight: 800, contentInsetBottom: 24))
+        XCTAssertFalse(FullBodyPanelEdgeFadeMetrics.showsBottom(
+            contentOffsetY: 0, containerHeight: 500,
+            contentHeight: 300, contentInsetBottom: 0),
+            "A list that fits is never washed")
+        // The shared ramp the fade masks with: full frost at the edge,
+        // nothing where it meets the rows, so there is no band or seam.
+        let stops = ModulaEdgeBlurRamp.materialStops()
+        XCTAssertEqual(stops.first?.opacity, 1)
+        XCTAssertEqual(stops.last?.opacity, 0)
+        XCTAssertEqual(stops.last?.location, 1)
+    }
     func testAccessoriesPagingHonoursEnabledContextsAndOrder() {
         XCTAssertEqual(AccessoriesRegionLayout.selected(.quick, in: [.quick, .modules]), .quick)
         XCTAssertEqual(AccessoriesRegionLayout.selected(nil, in: [.quick, .modules]), .quick,

@@ -982,11 +982,18 @@ struct AccessoryBarView: View {
 }
 
 /// Pure sizing for the blurred Accessories region, tested rather than
-/// hoped at. The region is only ever as tall as its content plus the
-/// chrome it rises behind plus one soft fade; the cap exists solely so
-/// accessibility Dynamic Type scrolls inside the blur instead of taking
-/// the whole screen (Andrei, 2026-12-13: "Blurred like the sidebar,
-/// search, etc" -- "But not full screen").
+/// hoped at. One stable height for every tab (Andrei, 2026-12-13,
+/// video-measured: "when I change the tabs... it resizes as well the
+/// height, which isn't right" -- the header and blur snapped 148 px
+/// Modules to Quick and 174 px Modules to Tools in one frame, because
+/// the height was the current page's measurement and the header sat
+/// inside the scroll, so a drag could scroll it away entirely). The
+/// height is now computed once from the tallest enabled page, the
+/// header is pinned outside the scroll, and a shorter page is simply
+/// top-aligned in the same region while a longer one scrolls inside
+/// it. The cap exists so accessibility Dynamic Type scrolls inside
+/// the blur instead of taking the whole screen (Andrei, 2026-12-13:
+/// "Blurred like the sidebar, search, etc" -- "But not full screen").
 enum AccessoriesRegionLayout {
     /// The progressive top fade: long enough that the frost melts into
     /// the sharp app with no readable edge, short enough that the app
@@ -1005,9 +1012,89 @@ enum AccessoriesRegionLayout {
         max(0, containerHeight - bottomClearance - fadeHeight - minimumSharpApp)
     }
 
-    static func visibleContentHeight(measured: CGFloat, containerHeight: CGFloat,
-                                     bottomClearance: CGFloat) -> CGFloat {
-        min(max(measured, 0), contentCap(containerHeight: containerHeight,
+    /// What one enabled page holds, as numbers the height can be
+    /// computed from before any page is drawn. Frozen by the panel at
+    /// open: a catalogue landing mid-open makes the Modules page
+    /// scroll, it never moves the header under a finger.
+    struct Page: Equatable {
+        var itemCount: Int
+        /// Prominent tiles lead their page (Quick's Search and Command
+        /// Centre), so a row is prominent while its first tile is.
+        var leadingProminentCount: Int = 0
+        var includesInstalledRail: Bool = false
+    }
+
+    /// The tiles' own minimums (96, prominent 108), with the room
+    /// their text actually takes as type grows past them. An estimate
+    /// only has to be tab-independent and close: anything taller
+    /// scrolls inside the one height rather than resizing it.
+    static func tileHeight(prominent: Bool, typeSize: DynamicTypeSize) -> CGFloat {
+        let base: CGFloat
+        if typeSize.isAccessibilitySize {
+            base = 148
+        } else if typeSize >= .xxxLarge {
+            base = 116
+        } else if typeSize >= .xxLarge {
+            base = 108
+        } else if typeSize >= .xLarge {
+            base = 102
+        } else {
+            base = 96
+        }
+        return prominent ? base + 12 : base
+    }
+
+    /// The pinned header: the 44 pt round buttons at ordinary sizes;
+    /// at accessibility sizes the buttons' row plus the stacked pager,
+    /// except in a compact-height container (landscape), where the
+    /// pager stays a row -- the width is there, and a stacked header
+    /// would take the whole capped region and leave nothing to scroll.
+    static func headerHeight(contextCount: Int, typeSize: DynamicTypeSize,
+                             compactHeight: Bool) -> CGFloat {
+        guard typeSize.isAccessibilitySize else { return ModulaLayout.minimumTouch }
+        let segment: CGFloat = 48
+        if compactHeight || contextCount <= 1 {
+            return compactHeight ? segment + 6
+                : ModulaLayout.minimumTouch + ModulaSpacing.xs + segment
+        }
+        let pager = CGFloat(contextCount) * segment
+            + CGFloat(contextCount - 1) * ModulaSpacing.hairline + 6
+        return ModulaLayout.minimumTouch + ModulaSpacing.xs + pager
+    }
+
+    static func pageHeight(_ page: Page, typeSize: DynamicTypeSize) -> CGFloat {
+        let columns = typeSize.isAccessibilitySize ? 1 : 2
+        var rows: [CGFloat] = []
+        var index = 0
+        while index < page.itemCount {
+            rows.append(tileHeight(prominent: index < page.leadingProminentCount,
+                                   typeSize: typeSize))
+            index += columns
+        }
+        if page.includesInstalledRail {
+            // 52 pt artwork, its name, and the rail's own padding.
+            rows.append(52 + 5 + (typeSize.isAccessibilitySize ? 28 : 14)
+                        + 2 * ModulaSpacing.xs)
+        }
+        guard !rows.isEmpty else { return 0 }
+        return rows.reduce(0, +) + CGFloat(rows.count - 1) * ModulaSpacing.sm
+    }
+
+    /// The one height, for a given viewport and Dynamic Type: top
+    /// padding, the pinned header, the tallest enabled page and the
+    /// scroll's bottom padding, capped so the fade and a strip of
+    /// sharp app always stay above it. The current tab is not an
+    /// input, so no tab change can resize it.
+    static func stableContentHeight(pages: [Page], contextCount: Int,
+                                    typeSize: DynamicTypeSize, compactHeight: Bool,
+                                    containerHeight: CGFloat,
+                                    bottomClearance: CGFloat) -> CGFloat {
+        let tallest = pages.map { pageHeight($0, typeSize: typeSize) }.max() ?? 0
+        let preferred = ModulaSpacing.xs
+            + headerHeight(contextCount: contextCount, typeSize: typeSize,
+                           compactHeight: compactHeight)
+            + ModulaSpacing.sm + tallest + ModulaSpacing.xs
+        return min(preferred, contentCap(containerHeight: containerHeight,
                                          bottomClearance: bottomClearance))
     }
 
@@ -1094,9 +1181,14 @@ enum AccessoriesRegionLayout {
 /// frame is flexible up to its cap, and the bottom-anchored shell
 /// proposed the whole screen, so the frame always took the full 60%
 /// and centred the shorter stack in it -- dead space above and below,
-/// whatever the contexts held. Here the content is measured and the
-/// region is built from that measurement, so there is no height for
-/// dead air to live in.
+/// whatever the contexts held. Measuring the current page fixed the
+/// dead air and brought the next fault (Andrei's video, same day):
+/// every tab had its own height, so the header and blur snapped, and
+/// the header inside the scroll could be dragged away. Now the
+/// height is computed once from the tallest enabled page
+/// (`AccessoriesRegionLayout.stableContentHeight`), the header is
+/// pinned above the scroll, and pages are top-aligned inside it --
+/// no screen fraction, no centring, no resize.
 ///
 /// One header, and it does something: the segmented control pages
 /// between the enabled contexts in the user's order (the old header
@@ -1132,14 +1224,17 @@ struct AccessoryBarPanel: View {
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @AccessibilityFocusState private var headerFocused: Bool
-    /// Measured composed content, rounded and guarded: the region's
-    /// height is this number, never a screen fraction.
-    @State private var measuredContent: CGFloat = 0
+    /// The enabled pages as they stood at open, frozen so data
+    /// landing mid-open (the catalogue, an install) makes a page
+    /// scroll instead of moving the header. Viewport and Dynamic
+    /// Type are not frozen: a rotation re-caps the same pages.
+    @State private var frozenPages: [AccessoriesRegionLayout.Page]?
 
     private var chrome: AccessoryChrome { AccessoryChrome(scheme: scheme, contrast: contrast) }
     private var reduceTransparency: Bool {
@@ -1151,10 +1246,29 @@ struct AccessoryBarPanel: View {
     private var accent: Color {
         TabBarCustomization.shared.tint(for: .accessories).color ?? app.appearance.liveAccent
     }
+    /// Accessibility sizes stack the pager, except in a compact-height
+    /// container (landscape), where the width is there and a stacked
+    /// header would take the whole capped region.
+    private var stacksHeader: Bool {
+        dynamicTypeSize.isAccessibilitySize && verticalSizeClass != .compact
+    }
+    private var livePages: [AccessoriesRegionLayout.Page] {
+        contexts.map { context in
+            let items = ShellAccessoryActions.items(context: context, route: route, app: app)
+            return AccessoriesRegionLayout.Page(
+                itemCount: items.count,
+                leadingProminentCount: context == .quick
+                    ? items.filter { $0.id == "search" || $0.id == "command" }.count : 0,
+                includesInstalledRail: context == .modules && catalogueKnown && !installed.isEmpty)
+        }
+    }
+    /// The one height every tab shares. The current tab is not an
+    /// input, so paging can never resize the region or move the header.
     private var visibleContent: CGFloat {
-        AccessoriesRegionLayout.visibleContentHeight(
-            measured: measuredContent, containerHeight: containerHeight,
-            bottomClearance: bottomClearance)
+        AccessoriesRegionLayout.stableContentHeight(
+            pages: frozenPages ?? livePages, contextCount: contexts.count,
+            typeSize: dynamicTypeSize, compactHeight: verticalSizeClass == .compact,
+            containerHeight: containerHeight, bottomClearance: bottomClearance)
     }
     private var installed: [CatalogueProduct] {
         app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.moduleId) }
@@ -1184,14 +1298,10 @@ struct AccessoryBarPanel: View {
             // arrives the full-body way: a modest rise, faded and
             // blurred, then sharp -- direction from the content, never
             // a travelling slab. Reduce Motion keeps only the fade.
-            ScrollView {
-                content
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        let rounded = height.rounded()
-                        if measuredContent != rounded { measuredContent = rounded }
-                    }
-            }
-            .scrollBounceBehavior(.basedOnSize)
+            // One fixed frame for every tab: the header is pinned in
+            // it and only the page scrolls, so the entrance offset is
+            // the last time the header ever moves.
+            content
             .frame(height: max(visibleContent, 1))
             .padding(.bottom, bottomClearance)
             .offset(y: reduceMotion ? 0 : FullBodyPanelMath.contentOffset(progress: progress, edge: .bottom))
@@ -1207,11 +1317,13 @@ struct AccessoryBarPanel: View {
         .accessibilityLabel(contexts.map(\.title).joined(separator: ", "))
         .accessibilityIdentifier("tab.accessory.panel")
         .accessibilityAction(.escape) { onClose() }
-        .onAppear { headerFocused = true }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: current)
+        .onAppear {
+            if frozenPages == nil { frozenPages = livePages }
+            headerFocused = true
+        }
     }
 
-    /// The shared full-body frost, bottom-anchored and content-sized,
+    /// The shared full-body frost, bottom-anchored and one stable height,
     /// masked by the shared progressive ramp. Reduce Transparency is
     /// the backdrop's own opaque exact-theme canvas; the mask still
     /// softens its top, so the region is solid where the controls are
@@ -1238,23 +1350,41 @@ struct AccessoryBarPanel: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            // Pinned, outside the scroll: it never moves on a tab
+            // change and can never be scrolled away (both, in Andrei's
+            // video, while it sat inside the measured scroll).
             header
-            page
-                .id(current)
-                .transition(reduceMotion ? .opacity
-                            : .opacity.combined(with: .offset(y: 8)))
+            ScrollView {
+                page
+                    .padding(.bottom, ModulaSpacing.xs)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            // The panel family's little edge fades: a page longer than
+            // the one height dissolves under the pinned header rather
+            // than hard-clipping, and rests readable at both ends.
+            .fullBodyPanelEdgeFades()
+            // A fresh scroll per tab, top-aligned: no page inherits
+            // another's offset, and a shorter page sits at the top of
+            // the same region, never centred in dead air.
+            .id(current)
+            .transition(.opacity)
         }
         .padding(.horizontal, ModulaSpacing.md)
         .padding(.top, ModulaSpacing.xs)
         .frame(maxWidth: ShellTabBarMetrics.accessoryMaximumWidth)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // The page crossfade only. The frame around this is the one
+        // stable height, identical for every tab, so there is no
+        // resize for an animation to play.
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: current)
     }
 
     // MARK: Header -- one segmented pager, customise, close
 
     private var header: some View {
         Group {
-            if dynamicTypeSize.isAccessibilitySize {
+            if stacksHeader {
                 // Three segments plus two 44 pt buttons in one row
                 // compress and truncate at accessibility sizes, so
                 // the buttons keep their row and the pager stacks
@@ -1326,7 +1456,7 @@ struct AccessoryBarPanel: View {
                 accessibilityLabel: "Accessories context",
                 identifier: { "tab.accessory.panel.context.\($0.rawValue)" })
                 .withoutSelectionHaptic()
-            if dynamicTypeSize.isAccessibilitySize {
+            if stacksHeader {
                 control.stacked()
             } else {
                 control
@@ -1393,11 +1523,10 @@ struct AccessoryBarPanel: View {
         }
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             // Eager rows, never a LazyVGrid: there are at most four
-            // tiles, and the region's height IS this content's
-            // measured height -- a lazy grid inside a not-yet-sized
-            // scroll view realises and estimates, which is exactly
-            // how a first frame flashes or jumps. Eager rows measure
-            // true on the first layout. An odd last tile takes its
+            // tiles, and a lazy grid realising and estimating inside
+            // the fixed scroll is exactly how a first frame flashes.
+            // Eager rows are true on the first layout. An odd last
+            // tile takes its
             // row; one column at accessibility sizes.
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(alignment: .top, spacing: ModulaSpacing.sm) {
@@ -2383,6 +2512,11 @@ struct InstalledModulesPanel: View {
                 }
                 .fullBodyPanelScroll()
                 .scrollDismissesKeyboard(.immediately)
+                // The panel family's little edge fades, dock-hosted
+                // only: the launcher dissolves under the fixed header
+                // and the identity footer instead of hard-clipping.
+                // The central sheet keeps its own presentation.
+                .fullBodyPanelEdgeFades(enabled: dockState != nil)
                 // Fixed below the scroll, dock-hosted only: who you are and
                 // Settings, hairline only, the frost continuing through.
                 // The central sheet keeps its toolbar and no footer; signed

@@ -463,7 +463,15 @@ struct ShellSidebarView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
-            .modulaSoftScrollEdge()
+            // A little progressive blur top and bottom (Andrei,
+            // 2026-12-13): the panel's own exact-theme frost, not the
+            // untintable system soft edge, so rows dissolve under the
+            // fixed header and footer instead of hard-clipping -- the
+            // Builder row was cut in half behind the footer. Each fade
+            // shows only while content is hidden beyond its edge, so
+            // the first and last rows rest fully readable and nothing
+            // about the layout or insets moves.
+            .fullBodyPanelEdgeFades()
 
             footer
                 .padding(.horizontal, ModulaLayout.contentInset)
