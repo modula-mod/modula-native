@@ -365,7 +365,10 @@ struct SpatialSheetBackground<S: Shape>: View {
 /// and the fields inside it carry the glass. Reduce Transparency gets the
 /// opaque canvas; increased contrast a thicker material and stronger wash;
 /// Appearance glass intensity thins or thickens the frost.
-private struct FullBodyPanelBackdrop: View {
+// Internal, not private, since 2026-12-13: the Accessories blurred
+// region reuses this exact frost (content-sized and ramp-masked there,
+// never a lookalike). Nothing about the full-body panels changed.
+struct FullBodyPanelBackdrop: View {
     let reduceTransparency: Bool
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme

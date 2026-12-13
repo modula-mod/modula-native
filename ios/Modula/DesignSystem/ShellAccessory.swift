@@ -586,8 +586,8 @@ private final class TabAccessoryPlatterHook: UIView {
 // tray hidden behind a Home long-press — and Andrei noticed it missing
 // within the hour. This layer is part of Modula's home and must be seen:
 // a slim glass capsule above the tab capsule showing one real context at
-// a time, expandable into an anchored panel where every enabled context
-// is visible at once. Glass only inside the shapes themselves; nothing
+// a time, expandable into a bottom-anchored blurred region that pages
+// between the enabled contexts. Glass only inside the shapes themselves; nothing
 // behind or below them, and the full-body Search/Modules frost is a
 // different tier this file does not touch.
 
@@ -981,167 +981,485 @@ struct AccessoryBarView: View {
     }
 }
 
-/// The tray, grown up: every enabled context visible at once, in the
-/// user's order, as plain rows under small muted labels — the frosted
-/// panels' content language at anchored scale. No page dots, no scrim,
-/// no footer promises (there is no verified deep link to Custom
-/// navigation in code, so customisation lives in Settings alone).
+/// Pure sizing for the blurred Accessories region, tested rather than
+/// hoped at. The region is only ever as tall as its content plus the
+/// chrome it rises behind plus one soft fade; the cap exists solely so
+/// accessibility Dynamic Type scrolls inside the blur instead of taking
+/// the whole screen (Andrei, 2026-12-13: "Blurred like the sidebar,
+/// search, etc" -- "But not full screen").
+enum AccessoriesRegionLayout {
+    /// The progressive top fade: long enough that the frost melts into
+    /// the sharp app with no readable edge, short enough that the app
+    /// above a compact page is plainly still there.
+    static let fadeHeight: CGFloat = 64
+    /// Sharp app always left above the fade, even at the largest type.
+    static let minimumSharpApp: CGFloat = 72
+
+    /// Tallest the composed content may be before it scrolls. Never the
+    /// screen: the fade and a strip of sharp app stay above it, and the
+    /// tab bar it rises from stays below it.
+    static func contentCap(containerHeight: CGFloat, bottomClearance: CGFloat) -> CGFloat {
+        max(160, containerHeight - bottomClearance - fadeHeight - minimumSharpApp)
+    }
+
+    static func visibleContentHeight(measured: CGFloat, containerHeight: CGFloat,
+                                     bottomClearance: CGFloat) -> CGFloat {
+        min(max(measured, 0), contentCap(containerHeight: containerHeight,
+                                         bottomClearance: bottomClearance))
+    }
+
+    /// Fraction of the blurred region (from the bottom) held at full
+    /// frost before `ModulaEdgeBlurRamp` plays the fade over the rest.
+    /// The ramp itself caps the hold at 0.95, so a very tall region
+    /// fades over slightly more than `fadeHeight` rather than ending
+    /// in a hard edge.
+    static func solidFraction(contentHeight: CGFloat, bottomClearance: CGFloat,
+                              bottomInset: CGFloat) -> CGFloat {
+        let solid = contentHeight + bottomClearance + bottomInset
+        let total = solid + fadeHeight
+        guard total > 0 else { return 0 }
+        return solid / total
+    }
+
+    static func regionHeight(contentHeight: CGFloat, bottomClearance: CGFloat,
+                             bottomInset: CGFloat) -> CGFloat {
+        contentHeight + bottomClearance + bottomInset + fadeHeight
+    }
+
+    /// The page actually shown: the requested context while it is still
+    /// enabled for this route, otherwise the first enabled one (order
+    /// is the default, exactly as the resting bar resolves it).
+    static func selected(_ requested: AccessoryBarContext?,
+                         in contexts: [AccessoryBarContext]) -> AccessoryBarContext? {
+        if let requested, contexts.contains(requested) { return requested }
+        return contexts.first
+    }
+
+    /// One honest live line for a tile, or none. A count is said only
+    /// when the store behind it has actually loaded; zero drafts and an
+    /// unloaded catalogue say nothing rather than filler.
+    static func detail(actionID: String, catalogueLoaded: Bool, installedCount: Int,
+                       updateCount: Int, draftCount: Int) -> String? {
+        switch actionID {
+        case "installed":
+            return catalogueLoaded ? "\(installedCount) installed" : nil
+        case "updates":
+            guard catalogueLoaded else { return nil }
+            if updateCount > 0 { return updateCount == 1 ? "1 available" : "\(updateCount) available" }
+            return installedCount > 0 ? "Up to date" : nil
+        case "drafts":
+            return draftCount > 0 ? (draftCount == 1 ? "1 draft" : "\(draftCount) drafts") : nil
+        default:
+            return nil
+        }
+    }
+}
+
+/// Accessories, open: not a card at all (Andrei, 2026-12-13, looking at
+/// the pale slab this replaces: "Can you enhance this one? ... And how
+/// about to make it blurred? And not a panel? ... Blurred like the
+/// sidebar, search, etc" -- "But not full screen").
+///
+/// The material is the full-body family's own, reused, not a lookalike:
+/// `FullBodyPanelBackdrop` (system material by Glass Intensity, exact-
+/// theme canvas wash from the live palette, thicker under increased
+/// contrast, opaque canvas under Reduce Transparency), masked by
+/// `ModulaEdgeBlurRamp` -- the #708 progressive ramp -- held at full
+/// frost over the content and melting out over one soft fade at the
+/// top. No stroke, shadow, rounded corners, grabber or detent; the
+/// region bleeds to both screen edges and behind the tab bar, and the
+/// app above the fade stays visible and sharp. Liquid Glass is only on
+/// the controls themselves -- the segmented header, the tiles, the
+/// round buttons -- through the shared `modulaGlass` kit, the way the
+/// Search and Modules panels carry it.
+///
+/// Why the old card was mostly dead air: its content sat in
+/// `ViewThatFits { sections; ScrollView { sections } }` under
+/// `.frame(maxHeight: UIScreen.main.bounds.height * 0.6)`. A maxHeight
+/// frame is flexible up to its cap, and the bottom-anchored shell
+/// proposed the whole screen, so the frame always took the full 60%
+/// and centred the shorter stack in it -- dead space above and below,
+/// whatever the contexts held. Here the content is measured and the
+/// region is built from that measurement, so there is no height for
+/// dead air to live in.
+///
+/// One header, and it does something: the segmented control pages
+/// between the enabled contexts in the user's order (the old header
+/// named the contexts and then repeated them as section titles over
+/// every action at once). The tab bar stays cleanly present in front
+/// of the blur -- this rose from the accessory capsule directly above
+/// it, so hiding the bar would move the one fixed point the gesture
+/// started from; the frost runs behind the capsule instead, so the
+/// two read as one growing surface with no sliver of sharp content
+/// between them.
 struct AccessoryBarPanel: View {
     let route: AppRoute
     let contexts: [AccessoryBarContext]
     let current: AccessoryBarContext
-    /// Sets the bar's context and closes: the panel is also the visible,
-    /// tappable way to change context, no swipe required.
+    /// Safe-area height the content must clear: the tab capsule, its
+    /// offset, the gap, and the acting-as pill while one is shown.
+    let bottomClearance: CGFloat
+    let containerHeight: CGFloat
+    let bottomInset: CGFloat
+    /// 0 = sharp app alone, 1 = frost settled. The full-body panels'
+    /// one progress number, so backdrop, fade, offset and de-blur can
+    /// never drift apart.
+    let progress: CGFloat
+    /// Pages the region and sets the resting bar's context. Unlike the
+    /// old card it does not close: the segment is a pager now, and the
+    /// chevron, a swipe down and the sharp app above are the closes.
     let onSelectContext: (AccessoryBarContext) -> Void
     let onClose: () -> Void
-    /// Collapses to resting before the row's action runs, so an anchored
-    /// panel never sits under Search's or the Dock's frost, and Refresh
-    /// never leaves a panel open over refreshing content.
+    /// Collapses before the tile's action runs, so the frost never sits
+    /// under Search's or the Dock's own, and Refresh never leaves a
+    /// region open over refreshing content.
     let onAction: (@MainActor () -> Void) -> Void
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @AccessibilityFocusState private var headerFocused: Bool
+    @Namespace private var segmentThumb
+    /// Measured composed content, rounded and guarded: the region's
+    /// height is this number, never a screen fraction.
+    @State private var measuredContent: CGFloat = 0
 
     private var chrome: AccessoryChrome { AccessoryChrome(scheme: scheme, contrast: contrast) }
+    private var reduceTransparency: Bool {
+        systemReduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
+    }
+    /// The Accessories tab's own Custom navigation tint while the user
+    /// chose one, otherwise the live accent -- honoured live, like the
+    /// capsule below.
+    private var accent: Color {
+        TabBarCustomization.shared.tint(for: .accessories).color ?? app.appearance.liveAccent
+    }
+    private var visibleContent: CGFloat {
+        AccessoriesRegionLayout.visibleContentHeight(
+            measured: measuredContent, containerHeight: containerHeight,
+            bottomClearance: bottomClearance)
+    }
+    private var installed: [CatalogueProduct] {
+        app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.moduleId) }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Rectangle()
-                .fill(chrome.hairline)
-                .frame(height: 0.5)
-                .accessibilityHidden(true)
-            // Content-driven, capped at 60% of the screen with internal
-            // scrolling beyond: the plain stack when it fits, the same
-            // stack scrolling when it does not.
-            ViewThatFits(in: .vertical) {
-                sections
-                ScrollView { sections }
+        ZStack(alignment: .bottom) {
+            frost
+            // The composed block, low and tight above the capsule. It
+            // arrives the full-body way: a modest rise, faded and
+            // blurred, then sharp -- direction from the content, never
+            // a travelling slab. Reduce Motion keeps only the fade.
+            ScrollView {
+                content
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        let rounded = height.rounded()
+                        if measuredContent != rounded { measuredContent = rounded }
+                    }
             }
-            .frame(maxHeight: UIScreen.main.bounds.height * 0.6)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: max(visibleContent, 1))
+            .padding(.bottom, bottomClearance)
+            .offset(y: reduceMotion ? 0 : FullBodyPanelMath.contentOffset(progress: progress, edge: .bottom))
+            .blur(radius: reduceMotion ? 0 : FullBodyPanelMath.contentBlurRadius(progress: progress))
+            .opacity(FullBodyPanelMath.contentOpacity(progress: progress))
         }
-        .padding(.horizontal, ModulaSpacing.md)
-        .padding(.vertical, ModulaSpacing.sm)
-        .frame(maxWidth: ShellTabBarMetrics.accessoryMaximumWidth)
-        .modulaChromePanel(in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(contexts.map(\.title).joined(separator: ", "))
         .accessibilityIdentifier("tab.accessory.panel")
         .accessibilityAction(.escape) { onClose() }
         .onAppear { headerFocused = true }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: current)
     }
 
+    /// The shared full-body frost, bottom-anchored and content-sized,
+    /// masked by the shared progressive ramp. Reduce Transparency is
+    /// the backdrop's own opaque exact-theme canvas; the mask still
+    /// softens its top, so the region is solid where the controls are
+    /// and melts rather than ending in a ruled line.
+    private var frost: some View {
+        let solid = AccessoriesRegionLayout.solidFraction(
+            contentHeight: visibleContent, bottomClearance: bottomClearance,
+            bottomInset: bottomInset)
+        let stops = ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.materialStops(), solid: solid)
+        return FullBodyPanelBackdrop(reduceTransparency: reduceTransparency)
+            .frame(height: AccessoriesRegionLayout.regionHeight(
+                contentHeight: visibleContent, bottomClearance: bottomClearance,
+                bottomInset: bottomInset))
+            .mask {
+                LinearGradient(
+                    stops: stops.map { Gradient.Stop(color: .black.opacity($0.opacity), location: $0.location) },
+                    startPoint: .bottom, endPoint: .top)
+            }
+            .opacity(FullBodyPanelMath.backdropOpacity(progress: progress))
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            header
+            page
+                .id(current)
+                .transition(reduceMotion ? .opacity
+                            : .opacity.combined(with: .offset(y: 8)))
+        }
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.top, ModulaSpacing.xs)
+        .frame(maxWidth: ShellTabBarMetrics.accessoryMaximumWidth)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Header -- one segmented pager, customise, close
+
     private var header: some View {
-        HStack(spacing: ModulaSpacing.md) {
-            ForEach(contexts) { context in
-                Button {
-                    onSelectContext(context)
-                } label: {
-                    HStack(spacing: 5) {
-                        if context == current {
-                            Image(systemName: context.symbol)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(app.appearance.liveAccent)
-                        }
-                        Text(context.title)
-                            .font(.subheadline.weight(context == current ? .semibold : .medium))
-                            .foregroundStyle(context == current ? Color.primary : chrome.unselected)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+        HStack(spacing: ModulaSpacing.xs) {
+            if contexts.count > 1 {
+                HStack(spacing: 2) {
+                    ForEach(contexts) { context in
+                        segment(context)
                     }
-                    .frame(minHeight: ModulaLayout.minimumTouch)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
-                .accessibilityLabel("\(context.title) context")
-                .accessibilityAddTraits(context == current ? [.isSelected] : [])
-                .accessibilityIdentifier("tab.accessory.panel.context.\(context.rawValue)")
+                .padding(3)
+                .modulaGlass(in: Capsule(), interactive: false)
+            } else if let only = contexts.first {
+                // One enabled context is not a pager: its name, plainly,
+                // in the same place the segments would be.
+                HStack(spacing: 6) {
+                    Image(systemName: only.symbol)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(accent)
+                    Text(only.title)
+                        .font(.subheadline.weight(.semibold))
+                }
+                .padding(.horizontal, ModulaSpacing.sm)
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(only.title) context")
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("tab.accessory.panel.context.\(only.rawValue)")
             }
             Spacer(minLength: 4)
-            Button {
-                onClose()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(chrome.unselected)
-                    .frame(width: 30, height: 30)
-                    .background(chrome.softCircle, in: Circle())
-                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                    .contentShape(Rectangle())
+            roundButton(symbol: "slider.horizontal.3", label: "Custom navigation",
+                        identifier: "tab.accessory.panel.customise") {
+                // The real Settings route, registered and implemented
+                // (SettingsRegistry: appearance tabBar). The old card
+                // claimed no verified deep link existed; it does.
+                onAction { app.navigation.open(.settings(.appearance(.tabBar))) }
             }
-            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
-            .accessibilityLabel("Hide tools")
-            .accessibilityIdentifier("tab.accessory.panel.close")
-            .accessibilityFocused($headerFocused)
+            roundButton(symbol: "chevron.down", label: "Hide tools",
+                        identifier: "tab.accessory.panel.close", action: onClose)
+                .accessibilityFocused($headerFocused)
         }
         .contentShape(Rectangle())
-        // High priority for the bar's reason: a flick down commits at
-        // 14 pt, inside a context name or the close chevron, and a
-        // simultaneous drag would also tap the button it ends in. Once
-        // the drag recognises it owns the touch — committed it closes
-        // only, under commit it does nothing — and a touch under the
-        // recognition distance stays the button's plain tap.
+        // High priority for the bar's reason: a flick commits at 14 pt,
+        // inside a segment or a round button, and a simultaneous drag
+        // would also tap the button it ends in. Down closes; sideways
+        // pages one context, the resting bar's own arbitration and
+        // no-wrap rule. The header only: tile and scroll drags below
+        // are never re-decided.
         .highPriorityGesture(
             DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
                 .onEnded { value in
                     if AccessoryBarGesture.closesPanel(translation: value.translation,
                                                        velocity: value.velocity) {
                         onClose()
+                    } else if case .switchContext(let step) = AccessoryBarGesture.outcome(
+                        translation: value.translation, velocity: value.velocity),
+                        let next = AccessoryBarCustomization.neighbour(
+                            of: current, step: step, in: contexts) {
+                        onSelectContext(next)
                     }
                 }
         )
     }
 
-    private var sections: some View {
+    private func segment(_ context: AccessoryBarContext) -> some View {
+        let selected = context == current
+        return Button {
+            onSelectContext(context)
+        } label: {
+            HStack(spacing: 5) {
+                if selected {
+                    Image(systemName: context.symbol)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(accent)
+                }
+                Text(context.title)
+                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.primary : chrome.unselected)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, ModulaSpacing.sm)
+            .frame(minHeight: ModulaLayout.minimumTouch - 6)
+            .background {
+                if selected {
+                    Capsule()
+                        .fill(chrome.softCircle)
+                        .matchedGeometryEffect(id: "accessories-segment", in: segmentThumb)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+        .accessibilityLabel("\(context.title) context")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityIdentifier("tab.accessory.panel.context.\(context.rawValue)")
+    }
+
+    private func roundButton(symbol: String, label: String, identifier: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(chrome.unselected)
+                .frame(width: 36, height: 36)
+                .modulaGlass(in: Circle(), interactive: true)
+                .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+
+    // MARK: The page -- glass tiles, real lines only
+
+    @ViewBuilder
+    private var page: some View {
+        let items = ShellAccessoryActions.items(context: current, route: route, app: app)
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            ForEach(contexts) { context in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(context.title.uppercased())
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, ModulaSpacing.xs)
-                        .accessibilityAddTraits(.isHeader)
-                    // Two columns where the labels genuinely fit (155 pt a
-                    // cell at 375 pt); one column at accessibility sizes,
-                    // rows growing, never compressing below target height.
-                    LazyVGrid(
-                        columns: Array(
-                            repeating: GridItem(.flexible(), spacing: ModulaSpacing.sm),
-                            count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
-                        alignment: .leading, spacing: 0
-                    ) {
-                        ForEach(ShellAccessoryActions.items(context: context, route: route, app: app)) { item in
-                            Button {
-                                onAction(item.run)
-                            } label: {
-                                HStack(spacing: ModulaSpacing.xs) {
-                                    Image(systemName: item.symbol)
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(Color.primary)
-                                        .frame(width: 28, height: 28)
-                                        .background(chrome.softCircle, in: Circle())
-                                    Text(item.title)
-                                        .font(.callout.weight(.medium))
-                                        .foregroundStyle(Color.primary)
-                                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                                        .minimumScaleFactor(0.85)
-                                    Spacer(minLength: 0)
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 48)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
-                            .accessibilityLabel(item.title)
-                            .accessibilityIdentifier(item.accessibilityIdentifier)
-                        }
+            LazyVGrid(
+                columns: Array(
+                    repeating: GridItem(.flexible(), spacing: ModulaSpacing.sm),
+                    count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
+                alignment: .leading, spacing: ModulaSpacing.sm
+            ) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    tile(item)
+                        // An odd last tile takes the row rather than
+                        // leaving a hole beside it.
+                        .gridCellColumns(
+                            !dynamicTypeSize.isAccessibilitySize
+                                && items.count % 2 == 1 && index == items.count - 1 ? 2 : 1)
+                }
+            }
+            if current == .modules, !installed.isEmpty {
+                installedRail
+            }
+        }
+    }
+
+    /// Icon-chip colour per action, from the Custom navigation tint
+    /// palette's own system colours -- colour with a job (the tiles are
+    /// findable at a glance), not a rainbow skin. Search and Command
+    /// Centre carry the user's accent: they are Quick's doors to
+    /// everything else, and they sit first and largest in its grid.
+    private func chipColor(_ item: ShellAccessoryActions.Item) -> Color {
+        switch item.id {
+        case "search", "command": accent
+        case "hub": Color(uiColor: .systemIndigo)
+        case "installed": Color(uiColor: .systemTeal)
+        case "updates": Color(uiColor: .systemOrange)
+        case "feeds": Color(uiColor: .systemBlue)
+        case "summary": Color(uiColor: .systemPurple)
+        case "refresh": Color(uiColor: .systemGreen)
+        case "saved": Color(uiColor: .systemPink)
+        case "drafts": Color(uiColor: .systemMint)
+        default: accent
+        }
+    }
+
+    private func tile(_ item: ShellAccessoryActions.Item) -> some View {
+        let detail = AccessoriesRegionLayout.detail(
+            actionID: item.id,
+            catalogueLoaded: app.catalogue.loaded && app.auth.isSignedIn,
+            installedCount: installed.count,
+            updateCount: installed.filter {
+                ProductHubCatalogue.hasUpdate($0, installations: app.catalogue.installations)
+            }.count,
+            draftCount: app.drafts.posts.count + app.drafts.stories.count)
+        let prominent = current == .quick && (item.id == "search" || item.id == "command")
+        return Button {
+            onAction(item.run)
+        } label: {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: prominent ? 19 : 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: prominent ? 42 : 38, height: prominent ? 42 : 38)
+                    .background(
+                        LinearGradient(colors: [chipColor(item), chipColor(item).opacity(0.78)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .minimumScaleFactor(0.85)
+                    if let detail {
+                        Text(detail)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
             }
+            .padding(ModulaSpacing.sm)
+            .frame(maxWidth: .infinity, minHeight: prominent ? 108 : 96, alignment: .topLeading)
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous),
+                         interactive: true)
         }
-        .padding(.bottom, ModulaSpacing.xxs)
+        .buttonStyle(ModulaPressStyle(haptic: nil))
+        .accessibilityLabel(detail.map { "\(item.title), \($0)" } ?? item.title)
+        .accessibilityIdentifier(item.accessibilityIdentifier)
+    }
+
+    /// The installed things themselves, real icons, opening through
+    /// the Dock's one guarded choke point (`openInstalledModule`:
+    /// runnable and cached launches, a downloaded panel opens its
+    /// fail-closed surface, anything else lands on its Product Hub
+    /// page). Absent entirely while nothing is installed -- no empty
+    /// shelf, and no separate panels section to be empty in.
+    private var installedRail: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: ModulaSpacing.sm) {
+                ForEach(installed) { product in
+                    Button {
+                        onAction {
+                            app.openInstalledModule(product.moduleId)
+                            HapticEngine.shared.play(.navigation)
+                        }
+                    } label: {
+                        VStack(spacing: 5) {
+                            ProductArtwork(product: product, size: 52)
+                            Text(product.name)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(Color.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .frame(width: 68)
+                        .padding(.vertical, ModulaSpacing.xs)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ModulaPressStyle(haptic: nil))
+                    .accessibilityLabel(product.name)
+                    .accessibilityHint("Opens \(product.name)")
+                    .accessibilityIdentifier("tab.accessory.panel.installed.\(product.moduleId)")
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 }
 
