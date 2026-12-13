@@ -171,4 +171,36 @@ final class ResidentWearablesTests: XCTestCase {
         _ = allowed
         XCTAssertEqual(WearableMotion(time: 999, animated: false).t, 0)
     }
+
+    /// Studio browse: search and sort over fitting pieces only, and
+    /// looks that never invent a body part.
+    func testWardrobeBrowseAndLooksStayHonest() {
+        let wisp = ResidentWearablesCatalogue.items(family: "wispDrop")
+        XCTAssertTrue(MolibooWardrobeBrowse.shown(
+            wisp, query: "boots", sort: .catalogue, wornIDs: []).isEmpty,
+            "search cannot surface what the fit table refused")
+        XCTAssertEqual(MolibooWardrobeBrowse.shown(
+            wisp, query: "moon", sort: .catalogue, wornIDs: []).map(\.id),
+            ["lantern-moon-circlet"])
+        let worn = MolibooWardrobeBrowse.shown(
+            wisp, query: "", sort: .wornFirst, wornIDs: ["firefly-aura"])
+        XCTAssertEqual(worn.first?.id, "firefly-aura")
+        XCTAssertEqual(worn.count, wisp.count)
+        let byName = MolibooWardrobeBrowse.shown(wisp, query: "", sort: .name, wornIDs: [])
+        XCTAssertEqual(byName.map(\.name), byName.map(\.name).sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending })
+
+        for family in ["floatingBlob", "spriteWinged", "wispDrop", "cub"] {
+            for look in MolibooWardrobeBrowse.looks(family: family) {
+                XCTAssertGreaterThanOrEqual(look.outfit.items.count, 2, "\(family) \(look.id)")
+                XCTAssertEqual(look.outfit, look.outfit.sanitised(family: family),
+                               "\(family) \(look.id) is fitting by construction")
+            }
+        }
+        XCTAssertFalse(MolibooWardrobeBrowse.looks(family: "wispDrop")
+            .contains { $0.id == "explorer" }, "no scarf, satchel or lantern for a wisp")
+        XCTAssertTrue(MolibooWardrobeBrowse.looks(family: "cub")
+            .first { $0.id == "explorer" }?.outfit.items[.feet] == "cub-explorer-boots")
+        XCTAssertTrue(MolibooWardrobeBrowse.looks(family: "unknown").isEmpty)
+    }
 }

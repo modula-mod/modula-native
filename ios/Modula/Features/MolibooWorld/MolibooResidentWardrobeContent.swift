@@ -1,16 +1,117 @@
 import SwiftUI
 
-// The resident wardrobe's real content (wearables V2A, 2026-12-13).
-// SwiftUI only, explicit values in and callbacks out: the app wraps this
-// in its scrolling Studio screen with navigation and the certificate, and
-// the Mac actual-render harness renders this identical view. No store,
-// account, haptics or UIKit is read here.
+// The resident wardrobe's real content (wearables V2A, 2026-12-13;
+// Studio overhaul the same day). SwiftUI only, explicit values in and
+// callbacks out: the app wraps this in its scrolling Studio screen with
+// navigation and the certificate, and the Mac actual-render harness
+// renders this identical view. No store, account, haptics or UIKit is
+// read here.
 //
 // Fitting items only, ever: a wisp never sees boots or a hand lantern, a
 // sprite never sees a cape over its wings, a floater never sees feet.
 // Every card previews the piece on this Moliboo through the same rig
 // renderer, not a floating icon that can drift from what is worn. All ten
-// pieces are free and cosmetic; there is no shop, price, rarity or stat.
+// pieces are free and cosmetic; there is no shop, price, rarity or stat,
+// and the server wardrobe catalogue is not landed, so nothing here
+// claims an account inventory. The painted language (soft category
+// tiles, rich cards, a dressed live preview) is Modula's own; no
+// mockup name, number, price or edition came with it.
+
+/// A look: real fitting pieces worn together, never a bundle for sale.
+/// Sanitised against the live fit table, so a wisp's Starlight is the
+/// circlet and the fireflies, with no cape invented for a body that
+/// cannot wear one.
+struct MolibooWardrobeLook: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let line: String
+    let outfit: ResidentOutfit
+}
+
+/// Search, sort and looks as pure rules over the real catalogue, so
+/// they are testable without a phone and can never surface a piece
+/// the fit table refused (callers hand in fitting items only).
+enum MolibooWardrobeBrowse {
+    enum Sort: String, CaseIterable, Identifiable {
+        case catalogue, name, wornFirst
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .catalogue: "Catalogue"
+            case .name: "Name"
+            case .wornFirst: "Worn first"
+            }
+        }
+    }
+
+    static func shown(_ items: [ResidentWearableItem], query: String,
+                      sort: Sort, wornIDs: Set<String>) -> [ResidentWearableItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hits = q.isEmpty ? items : items.filter {
+            $0.name.localizedCaseInsensitiveContains(q)
+                || $0.plainSentence.localizedCaseInsensitiveContains(q)
+        }
+        switch sort {
+        case .catalogue:
+            return hits
+        case .name:
+            return hits.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        case .wornFirst:
+            // Stable within each half: worn pieces first, catalogue
+            // order kept, so nothing reshuffles under a finger.
+            return hits.filter { wornIDs.contains($0.id) } + hits.filter { !wornIDs.contains($0.id) }
+        }
+    }
+
+    /// The looks this body can actually wear, at least two pieces each.
+    static func looks(family: String) -> [MolibooWardrobeLook] {
+        let presets: [(String, String, String, [ResidentWearableSlot: String])] = [
+            ("explorer", "Explorer", "Scarf, satchel and a warm light",
+             [.neck: "teal-explorer-scarf", .satchel: "compass-satchel",
+              .hand: "warm-hand-lantern", .feet: "cub-explorer-boots"]),
+            ("starlight", "Starlight", "A moon circlet and fireflies",
+             [.head: "lantern-moon-circlet", .back: "starlight-cape", .aura: "firefly-aura"]),
+            ("garden", "Garden", "Flowers and a cream capelet",
+             [.head: "mosslight-flower-crown", .body: "cream-capelet", .aura: "firefly-aura"]),
+            ("reader", "Reader", "Brass glasses, ready for the library",
+             [.face: "round-brass-glasses", .body: "cream-capelet", .satchel: "compass-satchel"]),
+        ]
+        return presets.compactMap { id, title, line, items in
+            let outfit = ResidentOutfit(items: items).sanitised(family: family)
+            guard outfit.items.count >= 2 else { return nil }
+            return MolibooWardrobeLook(id: id, title: title, line: line, outfit: outfit)
+        }
+    }
+}
+
+private extension ResidentWardrobeCategory {
+    /// A soft tile per place on the body. Colour is the shelf, never
+    /// a rarity or a worth.
+    var symbol: String {
+        switch self {
+        case .head: "crown"
+        case .face: "eyeglasses"
+        case .neck: "wind"
+        case .body: "tshirt"
+        case .satchelAndBack: "bag"
+        case .hand: "lamp.desk"
+        case .feetAndTail: "shoeprints.fill"
+        case .auraAndScene: "sparkles"
+        }
+    }
+    var tint: Color {
+        switch self {
+        case .head: Color(red: 0.98, green: 0.88, blue: 0.72)
+        case .face: Color(red: 0.84, green: 0.90, blue: 0.98)
+        case .neck: Color(red: 0.80, green: 0.93, blue: 0.90)
+        case .body: Color(red: 0.96, green: 0.86, blue: 0.88)
+        case .satchelAndBack: Color(red: 0.92, green: 0.86, blue: 0.76)
+        case .hand: Color(red: 0.99, green: 0.92, blue: 0.76)
+        case .feetAndTail: Color(red: 0.88, green: 0.92, blue: 0.80)
+        case .auraAndScene: Color(red: 0.89, green: 0.85, blue: 0.98)
+        }
+    }
+}
 
 struct MolibooResidentWardrobeContent: View {
     let companion: MolibooGenesisCompanion
@@ -19,11 +120,14 @@ struct MolibooResidentWardrobeContent: View {
     var forceReduceMotion = false
     var bounceToken = 0
     var onToggle: (ResidentWearableItem) -> Void = { _ in }
+    var onApplyLook: (ResidentOutfit) -> Void = { _ in }
     var onScene: (ShellScene) -> Void = { _ in }
     var onNatural: () -> Void = {}
     var onSeeItMove: () -> Void = {}
 
     @State private var category: ResidentWardrobeCategory?
+    @State private var query = ""
+    @State private var sort: MolibooWardrobeBrowse.Sort = .catalogue
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
@@ -32,11 +136,12 @@ struct MolibooResidentWardrobeContent: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 20) {
             if let figure, let dna = companion.dna {
                 preview(figure: figure)
-                nameRow
-                chips(family: figure.rig.family)
+                looksRow(figure: figure, dna: dna)
+                categoryTiles(family: figure.rig.family)
+                searchAndSort
                 if figure.rig.family == ResidentWearablesCatalogue.wisp {
                     Text("Made for a body that floats — no boots, no hands, nothing invented.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -44,18 +149,7 @@ struct MolibooResidentWardrobeContent: View {
                     Text("Wings stay uncovered, so there is no cape here.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                ForEach(visibleCategories(family: figure.rig.family)) { section in
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(section.title).font(.headline)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)],
-                                  alignment: .leading, spacing: 10) {
-                            ForEach(ResidentWearablesCatalogue.items(
-                                category: section, family: figure.rig.family)) { item in
-                                card(item, dna: dna)
-                            }
-                        }
-                    }
-                }
+                shelves(figure: figure, dna: dna)
                 sceneRow
                 Text("Free, cosmetic, and saved on this iPhone for now. Signing out clears the local look. Removing everything returns your Moliboo exactly as they were born.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -76,6 +170,42 @@ struct MolibooResidentWardrobeContent: View {
         return category.map { all.contains($0) ? [$0] : all } ?? all
     }
 
+    private struct Shelf: Identifiable {
+        let section: ResidentWardrobeCategory
+        let items: [ResidentWearableItem]
+        var id: String { section.id }
+    }
+
+    @ViewBuilder private func shelves(figure: AliveMolibooResidentFigure,
+                                      dna: MolibooGenesisDNA) -> some View {
+        let wornIDs = Set(outfit.items.values)
+        let sections = visibleCategories(family: figure.rig.family).compactMap { section in
+            let items = MolibooWardrobeBrowse.shown(
+                ResidentWearablesCatalogue.items(category: section, family: figure.rig.family),
+                query: query, sort: sort, wornIDs: wornIDs)
+            return items.isEmpty ? nil : Shelf(section: section, items: items)
+        }
+        if sections.isEmpty {
+            ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespacesAndNewlines))
+                .accessibilityIdentifier("world.wardrobe.search.empty")
+        } else {
+            ForEach(sections) { shelf in
+                let section = shelf.section, items = shelf.items
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(section.title).font(.headline)
+                        Text("\(items.count)").font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)],
+                              alignment: .leading, spacing: 12) {
+                        ForEach(items) { item in card(item, section: section, dna: dna) }
+                    }
+                }
+            }
+        }
+    }
+
     private var nameRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(companion.displayName).font(.title3.weight(.bold))
@@ -85,111 +215,238 @@ struct MolibooResidentWardrobeContent: View {
         }
     }
 
+    /// The dressed being in their own painted room, alive on request.
     private func preview(figure: AliveMolibooResidentFigure) -> some View {
         let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
         return ZStack(alignment: .top) {
             GeometryReader { geo in
-                ShellSceneImage(scene: scene)
-                    .scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height)
+                Image(scene.molibooHomeAssetName)
+                    .resizable().interpolation(.high).scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height + 180)
+                    .offset(y: -120)
                     .clipped()
             }
             AliveMolibooResidentView(companion: companion, compact: true,
                                      forceReduceMotion: forceReduceMotion,
                                      bounceToken: bounceToken,
                                      outfit: outfit, ambientLife: false)
-                .frame(maxWidth: .infinity).frame(height: 264).padding(.top, 30)
+                .frame(maxWidth: .infinity).frame(height: 286).padding(.top, 34)
                 .allowsHitTesting(false)
-            HStack {
-                if !reduceMotion {
-                    Button { onSeeItMove() } label: {
-                        Label("See it move", systemImage: "hand.tap")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14).padding(.vertical, 9)
-                            .background(.thinMaterial, in: Capsule())
+            VStack {
+                HStack {
+                    if !reduceMotion {
+                        Button { onSeeItMove() } label: {
+                            Label("See it move", systemImage: "hand.tap")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14).padding(.vertical, 9)
+                                .background(.thinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("world.wardrobe.move")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("world.wardrobe.move")
+                    Spacer()
+                    if !outfit.sanitised(family: figure.rig.family).isBare {
+                        Button { onNatural() } label: {
+                            Text("Back to natural")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14).padding(.vertical, 9)
+                                .background(.thinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("world.wardrobe.natural")
+                    }
                 }
                 Spacer()
-                if !outfit.sanitised(family: figure.rig.family).isBare {
-                    Button { onNatural() } label: {
-                        Text("Back to natural")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14).padding(.vertical, 9)
-                            .background(.thinMaterial, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("world.wardrobe.natural")
+                HStack(spacing: 8) {
+                    Text(companion.displayName)
+                        .font(.system(.title3, design: .rounded).weight(.bold))
+                    Text(companion.isNamed ? "Yours · bonded" : "Not named yet")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 16).padding(.vertical, 11)
+                .background(.thinMaterial, in: Capsule())
             }
             .padding(14)
         }
-        .frame(height: 300)
+        .frame(height: 344)
         .clipShape(shape)
+        .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
         .accessibilityIdentifier("world.wardrobe.preview")
     }
 
-    private func chips(family: String) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 8) {
-            chip("All", selected: category == nil) { category = nil }
-            ForEach(ResidentWearablesCatalogue.categories(family: family)) { item in
-                chip(item.title, selected: category == item) { category = item }
-                    .accessibilityIdentifier("world.wardrobe.slot.\(item.rawValue)")
+    /// Whole looks, previewed dressed. One tap wears the look; every
+    /// piece can still come off on its own card.
+    @ViewBuilder private func looksRow(figure: AliveMolibooResidentFigure,
+                                       dna: MolibooGenesisDNA) -> some View {
+        let looks = MolibooWardrobeBrowse.looks(family: figure.rig.family)
+        if !looks.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Looks").font(.headline)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(looks) { look in
+                            let worn = outfit.sanitised(family: figure.rig.family) == look.outfit
+                            Button { onApplyLook(look.outfit) } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                            .fill(LinearGradient(
+                                                colors: [Color(red: 0.88, green: 0.92, blue: 0.99),
+                                                         Color(red: 0.97, green: 0.90, blue: 0.84)],
+                                                startPoint: .top, endPoint: .bottom))
+                                        MolibooGenesisDNAFigure(dna: dna, size: 92, outfit: look.outfit)
+                                            .frame(height: 104)
+                                    }
+                                    .frame(height: 108)
+                                    HStack(spacing: 6) {
+                                        Text(look.title).font(.subheadline.weight(.bold))
+                                            .foregroundStyle(.primary)
+                                        if worn {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                    Text(look.line).font(.caption).foregroundStyle(.secondary)
+                                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(10)
+                                .frame(width: 164, alignment: .leading)
+                                .background(Color.primary.opacity(0.045),
+                                            in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                    .stroke(worn ? Color.accentColor : Color.primary.opacity(0.08),
+                                            lineWidth: worn ? 2 : 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(look.title) look\(worn ? ", worn" : "")")
+                            .accessibilityHint("Wears \(look.outfit.items.count) real pieces together")
+                            .accessibilityIdentifier("world.wardrobe.look.\(look.id)")
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
             }
-          }.padding(.vertical, 2)
         }
     }
 
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func categoryTiles(family: String) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                tile(title: "All", symbol: "sparkles",
+                     tint: Color(red: 0.98, green: 0.89, blue: 0.86),
+                     count: ResidentWearablesCatalogue.items(family: family).count,
+                     selected: category == nil) { category = nil }
+                    .accessibilityIdentifier("world.wardrobe.slot.all")
+                ForEach(ResidentWearablesCatalogue.categories(family: family)) { item in
+                    tile(title: item.title, symbol: item.symbol, tint: item.tint,
+                         count: ResidentWearablesCatalogue.items(category: item, family: family).count,
+                         selected: category == item) { category = item }
+                        .accessibilityIdentifier("world.wardrobe.slot.\(item.rawValue)")
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func tile(title: String, symbol: String, tint: Color, count: Int,
+                      selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(minHeight: 40)
-                .padding(.horizontal, 14)
-                .background(selected ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06),
-                            in: Capsule())
-                .overlay(Capsule().stroke(selected ? Color.accentColor : Color.primary.opacity(0.10),
-                                          lineWidth: selected ? 1.6 : 1))
+            VStack(spacing: 5) {
+                Image(systemName: symbol).font(.title3.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 58, height: 52)
+                    .background(tint, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(selected ? Color.accentColor : .clear, lineWidth: 2.2))
+                Text(title).font(.caption.weight(selected ? .bold : .semibold))
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                Text("\(count)").font(.caption2).foregroundStyle(.secondary)
+            }
+            .frame(width: 76)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
-    private func card(_ item: ResidentWearableItem, dna: MolibooGenesisDNA) -> some View {
+    private var searchAndSort: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search the wardrobe", text: $query)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("world.wardrobe.search")
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 46)
+            .background(Color.primary.opacity(0.055), in: Capsule())
+            Menu {
+                ForEach(MolibooWardrobeBrowse.Sort.allCases) { option in
+                    Button { sort = option } label: {
+                        Label(option.title,
+                              systemImage: sort == option ? "checkmark" : "arrow.up.arrow.down")
+                    }
+                }
+            } label: {
+                Label(sort.title, systemImage: "arrow.up.arrow.down")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 46)
+                    .background(Color.primary.opacity(0.055), in: Capsule())
+            }
+            .accessibilityIdentifier("world.wardrobe.sort")
+        }
+    }
+
+    private func card(_ item: ResidentWearableItem, section: ResidentWardrobeCategory,
+                      dna: MolibooGenesisDNA) -> some View {
         let worn = outfit.items[item.slot] == item.id
         return Button { onToggle(item) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                ZStack {
+            VStack(alignment: .leading, spacing: 7) {
+                ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(LinearGradient(
-                            colors: [Color(red: 0.97, green: 0.94, blue: 0.88),
-                                     Color(red: 0.91, green: 0.93, blue: 0.89)],
-                            startPoint: .top, endPoint: .bottom))
+                        .fill(LinearGradient(colors: [section.tint, section.tint.opacity(0.55)],
+                                             startPoint: .top, endPoint: .bottom))
                     // The piece on this being, same renderer and rig.
                     MolibooGenesisDNAFigure(
-                        dna: dna, size: 76,
+                        dna: dna, size: 96,
                         outfit: ResidentOutfit(items: [item.slot: item.id]))
-                        .frame(height: 86)
+                        .frame(maxWidth: .infinity).frame(height: 112)
+                    Text(worn ? "Worn" : "Free")
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(.white.opacity(0.88), in: Capsule())
+                        .foregroundStyle(worn ? Color.accentColor : .secondary)
+                        .padding(8)
                 }
-                .frame(height: 90)
+                .frame(height: 116)
                 HStack(spacing: 6) {
-                    Text(item.name).font(.subheadline.weight(.semibold))
+                    Text(item.name).font(.subheadline.weight(.bold))
                         .foregroundStyle(.primary).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     if worn {
-                        Label("Worn", systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.bold)).foregroundStyle(Color.accentColor)
-                            .labelStyle(.titleAndIcon)
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.accentColor)
                     }
                 }
                 Text(item.plainSentence)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.primary.opacity(0.045),
                         in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -197,7 +454,7 @@ struct MolibooResidentWardrobeContent: View {
                         lineWidth: worn ? 2 : 1))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(item.name), \(worn ? "worn" : "not worn")")
+        .accessibilityLabel("\(item.name), \(worn ? "worn" : "not worn"), free")
         .accessibilityHint(worn ? "Tap to remove" : "Tap to wear")
         .accessibilityIdentifier("world.wardrobe.item.\(item.id)")
     }
@@ -210,12 +467,14 @@ struct MolibooResidentWardrobeContent: View {
                     Button { onScene(choice) } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             GeometryReader { geo in
-                                ShellSceneImage(scene: choice).scaledToFill()
-                                    .frame(width: geo.size.width, height: geo.size.height).clipped()
+                                Image(choice.molibooHomeAssetName)
+                                    .resizable().interpolation(.high).scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.height + 60)
+                                    .offset(y: -36).clipped()
                             }
-                            .frame(height: 72)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .frame(height: 92)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .stroke(scene == choice ? Color.accentColor : .clear, lineWidth: 2.4))
                             Text(choice.title).font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)

@@ -70,6 +70,17 @@ final class MolibooResidentWardrobeStore {
         persist()
     }
 
+    /// Wear a whole look at once. Sanitised here again, so a stale or
+    /// lying preset can never put boots on a wisp.
+    func apply(outfit: ResidentOutfit, registryID: String, family: String) {
+        guard accountID != nil else { return }
+        var next = held(registryID) ?? Record(registryID: registryID)
+        next.items = Dictionary(uniqueKeysWithValues:
+            outfit.sanitised(family: family).items.map { ($0.key.rawValue, $0.value) })
+        record = next
+        persist()
+    }
+
     func clearItems(registryID: String) {
         guard accountID != nil, var next = held(registryID) else { return }
         next.items = [:]

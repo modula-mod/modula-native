@@ -242,59 +242,52 @@ struct MolibooWorldView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color(uiColor: .systemBackground).ignoresSafeArea()
-            LinearGradient(
-                colors: [
-                    Color(uiColor: .systemBackground),
-                    Color(uiColor: .secondarySystemBackground).opacity(0.45),
-                    Color(uiColor: .systemBackground)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-            // Scene art is drawn inside a fixed-size, clipped box: a bare `scaledToFill()` image widened the
-            // whole ZStack past the screen, clipping every Moliboo page off the left/right edges.
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: 220)
-                .overlay(alignment: .top) { ShellSceneImage(scene: .misty).scaledToFill() }
-                .clipped()
-                .mask(
-                    LinearGradient(colors: [.white, .white.opacity(0.92), .clear], startPoint: .top, endPoint: .bottom)
-                )
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            homeSceneBleed
             ScrollView {
-                VStack(spacing: ModulaSpacing.xl) {
+                VStack(spacing: 0) {
                     if shows("stage") {
-                        navBar.padding(.top, 6)
-                        if let activePreSelection { preSelectionBanner(activePreSelection) }
-                        stageArea.padding(.top, ModulaSpacing.sm)
+                        navBar.padding(.top, 6).padding(.horizontal, ModulaSpacing.lg)
+                        if let activePreSelection {
+                            preSelectionBanner(activePreSelection)
+                                .padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.sm)
+                        }
+                        stageArea
                     }
-                    if shows("identity") || shows("stage") { heroDashboardCard }
-                    if shows("stage"), residentState.isResident { atHomeCard }
-                    if residentState.isResident, let greetingLine = greetingStore?.line {
-                        // Presence S4 (§3): the ONE proactive line for
-                        // this arrival — rendered only when the pure
-                        // selector found a true fact; silence (nil)
-                        // renders nothing at all.
-                        greetingLineView(greetingLine)
+                    // The home's facts live on one sheet that scrolls
+                    // over the scene: painted room above, calm readable
+                    // surface below, no card floating on artwork.
+                    VStack(spacing: ModulaSpacing.xl) {
+                        if shows("identity") || shows("stage") { heroDashboardCard }
+                        if shows("stage"), residentState.isResident { atHomeCard }
+                        if residentState.isResident, let greetingLine = greetingStore?.line {
+                            // Presence S4 (§3): the ONE proactive line for
+                            // this arrival — rendered only when the pure
+                            // selector found a true fact; silence (nil)
+                            // renders nothing at all.
+                            greetingLineView(greetingLine)
+                        }
+                        if let genesisAccountID = app.auth.account?.accountId {
+                            // Re-offer for accounts that never saw the Genesis
+                            // reveal in FirstRun (e.g. created before it shipped,
+                            // or "Meet them later"). Hides itself once the
+                            // server says the reveal is done — no local invention.
+                            MolibooGenesisBanner(client: app.client, accountID: genesisAccountID)
+                        }
+                        if shows("activities"), residentState.isResident { careSections }
+                        if shows("collection") { collection.padding(.top, ModulaSpacing.sm) }
                     }
-                    if let genesisAccountID = app.auth.account?.accountId {
-                        // Re-offer for accounts that never saw the Genesis
-                        // reveal in FirstRun (e.g. created before it shipped,
-                        // or "Meet them later"). Hides itself once the
-                        // server says the reveal is done — no local invention.
-                        MolibooGenesisBanner(client: app.client, accountID: genesisAccountID)
-                    }
-                    if shows("activities"), residentState.isResident { careSections }
-                    if shows("collection") { collection.padding(.top, ModulaSpacing.sm) }
+                    .padding(.horizontal, ModulaSpacing.lg)
+                    .padding(.top, ModulaSpacing.lg)
+                    // Extra bottom room so the last cards settle fully
+                    // above the floating chat field.
+                    .padding(.bottom, 72)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        Color(uiColor: .systemBackground),
+                        in: UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36,
+                                                   style: .continuous))
+                    .shadow(color: .black.opacity(0.14), radius: 24, y: -6)
                 }
-                // Extra bottom room so the last cards settle fully above the floating chat field.
-                .padding(.horizontal, ModulaSpacing.lg).padding(.bottom, 72)
             }
             .scrollIndicators(.hidden)
             // Find 41: sticky chat bar rides the keyboard safe area; a drag here
@@ -305,37 +298,30 @@ struct MolibooWorldView: View {
             .contentMargins(.bottom, 36, for: .scrollContent)
             // Nothing scrolls under the clock: content fades out beneath a scene-coloured status-bar scrim.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in if route == nil, abs(y - scrollY) >= 8 { scrollY = y } }
-            .modulaCustomScrollEdge([.top, .bottom])
             // Outside tap dismisses the mode reel's named panel, as in
             // the Hub: simultaneous, so the home keeps every scroll and
             // tap -- this only closes the panel above it.
             .simultaneousGesture(TapGesture().onEnded { modeReelPanelOpen = false })
-            // Sticky chat bar: pinned above the safe area / keyboard (safeAreaInset follows the keyboard), over a
-            // progressive bottom blur; the inset also pads the scroll content so nothing hides beneath it.
+            // Sticky chat bar: pinned above the safe area / keyboard
+            // (safeAreaInset follows the keyboard), floating as its own
+            // glass field. Andrei, 2026-12-13: no progressive blur at
+            // the chat input -- the home stays visible around it, and
+            // the inset still pads the scroll so nothing hides beneath.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if shows("composer"), residentState.isResident {
                     composer
                         .padding(.horizontal, ModulaSpacing.md).padding(.top, 10).padding(.bottom, ModulaSpacing.xs)
-                        // The inset reserves the composer's height at the end of
-                        // the scroll, but mid-scroll the care and feeling cards
-                        // showed straight through the floating field. The shared
-                        // bottom edge blur fades them out behind it.
-                        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.72).padding(.top, -28) }
                 }
             }
-            // Header (back · moliboos title · sparkle · more) is pinned below the safe area (never under
-            // the Dynamic Island) and stays put while content scrolls, over a progressive blur strip.
+            // Header (back · moliboos title · sparkle · more) is pinned
+            // below the safe area (never under the Dynamic Island) and
+            // stays put while content scrolls: floating glass straight
+            // over the scene, no blur strip behind it.
             .safeAreaInset(edge: .top, spacing: 8) {
                 if shows("header") {
                     header
                         .padding(.horizontal, 20)
                         .padding(.bottom, ModulaSpacing.xs)
-                        .background(alignment: .top) {
-                            // Round 20: the shared edge blur (behind the header, ramping out below it).
-                            ModulaEdgeBlur(edge: .top, solid: 0.55)
-                                .padding(.bottom, -36)
-                                .opacity(min(1, max(0, (scrollY - 8) / 28)))
-                        }
                 }
             }
             modeEdgeReel
@@ -603,9 +589,9 @@ struct MolibooWorldView: View {
 
     private var stageArea: some View {
         // Large unclipped pet + soft contact shadow. No platform glow, arches, or clip masks.
-        Color.clear.frame(maxWidth: .infinity).frame(height: 292)
-            // Soft tinted stage in the character's own colour fills what was an empty white area.
-            .background { stageBackdrop }
+        // No card and no backdrop of its own: the being stands in the
+        // full-bleed scene behind the whole home.
+        Color.clear.frame(maxWidth: .infinity).frame(height: 408)
             .overlay {
                 ZStack {
                     // Contact shadow lives in the rig renderer, at the body's real height.
@@ -650,7 +636,7 @@ struct MolibooWorldView: View {
                         // The whole stage, not a 248pt square: a run needs
                         // somewhere to run to.
                         .frame(maxWidth: .infinity)
-                        .frame(height: 248)
+                        .frame(height: 300)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: stageGaze)
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
                         // bounds, so they ran into the 248pt square's edges. Pad, apply, un-pad.
@@ -702,12 +688,11 @@ struct MolibooWorldView: View {
                             .modulaGlass(in: Capsule(), interactive: true)
                     }
                     .buttonStyle(.plain)
-                    .padding(12)
+                    .padding(.leading, ModulaSpacing.lg).padding(.bottom, 18)
                     .accessibilityIdentifier("world.stage.play")
                     .accessibilityHint("Opens the stage where \(displayName) can move, be poked and tickled. Teasing can be turned off there.")
                 }
             }
-            .padding(.vertical, ModulaSpacing.md)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stageWidth = $0 }
             // Gaze follows a finger or tap near the figure (§1.3); a touch is
             // also stage interaction, so it wakes a dozing companion at once.
@@ -724,69 +709,41 @@ struct MolibooWorldView: View {
 
     private var stageAccent: Color { presenceDNA?.paletteAccent.map { Color(genesisHex: $0) } ?? teal }
 
-    /// The stage sky (§1.2): the DNA-derived gradient pair when the acting
-    /// identity's revealed companion carries DNA; otherwise today's accent
-    /// stage, unchanged. The equipped Scene image at the top of the page
-    /// still applies exactly as today, either way.
-    private var stageBackdropColors: [Color] {
-        if let dnaSky { return dnaSky.gradientColors }
-        // No DNA sky: the fallback stage wears the mode accent, which is
-        // itself the DNA accent when a palette exists and the character
-        // accent otherwise — never a themed colour (§2.2).
-        return [modeAccent.opacity(0.24), modeAccent.opacity(0.08)]
-    }
-
-    /// Static gradient stage (no blur, no animation): cheap to draw and calm behind the 2D rig.
-    private var stageBackdrop: some View {
-        let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
-        return shape
-            .fill(LinearGradient(colors: stageBackdropColors, startPoint: .top, endPoint: .bottom))
-            .overlay {
-                // 2026-12-13: a real home, not the being's own colour
-                // painted behind it. Bundled character-free Studio scene
-                // (Meadow/Library are the same seam); the DNA gradient
-                // stays underneath as the no-art fallback, particles and
-                // care/Focus dimming still compose on top. Fixed-size
-                // clipped box so scaledToFill cannot widen the page.
-                GeometryReader { geo in
-                    ShellSceneImage(scene: residentScene)
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                }
-                .clipShape(shape)
-            }
-            .overlay {
-                // The DNA particle field: static unless the sky itself
-                // changes (§1.4) — no TimelineView, no ambient loop.
-                if let dnaSky {
-                    MolibooStageParticleField(sky: dnaSky).clipShape(shape)
-                }
-            }
-            .overlay {
-                RadialGradient(colors: [Color.white.opacity(0.42), .clear], center: UnitPoint(x: 0.5, y: 0.42), startRadius: 8, endRadius: 170)
-                    .clipShape(shape)
-                    .opacity(0.35)
-            }
-            .overlay {
-                // Care reflection (§1.2/§1.3): a companion whose care has
-                // lapsed sits in a little dimmer light — at most ~8
-                // points of black, never a grey punishment world.
+    /// The home itself, full screen (Andrei, 2026-12-13: "Delete the
+    /// top background... make scene full screen bleed"). The resident's
+    /// chosen scene, in the original painted portrait art made for it,
+    /// edge to edge and under the header; the old pastel strip and the
+    /// rounded stage card are gone. The art is lifted so its clear rug
+    /// or clearing sits where the being stands, and the facts scroll
+    /// over it on their sheet. DNA particles, care dimming and Focus
+    /// dimming compose on top exactly as they did on the card.
+    private var homeSceneBleed: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color(uiColor: .systemBackground)
+                Image(residentScene.molibooHomeAssetName)
+                    .resizable().interpolation(.high).scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height + 340)
+                    .offset(y: -260)
+                if let dnaSky { MolibooStageParticleField(sky: dnaSky) }
+                // Care reflection (§1.2/§1.3): a companion whose care
+                // has lapsed sits in a little dimmer light — at most
+                // ~8 points of black, never a grey punishment world.
                 if careProfile.stageDimAmount > 0 {
-                    shape.fill(Color.black.opacity(careProfile.stageDimAmount))
+                    Color.black.opacity(careProfile.stageDimAmount)
                 }
-            }
-            .overlay {
-                // Presence S3 (§2.1): Focus dims the stage a step, on top
-                // of any care dimming — the two truths compose.
+                // Presence S3 (§2.1): Focus dims the home a step, on
+                // top of any care dimming — the two truths compose.
                 if modeEffects.stageDimAmount > 0 {
-                    shape.fill(Color.black.opacity(modeEffects.stageDimAmount))
+                    Color.black.opacity(modeEffects.stageDimAmount)
                 }
             }
-            .overlay { shape.strokeBorder(stageAccent.opacity(0.18), lineWidth: 0.75) }
-            .padding(.horizontal, -8)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// Home · Studio · Stickers — Wardrobe is inside Studio; Care is Activities on Home.
@@ -939,7 +896,7 @@ struct MolibooWorldView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(ModulaSpacing.md)
-        .background(Color.primary.opacity(0.04),
+        .background(Color(uiColor: .secondarySystemGroupedBackground),
                     in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)

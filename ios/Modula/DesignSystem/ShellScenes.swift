@@ -47,6 +47,18 @@ enum ShellScene: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The Moliboo home's original painted portrait art for the three
+    /// scenes a resident can choose (2026-12-13): centre clear for the
+    /// being, detail at the edges. Any other scene keeps its own art.
+    var molibooHomeAssetName: String {
+        switch self {
+        case .studio: "MolibooHomeStudio"
+        case .meadow: "MolibooHomeMeadow"
+        case .library: "MolibooHomeLibrary"
+        default: assetName
+        }
+    }
+
     /// Opaque landscapes offered as a profile cover. The banner and the cloud stay local headers.
     static var coverChoices: [ShellScene] {
         [.meadow, .studio, .mountainLake, .library, .moonLake, .unitLake, .sunrise]

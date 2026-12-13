@@ -492,6 +492,7 @@ struct MolibooResidentStudioView: View {
                     scene: wardrobe.scene(registryID: resident.registryID),
                     bounceToken: bounceToken,
                     onToggle: { wardrobe.toggle(item: $0, registryID: resident.registryID, family: family) },
+                    onApplyLook: { wardrobe.apply(outfit: $0, registryID: resident.registryID, family: family) },
                     onScene: { wardrobe.setScene($0, registryID: resident.registryID) },
                     onNatural: { wardrobe.clearItems(registryID: resident.registryID) },
                     onSeeItMove: { bounceToken += 1 })
@@ -499,8 +500,8 @@ struct MolibooResidentStudioView: View {
             }
             .padding(ModulaSpacing.lg)
         }
-        .navigationTitle("Studio").navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.visible, for: .navigationBar)
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .navigationTitle("Studio").navigationBarTitleDisplayMode(.large)
         .accessibilityIdentifier("world.resident.studio")
     }
 }
