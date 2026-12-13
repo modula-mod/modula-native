@@ -801,3 +801,96 @@ final class Find181EncryptedSearchTests: XCTestCase {
         }
     }
 }
+
+
+/// GIF/sticker chat bug: a picked GIF stages as artwork and animates in
+/// the bubble, and a sticker this build cannot draw is said plainly.
+/// The wire text is unchanged in kind (tokens plus the GIF address), so
+/// plain and encrypted sends, which carry the same string, both work.
+final class ChatGifStickerTests: XCTestCase {
+    private let gif = "https://media2.giphy.com/media/abc/giphy.gif?cid=x"
+    private let unknown = "{{sticker:hologram:future_1}}"
+
+    func testUnknownKindAndIDAreUnavailableNeverRaw() {
+        for token in [unknown, "{{sticker:anim:nope}}", "{{sticker:mascot:nope}}", "{{sticker:sprout:nope}}"] {
+            let parsed = ModulaLocalSticker.parse(token)
+            XCTAssertTrue(parsed.stickers.isEmpty, token)
+            XCTAssertEqual(parsed.unavailableTokens, [token])
+            XCTAssertEqual(parsed.text, "")
+            XCTAssertEqual(MessagePreviewText.plain(token), "Sticker unavailable")
+            XCTAssertEqual(MessagePreviewText.humanText("hi " + token), "hi [Sticker unavailable]")
+            let display = MessageDisplayContent.resolve(body: token, inlineMedia: true, linkPreviews: true)
+            XCTAssertEqual(display.unavailableStickerCount, 1)
+            XCTAssertFalse(display.text.contains("{{"))
+        }
+        XCTAssertEqual(MessagePreviewText.plain(unknown + " " + unknown), "2 stickers unavailable")
+        XCTAssertEqual(MessagePreviewText.humanText("{{sticker:anim:party}}"), "[Sticker]")
+    }
+
+    func testUnavailableStickerSurvivesADraftAndEditRoundTrip() {
+        let stored = "{{sticker:anim:party}} " + unknown + "\nwords"
+        let content = ChatPendingStickers.extractContent(stored)
+        XCTAssertEqual(content.text, "words")
+        XCTAssertEqual(content.stickers.count, 2)
+        XCTAssertEqual(content.stickers[1].unavailableToken, unknown)
+        XCTAssertEqual(ChatPendingStickers.combinedText(typed: content.text, stickers: content.stickers), stored)
+        XCTAssertTrue(ChatPendingStickers.hasSendableContent(stickers: [.unavailable(token: unknown)], gif: nil))
+    }
+
+    func testHiddenTokensAndGifsStayHidden() {
+        let hidden = "||" + unknown + "||"
+        XCTAssertTrue(ModulaLocalSticker.parse(hidden).items.isEmpty)
+        XCTAssertEqual(MessagePreviewText.plain(hidden), "Spoiler hidden")
+        XCTAssertNil(ChatGifLink.extractingFirst(from: "|| " + gif + " ||"))
+        XCTAssertFalse(MessagePreviewText.plain("|| " + gif + " ||").contains("giphy"))
+    }
+
+    func testGifStagesInTheStripAndRoundTripsTheDraft() throws {
+        let url = try XCTUnwrap(URL(string: gif))
+        let stored = ChatPendingStickers.combinedText(
+            typed: "look", stickers: [PendingChatSticker(sticker: ModulaLocalSticker(kind: .anim, value: "party").asSticker)],
+            gif: PendingChatGif(url: url))
+        XCTAssertEqual(stored, "{{sticker:anim:party}}\n" + gif + "\nlook")
+        let content = ChatPendingStickers.extractContent(stored)
+        XCTAssertEqual(content.text, "look")
+        XCTAssertEqual(content.gif?.url, url)
+        XCTAssertEqual(content.stickers.count, 1)
+        XCTAssertEqual(ChatPendingStickers.combinedText(typed: content.text, stickers: content.stickers, gif: content.gif), stored)
+        // A GIF on its own is a message.
+        XCTAssertTrue(ChatPendingStickers.hasSendableContent(stickers: [], gif: PendingChatGif(url: url)))
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: stored, stickers: [], gif: nil), "look")
+    }
+
+    func testBubbleAnimatesTheGifInsteadOfPrintingItsAddress() throws {
+        let url = try XCTUnwrap(URL(string: gif))
+        let display = MessageDisplayContent.resolve(body: gif + "\nlook", inlineMedia: true, linkPreviews: true)
+        XCTAssertEqual(display.text, "look")
+        XCTAssertEqual(display.inline, .image(url))
+        XCTAssertTrue(display.hasGIF)
+        // Inline media off: the address stays in the words, honestly.
+        let off = MessageDisplayContent.resolve(body: gif, inlineMedia: false, linkPreviews: true)
+        XCTAssertEqual(off.text, gif)
+        XCTAssertEqual(off.inline, .link(url))
+        // Provider renditions without a .gif path count; lookalikes do not.
+        XCTAssertTrue(ChatGifLink.isGIF(try XCTUnwrap(URL(string: "https://media.giphy.com/media/abc/200"))))
+        XCTAssertFalse(ChatGifLink.isGIF(try XCTUnwrap(URL(string: "https://media.giphy.com.evil.example/abc"))))
+        XCTAssertFalse(ChatGifLink.isGIF(try XCTUnwrap(URL(string: "https://example.com/a.png"))))
+    }
+
+    func testPreviewsRemindersAndRecentsSayGifNotTheAddress() {
+        XCTAssertEqual(MessagePreviewText.plain(gif), "GIF")
+        XCTAssertEqual(MessagePreviewText.plain(gif + "\nlook"), "look")
+        XCTAssertEqual(MessagePreviewText.plain("{{sticker:anim:party}}\n" + gif), "GIF · Sticker")
+        let reminder = MessageReminderPlanner.content(
+            messageText: gif, senderName: "Ana", chatTitle: "Ana",
+            conversationID: "c1", preview: .full, encrypted: false)
+        XCTAssertEqual(reminder.body, "Ana: GIF")
+        let unavailable = MessageReminderPlanner.content(
+            messageText: unknown, senderName: "Ana", chatTitle: "Ana",
+            conversationID: "c1", preview: .full, encrypted: false)
+        XCTAssertEqual(unavailable.body, "Ana: Sticker unavailable")
+        XCTAssertEqual(ChatPendingStickers.recentTokenLabel(gif), "GIF")
+        XCTAssertEqual(ChatPendingStickers.recentTokenLabel(unknown), "Sticker unavailable")
+        XCTAssertEqual(ChatPendingStickers.recentTokenLabel("{{sticker:anim:party}}"), "Party sticker")
+    }
+}

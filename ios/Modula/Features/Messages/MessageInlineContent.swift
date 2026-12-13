@@ -65,12 +65,106 @@ enum MessageInlineContent: Equatable, Sendable {
     }
 }
 
+/// A GIF carried in chat text. Chat has no media field on the wire --
+/// plain and end-to-end encrypted sends are the same single string -- so
+/// a picked GIF travels as its provider URL on its own, exactly as it
+/// always has. This is the one place that recognises it again, so the
+/// composer can stage it as artwork, the bubble can animate it instead
+/// of printing the address, and a preview can say "GIF". Only a whole
+/// whitespace-separated web address counts, and never one touching a
+/// hidden spoiler or details run.
+enum ChatGifLink {
+    static func isGIF(_ url: URL) -> Bool {
+        if url.pathExtension.lowercased() == "gif" { return true }
+        // The Greenfield GIF proxy serves Giphy; its renditions are not
+        // promised a .gif path, so the provider media hosts count too.
+        guard let host = url.host()?.lowercased() else { return false }
+        if host == "i.giphy.com" { return true }
+        guard host.hasSuffix(".giphy.com") else { return false }
+        let label = host.dropLast(".giphy.com".count)
+        return label == "media" || (label.hasPrefix("media") && label.dropFirst(5).allSatisfy(\.isNumber))
+    }
+
+    static func url(fromToken token: String) -> URL? {
+        guard let url = URL(string: token), url.scheme == "https" || url.scheme == "http",
+              url.host() != nil, isGIF(url) else { return nil }
+        return url
+    }
+
+    private static let tokenRegex = try! NSRegularExpression(pattern: #"\S+"#)
+
+    /// The first visible GIF address and the text without it. One GIF per
+    /// message is the composer's rule; any further address stays in the
+    /// text, where the link renderer shortens it as before.
+    static func extractingFirst(from text: String) -> (url: URL, text: String)? {
+        guard text.contains("http") else { return nil }
+        let ns = text as NSString
+        let hidden = ModulaMarkup.hiddenContentRanges(in: text)
+        for match in tokenRegex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        where !hidden.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+            guard let url = url(fromToken: ns.substring(with: match.range)) else { continue }
+            let rest = NSMutableString(string: text)
+            rest.replaceCharacters(in: match.range, with: hidden.isEmpty ? "" : " ")
+            return (url, (rest as String).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return nil
+    }
+}
+
+/// What a chat bubble actually draws for one message body: words with
+/// sticker tokens and a rendered GIF address taken out, the stickers
+/// this build can draw, how many it cannot, and the inline content.
+/// With inline media off the GIF address stays in the words (shortened
+/// by the link renderer) and the usual link-preview rule applies.
+struct MessageDisplayContent: Equatable {
+    let text: String
+    let stickers: [ModulaLocalSticker]
+    let unavailableStickerCount: Int
+    let inline: MessageInlineContent?
+
+    static func resolve(
+        body: String,
+        inlineMedia: Bool = ModulaPreferences.chatInlineMedia,
+        linkPreviews: Bool = ModulaPreferences.chatLinkPreviews
+    ) -> MessageDisplayContent {
+        let parsed = ModulaLocalSticker.parse(body)
+        if inlineMedia, let gif = ChatGifLink.extractingFirst(from: parsed.text) {
+            return MessageDisplayContent(text: gif.text, stickers: parsed.stickers,
+                                         unavailableStickerCount: parsed.unavailableTokens.count,
+                                         inline: .image(gif.url))
+        }
+        return MessageDisplayContent(
+            text: parsed.text, stickers: parsed.stickers,
+            unavailableStickerCount: parsed.unavailableTokens.count,
+            inline: MessageInlineContent.detect(in: parsed.text, inlineMedia: inlineMedia, linkPreviews: linkPreviews))
+    }
+
+    var hasGIF: Bool {
+        if case .image(let url) = inline { return ChatGifLink.isGIF(url) }
+        return false
+    }
+}
+
 struct MessageInlineContentView: View {
     let content: MessageInlineContent
     @State private var viewing: MessageLinkTarget?
 
     var body: some View {
         switch content {
+        case .image(let url) where ChatGifLink.isGIF(url):
+            // The animated pipeline comments already use (paused under
+            // Reduce Motion); chat used to decode frame 0 as a still.
+            ZStack(alignment: .bottomLeading) {
+                ModulaAnimatedRemoteImage(url: url)
+                Text("GIF").font(.caption2.weight(.heavy)).padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white)
+                    .padding(6)
+            }
+            .frame(width: 240, height: 180)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("GIF")
+            .accessibilityIdentifier("messages.inlineGif")
         case .image(let url):
             ModulaRemoteImage(url: url, cacheKey: "message-inline:\(url.absoluteString)", maximumPixelSize: 900) { phase in
                 switch phase {
@@ -700,12 +794,22 @@ enum MessageQuoteText {
 enum MessagePreviewText {
     static func plain(_ raw: String) -> String {
         let split = MessageQuoteText.split(raw)
-        let parsed = ModulaLocalSticker.extract(split.body)
+        let parsed = ModulaLocalSticker.parse(split.body)
+        let gif = ChatGifLink.extractingFirst(from: parsed.text)
         // Find 253a: a preview is visible text only, so hidden
         // spoiler/details content becomes its fixed placeholder here too.
-        var text = ModulaRichText.plainText(parsed.text).trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty, !parsed.stickers.isEmpty {
-            return parsed.stickers.count == 1 ? "Sticker" : "\(parsed.stickers.count) stickers"
+        var text = ModulaRichText.plainText(gif?.text ?? parsed.text).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            var parts: [String] = []
+            if gif != nil { parts.append("GIF") }
+            if !parsed.stickers.isEmpty {
+                parts.append(parsed.stickers.count == 1 ? "Sticker" : "\(parsed.stickers.count) stickers")
+            }
+            if !parsed.unavailableTokens.isEmpty {
+                parts.append(parsed.unavailableTokens.count == 1
+                             ? "Sticker unavailable" : "\(parsed.unavailableTokens.count) stickers unavailable")
+            }
+            if !parts.isEmpty { return parts.joined(separator: " · ") }
         }
         if text.isEmpty, let quote = split.quote, !quote.isEmpty {
             return "Reply: " + plain(quote)
@@ -720,6 +824,13 @@ enum MessagePreviewText {
             text = text.replacingOccurrences(of: urlText, with: displayHost(url))
         }
         return text.replacingOccurrences(of: "\n", with: " ")
+    }
+
+    /// The full message in plain language for copy, share, speech and
+    /// export: words, addresses and markup stay as written, visible
+    /// sticker tokens become [Sticker] / [Sticker unavailable].
+    static func humanText(_ raw: String) -> String {
+        ModulaLocalSticker.replacingVisibleTokens(in: raw)
     }
 
     /// "https://www.kl-cc.co.uk/x" → "kl-cc.co.uk".
