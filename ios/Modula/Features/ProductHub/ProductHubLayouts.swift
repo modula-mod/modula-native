@@ -1692,8 +1692,19 @@ enum ProductHubDistricts {
     /// The named panel is capped at the notch's own height and
     /// scrolls inside it, so it can never outgrow the window it grew
     /// from or reach the tab capsule.
-    static func panelHeight(count: Int) -> CGFloat {
-        min(CGFloat(max(count, 0)) * rowHeight, notchHeight)
+    static func panelHeight(count: Int, row: CGFloat = rowHeight) -> CGFloat {
+        min(CGFloat(max(count, 0)) * max(row, rowHeight), notchHeight)
+    }
+
+    /// A host index as a stop that exists, or nil when there are no
+    /// stops at all. Hosts can shrink a list underneath a mounted
+    /// reel (a catalogue refresh, a mode list that changes); the
+    /// shared control clamps once here instead of every surface
+    /// having to prove its index again, and an empty reel is simply
+    /// not built -- no cut, no shell window, no crash.
+    static func resolvedIndex(_ index: Int, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        return min(max(index, 0), count - 1)
     }
 
     static func index(of districts: [ProductHubDistrict], place: ProductHubPlace, kind: String?) -> Int? {
@@ -1769,16 +1780,51 @@ enum ProductHubDistricts {
     /// A tap in the notch: the pill itself (the middle) opens the
     /// named list; a peeking neighbour above or below is a step that
     /// way round the loop. Nil means the middle.
-    static func tapStep(locationY: CGFloat) -> Int? {
+    static func tapStep(locationY: CGFloat, pillHeight: CGFloat = 96) -> Int? {
+        // The door is the pill that is actually drawn: a long name
+        // (112pt, plus its awake breath) used to lose its own ends
+        // to a fixed 48pt line, so tapping the end of the name
+        // stepped the reel instead of opening the list. A short
+        // pill keeps a full-size door.
+        let door = max(44, pillHeight / 2 + 6)
         let fromCentre = locationY - notchHeight / 2
-        if fromCentre < -48 { return -1 }
-        if fromCentre > 48 { return 1 }
+        if fromCentre < -door { return -1 }
+        if fromCentre > door { return 1 }
         return nil
+    }
+
+    /// How long a released reel takes to come to rest, by how far
+    /// it still has to travel: a detent the finger almost reached
+    /// seats promptly, a flick carried a district and a half is
+    /// given the time its travel needs, and nothing drifts.
+    static func settleResponse(distance: CGFloat) -> Double {
+        0.26 + Double(min(abs(distance), 2.5)) * 0.05
     }
 
     /// Sliding well away from the edge, inward, abandons the turn.
     static func isCancel(translationX: CGFloat, side: ProductHubSpineSide) -> Bool {
         side == .left ? translationX > cancelDistance : translationX < -cancelDistance
+    }
+
+    /// Pulling inward, continuously: nothing for the drift a
+    /// vertical thumb naturally has, then a ramp through the cancel
+    /// line to fully home. The reel used to teleport back to its
+    /// start the frame the line was crossed (and teleport out again
+    /// if the finger changed its mind); now it is drawn home by the
+    /// finger and returns the same way, while `isCancel` alone still
+    /// decides what a release means.
+    static func cancelProgress(translationX: CGFloat, side: ProductHubSpineSide) -> CGFloat {
+        let inward = side == .left ? translationX : -translationX
+        return min(max((inward - 52) / 56, 0), 1)
+    }
+
+    /// The position a cancelling drag draws: the finger's own,
+    /// eased towards the start by the cancel progress.
+    static func displayedReelPosition(position: CGFloat, start: Int,
+                                      cancelProgress: CGFloat) -> CGFloat {
+        let progress = min(max(cancelProgress, 0), 1)
+        let eased = progress * progress * (3 - 2 * progress)
+        return position + (CGFloat(start) - position) * eased
     }
 
     /// Nil while undecided; then vertical (the reel's) or not, once.
@@ -2023,6 +2069,26 @@ struct ProductHubDistrictSpine: View {
     }
 }
 
+/// The reel's feedback after every fence, pure so the fences are
+/// testable. The user's own toggles come first; a host may already
+/// have silenced sound for its own truth (the Moliboo home does, in
+/// Focus mode and while dozing); and the shared control itself
+/// silences the tick whenever the person is quiet -- Do Not Disturb,
+/// quiet hours or an iOS Focus filter (`ModulaFocus.quietActive`) --
+/// on every surface, the Product Hub included, which used to tick
+/// through all three. Touch is not sound: a detent under the finger
+/// still answers haptically unless the person turned haptics off
+/// (here, or globally in `HapticEngine`), and the tick additionally
+/// stays silent under VoiceOver and the silent switch.
+struct ModulaEdgeReelFeedback: Equatable {
+    let haptics: Bool
+    let sounds: Bool
+
+    static func resolve(haptics: Bool, sounds: Bool, quiet: Bool) -> Self {
+        Self(haptics: haptics, sounds: sounds && !quiet)
+    }
+}
+
 /// The shared edge notch reel, born as the Hub's district spine
 /// (above) and now also the Moliboo home's mode picker: one cut, one
 /// reel, one gesture, one shell window -- hosts lend it stops and a
@@ -2049,6 +2115,8 @@ struct ModulaEdgeNotchReel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ModulaLivePalette private var palette
     @State private var startIndex: Int?
     @State private var applied: Int?
     /// The reel's continuous, unwrapped position while a finger (or
@@ -2058,6 +2126,12 @@ struct ModulaEdgeNotchReel: View {
     @State private var rejected = false
     @State private var axisLocked = false
     @State private var cancelling = false
+    @State private var cancelProgress: CGFloat = 0
+    /// True only while the gesture itself is alive. A system
+    /// cancellation (a call, a competing gesture winning late)
+    /// never calls `onEnded`; this resetting is how a stranded
+    /// drag is noticed and handed back.
+    @GestureState private var touching = false
     @State private var awake = false
     @State private var awakeToken = 0
     @State private var settleToken = 0
@@ -2065,9 +2139,26 @@ struct ModulaEdgeNotchReel: View {
     /// leaving can never clear another host's window.
     @State private var owner = UUID().uuidString
     @ScaledMetric(relativeTo: .subheadline) private var flagHeight: CGFloat = 40
+    @ScaledMetric(relativeTo: .subheadline) private var scaledPanelWidth: CGFloat = 220
+    @ScaledMetric(relativeTo: .subheadline) private var scaledRowHeight: CGFloat = 44
+
+    /// Dynamic Type grows the named list and the flag with their
+    /// text, within bounds a phone edge can hold; at accessibility
+    /// sizes hosts do not build the reel at all and their named
+    /// alternatives (segment and rail, the mode menu) carry it.
+    private var panelWidth: CGFloat { min(scaledPanelWidth, 300) }
+    private var panelRowHeight: CGFloat { max(scaledRowHeight, ProductHubDistricts.rowHeight) }
+
+    private var feedback: ModulaEdgeReelFeedback {
+        .resolve(haptics: haptics, sounds: sounds, quiet: ModulaFocus.quietActive())
+    }
+
+    private var resolvedCurrent: Int {
+        ProductHubDistricts.resolvedIndex(currentIndex, count: items.count) ?? 0
+    }
 
     private var currentItem: ModulaEdgeReelItem {
-        items[min(max(currentIndex, 0), items.count - 1)]
+        items[resolvedCurrent]
     }
 
     /// What the horizontal flag names: the detent under the finger
@@ -2082,14 +2173,23 @@ struct ModulaEdgeNotchReel: View {
     /// detent under Reduce Motion, held at the start while a cancel
     /// is on offer, and the current district at rest.
     private var reelPosition: CGFloat {
-        if cancelling, let startIndex { return CGFloat(startIndex) }
-        guard let dragPosition else { return CGFloat(currentIndex) }
-        return reduceMotion
-            ? CGFloat(ProductHubDistricts.detent(position: dragPosition))
-            : dragPosition
+        guard let dragPosition else { return CGFloat(resolvedCurrent) }
+        if reduceMotion {
+            if cancelling, let startIndex { return CGFloat(startIndex) }
+            return CGFloat(ProductHubDistricts.detent(position: dragPosition))
+        }
+        guard let startIndex, cancelProgress > 0 else { return dragPosition }
+        return ProductHubDistricts.displayedReelPosition(
+            position: dragPosition, start: startIndex, cancelProgress: cancelProgress)
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        // No stops, no notch: an empty host list cuts no hole in
+        // the edge and registers no shell window.
+        if !items.isEmpty { reel }
+    }
+
+    private var reel: some View {
         HStack(spacing: 4) {
             if side == .left {
                 notch
@@ -2106,6 +2206,30 @@ struct ModulaEdgeNotchReel: View {
         .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: panelOpen)
         .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: hint != nil)
         .animation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy, value: awake)
+        .onChange(of: touching) { _, touching in
+            // A beat later, so an ordinary end -- which clears the
+            // drag itself, whatever order SwiftUI reports the two
+            // in -- is never mistaken for a cancellation, and a
+            // new touch in between is left to its own gesture.
+            guard !touching else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(80))
+                if !self.touching { recoverCancelledDrag() }
+            }
+        }
+        .onChange(of: currentIndex) { _, new in
+            // A choice made elsewhere mid-settle wins at once: the
+            // reel must never finish travelling to a stop the host
+            // has already left. Its own release matches, so the
+            // settle it started is left alone.
+            guard startIndex == nil, let dragPosition,
+                  let resolved = ProductHubDistricts.resolvedIndex(new, count: items.count),
+                  ProductHubDistricts.wrapped(
+                      ProductHubDistricts.detent(position: dragPosition),
+                      count: items.count) != resolved else { return }
+            settleToken += 1
+            self.dragPosition = nil
+        }
     }
 
     @ViewBuilder private var inward: some View {
@@ -2115,26 +2239,29 @@ struct ModulaEdgeNotchReel: View {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     Button {
                         panelOpen = false
-                        if index != currentIndex { commit(index) }
+                        if index != resolvedCurrent { commit(index) }
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: item.symbol).frame(width: 24)
-                            Text(item.label).font(.subheadline.weight(index == currentIndex ? .bold : .regular))
+                            Text(item.label)
+                                .font(.subheadline.weight(index == resolvedCurrent ? .bold : .regular))
+                                .lineLimit(2)
                             Spacer(minLength: 12)
-                            if index == currentIndex { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                            if index == resolvedCurrent { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
                         }
                         .padding(.horizontal, 14)
-                        .frame(minHeight: ProductHubDistricts.rowHeight)
+                        .frame(minHeight: panelRowHeight)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(rowIdentifier(item.id))
                 }
             }
-            .frame(width: 220)
+            .frame(width: panelWidth)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(width: 220, height: ProductHubDistricts.panelHeight(count: items.count))
+            .frame(width: panelWidth,
+                   height: ProductHubDistricts.panelHeight(count: items.count, row: panelRowHeight))
             .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
             .transition(panelTransition)
         } else if awake {
@@ -2143,7 +2270,8 @@ struct ModulaEdgeNotchReel: View {
             // one now, so the flag never has to chase a node.
             Text(cancelling ? "Release to stay" : displayedItem.label)
                 .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+                .lineLimit(2)
+                .multilineTextAlignment(side == .left ? .leading : .trailing)
                 .padding(.horizontal, 14)
                 .frame(minHeight: flagHeight)
                 .background { surface(Capsule()) }
@@ -2174,7 +2302,7 @@ struct ModulaEdgeNotchReel: View {
                 .accessibilityLabel("Dismiss hint")
                 .accessibilityIdentifier(hint.dismissIdentifier)
             }
-            .frame(maxWidth: 230)
+            .frame(maxWidth: min(panelWidth + 10, 300))
             .background { surface(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
             .accessibilityIdentifier(hint.identifier)
             .transition(.opacity)
@@ -2199,11 +2327,14 @@ struct ModulaEdgeNotchReel: View {
         Color.clear.modulaGlass(in: shape, interactive: false)
     }
 
-    /// The notch and the reel inside it. The cut is opaque black --
-    /// a hair lifted in the dark, where the canvas is black too, with
-    /// a hairline rim so the concave contour reads against anything
-    /// scrolling underneath. The reel is clipped to the cut: a
-    /// district exists in the notch or not at all.
+    /// The notch and the reel inside it. The cut is opaque and the
+    /// theme's own -- the warm or cool near-black of a light canvas,
+    /// a dark canvas's elevated tone taken halfway to black, so
+    /// Midnight, Forest, Plum, Dim and OLED each cut their own edge
+    /// instead of sharing one grey -- with a hairline rim, stronger
+    /// under increased contrast, so the concave contour reads
+    /// against anything scrolling underneath. The reel is clipped
+    /// to the cut: a district exists in the notch or not at all.
     private var notch: some View {
         let depth = awake && !reduceMotion
             ? ProductHubDistricts.notchAwakeDepth
@@ -2211,7 +2342,9 @@ struct ModulaEdgeNotchReel: View {
         let shape = ProductHubNotchShape(side: side)
         let centre = ProductHubDistricts.detent(position: reelPosition)
         return ZStack {
-            shape.fill(scheme == .dark ? Color(white: 0.07) : Color.black)
+            shape.fill(scheme == .dark
+                ? palette.elevated.mix(with: .black, by: 0.5)
+                : palette.primary)
             ForEach(Array((centre - 3)...(centre + 3)), id: \.self) { slot in
                 slotView(slot)
             }
@@ -2220,7 +2353,8 @@ struct ModulaEdgeNotchReel: View {
         .clipShape(shape)
         .overlay {
             shape.stroke(
-                Color.white.opacity(reduceTransparency ? 0.3 : (scheme == .dark ? 0.16 : 0.08)),
+                Color.white.opacity(reduceTransparency || contrast == .increased
+                    ? 0.3 : (scheme == .dark ? 0.16 : 0.08)),
                 lineWidth: 0.5)
         }
         // Flush: the cut's outer side is the screen edge, and the
@@ -2243,7 +2377,7 @@ struct ModulaEdgeNotchReel: View {
         .onDisappear { app.navigation.spatial.clearEdgeNotchWindow(owner: owner) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue("\(currentItem.label), \(currentIndex + 1) of \(items.count)")
+        .accessibilityValue("\(currentItem.label), \(resolvedCurrent + 1) of \(items.count)")
         .accessibilityHint(accessibilityHint)
         .accessibilityIdentifier(accessibilityIdentifier)
         .accessibilityAdjustableAction { direction in
@@ -2251,9 +2385,9 @@ struct ModulaEdgeNotchReel: View {
             // district, down the one before, round either end.
             switch direction {
             case .increment:
-                commit(ProductHubDistricts.wrapped(currentIndex + 1, count: items.count))
+                commit(ProductHubDistricts.wrapped(resolvedCurrent + 1, count: items.count))
             case .decrement:
-                commit(ProductHubDistricts.wrapped(currentIndex - 1, count: items.count))
+                commit(ProductHubDistricts.wrapped(resolvedCurrent - 1, count: items.count))
             @unknown default: break
             }
         }
@@ -2289,7 +2423,7 @@ struct ModulaEdgeNotchReel: View {
                 .opacity(max(0, closeness * 2 - 1))
             Image(systemName: item.symbol)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.6))
+                .foregroundStyle(Color.white.opacity(contrast == .increased ? 0.88 : 0.6))
                 .opacity(1 - closeness)
         }
         .frame(width: 24 + closeness * 3,
@@ -2302,15 +2436,17 @@ struct ModulaEdgeNotchReel: View {
 
     private var turn: some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($touching) { _, touching, _ in touching = true }
             .onChanged { value in
                 if startIndex == nil {
-                    startIndex = currentIndex
-                    applied = currentIndex
+                    startIndex = resolvedCurrent
+                    applied = resolvedCurrent
                     settleToken += 1
-                    dragPosition = CGFloat(currentIndex)
+                    dragPosition = CGFloat(resolvedCurrent)
                     rejected = false
                     axisLocked = false
                     cancelling = false
+                    cancelProgress = 0
                     awake = true
                     awakeToken += 1
                 }
@@ -2335,6 +2471,8 @@ struct ModulaEdgeNotchReel: View {
                     start: start, translationY: value.translation.height)
                 dragPosition = position
                 cancelling = ProductHubDistricts.isCancel(translationX: value.translation.width, side: side)
+                cancelProgress = ProductHubDistricts.cancelProgress(
+                    translationX: value.translation.width, side: side)
                 let target = cancelling
                     ? start
                     : ProductHubDistricts.wrapped(
@@ -2347,8 +2485,8 @@ struct ModulaEdgeNotchReel: View {
                         onSelect(selection)
                     }
                     if !cancelling {
-                        if haptics { HapticEngine.shared.play(.selection) }
-                        if sounds { ProductHubSpineTick.shared.play() }
+                        if feedback.haptics { HapticEngine.shared.play(.selection) }
+                        if feedback.sounds { ProductHubSpineTick.shared.play() }
                     }
                 }
             }
@@ -2358,11 +2496,17 @@ struct ModulaEdgeNotchReel: View {
                 let wasLocked = axisLocked
                 let wasCancelling = cancelling
                 let wasApplied = applied
+                // What is on screen this frame, cancel pull and all:
+                // the settle starts from the picture, never from
+                // the raw finger position behind it.
+                let shown = reelPosition
                 startIndex = nil
                 applied = nil
                 rejected = false
                 axisLocked = false
                 cancelling = false
+                cancelProgress = 0
+                if wasLocked { dragPosition = shown }
                 defer { restSoon() }
                 guard !wasRejected, let start else {
                     dragPosition = nil
@@ -2372,7 +2516,10 @@ struct ModulaEdgeNotchReel: View {
                     // A tap: a peeking neighbour goes there, one turn
                     // of the reel; the pill itself opens the named
                     // list, so dragging is never required.
-                    if let step = ProductHubDistricts.tapStep(locationY: value.startLocation.y) {
+                    if let step = ProductHubDistricts.tapStep(
+                        locationY: value.startLocation.y,
+                        pillHeight: ProductHubDistricts.pillHeight(title: currentItem.title)
+                            + (reduceMotion ? 0 : 10)) {
                         panelOpen = false
                         commit(ProductHubDistricts.wrapped(start + step, count: items.count))
                         settleReel(to: CGFloat(start + step))
@@ -2382,7 +2529,7 @@ struct ModulaEdgeNotchReel: View {
                         panelOpen.toggle()
                         // Opening is the vocabulary's soft drop; closing
                         // is a dismissal, and dismissals are silent.
-                        if panelOpen, haptics { HapticEngine.shared.play(.drop) }
+                        if panelOpen, feedback.haptics { HapticEngine.shared.play(.drop) }
                     }
                 } else if wasCancelling {
                     settleReel(to: CGFloat(start))
@@ -2401,8 +2548,8 @@ struct ModulaEdgeNotchReel: View {
                     // The flick carried the reel past the last detent
                     // the finger felt: that detent ticks too, whether
                     // or not it is where a choice was committed.
-                    if target != wasApplied, sounds { ProductHubSpineTick.shared.play() }
-                    if target != start, haptics { HapticEngine.shared.play(.drop) }
+                    if target != wasApplied, feedback.sounds { ProductHubSpineTick.shared.play() }
+                    if target != start, feedback.haptics { HapticEngine.shared.play(.drop) }
                     settleReel(to: CGFloat(slot))
                 }
             }
@@ -2419,24 +2566,54 @@ struct ModulaEdgeNotchReel: View {
             dragPosition = nil
             return
         }
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+        let response = ProductHubDistricts.settleResponse(
+            distance: position - (dragPosition ?? position))
+        withAnimation(.spring(response: response, dampingFraction: 0.82)) {
             dragPosition = position
         }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .milliseconds(Int((response + 0.15) * 1000)))
             if settleToken == token, startIndex == nil { dragPosition = nil }
         }
+    }
+
+    /// A drag the system took away without an end: nothing is
+    /// committed by it. A live host is handed its starting stop
+    /// back, exactly as a cancelled turn does; an on-release host
+    /// had chosen nothing yet. Either way the reel settles home
+    /// from the picture on screen instead of stranding mid-turn,
+    /// awake, with a flag up.
+    private func recoverCancelledDrag() {
+        guard let start = startIndex else { return }
+        let shown = reelPosition
+        let wasApplied = applied
+        let wasLocked = axisLocked
+        startIndex = nil
+        applied = nil
+        rejected = false
+        axisLocked = false
+        cancelling = false
+        cancelProgress = 0
+        guard wasLocked else {
+            dragPosition = nil
+            awake = false
+            return
+        }
+        dragPosition = shown
+        if selectionTiming == .live, wasApplied != start { onSelect(start) }
+        settleReel(to: CGFloat(start))
+        restSoon()
     }
 
     private func commit(_ index: Int) {
         // The stop you are already on is not a commit: no haptic
         // for a VoiceOver action or panel row that changes nothing.
-        guard items.indices.contains(index), index != currentIndex else { return }
+        guard items.indices.contains(index), index != resolvedCurrent else { return }
         onHintAnswered()
         onSelect(index)
         // One word for a committed stop, however it was reached:
         // the reel release's soft drop, not a second navigation tick.
-        if haptics { HapticEngine.shared.play(.drop) }
+        if feedback.haptics { HapticEngine.shared.play(.drop) }
         awake = true
         restSoon()
     }

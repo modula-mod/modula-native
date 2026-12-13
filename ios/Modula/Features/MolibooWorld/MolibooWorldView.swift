@@ -144,6 +144,7 @@ struct MolibooWorldView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// Catalogue preview is LOCAL state only (A0 fix): no AppStorage,
     /// no kind key, nothing a resident surface can read.
     @State private var preview: MolibooCataloguePreview?
@@ -157,7 +158,8 @@ struct MolibooWorldView: View {
         AliveMolibooResidentFigure.resolve(dna: resident?.dna)?.rig.family ?? ""
     }
     private var residentOutfit: ResidentOutfit {
-        resident.map { wardrobe.outfit(registryID: $0.registryID, family: residentFamily) } ?? .bare
+        resident.map { wardrobe.outfit(registryID: $0.registryID, family: residentFamily,
+                                      spriteFamily: MolibooResidentWardrobeOffering.spriteFamily(dna: $0.dna)) } ?? .bare
     }
     private var residentScene: ShellScene {
         resident.map { wardrobe.scene(registryID: $0.registryID) } ?? .studio
@@ -349,11 +351,18 @@ struct MolibooWorldView: View {
                 VStack(spacing: 0) {
                     if shows("stage") {
                         navBar.padding(.top, 6).padding(.horizontal, ModulaSpacing.lg)
-                        if let activePreSelection {
-                            preSelectionBanner(activePreSelection)
-                                .padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.sm)
-                        }
+                        // The pre-selection banner floats over the
+                        // stage's own fixed height: arriving or leaving,
+                        // it never pushes the being, the ground or the
+                        // facts sheet (no-jump, 2026-12-13).
                         stageArea
+                            .overlay(alignment: .top) {
+                                if let activePreSelection {
+                                    preSelectionBanner(activePreSelection)
+                                        .padding(.horizontal, ModulaSpacing.lg)
+                                        .padding(.top, ModulaSpacing.sm)
+                                }
+                            }
                     }
                     // The home's facts live on one sheet that scrolls
                     // over the scene: painted room above, calm readable
@@ -365,26 +374,36 @@ struct MolibooWorldView: View {
                             // Presence S4 (§3): the ONE proactive line for
                             // this arrival — rendered only when the pure
                             // selector found a true fact; silence (nil)
-                            // renders nothing at all.
+                            // renders nothing at all. No reserved void:
+                            // a permanent blank on every quiet arrival is
+                            // worse than the line arriving, and a fixed
+                            // reserve cannot hold accessibility sizes.
+                            // The arrival is animated below, not hidden:
+                            // this is a conscious trade, not no-jump.
                             greetingLineView(greetingLine)
                         }
-                        if let genesisAccountID = app.auth.account?.accountId {
+                        if genesisStore?.needsReveal == true,
+                           let genesis = genesisStore?.genesis,
+                           let genesisAccountID = app.auth.account?.accountId {
                             // Re-offer for accounts that never saw the Genesis
                             // reveal in FirstRun (e.g. created before it shipped,
                             // or "Meet them later"). Hides itself once the
                             // server says the reveal is done — no local invention.
-                            MolibooGenesisBanner(client: app.client, accountID: genesisAccountID)
+                            MolibooGenesisBanner(client: app.client, accountID: genesisAccountID, genesis: genesis)
                         }
                         if shows("activities"), residentState.isResident { careSections }
                         if shows("collection") { collection.padding(.top, ModulaSpacing.sm) }
                     }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
+                               value: greetingStore?.line)
                     .padding(.horizontal, ModulaSpacing.lg)
+                    .frame(maxWidth: 860)
                     .padding(.top, ModulaSpacing.lg)
                     // Extra bottom room so the last cards settle fully
                     // above the floating chat field and tab bar: the
                     // At home card used to end cut off behind the
                     // composer with nowhere left to scroll.
-                    .padding(.bottom, 132)
+                    .padding(.bottom, 36)
                     .frame(maxWidth: .infinity)
                     .background(
                         Color(uiColor: .systemBackground),
@@ -464,9 +483,10 @@ struct MolibooWorldView: View {
             }
             .modulaSheetStyle()
         }
-        .sheet(item: $sheet) { s in 
+        .sheet(item: $sheet) { s in
             Group {
-                // Shared-sheet step 5.
+                // Shared-sheet step 5. Twelve real poses fill the
+                // sheet and scroll at accessibility sizes.
                 ModulaSheet(sizing: .form) {
                     sectionSheet(s)
                 }
@@ -530,6 +550,10 @@ struct MolibooWorldView: View {
             }
             if MOL03DebugHarness.arg("-MOLWorldPush") == "studio", route == nil { try? await Task.sleep(for: .seconds(2)); route = .studio }
             #endif
+            // The composer exists before any network read, so its
+            // safe-area inset is in the first layout and the home
+            // never jumps when the chat model arrives.
+            if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
             if genesisStore == nil, let accountID = app.auth.account?.accountId {
                 let created = MolibooGenesisStore(client: app.client, accountID: accountID)
                 genesisStore = created
@@ -551,7 +575,6 @@ struct MolibooWorldView: View {
                 }
                 await focusSession.load()
             }
-            if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
             // Presence arrival order: the visit mode is resolved
             // BEFORE either arrival check, through MolibooWorldArrival.
             // currentMode starts at Companion, so checking first (the
@@ -1074,9 +1097,9 @@ struct MolibooWorldView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2, reservesSpace: true)
                 Text(detail).font(.caption2).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2, reservesSpace: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1142,6 +1165,11 @@ struct MolibooWorldView: View {
     // MARK: Composer
 
     @ViewBuilder private var composer: some View {
+        if chat == nil {
+            // Same height as the real composer, so the inset never
+            // changes under the scroll.
+            Color.clear.frame(height: dynamicTypeSize.isAccessibilitySize ? 64 : 46).accessibilityHidden(true)
+        }
         if let chat {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 if let pending = modeSuggestion.pending, pending.conversationID == worldConversationID {
@@ -1186,6 +1214,7 @@ struct MolibooWorldView: View {
                                 if chat.draft.isEmpty {
                                     Text("Chat with \(displayName)…")
                                         .foregroundStyle(Color.secondary)
+                                        .lineLimit(1).minimumScaleFactor(0.75)
                                         .allowsHitTesting(false)
                                 }
                             }
@@ -1205,6 +1234,12 @@ struct MolibooWorldView: View {
                         }
                         .padding(.leading, ModulaSpacing.md).padding(.trailing, 6)
                         .frame(minHeight: 46)
+                        // A near-solid theme surface under the glass:
+                        // scrolling facts must never read through the
+                        // field a person is typing in. No blur strip —
+                        // the home still shows around the capsule.
+                        .background(Color(uiColor: .systemBackground)
+                            .opacity(reduceTransparency ? 1 : 0.92), in: Capsule())
                         .modulaGlass(in: Capsule(), interactive: false, specular: true)
                         ModulaGlassSendButton(
                             ready: chat.canSend,
@@ -1233,10 +1268,15 @@ struct MolibooWorldView: View {
     /// previews and ticks; the posture changes once, on release
     /// (`ModulaEdgeReelSelectionTiming.onRelease`), so Focus, Do Not
     /// Disturb and dozing fences are never toggled by a finger passing
-    /// through, and the tick itself stays silent in all three.
+    /// through, and the tick itself stays silent in all three. At
+    /// accessibility type sizes it is not built at all -- the same
+    /// rule the Product Hub follows -- because a flag that large
+    /// would cover the Moliboo it names; the At home card's named
+    /// mode menu and the composer mode mark remain, at full size.
     @ViewBuilder private var modeEdgeReel: some View {
         let side = ProductHubSpineSide(rawValue: modeReelSide) ?? .right
-        if side != .off, shows("stage"), residentState.isResident, !showWelcome,
+        if side != .off, dynamicTypeSize < .accessibility1,
+           shows("stage"), residentState.isResident, !showWelcome,
            celebrationStore?.presented == nil, route == nil, sheet == nil, game == nil,
            !showSwitcher, !showCareSheet, !showAlivePlay, !showGoalsSheet {
             GeometryReader { geometry in
@@ -1539,7 +1579,7 @@ struct MolibooWorldView: View {
     @ViewBuilder private func sectionSheet(_ s: Section) -> some View {
         switch s {
         case .stickers:
-            if let resident { MolibooStickerSheet(resident: resident) { flash($0) } }
+            if let resident { MolibooStickerSheet(resident: resident, outfit: residentOutfit) { flash($0) } }
         case .home, .studio, .inventory: EmptyView()
         }
     }

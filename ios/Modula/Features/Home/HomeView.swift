@@ -181,8 +181,11 @@ struct HomeView: View {
             }
         }
         .overlay(alignment: .bottom) {
+            // Companion rests with the hero only: once the feed is what
+            // fills the screen it steps away, so it can never cover a
+            // post action (2026-12-13 video: bookmark under the Moliboo).
             if visibleSections.contains(.moliboo) {
-                HomeMascotCompanion(hidden: commentsPost != nil || editingHome)
+                HomeMascotCompanion(hidden: commentsPost != nil || editingHome || feedSwitcherCollapsed)
                     .padding(.horizontal, 8)
                     .frame(height: 260)
                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -1646,17 +1649,12 @@ struct PostSwipeActions: ViewModifier {
     /// every terminal path so the next pan can post again.
     @State private var takeoverNotified = false
     private var threshold: CGFloat { PostGestureThresholds.swipeCommitDistance }
-    /// Share/save pan is live only when settings allow it and no reaction picker is up.
-    private var swipeArmed: Bool { enabled && allowed && !reactionPickerPresented }
-
-    /// Horizontal dominance, mirroring `PostSwipePan.Coordinator`
-    /// `gestureRecognizerShouldBegin` (velocity ratio 2): a drag only counts as a
-    /// swipe when its horizontal translation is at least twice its vertical one.
-    /// A diagonal scroll (near 45 degrees) never satisfies this, so it can neither
-    /// slide the card nor commit a save/share.
-    private func isHorizontalDominant(_ translation: CGPoint) -> Bool {
-        abs(translation.x) > abs(translation.y) * 2
-    }
+    /// The recognizer stays live while a reaction picker is up: disabling
+    /// it then meant the takeover close below could never fire, so a
+    /// latched picker also latched the swipe (2026-12-13 P0). The axis
+    /// decision is the recognizer's, taken once from translation --
+    /// no second dominance test here can dead-end a won swipe.
+    private var swipeArmed: Bool { enabled && allowed }
 
     /// Tell the card to close the reaction picker (H-S1). Posted at most once per
     /// pan: the card owns `showsReactions` and this modifier cannot close it
@@ -1736,13 +1734,6 @@ struct PostSwipeActions: ViewModifier {
             }
             return
         }
-        // Diagonal drift while scrolling must not slide the card or arm a commit:
-        // only horizontal-dominant movement drives the swipe (H-S2 guard).
-        guard isHorizontalDominant(translation) else {
-            if offset != 0 { offset = 0 }
-            if armed { armed = false }
-            return
-        }
         let dx = translation.x
         offset = abs(dx) > threshold ? (dx > 0 ? 1 : -1) * (threshold + (abs(dx) - threshold) * 0.3) : dx
         let now = abs(dx) > threshold
@@ -1766,11 +1757,9 @@ struct PostSwipeActions: ViewModifier {
         }
         takeoverNotified = false
         let dx = translation.x
-        // Commit only when the whole drag was horizontal-dominant (H-S2 guard):
-        // a diagonal scroll that drifted past the commit distance must not save
-        // or share. Cancelled/failed pans arrive as zero translation and never commit.
-        let commit = isHorizontalDominant(translation)
-            && (abs(dx) > threshold || (abs(dx) > 50 && abs(velocity.x) > 1000))
+        // Only a finger the recognizer already decided was horizontal
+        // reaches here; cancelled swipes arrive as zero and never commit.
+        let commit = PostGestureArbitration.commits(translationX: dx, velocityX: velocity.x, threshold: threshold)
         if commit {
             if dx < 0 { onShare() } else { onSave() }
         }
@@ -1794,6 +1783,22 @@ struct PostSwipeActions: ViewModifier {
     }
 }
 
+/// The post swipe, rebuilt on the 2026-12-13 P0 rules (see
+/// PostGestureArbitration). Not a UIPanGestureRecognizer: a pan in a
+/// scroll view's subtree must either fight the scroll pan or wait for
+/// it to fail, and the old failure requirement misclassified the
+/// vertical feed as a horizontal gallery, so the swipe never began.
+/// This is a zero-duration UIKit long-press that recognizes alongside
+/// everything, decides its axis once from translation, and then:
+///
+/// - vertical or diagonal: it does nothing at all, for the whole
+///   finger, so the feed scrolls exactly as if the card were plain;
+/// - horizontal, away from both shell edges, not starting inside a
+///   real horizontal gallery (PDF pages, media carousels): it drives
+///   the card and holds the enclosing scroll view still for the rest
+///   of that one finger, re-enabling it on every terminal path --
+///   end, cancel, failure and the recognizer being disabled -- so
+///   scrolling can never latch off.
 struct PostSwipePan: UIGestureRecognizerRepresentable {
     var isEnabled: Bool = true
     var onChange: (CGPoint) -> Void
@@ -1801,64 +1806,130 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.delegate = context.coordinator
-        pan.maximumNumberOfTouches = 1
-        pan.isEnabled = isEnabled
-        return pan
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0
+        recognizer.allowableMovement = .greatestFiniteMagnitude
+        recognizer.cancelsTouchesInView = false
+        recognizer.delegate = context.coordinator
+        recognizer.isEnabled = isEnabled
+        return recognizer
     }
 
-    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        context.coordinator.isEnabled = isEnabled
+    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        if !isEnabled { context.coordinator.unlockScroll() }
         recognizer.isEnabled = isEnabled
     }
 
-    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        // Full translation, not just .x: the commit decision needs vertical
-        // movement too, so a diagonal scroll cannot commit a save/share (H-S2).
-        let translation = recognizer.translation(in: recognizer.view)
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        let coordinator = context.coordinator
+        let location = recognizer.location(in: recognizer.view?.window)
         switch recognizer.state {
-        case .changed: onChange(translation)
-        case .ended: onEnd(translation, recognizer.velocity(in: recognizer.view))
-        case .cancelled, .failed: onEnd(.zero, .zero)
-        default: break
+        case .began:
+            coordinator.begin(at: location, in: recognizer.view)
+        case .changed:
+            if let translation = coordinator.track(location, in: recognizer.view) {
+                onChange(translation)
+            }
+        case .ended:
+            let result = coordinator.finish(at: location)
+            if let result { onEnd(result.translation, result.velocity) }
+        case .cancelled, .failed:
+            // A cancelled swipe never commits, and the scroll view it
+            // was holding is always handed back.
+            if coordinator.finish(at: location) != nil { onEnd(.zero, .zero) }
+        default:
+            break
         }
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var isEnabled = true
+        private var start: CGPoint?
+        private var axis: PostGestureArbitration.Axis = .undecided
+        private var rejected = false
+        private var lastLocation: CGPoint?
+        private var lastTime: TimeInterval = 0
+        private var velocity: CGPoint = .zero
+        /// The scroll view this finger is holding still, only ever one
+        /// that was enabled when the swipe won its axis.
+        private weak var lockedScroll: UIScrollView?
 
-        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            guard isEnabled else { return false }
-            guard let pan = gesture as? UIPanGestureRecognizer, let window = pan.view?.window else { return false }
-            let start = pan.location(in: window).x
-            // Leave both edges to system back-swipe and the Edge Picker.
-            if start < PostGestureThresholds.swipeLeadingExclusion
-                || start > window.bounds.width - PostGestureThresholds.swipeTrailingExclusion {
-                return false
-            }
-            let v = pan.velocity(in: pan.view)
-            return abs(v.x) > abs(v.y) * 2
+        func begin(at location: CGPoint, in view: UIView?) {
+            unlockScroll()
+            start = location
+            axis = .undecided
+            velocity = .zero
+            lastLocation = location
+            lastTime = Date().timeIntervalSinceReferenceDate
+            let width = view?.window?.bounds.width ?? 0
+            rejected = width <= 0
+                || PostGestureArbitration.startIsExcluded(x: location.x, windowWidth: width)
+                || Self.startsInHorizontalGallery(location, under: view)
         }
 
-        /// PDF page sliding and media carousels own horizontal pans; this waits for them to fail.
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
-            if let scroll = other.view as? UIScrollView, other == scroll.panGestureRecognizer {
-                return scroll.contentSize.width > scroll.bounds.width + 1
+        /// The card's translation while this finger is a horizontal
+        /// swipe, nil while undecided, rejected, or scrolling's.
+        func track(_ location: CGPoint, in view: UIView?) -> CGPoint? {
+            guard !rejected, let start else { return nil }
+            let now = Date().timeIntervalSinceReferenceDate
+            if let lastLocation, now - lastTime > 0.001 {
+                velocity = CGPoint(x: (location.x - lastLocation.x) / (now - lastTime),
+                                   y: (location.y - lastLocation.y) / (now - lastTime))
             }
-            return false
+            lastLocation = location
+            lastTime = now
+            let translation = CGSize(width: location.x - start.x, height: location.y - start.y)
+            axis = PostGestureArbitration.axis(translation: translation, current: axis)
+            guard axis == .horizontal else { return nil }
+            if lockedScroll == nil, let scroll = Self.enclosingScrollView(of: view), scroll.isScrollEnabled {
+                scroll.isScrollEnabled = false
+                lockedScroll = scroll
+            }
+            return CGPoint(x: translation.width, y: translation.height)
         }
 
-        /// Let the feed's vertical ScrollView pan recognize alongside this pan:
-        /// without it the ScrollView claims every drag first and this pan is
-        /// forced to fail, so swipe-to-save/share never fires. Simultaneous
-        /// recognition is safe because the swipe only acts on horizontal-dominant
-        /// movement (`isHorizontalDominant` in `changed`/`ended`): a vertical or
-        /// diagonal scroll leaves it idle and can never commit a save/share.
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            if let scroll = other.view as? UIScrollView, other == scroll.panGestureRecognizer {
-                return true
+        func finish(at location: CGPoint) -> (translation: CGPoint, velocity: CGPoint)? {
+            defer {
+                unlockScroll()
+                start = nil
+                axis = .undecided
+                rejected = false
+                velocity = .zero
+            }
+            guard !rejected, axis == .horizontal, let start else { return nil }
+            return (CGPoint(x: location.x - start.x, y: location.y - start.y), velocity)
+        }
+
+        func unlockScroll() {
+            lockedScroll?.isScrollEnabled = true
+            lockedScroll = nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        private static func enclosingScrollView(of view: UIView?) -> UIScrollView? {
+            var node = view?.superview
+            while let current = node {
+                if let scroll = current as? UIScrollView { return scroll }
+                node = current.superview
+            }
+            return nil
+        }
+
+        /// PDF pages and media carousels own the horizontal fingers
+        /// that start inside them. Only a scroll view that truly
+        /// scrolls sideways counts -- never the vertical feed.
+        private static func startsInHorizontalGallery(_ location: CGPoint, under view: UIView?) -> Bool {
+            guard let view else { return false }
+            for subview in view.subviews where !subview.isHidden && subview.alpha > 0.01 {
+                if let scroll = subview as? UIScrollView,
+                   PostGestureArbitration.isHorizontalScroll(contentSize: scroll.contentSize,
+                                                             boundsSize: scroll.bounds.size),
+                   scroll.bounds.contains(scroll.convert(location, from: nil)) {
+                    return true
+                }
+                if startsInHorizontalGallery(location, under: subview) { return true }
             }
             return false
         }
@@ -3624,14 +3695,18 @@ private extension View {
     /// screen while shrinking.
     @ViewBuilder
     func modulaPinnedTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        // One full-width backdrop on every OS (2026-12-13 video: the
+        // iOS 26 safeAreaBar had none, so the centred Following pill
+        // floated bare over post text passing underneath). The bar
+        // content is centred in a full-width strip; the shared edge
+        // blur holds through it and fades below.
+        let strip = bar()
+            .frame(maxWidth: .infinity)
+            .background { ModulaEdgeBlur(edge: .top, solid: 0.65).padding(.bottom, -ModulaEdgeBlur.restingFade) }
         if #available(iOS 26.0, *) {
-            let content = bar()
-            self.safeAreaBar(edge: .top, spacing: 0) { content }
+            self.safeAreaBar(edge: .top, spacing: 0) { strip }
         } else {
-            let content = bar()
-            self.safeAreaInset(edge: .top, spacing: 0) {
-                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
-            }
+            self.safeAreaInset(edge: .top, spacing: 0) { strip }
         }
     }
 }
