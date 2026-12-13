@@ -178,9 +178,15 @@ final class CollectionStore {
     /// new account. Every queued background persist is invalidated at the
     /// gate (cancelling only the latest task in the chain never stopped
     /// the older ones it awaited) and any write already in flight is
-    /// waited out; `ensureDefaultSaved()` restores the store's normal
-    /// empty state (the local "Saved" default, exactly as at first
-    /// launch). Server-synced collections re-download on the next refresh.
+    /// waited out. The store's normal empty state (the local "Saved"
+    /// default, exactly as at first launch) is restored in memory only:
+    /// queueing a write for it here would create a new writer between
+    /// the reset and the account-change purge that follows, and a
+    /// failing write could put bytes read before the purge back after
+    /// it (review B1b). The default reaches disk with the next real
+    /// persist, or is recreated on the next launch — it is the same
+    /// fixed-id default either way. Server-synced collections
+    /// re-download on the next refresh.
     func resetForAccountChange() {
         persistGate.invalidateAll()
         pendingPersistTask?.cancel()
@@ -190,7 +196,22 @@ final class CollectionStore {
         error = nil
         isRefreshing = false
         isReplaying = false
-        ensureDefaultSaved()
+        ensureDefault()
+    }
+
+    /// Deletes every collection file inside the persist gate, not
+    /// beside it (review B1b). Queued snapshots are invalidated first
+    /// and the deletion then takes the same write lock every snapshot
+    /// holds for its whole write, so a write already in flight —
+    /// including one that fails and restores the previous bytes it
+    /// read before the purge — finishes before the files go, and
+    /// nothing can land or be restored after them. AppEnvironment's
+    /// generic domain purge must not also delete this domain outside
+    /// the gate.
+    func purgeFilesForAccountChange() {
+        persistGate.invalidateAllAndRun {
+            try? fileStore.removeAllFiles()
+        }
     }
 
     func refresh() async {
@@ -259,14 +280,23 @@ final class CollectionStore {
         case .saved:
             break
         case .failed(restored: true):
-            // Disk is back to (or never left) the previous snapshot, so
-            // rolling memory back keeps the two in agreement.
+            // Disk is back to (or never left) the bytes it held before
+            // this write — which is not necessarily the current state
+            // minus this collection. Claiming the synchronous generation
+            // superseded every queued snapshot for this destination, so
+            // earlier mutations that had not landed yet are in memory
+            // only and their queued tasks will be refused at the gate.
+            // Roll this collection back, then queue the rolled-back
+            // current state, or that earlier burst is stranded until
+            // some later mutation happens to persist (review B1a).
             collections.removeAll { $0.id == collection.id }
             pendingMutations.removeAll { $0.collectionID == collection.id }
+            persist()
             return nil
         case .failed(restored: false):
-            // A file landed and the previous snapshot could not be put
-            // back: disk may already hold this collection. Removing it
+            // The previous snapshot could not be confirmed back in
+            // place, so a file may have landed: disk may already hold
+            // this collection. Removing it
             // from memory would only make it resurrect on relaunch, so
             // it stays visible, success is not claimed, and another full
             // snapshot is queued to heal the pair if the failure passes.
@@ -516,13 +546,20 @@ final class CollectionStore {
     }
 
     private func ensureDefaultSaved() {
-        guard !collections.contains(where: \.isDefault) else { return }
+        if ensureDefault() { persist() }
+    }
+
+    /// In-memory half of `ensureDefaultSaved()`, for the account-change
+    /// reset, which must not queue a writer ahead of the purge.
+    @discardableResult
+    private func ensureDefault() -> Bool {
+        guard !collections.contains(where: \.isDefault) else { return false }
         let now = Date()
         collections.insert(ModulaCollection(
             id: "saved-default", name: "Saved", storage: .local, itemIDs: [],
             createdAt: now, updatedAt: now, isDefault: true, syncState: .localOnly
         ), at: 0)
-        _ = persist()
+        return true
     }
 
     private var collectionsFilename: String {
@@ -559,11 +596,17 @@ final class CollectionStore {
     /// gate's decision, not the chain's.
     private var pendingPersistTask: Task<Void, Never>?
 
+    /// Test seam: run on the background task just before a queued
+    /// snapshot reaches the gate, so a test can hold one snapshot
+    /// queued while a synchronous write supersedes it. Nil in the app.
+    @ObservationIgnored var beforeBackgroundPersistForTesting: (@Sendable () -> Void)?
+
     private enum PersistOutcome {
         case saved
         /// `restored` is true when disk holds the previous snapshot
-        /// again (or was never touched), false when a file landed and
-        /// the previous snapshot could not be put back.
+        /// again (or was never touched), false when that could not be
+        /// confirmed — a file may have landed, or the restore itself
+        /// may have failed before writing.
         case failed(restored: Bool)
     }
 
@@ -633,8 +676,10 @@ final class CollectionStore {
         let gate = persistGate
         let fileStore = fileStore
         let previous = pendingPersistTask
+        let beforeWriteForTesting = beforeBackgroundPersistForTesting
         pendingPersistTask = Task.detached(priority: .utility) { [weak self] in
             _ = await previous?.value
+            beforeWriteForTesting?()
             let outcome = gate.write(generation: generation, destination: destination) {
                 CollectionStore.writeSnapshot(
                     collections: collectionsSnapshot, mutations: mutationsSnapshot,
@@ -786,10 +831,20 @@ private final class CollectionPersistGate: @unchecked Sendable {
     /// destination it was for, and a write already in flight is waited
     /// out before the store moves on.
     func invalidateAll() {
+        invalidateAllAndRun {}
+    }
+
+    /// `invalidateAll()`, with `body` run under the write lock once any
+    /// write in flight has finished. The account-change purge goes
+    /// through here so the deletion is ordered against every snapshot
+    /// write by the one lock, instead of racing them from outside.
+    @discardableResult
+    func invalidateAllAndRun<T>(_ body: () -> T) -> T {
         stateLock.lock()
         latestByDestination = [:]
         stateLock.unlock()
         writeLock.lock()
-        writeLock.unlock()
+        defer { writeLock.unlock() }
+        return body()
     }
 }
