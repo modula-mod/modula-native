@@ -521,10 +521,20 @@ final class ProfileStore {
         }
         var draft = ProfileEditDraft.from(profile)
         var status: ProfileEditingState.Status = .idle
-        // Restore an autosaved draft for this identity version (survives relaunch).
+        var recoveryNotice: String?
+        // Restore an autosaved draft for this identity (survives relaunch),
+        // whatever version it was written against. Gating on an exact
+        // version match silently dropped it whenever the identity had
+        // moved since -- or the first profile this task saw carried a
+        // different version -- and the clean editor that replaced it
+        // cleared the autosave for good on Cancel. The draft started from
+        // the current profile, so expectedVersion is already the current
+        // one; the saved version must never overwrite it. A mismatched
+        // restore can differ from current in fields changed elsewhere,
+        // which is exactly why it comes back dirty, with a notice and the
+        // changed-field chips, and is never saved without an explicit Save.
         if let data = UserDefaults.standard.data(forKey: Self.draftKey(profile)),
-           let saved = try? JSONDecoder().decode(AutosavedDraft.self, from: data),
-           saved.version == profile.version {
+           let saved = try? JSONDecoder().decode(AutosavedDraft.self, from: data) {
             draft.displayName = saved.displayName
             draft.bio = saved.bio
             draft.pronouns = saved.pronouns ?? draft.pronouns
@@ -533,10 +543,18 @@ final class ProfileStore {
             if let visibility = saved.visibility {
                 draft.visibility = ProfileVisibility(parsing: visibility)
             }
-            if draft != .from(profile) { status = .dirty }
+            if draft != .from(profile) {
+                status = .dirty
+                if saved.version != profile.version {
+                    recoveryNotice = "Recovered unsaved changes. Your identity changed since you wrote them, so check them before saving."
+                }
+            }
         }
         editingKey = Self.draftKey(profile)
-        editing = ProfileEditingState(draft: draft, original: .from(profile), profileID: profile.id, status: status)
+        editing = ProfileEditingState(
+            draft: draft, original: .from(profile), profileID: profile.id,
+            status: status, recoveryNotice: recoveryNotice
+        )
     }
 
     private struct AutosavedDraft: Codable {
@@ -581,6 +599,8 @@ final class ProfileStore {
         if draft != previous, editing.status != .saving {
             editing.status = .dirty
             editing.error = nil
+            // recoveryNotice deliberately stays: editing one recovered
+            // field does not mean the rest have been checked.
             autosaveDraft()
         }
     }
@@ -609,6 +629,7 @@ final class ProfileStore {
         do {
             let profile = try await repository.updateMe(draft, original: editing.original)
             editing.status = .saved
+            editing.recoveryNotice = nil
             clearAutosavedDraft()
             editing.draft = .from(profile)
             editing.original = .from(profile)
@@ -940,6 +961,10 @@ struct ProfileEditingState: Equatable {
     var profileID: String?
     var status: Status = .idle
     var error: String?
+    /// Set when an autosave written against an older identity version is
+    /// recovered with real differences. Survives edits; cleared by a
+    /// successful save or by discarding the whole editing state.
+    var recoveryNotice: String?
 
     enum Status: Equatable {
         case idle, dirty, saving, saved, failed

@@ -746,6 +746,13 @@ struct ProfileEditView: View {
             )
             .accessibilityIdentifier("profile.edit.error")
             .id("profile.edit.error")
+        } else if let recoveryNotice = editing.recoveryNotice {
+            // The error above takes precedence while a save has failed;
+            // the notice itself is still in the state and returns as soon
+            // as the next edit clears the failure.
+            ModulaNotice(tone: .warning, message: recoveryNotice)
+                .accessibilityIdentifier("profile.edit.recovered")
+                .id("profile.edit.recovered")
         }
     }
 
