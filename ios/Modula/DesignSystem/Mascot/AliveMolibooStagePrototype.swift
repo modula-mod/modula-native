@@ -79,6 +79,8 @@ struct AliveMolibooFigureStyle: Equatable {
     var scaleX: Double = 1
     var scaleY: Double = 1
     var eyeSet = "round"
+    /// Nil is the exact legacy v1 path.
+    var identity: MolibooDNAV2Identity? = nil
 }
 
 /// One journey across the stage, as a value. Keeping it out of the view
@@ -816,6 +818,13 @@ enum AliveMolibooRigRenderer {
             }
         }
         list.sort { $0.order == $1.order ? $0.index < $1.index : $0.order < $1.order }
+        var context = context
+        if let posture = style.identity?.posture {
+            context.translateBy(x: centre.x, y: centre.y + CGFloat(posture.dy * figure))
+            context.rotate(by: .degrees(posture.tilt * facing))
+            context.scaleBy(x: CGFloat(posture.scaleX), y: CGFloat(posture.scaleY))
+            context.translateBy(x: -centre.x, y: -centre.y)
+        }
         for entry in list {
             switch entry.entry {
             case .slot(let slot):
@@ -830,12 +839,14 @@ enum AliveMolibooRigRenderer {
                 if slot.id == "body" { w *= style.scaleX; h *= style.scaleY }
                 if ["armL", "armR", "wingL", "wingR", "earL", "earR", "tail"].contains(slot.id) { x *= style.scaleX }
                 if slot.id == "crest" { y *= style.scaleY }
+                if let identity = style.identity,
+                   ["eyeL", "eyeR", "browL", "browR", "mouth"].contains(slot.id) { y += identity.faceDY }
                 ctx.translateBy(x: centre.x + CGFloat(x * figure * facing),
                                 y: centre.y + CGFloat(y * figure))
                 ctx.rotate(by: .degrees(world.rotationDeg * facing))
                 ctx.scaleBy(x: CGFloat(world.scaleX * facing), y: CGFloat(world.scaleY))
                 ctx.opacity = world.opacity
-                draw(part: part, slot: slot.id, in: ctx, style: style, width: w, height: h)
+                draw(part: part, slot: slot.id, in: ctx, style: style, width: w, height: h, unit: figure)
             case .wearable(_, let layer):
                 guard let anchor = ResidentWearableAnchors.world(
                         layer.anchor, rig: rig, frame: frame, style: style) else { continue }
@@ -976,8 +987,29 @@ enum AliveMolibooRigRenderer {
 
     private static func draw(part: MolibooRig.Part, slot: String, in ctx: GraphicsContext,
                              style: AliveMolibooFigureStyle,
-                             width w: Double, height h: Double) {
+                             width w: Double, height h: Double, unit: Double = 0) {
         let pal = style.palette
+        if let identity = style.identity {
+            switch (slot, part.ref) {
+            case ("body", _):
+                MolibooDNAV2Painter.drawBody(identity, pal: pal, w: w, h: h, u: unit, in: ctx); return
+            case ("armL", _), ("armR", _):
+                if identity.family == "orb" {
+                    MolibooDNAV2Painter.drawFin(pal: pal, w: w, h: h, in: ctx); return
+                }
+            case (_, "native:eye/bead"):
+                MolibooDNAV2Painter.drawEye(identity, pal: pal, outward: slot == "eyeR" ? 1 : -1, u: unit, in: ctx); return
+            case (_, "native:brow"):
+                MolibooDNAV2Painter.drawBrow(identity, pal: pal, outward: slot == "browR" ? 1 : -1, u: unit, in: ctx); return
+            case (_, "native:mouth/open-smile"):
+                MolibooDNAV2Painter.drawMouth(identity, pal: pal, expression: "laugh", u: unit, in: ctx); return
+            case (_, "native:mouth/smile"):
+                MolibooDNAV2Painter.drawMouth(identity, pal: pal, expression: "rest", u: unit, in: ctx); return
+            case (_, "native:mouth/small"):
+                MolibooDNAV2Painter.drawMouth(identity, pal: pal, expression: "sleepy", u: unit, in: ctx); return
+            default: break
+            }
+        }
         switch (slot, part.ref) {
         case ("body", "native:drop"):
             shadedBody(dropPath(w: w, h: h), w: w, h: h, pal: pal, belly: false, in: ctx)
@@ -1173,16 +1205,36 @@ struct AliveMolibooResidentFigure {
         }
         // The same fallbacks the static DNA figure already uses, so the
         // alive figure is the same being, moving — not a recoloured one.
+        let identity = dna.version == 2
+            ? MolibooDNAV2Identity.resolve(family: body, traits: dna.v2Traits) : nil
         let primary = MolibooRGB(hex: dna.palettePrimary) ?? MolibooRGB(hex: "#8A6BE8")!
         let secondary = MolibooRGB(hex: dna.paletteSecondary) ?? MolibooRGB(hex: "#3A3FA8")!
         let accent = MolibooRGB(hex: dna.paletteAccent) ?? MolibooRGB(hex: "#FF8AC2")!
         return AliveMolibooResidentFigure(
             rig: rig,
-            style: AliveMolibooFigureStyle(
-                palette: AliveMolibooPalette(primary: primary, secondary: secondary, accent: accent),
-                scaleX: proportions.0, scaleY: proportions.1,
-                eyeSet: ["round", "sparkle", "sleepy", "bright"].contains(dna.eyes ?? "")
-                    ? (dna.eyes ?? "round") : "round"),
+            style: {
+                var palette = AliveMolibooPalette(primary: primary, secondary: secondary, accent: accent)
+                var scaleX = proportions.0, scaleY = proportions.1
+                if let identity {
+                    let r = identity.ramp
+                    palette.light = MolibooRGB(hex: r.light) ?? palette.light
+                    palette.mid = MolibooRGB(hex: r.mid) ?? palette.mid
+                    palette.dark = MolibooRGB(hex: r.shade) ?? palette.dark
+                    palette.outline = MolibooRGB(hex: r.outline) ?? palette.outline
+                    palette.belly = MolibooRGB(hex: r.belly) ?? palette.belly
+                    palette.accent = MolibooRGB(hex: r.accent) ?? palette.accent
+                    palette.accentLight = palette.accent.blended(toward: MolibooRGB(red: 1, green: 1, blue: 1), amount: 0.45)
+                    palette.accentDark = palette.accent.blended(toward: palette.outline, amount: 0.35)
+                    palette.blush = MolibooRGB(red: 0.85, green: 0.38, blue: 0.42)
+                    palette.iris = palette.outline
+                    scaleX = (identity.shape.w + Double(identity.widthStep) * 0.025) / 1.04
+                    scaleY = (identity.shape.h + Double(identity.heightStep) * 0.025) / 0.86
+                }
+                return AliveMolibooFigureStyle(
+                    palette: palette, scaleX: scaleX, scaleY: scaleY,
+                    eyeSet: ["round", "sparkle", "sleepy", "bright"].contains(dna.eyes ?? "")
+                        ? (dna.eyes ?? "round") : "round", identity: identity)
+            }(),
             personality: MolibooRigEvaluator.personalityFromDNA(
                 curiosity: dna.curiosity.map(Double.init), energy: dna.energy.map(Double.init),
                 sociability: dna.sociability.map(Double.init),

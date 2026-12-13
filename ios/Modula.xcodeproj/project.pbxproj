@@ -924,6 +924,7 @@
 		F31000000000000000000005 /* FocusLiveActivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31000000000000000000011 /* FocusLiveActivityTests.swift */; };
 		F31000000000000000000006 /* ModulaLiveActivities.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F31000000000000000000012 /* ModulaLiveActivities.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E12130000000000000000002 /* AliveMolibooWearables.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12130000000000000000001 /* AliveMolibooWearables.swift */; };
+		E1213000000000000000000E /* MolibooDNAV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1213000000000000000000D /* MolibooDNAV2.swift */; };
 		E12130000000000000000004 /* MolibooRGB.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12130000000000000000003 /* MolibooRGB.swift */; };
 		E12130000000000000000006 /* MolibooGenesisDNAFigure.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12130000000000000000005 /* MolibooGenesisDNAFigure.swift */; };
 		E12130000000000000000008 /* MolibooResidentWardrobeContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12130000000000000000007 /* MolibooResidentWardrobeContent.swift */; };
@@ -1864,6 +1865,7 @@
 		F31000000000000000000012 /* ModulaLiveActivities.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ModulaLiveActivities.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F31000000000000000000024 /* Base.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		E12130000000000000000001 /* AliveMolibooWearables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AliveMolibooWearables.swift; path = DesignSystem/Mascot/AliveMolibooWearables.swift; sourceTree = "<group>"; };
+		E1213000000000000000000D /* MolibooDNAV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooDNAV2.swift; path = DesignSystem/Mascot/MolibooDNAV2.swift; sourceTree = "<group>"; };
 		E12130000000000000000003 /* MolibooRGB.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooRGB.swift; path = DesignSystem/Mascot/MolibooRGB.swift; sourceTree = "<group>"; };
 		E12130000000000000000005 /* MolibooGenesisDNAFigure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisDNAFigure.swift; path = Features/MolibooGenesis/MolibooGenesisDNAFigure.swift; sourceTree = "<group>"; };
 		E12130000000000000000007 /* MolibooResidentWardrobeContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooResidentWardrobeContent.swift; path = Features/MolibooWorld/MolibooResidentWardrobeContent.swift; sourceTree = "<group>"; };
@@ -2587,6 +2589,7 @@
 				A21212000000000000000005 /* AliveMolibooStagePrototype.swift */,
 				E12130000000000000000003 /* MolibooRGB.swift */,
 				E12130000000000000000001 /* AliveMolibooWearables.swift */,
+				E1213000000000000000000D /* MolibooDNAV2.swift */,
 				A21212000000000000000007 /* grounded-blob.rig.json */,
 				A31212000000000000000007 /* cub.rig.json */,
 				A31212000000000000000005 /* sprite-winged.rig.json */,
@@ -3796,6 +3799,7 @@
 				A21212000000000000000006 /* AliveMolibooStagePrototype.swift in Sources */,
 				E12130000000000000000004 /* MolibooRGB.swift in Sources */,
 				E12130000000000000000002 /* AliveMolibooWearables.swift in Sources */,
+				E1213000000000000000000E /* MolibooDNAV2.swift in Sources */,
 				C18E871C00879B8E66C5673FC4 /* MolibooLegends.swift in Sources */,
 				C18E871C00879B8E66C5674A02 /* MolibooSeries2.swift in Sources */,
 				C14B413EE2CA03DFFC2B64FF /* CommentRichContent.swift in Sources */,
