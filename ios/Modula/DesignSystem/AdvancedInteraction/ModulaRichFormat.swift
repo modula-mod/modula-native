@@ -277,6 +277,25 @@ enum ModulaMarkup {
             guard r.length > 0, let sr = Range(r, in: text) else { return nil }
             return Range(sr, in: result)
         }
+        // PostTextLinks ran over the RAW source, so a URL or mention
+        // touching hidden content already carries a live .link whose
+        // address contains the secret. Removing the hidden characters
+        // left that attribute on the visible remainder. Strip every
+        // pre-detected link that intersects a hidden run.
+        if !hidden.isEmpty {
+            let hiddenCharacters: [Range<Int>] = hidden.compactMap { h in
+                guard let sr = Range(h.range, in: text) else { return nil }
+                return text.distance(from: text.startIndex, to: sr.lowerBound)
+                    ..< text.distance(from: text.startIndex, to: sr.upperBound)
+            }
+            let leaked = result.runs.compactMap { run -> Range<AttributedString.Index>? in
+                guard run.link != nil else { return nil }
+                let start = result.characters.distance(from: result.characters.startIndex, to: run.range.lowerBound)
+                let end = result.characters.distance(from: result.characters.startIndex, to: run.range.upperBound)
+                return hiddenCharacters.contains { $0.overlaps(start..<end) } ? run.range : nil
+            }
+            for leakedRange in leaked { result[leakedRange].link = nil }
+        }
         for run in runs {
             // A link whose label or address touches hidden content is not
             // applied at all: its address must not survive on visible text.

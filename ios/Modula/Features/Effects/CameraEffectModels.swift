@@ -371,8 +371,11 @@ struct CameraEffectTracking: Codable, Hashable, Sendable {
 struct CameraEffectSpec: Codable, Hashable, Sendable {
     var version: Int
     var steps: [CameraEffectSpecStep]
-    /// Defaulted so the key may be absent (most specs declare no
-    /// parameters); the synthesized decoder then tolerates its absence.
+    /// Most specs declare no parameters, so the key may be absent.
+    /// Synthesized Codable does NOT use a property default for a
+    /// non-optional (it still throws keyNotFound), so the decoder
+    /// below supplies the empty list explicitly. Without it every
+    /// server/built-in spec without "parameters" was undecodable.
     var parameters: [CameraEffectSpecParameter] = []
     /// Stage 2 only (spec version 2); absent on every v1 spec.
     var tracking: CameraEffectTracking? = nil
@@ -382,6 +385,16 @@ struct CameraEffectSpec: Codable, Hashable, Sendable {
         self.steps = steps
         self.parameters = parameters
         self.tracking = tracking
+    }
+
+    private enum CodingKeys: String, CodingKey { case version, steps, parameters, tracking }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        steps = try container.decode([CameraEffectSpecStep].self, forKey: .steps)
+        parameters = try container.decodeIfPresent([CameraEffectSpecParameter].self, forKey: .parameters) ?? []
+        tracking = try container.decodeIfPresent(CameraEffectTracking.self, forKey: .tracking)
     }
 
     /// Capabilities this spec requires, derived from the tracking

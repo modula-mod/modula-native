@@ -5219,13 +5219,16 @@ final class ModuleStoreTests: XCTestCase {
         // Declared for other platforms only: never offered here.
         XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "module", platforms: ["android"]), hasBundledCode: false))
         XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "module", platforms: ["web"]), hasBundledCode: true))
-        // Kinds with no native package verifier stay fail-closed unless
-        // code for them genuinely ships in the app.
-        XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "panel", platforms: ["ios"]), hasBundledCode: false))
+        // Panel and theme gained a complete native package verifier
+        // (#717), so they run packaged like modules and games. Kinds
+        // still without one stay fail-closed unless code for them
+        // genuinely ships in the app.
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "panel", platforms: ["ios"]), hasBundledCode: false))
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "theme", platforms: ["ios"]), hasBundledCode: false))
         XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "plugin", platforms: ["ios"]), hasBundledCode: false))
-        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "panel", platforms: ["ios"]), hasBundledCode: true))
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "plugin", platforms: ["ios"]), hasBundledCode: true))
         XCTAssertEqual(state(nil, bundled: false, product: product(kind: "module", platforms: ["android"])), .unavailable)
-        XCTAssertEqual(state(nil, bundled: false, product: product(kind: "panel", platforms: ["ios"])), .unavailable)
+        XCTAssertEqual(state(nil, bundled: false, product: product(kind: "plugin", platforms: ["ios"])), .unavailable)
     }
 
     func testEligibilityFreshnessExpires() {
