@@ -119,7 +119,7 @@ struct WhatsNewSettingsHost: View {
                         bullet("Live Text: open a still image that contains text and select the text in the viewer")
                         bullet("Identity panel: with Gesture Navigation on, Identity now fills the whole width with square edges")
                         bullet("Canvas-true blur: scroll content under a header — the grey wash should settle into your canvas colour")
-                        bullet("Notification reasons: new notifications in Activity carry their tier and a plain-language reason, and a long-press corrects them. Older notifications gain neither — no reason is invented for them")
+                        bullet("Notification reasons: new notifications in Activity carry their tier and a plain-language reason, and a long-press on a single notification that is not an announcement corrects it; stacked rows and announcements offer no correction. Older notifications gain neither — no reason is invented for them")
                         bullet("Gubic activity sharing: with Gubic on (on by default in Debug unless switched off; off in Release unless switched on) and signed in, Library — recently played and achievements are shared only if you turn them on, and an Invisible Focus hides your activity either way")
                     }
                     .padding(.vertical, ModulaSpacing.xs)

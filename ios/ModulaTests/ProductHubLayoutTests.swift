@@ -329,6 +329,33 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertFalse(session.queryIsBlank)
     }
 
+    func testDiscoverLandingIsConsumedOnceAndOnlyForFeatured() {
+        // Review 6319466392: the session follows the route and each
+        // session counts landings separately, so observing the
+        // current session made a plain route change under a mounted
+        // tab fire the landing handler. The shared request is
+        // consumed once, only for featured.
+        var tracker = ProductHubDiscoverLandingTracker(request: 1)
+        // The request already standing at mount is never replayed,
+        // whichever route arrives — including the return to featured
+        // a featured guard alone would not have saved.
+        XCTAssertFalse(tracker.consume(request: 1, route: .collection(.installed)))
+        XCTAssertFalse(tracker.consume(request: 1, route: .search(nil)))
+        XCTAssertFalse(tracker.consume(request: 1, route: .featured))
+        // A new request while another route shows stays pending: it
+        // must not close the search field that route just presented,
+        // and it is not lost.
+        XCTAssertFalse(tracker.consume(request: 2, route: .search(nil)))
+        XCTAssertFalse(tracker.consume(request: 2, route: .collection(.installed)))
+        // Featured arriving consumes it exactly once.
+        XCTAssertTrue(tracker.consume(request: 2, route: .featured))
+        XCTAssertFalse(tracker.consume(request: 2, route: .featured))
+        XCTAssertFalse(tracker.consume(request: 2, route: .search(nil)))
+        XCTAssertFalse(tracker.consume(request: 2, route: .featured))
+        // The next explicit landing is a new act.
+        XCTAssertTrue(tracker.consume(request: 3, route: .featured))
+    }
+
     // MARK: Review 6307658573 A — registry permission vocabulary
 
     func testRegistryPermissionsSayExactlyWhatTheHostAllows() {

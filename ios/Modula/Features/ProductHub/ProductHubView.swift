@@ -2059,6 +2059,11 @@ struct ProductHubView: View {
     @State private var isSearchPresented = false
     @State private var spinePanelOpen = false
     @State private var appliedRoute: ProductHubRoute?
+    /// Which shared Discover landing this mounted view has already
+    /// acted on (review 6319466392); baselined at mount, so only a
+    /// landing requested while it exists can move it, and only once.
+    @State private var discoverLanding = ProductHubDiscoverLandingTracker(
+        request: ProductHubSession.shared.discoverLandingRequest)
     /// Non-observable scroll observation (P1): frames arrive every
     /// scroll frame and invalidate nothing; the session is written
     /// only when a user scroll settles.
@@ -2228,27 +2233,27 @@ struct ProductHubView: View {
         }
         .accessibilityIdentifier("product-hub")
         .modulaCanvas()
-        .onAppear { prepare() }
+        .onAppear {
+            prepare()
+            handlePendingDiscoverLanding(proxy: proxy)
+        }
         // A tab root can change route under the same mounted view;
-        // the new route must be applied, not the first one kept.
-        .onChange(of: route) { prepare() }
+        // the new route must be applied, not the first one kept. A
+        // landing requested while another route was showing (What's
+        // New bumps the shared session, then opens featured) is
+        // consumed here, after prepare() — and an ordinary route
+        // change with no new request consumes nothing.
+        .onChange(of: route) {
+            prepare()
+            handlePendingDiscoverLanding(proxy: proxy)
+        }
         // The panel never outlives the state it named.
         .onChange(of: session.place) { spinePanelOpen = false }
-        // An explicit unfiltered-Discover landing (What's New): search
-        // and the district panel close and the shelf returns to the
-        // top, where the Handles door is. One frame for the cleared
-        // shelf to lay out first, no scroll animation of its own.
-        .onChange(of: session.discoverLandingRequest) {
-            spinePanelOpen = false
-            isSearchPresented = false
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(16))
-                var transaction = Transaction()
-                transaction.animation = nil
-                withTransaction(transaction) {
-                    proxy.scrollTo(ProductHubScrollAnchors.topTarget, anchor: .top)
-                }
-            }
+        // The shared request directly, never the current session's:
+        // the session follows the route, so its counter changes on a
+        // plain session swap too (review 6319466392).
+        .onChange(of: ProductHubSession.shared.discoverLandingRequest) {
+            handlePendingDiscoverLanding(proxy: proxy)
         }
         .onChange(of: session.kind) { spinePanelOpen = false }
         .onChange(of: session.query) { spinePanelOpen = false }
@@ -2261,6 +2266,29 @@ struct ProductHubView: View {
     }
 
     // MARK: Per-district scroll anchors (POLISH-SELECTION P1)
+
+    /// An explicit unfiltered-Discover landing (What's New), acted
+    /// on once and only for featured: search and the district panel
+    /// close and the shelf returns to the top, where the Handles
+    /// door is. One frame for the cleared shelf to lay out first, no
+    /// scroll animation of its own. No new request — an ordinary
+    /// return to featured, a search route arriving — does nothing,
+    /// so the district anchor and the search field keep their say.
+    private func handlePendingDiscoverLanding(proxy: ScrollViewProxy) {
+        guard discoverLanding.consume(
+            request: ProductHubSession.shared.discoverLandingRequest,
+            route: route) else { return }
+        spinePanelOpen = false
+        isSearchPresented = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            var transaction = Transaction()
+            transaction.animation = nil
+            withTransaction(transaction) {
+                proxy.scrollTo(ProductHubScrollAnchors.topTarget, anchor: .top)
+            }
+        }
+    }
 
     /// One settled user scroll, recorded by item id. Anything else —
     /// a restore, a crossfade, an empty shelf — records nothing, so a
