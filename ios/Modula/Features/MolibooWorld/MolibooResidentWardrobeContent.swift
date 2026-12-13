@@ -57,7 +57,7 @@ struct MolibooResidentWardrobeContent: View {
                     }
                 }
                 sceneRow
-                Text("Free, cosmetic, and saved on this iPhone for now. Signing in as someone else clears the look. Removing everything returns your Moliboo exactly as they were born.")
+                Text("Free, cosmetic, and saved on this iPhone for now. Signing out clears the local look. Removing everything returns your Moliboo exactly as they were born.")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 if let dna = companion.dna {
