@@ -735,6 +735,10 @@ final class AppEnvironment {
             try? PrivateFileStore(domain: domain).removeAllFiles()
         }
         try? moduleActivation.store.purgeAllAccounts()
+        // Downloaded themes are the departing identity's installs: bytes,
+        // applied state and the in-memory palette all go, so the next
+        // identity starts on the built-in canvases.
+        appearance.clearDownloadedThemesForAccountChange()
         // AttachmentDownloadManager is an actor; its removeAllDownloads()
         // (previously reachable only from the manual Settings screen) runs
         // fire-and-forget, the same pattern as the sibling purges.

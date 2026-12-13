@@ -34,6 +34,8 @@ struct AppearanceSettingsView: View {
     /// other scheme right now, and the preview still has to show the
     /// canvas the person just picked.
     @State private var previewPick: CanvasPick?
+    /// Why a theme action was refused, in words.
+    @State private var downloadedThemeRefusal: String?
 
     private enum CanvasPick: Equatable {
         case light(AppearanceStore.LightStyle)
@@ -71,6 +73,7 @@ struct AppearanceSettingsView: View {
                     .accessibilityIdentifier("appearance.live-preview")
 
                 themeSection(store)
+                downloadedThemeSection(store)
                 accentSection(store)
                 brandingSection(store)
                 navigationSection(store)
@@ -199,15 +202,18 @@ struct AppearanceSettingsView: View {
             }
             HStack(spacing: 10) {
                 AppearanceThemeCard(title: "Light", kind: .light, selected: store.theme == .light,
-                                    light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent) {
+                                    light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent,
+                                    downloaded: store.appliedDownloadedTheme) {
                     select(store, theme: .light)
                 }
                 AppearanceThemeCard(title: "Dark", kind: .dark, selected: store.theme == .dark,
-                                    light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent) {
+                                    light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent,
+                                    downloaded: store.appliedDownloadedTheme) {
                     select(store, theme: .dark)
                 }
                 AppearanceThemeCard(title: "System", kind: .system, selected: store.theme == .system,
-                                    light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent) {
+                                    light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent,
+                                    downloaded: store.appliedDownloadedTheme) {
                     select(store, theme: .system)
                 }
             }
@@ -219,10 +225,16 @@ struct AppearanceSettingsView: View {
                 ForEach(AppearanceStore.LightStyle.allCases) { style in
                     AppearanceCanvasCard(
                         title: style.title, character: style.character,
-                        palette: ModulaPalette.resolve(scheme: .light, light: style, dark: store.darkStyle, accent: store.liveAccent),
-                        selected: store.lightStyle == style,
+                        palette: ModulaPalette.resolve(scheme: .light, light: style, dark: store.darkStyle, accent: store.storedAccent),
+                        // No built-in canvas is selected while a downloaded
+                        // theme is applied, and the miniature carries the
+                        // stored accent a tap would actually restore.
+                        selected: store.appliedDownloadedTheme == nil && store.lightStyle == style,
                         identifier: "appearance.canvas.light.\(style.rawValue)") {
                         animate {
+                            // A built-in canvas tap is the explicit choice
+                            // to leave a downloaded theme.
+                            themeAction { try store.applyDownloadedTheme(id: nil) }
                             store.lightStyle = style
                             // Tapping a canvas is the explicit choice: apply it now,
                             // including from System. Nothing changes without this tap.
@@ -238,10 +250,11 @@ struct AppearanceSettingsView: View {
                 ForEach(AppearanceStore.DarkStyle.allCases) { style in
                     AppearanceCanvasCard(
                         title: style.title, character: style.character,
-                        palette: ModulaPalette.resolve(scheme: .dark, light: store.lightStyle, dark: style, accent: store.liveAccent),
-                        selected: store.darkStyle == style,
+                        palette: ModulaPalette.resolve(scheme: .dark, light: store.lightStyle, dark: style, accent: store.storedAccent),
+                        selected: store.appliedDownloadedTheme == nil && store.darkStyle == style,
                         identifier: "appearance.canvas.dark.\(style.rawValue)") {
                         animate {
+                            themeAction { try store.applyDownloadedTheme(id: nil) }
                             store.darkStyle = style
                             // Tapping a canvas is the explicit choice: apply it now,
                             // including from System. Nothing changes without this tap.
@@ -257,6 +270,79 @@ struct AppearanceSettingsView: View {
         }
     }
 
+    /// Installed downloadable themes. Absent entirely when none are
+    /// installed — no empty shelf and no catalogue claim here; installing
+    /// is the Product Hub's job once theme distribution exists.
+    @ViewBuilder
+    private func downloadedThemeSection(_ store: AppearanceStore) -> some View {
+        if !store.downloadedThemeEntries.isEmpty || store.downloadedThemeError != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Downloaded themes").font(.headline)
+                ForEach(store.downloadedThemeEntries) { entry in
+                    let applied = store.appliedDownloadedTheme?.id == entry.id
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.theme.displayName).font(.subheadline.weight(.semibold))
+                                Text(entry.isRevoked ? "Revoked — this release can no longer run."
+                                     : "\(entry.theme.displaySummary) Version \(entry.theme.version)\(applied ? ", applied" : "").")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if applied {
+                                Button("Use built-in") { themeAction { try store.applyDownloadedTheme(id: nil) } }
+                                    .font(.subheadline.weight(.semibold))
+                            } else if !entry.isRevoked {
+                                Button("Apply") { themeAction { try store.applyDownloadedTheme(id: entry.id) } }
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                        }
+                        if let pending = entry.pending {
+                            // Installed is not imposed: the update waits here
+                            // until the person chooses it.
+                            HStack(spacing: 16) {
+                                Text("Version \(pending.version) is installed and waiting. Nothing changes until you choose it.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Use \(pending.version)") {
+                                    themeAction { try store.usePendingDownloadedThemeUpdate(id: entry.id) }
+                                }
+                                .font(.footnote.weight(.semibold))
+                            }
+                        }
+                        HStack(spacing: 16) {
+                            if entry.hasPrevious {
+                                Button("Previous version") { themeAction { try store.rollbackDownloadedTheme(id: entry.id) } }
+                                    .font(.footnote)
+                            }
+                            Button("Remove", role: .destructive) { themeAction { try store.removeDownloadedTheme(id: entry.id) } }
+                                .font(.footnote)
+                        }
+                    }
+                    .accessibilityIdentifier("appearance.downloaded-theme.\(entry.id)")
+                }
+                if let error = store.downloadedThemeError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                    Button("Remove downloaded theme data", role: .destructive) {
+                        themeAction { try store.discardDownloadedThemeData() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("appearance.downloaded-theme.discard")
+                }
+                if let downloadedThemeRefusal {
+                    Text(downloadedThemeRefusal).font(.footnote).foregroundStyle(.red)
+                }
+                Text("A downloaded theme changes colours only, and its accent is in use while it is applied. Tapping a built-in canvas above leaves it. Warnings, destructive actions, text size and your accessibility settings stay Modula's.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func themeAction(_ action: () throws -> Void) {
+        do { try action(); downloadedThemeRefusal = nil }
+        catch { downloadedThemeRefusal = (error as? LocalizedError)?.errorDescription ?? "That did not work." }
+    }
+
     private func select(_ store: AppearanceStore, theme: AppearanceStore.Theme) {
         animate {
             store.theme = theme
@@ -266,18 +352,22 @@ struct AppearanceSettingsView: View {
     }
 
     private func accentSection(_ store: AppearanceStore) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // While a theme is applied its accent is the live one, so no stored
+        // swatch reads selected and the picker does not pretend to work.
+        let themeApplied = store.appliedDownloadedTheme != nil
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Accent colour").font(.headline).settingsAnchor("appearance.accent")
                 Spacer()
-                Text("\(store.accentTitle) selected")
+                Text(store.appliedDownloadedTheme.map { "\($0.displayName) accent in use" }
+                     ?? "\(store.accentTitle) selected")
                     .font(.subheadline)
                     .foregroundStyle(store.liveAccent)
             }
             AccentLivePreview(accent: store.liveAccent)
             HStack(spacing: 12) {
                 ForEach(AppearanceStore.Accent.allCases) { accent in
-                    let selected = store.customAccentHex == nil && store.accent == accent
+                    let selected = !themeApplied && store.customAccentHex == nil && store.accent == accent
                     Button {
                         store.selectNamedAccent(accent)
                         accentRefusal = nil
@@ -303,7 +393,7 @@ struct AppearanceSettingsView: View {
                     .labelsHidden()
                     .frame(width: 44, height: 44)
                     .overlay {
-                        if store.customAccentHex != nil {
+                        if !themeApplied && store.customAccentHex != nil {
                             Circle().strokeBorder(Color.primary, lineWidth: 2).padding(2)
                         }
                     }
@@ -327,7 +417,11 @@ struct AppearanceSettingsView: View {
                         }
                     }
             }
-            Text("Your accent colours toggles, highlights and selection — inside modules too. Primary buttons stay black or white. Use the wheel for any custom colour that stays visible on every canvas.")
+            .disabled(themeApplied)
+            .opacity(themeApplied ? 0.45 : 1)
+            Text(themeApplied
+                 ? "The applied theme's accent is in use, so this picker is paused. Your own accent (\(store.accentTitle)) is kept exactly as it was and returns when you leave the theme."
+                 : "Your accent colours toggles, highlights and selection — inside modules too. Primary buttons stay black or white. Use the wheel for any custom colour that stays visible on every canvas.")
                 .font(.footnote).foregroundStyle(.secondary)
             if let accentRefusal {
                 Label(accentRefusal, systemImage: "exclamationmark.triangle")
@@ -568,12 +662,19 @@ struct AppearanceLivePreview: View {
 
     private var store: AppearanceStore { app.appearance }
     private var palette: ModulaPalette {
-        ModulaPalette.resolve(scheme: scheme, light: lightStyle ?? store.lightStyle,
+        let increased = systemContrast == .increased || store.contrastTransparency == .higherContrast
+        // The preview is the real colours: an applied downloaded theme
+        // is what the phone is showing, in the previewed scheme.
+        if let downloaded = store.appliedDownloadedTheme {
+            return ModulaPalette.resolve(downloaded: downloaded, scheme: scheme, increasedContrast: increased)
+        }
+        return ModulaPalette.resolve(scheme: scheme, light: lightStyle ?? store.lightStyle,
                               dark: darkStyle ?? store.darkStyle, accent: store.liveAccent,
-                              increasedContrast: systemContrast == .increased || store.contrastTransparency == .higherContrast)
+                              increasedContrast: increased)
     }
     private var canvasTitle: String {
-        scheme == .dark ? (darkStyle ?? store.darkStyle).title : (lightStyle ?? store.lightStyle).title
+        store.appliedDownloadedTheme?.displayName
+            ?? (scheme == .dark ? (darkStyle ?? store.darkStyle).title : (lightStyle ?? store.lightStyle).title)
     }
     private var radius: CGFloat {
         switch store.interfaceShape { case .soft: 22; case .balanced: 17; case .precise: 10 }
@@ -587,7 +688,7 @@ struct AppearanceLivePreview: View {
                 Spacer()
                 HStack(spacing: 6) {
                     Circle().fill(store.liveAccent).frame(width: 7, height: 7)
-                    Text(previewingNote ?? "\(label) · \(store.accentTitle)")
+                    Text(previewingNote ?? (store.appliedDownloadedTheme == nil ? "\(label) · \(store.accentTitle)" : label))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(store.liveAccent)
                         .multilineTextAlignment(.trailing)
@@ -603,7 +704,7 @@ struct AppearanceLivePreview: View {
         }
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Live preview. \(previewingNote ?? label), \(store.accentTitle) accent, \(store.brandWordmark.title) header.\(installedModuleName.map { " Module: \($0)." } ?? "")")
+        .accessibilityLabel("Live preview. \(previewingNote ?? label), \(store.appliedDownloadedTheme.map { "\($0.displayName)" } ?? store.accentTitle) accent, \(store.brandWordmark.title) header.\(installedModuleName.map { " Module: \($0)." } ?? "")")
     }
 
     /// A real installed module, only when the catalogue is already loaded.
@@ -797,6 +898,10 @@ private struct AppearanceThemeCard: View {
     let light: AppearanceStore.LightStyle
     let dark: AppearanceStore.DarkStyle
     let accent: Color
+    /// Light/Dark/System still choose the scheme while a theme is applied,
+    /// so the mode selection stays real — but the miniatures must then be
+    /// the theme's own palettes, not built-ins wearing its accent.
+    var downloaded: DownloadedTheme? = nil
     let action: () -> Void
 
     var body: some View {
@@ -830,8 +935,10 @@ private struct AppearanceThemeCard: View {
 
     /// The canvases actually chosen, not a stock light and dark.
     @ViewBuilder private var preview: some View {
-        let lightPalette = ModulaPalette.resolve(scheme: .light, light: light, dark: dark, accent: accent)
-        let darkPalette = ModulaPalette.resolve(scheme: .dark, light: light, dark: dark, accent: accent)
+        let lightPalette = downloaded.map { ModulaPalette.resolve(downloaded: $0, scheme: .light) }
+            ?? ModulaPalette.resolve(scheme: .light, light: light, dark: dark, accent: accent)
+        let darkPalette = downloaded.map { ModulaPalette.resolve(downloaded: $0, scheme: .dark) }
+            ?? ModulaPalette.resolve(scheme: .dark, light: light, dark: dark, accent: accent)
         switch kind {
         case .light: AppearanceMiniature(palette: lightPalette)
         case .dark: AppearanceMiniature(palette: darkPalette)
