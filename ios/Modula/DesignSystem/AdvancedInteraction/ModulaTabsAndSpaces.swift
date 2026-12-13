@@ -88,6 +88,23 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     var showsTrack = true
     func trackless() -> Self { var copy = self; copy.showsTrack = false; return copy }
 
+    /// Segments stacked full width instead of a row: the Accessories
+    /// header at accessibility text sizes, where a horizontal row would
+    /// scroll under that header's own paging drag and hide a context.
+    /// Same segments, thumb, traits and identifiers; only the axis and
+    /// the track's corners change. Opt-in -- every other caller keeps
+    /// the row (and its scrolling fallback).
+    var isStacked = false
+    func stacked() -> Self { var copy = self; copy.isStacked = true; return copy }
+
+    /// The caller owns the selection haptic: the Accessories header's
+    /// is gated by the Custom navigation haptics choice, and its
+    /// paging drag fires the same one, so the control ticking too
+    /// would double it and ignore that choice. Opt-in -- every other
+    /// caller keeps the control's own tick.
+    var playsSelectionHaptic = true
+    func withoutSelectionHaptic() -> Self { var copy = self; copy.playsSelectionHaptic = false; return copy }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -137,7 +154,9 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
 
     var body: some View {
         Group {
-            if scrolls {
+            if isStacked {
+                stackedColumn
+            } else if scrolls {
                 scrollingRow
             } else {
                 // Never truncate: share the width when every label fits at its natural size,
@@ -211,6 +230,35 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         }
     }
 
+    /// The stacked axis: full-width segments on a rounded glass track,
+    /// labels leading like the list they now are. Never scrolls -- the
+    /// caller stacks precisely so every segment stays on screen.
+    private var stackedColumn: some View {
+        Group {
+            if showsTrack {
+                ModulaSegmentGlassContainer {
+                    segmentsColumn
+                        .padding(3)
+                        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large,
+                                                           style: .continuous),
+                                     interactive: false)
+                }
+            } else {
+                segmentsColumn
+            }
+        }
+    }
+
+    private var segmentsColumn: some View {
+        VStack(spacing: ModulaSpacing.hairline) {
+            ForEach(segments) { segment in
+                button(segment, scrolling: false)
+                    .frame(maxWidth: .infinity)
+                    .id(segment.id)
+            }
+        }
+    }
+
     private func segmentsRow(scrolling: Bool) -> some View {
         HStack(spacing: ModulaSpacing.hairline) {
             ForEach(segments) { segment in
@@ -226,7 +274,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         return Button {
             guard segment.isEnabled, !selected else { return }
             withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12)) { selection = segment.id }
-            HapticEngine.shared.play(.selection)
+            if playsSelectionHaptic { HapticEngine.shared.play(.selection) }
             onSelection?(segment.id)
         } label: {
             HStack(spacing: 6) {
@@ -248,7 +296,9 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             // 375 pt phone (measured SE: 202 pt of content at 10 pt, Saved cut
             // off past the slot edge; ~152 pt at 5 pt). Wider tabs keep 14 pt.
             .padding(.horizontal, compact ? 5 : 14)
-            .frame(maxWidth: scrolling ? nil : .infinity, minHeight: Self.minimumHeight(compact: compact, accessibilitySize: dynamicTypeSize.isAccessibilitySize))
+            .frame(maxWidth: scrolling ? nil : .infinity,
+                   minHeight: Self.minimumHeight(compact: compact, accessibilitySize: dynamicTypeSize.isAccessibilitySize),
+                   alignment: isStacked ? .leading : .center)
             .background {
                 if selected {
                     ModulaSegmentThumb(dark: scheme == .dark)

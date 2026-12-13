@@ -276,20 +276,30 @@ struct RootView: View {
             // the capsules themselves solid through the shared glass
             // kit, at identical geometry -- never a full-width slab.
             tabs(navigation: navigation, hidesSystemTabBar: true, chromeClearance: chromeClearance)
-            if expandableBar.state == .panel || expandableBar.state == .menu || expandableBar.state == .accessories || expandableBar.state == .spaces {
+            if expandableBar.state == .panel || expandableBar.state == .menu || expandableBar.state == .spaces {
                 // Scrim over the content only — the bar is drawn after it
                 // in this stack and stays interactive. An outside tap dismisses one
                 // step: menu to panel, panel to resting (DESIGN §2.3).
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { expandableBar.dismiss() }
-                    .accessibilityLabel(expandableBar.state == .accessories ? "Hide tools"
-                                        : expandableBar.state == .spaces ? "Hide spaces"
+                    .accessibilityLabel(expandableBar.state == .spaces ? "Hide spaces"
                                         : "Dismiss identity panel")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { expandableBar.dismiss() }
             }
             if chromeVisible {
+                // Accessories open: a bottom-anchored blurred region in
+                // the sidebar/Search material, not full screen and not a
+                // card (Andrei, 2026-12-13). Between the tabs and the
+                // chrome, so its frost bleeds behind the capsule and
+                // the capsule stays present in front of it; its own
+                // clear catcher makes the sharp app above the fade a
+                // close tap, which is why the scrim above no longer
+                // names .accessories.
+                AccessoriesBlurLayer(route: navigation.currentRoute,
+                                     showsAccessory: accessoryVisible(policy: policy),
+                                     store: expandableBar)
                 ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: accessoryVisible(policy: policy), store: expandableBar)
             }
         }
