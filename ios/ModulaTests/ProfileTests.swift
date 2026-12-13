@@ -165,12 +165,12 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(ProfileEditDraft.from(profile).visibility, .private)
     }
 
-    func testProfileVisibilityParsesLegacyTeamsAsPrivate() {
-        // E-D1: the legacy "teams" scope must never widen visibility — it
-        // parses to private, and its raw value writes "private" back.
-        XCTAssertEqual(ProfileVisibility(parsing: "teams"), .private)
-        XCTAssertEqual(ProfileVisibility(parsing: "Teams"), .private)
-        XCTAssertEqual(ProfileVisibility(parsing: "teams").rawValue, "private")
+    func testProfileVisibilityParsesLegacyTeamsAsFollowers() {
+        // Greenfield enforces legacy "teams" exactly like followers, so
+        // the client must say so. Changed-fields-only saving means an
+        // unchanged scope is never rewritten.
+        XCTAssertEqual(ProfileVisibility(parsing: "teams"), .followers)
+        XCTAssertEqual(ProfileVisibility(parsing: "Teams"), .followers)
     }
 
     func testProfileDecodesActorIDSeparatelyFromProfileID() throws {
