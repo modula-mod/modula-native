@@ -149,4 +149,74 @@ final class MolibooSpriteStatesTests: XCTestCase {
         t.wings = nil; t.tailTrail = "nope"
         XCTAssertNil(MolibooSpriteAdapter.silhouette(family: "cub", traits: t))
     }
+
+    // MARK: - Sprite wearables (2026-12-13)
+
+    func testSpriteWearableCatalogueHonesty() {
+        let c = MolibooSpriteWearablesCatalogue.self
+        XCTAssertEqual(c.items.count, 57)          // 80 - 20 collapsed - 3 art-pruned
+        XCTAssertEqual(Set(c.items.map(\.id)).count, 57)
+        XCTAssertEqual(c.legacyIDMap.count, 20)
+        for (old, new) in c.legacyIDMap {
+            XCTAssertNil(c.item(id: old), old)
+            XCTAssertNotNil(c.item(id: new), new)
+        }
+        for id in c.artPruned { XCTAssertNil(c.resolved(id: id), id) }
+        XCTAssertEqual(c.items(family: "cub").count, 57)
+        XCTAssertTrue(c.items(family: "wisp").allSatisfy {
+            [.head, .face, .tail, .aura].contains($0.slot) })
+        XCTAssertFalse(c.items(family: "sprite").contains { $0.slot == .back })
+        XCTAssertFalse(c.items(family: "orb").contains { [.hand, .feet, .tail].contains($0.slot) })
+        XCTAssertTrue(c.items.filter { $0.slot == .feet }.allSatisfy { $0.families == ["cub"] })
+    }
+
+    func testResidentTenRefitUnderOwnIDs() {
+        XCTAssertEqual(Set(MolibooSpriteOutfit.resident.keys),
+                       Set(ResidentWearablesCatalogue.items.map(\.id)))
+        for item in ResidentWearablesCatalogue.items {
+            XCTAssertEqual(MolibooSpriteOutfit.resident[item.id]?.slot.rawValue,
+                           item.slot.rawValue, item.id)
+        }
+    }
+
+    func testNoDropGate() {
+        func outfit(_ items: [ResidentWearableSlot: String]) -> ResidentOutfit {
+            ResidentOutfit(items: items)
+        }
+        XCTAssertEqual(MolibooSpriteOutfit.resolve(.bare, family: "cub"), [])
+        XCTAssertEqual(MolibooSpriteOutfit.resolve(
+            outfit([.neck: "teal-explorer-scarf", .feet: "cub-explorer-boots"]),
+            family: "cub")?.count, 2)
+        // Orb lantern: fins, no paw — whole being keeps the rig.
+        XCTAssertNil(MolibooSpriteOutfit.resolve(
+            outfit([.hand: "warm-hand-lantern"]), family: "orb"))
+        XCTAssertNil(MolibooSpriteOutfit.resolve(
+            outfit([.head: "mosslight-flower-crown", .hand: "warm-hand-lantern"]),
+            family: "orb"))   // never a partial outfit
+        XCTAssertNil(MolibooSpriteOutfit.resolve(outfit([.head: "nope"]), family: "cub"))
+        XCTAssertNil(MolibooSpriteOutfit.resolve(
+            outfit([.neck: "mosslight-flower-crown"]), family: "cub"))  // wrong slot
+        XCTAssertNil(MolibooSpriteOutfit.resolve(
+            outfit([.body: "duskpaper-capelet"]), family: "cub"))       // art-pruned
+        XCTAssertNil(MolibooSpriteOutfit.resolve(
+            outfit([.feet: "hedgerow-trail-boots"]), family: "wisp"))
+        // A collapsed Track C id resolves to its survivor; tail slot works.
+        XCTAssertEqual(MolibooSpriteOutfit.resolve(
+            outfit([.neck: "hedgerow-mustard-scarf"]), family: "puff"),
+            ["cinder-chunky-scarf"])
+        XCTAssertEqual(MolibooSpriteOutfit.resolve(
+            outfit([.tail: "observatory-moon-bell"]), family: "wisp"),
+            ["observatory-moon-bell"])
+    }
+
+    func testAnchorArmRadiusMatchesPainter() {
+        let look = MolibooSpriteLook(family: "cub", body: MolibooRGB(hex: "#F2A65A")!,
+                                     accent: MolibooRGB(hex: "#F6C6B8")!,
+                                     cream: MolibooRGB(hex: "#FFF1D6")!)
+        let a = MolibooSpriteAnchors.anchors(look: look, pose: .rest)
+        // Shoulder (0.27, -0.36), radius 0.155 — not the old 0.20.
+        let d = hypot(a["handR"]!.x - 0.27, a["handR"]!.y + 0.36)
+        XCTAssertEqual(d, 0.155, accuracy: 0.001)
+        XCTAssertEqual(a["tailTip"]!.y, -0.51, accuracy: 0.001)
+    }
 }

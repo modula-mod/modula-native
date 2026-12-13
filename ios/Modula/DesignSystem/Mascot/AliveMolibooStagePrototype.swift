@@ -452,26 +452,28 @@ struct AliveMolibooStagePrototypeView: View {
         var frame: MolibooRigFrame
         var centreFraction: Double
         var gaze: MolibooRigPoint
-        var sprite: (look: MolibooSpriteLook, pose: MolibooSpritePose)?
+        var sprite: (look: MolibooSpriteLook, pose: MolibooSpritePose, items: [String])?
     }
 
-    /// Clean sprite for a bare DNA v2 being (2026-12-13). A worn outfit
-    /// keeps the rig until the wearables track refits items onto
-    /// `MolibooSpriteAnchors` — an outfit is never silently dropped, and
-    /// that track flips exactly this condition by passing the painter's
-    /// `wearable` closure. v1 keeps the rig: changing a born being's look
-    /// is Andrei's call.
+    /// Clean sprite for a DNA v2 being, dressed or bare (2026-12-13).
+    /// MolibooSpriteOutfit is the no-drop gate: if any equipped piece is
+    /// unknown, wrong-slot, art-pruned or family-impossible on the sprite
+    /// body (an orb's lantern — fins, no paw), the whole being keeps the
+    /// old rig rather than showing a partial outfit. v1 keeps the rig:
+    /// changing a born being's look is Andrei's call.
     private func spriteScene(plan: AliveMolibooPlan, gaze: MolibooRigPoint,
-                             at date: Date) -> (look: MolibooSpriteLook, pose: MolibooSpritePose)? {
+                             at date: Date)
+        -> (look: MolibooSpriteLook, pose: MolibooSpritePose, items: [String])? {
         guard let identity = style.identity,
-              outfit.sanitised(family: rig.family).isBare else { return nil }
+              let items = MolibooSpriteOutfit.resolve(outfit, family: identity.family)
+        else { return nil }
         let look = MolibooSpriteAdapter.look(identity)
         let state = MolibooSpriteAdapter.state(plan: plan, signal: signal, dozing: dozing)
         if state == .idle, !reduceMotion, hypot(gaze.x, gaze.y) > 0.45,
            let degrees = MolibooSpriteClips.lookDegrees(dx: gaze.x, dy: gaze.y) {
             var pose = MolibooSpriteClips.look(degrees: degrees, family: look.family)
             pose.facing = facing; pose.tiltDeg *= facing
-            return (look, pose)
+            return (look, pose, items)
         }
         let started = [.run, .jump].contains(state) ? movementStartedAt : expressionStartedAt
         var pose = MolibooSpriteClips.pose(
@@ -485,10 +487,10 @@ struct AliveMolibooStagePrototypeView: View {
                 enabled: !reduceMotion && signal != .quietHours) > 0.5,
             reduceMotion: plan.isStill, lowPower: lowPower)
         if plan.clipIDs.contains("shy") { pose.gazeY = 0.7; pose.tiltDeg += 3 * facing }
-        return (look, pose)
+        return (look, pose, items)
     }
 
-    private func drawSprite(_ sprite: (look: MolibooSpriteLook, pose: MolibooSpritePose),
+    private func drawSprite(_ sprite: (look: MolibooSpriteLook, pose: MolibooSpritePose, items: [String]),
                             in context: GraphicsContext, size: CGSize,
                             centreFraction: Double) {
         let figure = AliveMolibooRigRenderer.figureSize(in: size, largeFigure: compact)
@@ -506,7 +508,8 @@ struct AliveMolibooStagePrototypeView: View {
         c.fill(Path(ellipseIn: CGRect(x: -0.30 * u * k, y: -0.025 * u,
                                       width: 0.60 * u * k, height: 0.07 * u)),
                with: .color(Color(red: 0.20, green: 0.16, blue: 0.35).opacity(0.16 * k)))
-        MolibooSpritePainter.draw(sprite.look, pose: sprite.pose, u: u, in: c)
+        MolibooSpriteWearablePainter.drawDressed(sprite.look, pose: sprite.pose,
+                                                 itemIDs: sprite.items, u: u, in: c)
     }
 
     private func makeScene(at date: Date) -> Scene {

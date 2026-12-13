@@ -60,7 +60,7 @@ enum MolibooSpriteAnchors {
                 let sx = s * (w / 2 - 0.05), sy = -0.36
                 let ang = 0.5 + raise
                 out[s < 0 ? "handL" : "handR"] = .init(
-                    x: sx + s * sin(ang) * 0.20, y: sy + cos(ang) * 0.20,
+                    x: sx + s * sin(ang) * 0.155, y: sy + cos(ang) * 0.155,
                     rotationDeg: (s < 0 ? pose.armL : pose.armR) * 0.35,
                     squashFollow: 0.25)
             }
@@ -73,12 +73,12 @@ enum MolibooSpriteAnchors {
                     x: s * 0.15 + ph * 0.10 + s * 0.02,
                     y: -0.025 - max(0, ph) * 0.07, squashFollow: 0.3)
             }
-            let tip = rot(0.47, -0.46, around: 0.18, -0.14, deg: pose.tailDeg)
+            let tip = rot(0.47, -0.45 * look.featureScale - 0.06, around: 0.18, -0.14, deg: pose.tailDeg)  // curl cream tip
             out["tailTip"] = .init(x: tip.0, y: tip.1,
                                    rotationDeg: pose.tailDeg, squashFollow: 0.5)
         }
         if look.family == "wisp" {
-            out["tailTip"] = .init(x: -pose.tailDeg / 90 * 0.6, y: 0.08,
+            out["tailTip"] = .init(x: 0.20 - pose.tailDeg / 90 * 0.6, y: -0.03,
                                    squashFollow: 0.4)
         }
         if look.family == "sprite" {
