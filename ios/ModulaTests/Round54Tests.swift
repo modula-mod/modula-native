@@ -182,4 +182,16 @@ final class ProfileEditRecoveryTests: XCTestCase {
         XCTAssertEqual(store.editing.status, .idle)
         XCTAssertNil(store.editing.recoveryNotice)
     }
+
+    func testCleanDraftLeavesNoAutosaveToRecoverLater() {
+        let id = "profile-recovery-clean-\(UUID().uuidString)"
+        let key = "profile.edit.draft.\(id)"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = makeProfileStore()
+        store.beginEditing(from: profile(id: id, version: 5))
+        store.updateEditingDraft { $0.bio = "Unsaved bio" }
+        XCTAssertNotNil(UserDefaults.standard.data(forKey: key))
+        store.updateEditingDraft { $0.bio = "Current bio" }
+        XCTAssertNil(UserDefaults.standard.data(forKey: key))
+    }
 }

@@ -577,6 +577,14 @@ final class ProfileStore {
 
     private func autosaveDraft() {
         guard let key = editingKey, let draft = editing.draft else { return }
+        // A clean draft is not an autosave. Keeping one -- after a
+        // successful save rebased through applyOwn, or after putting
+        // every field back -- would let a later change made elsewhere
+        // resurrect it as recovered unsaved work that never existed.
+        if draft == editing.original {
+            UserDefaults.standard.removeObject(forKey: key)
+            return
+        }
         let saved = AutosavedDraft(
             version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio,
             headline: nil, pronouns: draft.pronouns, location: draft.location,
@@ -759,7 +767,8 @@ final class ProfileStore {
             editing.draft?.expectedVersion = profile.version
             editing.original?.expectedVersion = profile.version
             // The stored autosave must carry the rebased version too, or
-            // killing the app after a media change drops unsaved text.
+            // genuine unsaved text comes back after a relaunch with a
+            // recovery warning it never earned.
             if editing.draft != nil { autosaveDraft() }
         }
         let key = sessionKey(.me, handleHint: profile.handle)
