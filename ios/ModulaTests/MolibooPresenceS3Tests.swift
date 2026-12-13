@@ -302,15 +302,42 @@ final class MolibooPresenceS3Tests: XCTestCase {
         XCTAssertEqual(MolibooModeStore.visitStartingMode(preSelection: nil, conversationMode: nil, homeDefault: .companion), .companion)
     }
 
-    // MARK: - The rail (§2.3)
+    // MARK: - The edge notch reel (§2.3)
 
-    func testRailOrderCentresTheSelectedModeAndKeepsEveryMode() {
-        for selected in MolibooMode.allCases {
-            let ordered = MolibooModeRailOrder.orderedModes(selected: selected)
-            XCTAssertEqual(ordered.count, MolibooMode.allCases.count)
-            XCTAssertEqual(Set(ordered), Set(MolibooMode.allCases), "No mode ever leaves the rail.")
-            XCTAssertEqual(ordered[1], selected, "The selected mode sits centred (second of four).")
+    /// The shared Hub notch, fed postures: one fixed order, every
+    /// mode named, and a stop carries a name and a mark only -- no
+    /// portrait or colour a mode could be mistaken for.
+    func testEdgeReelStopsAreEveryModeInOneFixedOrder() {
+        let items = MolibooMode.edgeReelItems
+        XCTAssertEqual(items.map(\.id), ["companion", "planner", "coach", "focus"])
+        XCTAssertEqual(items.map(\.title), MolibooMode.allCases.map(\.title))
+        XCTAssertEqual(items.map(\.label), items.map(\.title),
+                       "No invented count beside a posture.")
+        XCTAssertEqual(items.map(\.symbol), MolibooMode.allCases.map(\.symbol))
+        for mode in MolibooMode.allCases {
+            XCTAssertEqual(items[mode.edgeReelIndex].id, mode.rawValue)
         }
+        // The reel loops (the shared geometry), so Focus wraps to
+        // Companion and no mode is ever out of reach.
+        XCTAssertEqual(ProductHubDistricts.wrapped(MolibooMode.focus.edgeReelIndex + 1,
+                                                   count: items.count),
+                       MolibooMode.companion.edgeReelIndex)
+    }
+
+    /// A drag is a preview, never a choice: passing through Focus
+    /// persists nothing, announces nothing and suppresses nothing;
+    /// letting go somewhere else commits exactly that mode, and
+    /// letting go back home commits nothing at all.
+    func testModeReelCommitsOnlyOnRelease() {
+        let timing = ModulaEdgeReelSelectionTiming.onRelease
+        for target in MolibooMode.allCases.indices {
+            XCTAssertNil(timing.dragSelection(target: target))
+        }
+        XCTAssertEqual(timing.releaseSelection(start: 0, target: 3, previewed: 3), 3)
+        XCTAssertEqual(timing.releaseSelection(start: 0, target: 2, previewed: 1), 2,
+                       "A flick past the last previewed detent still lands where it settles.")
+        XCTAssertNil(timing.releaseSelection(start: 2, target: 2, previewed: 3),
+                     "Back where you started is not a switch.")
     }
 
     func testModeCycleVisitsEveryModeAndReturns() {

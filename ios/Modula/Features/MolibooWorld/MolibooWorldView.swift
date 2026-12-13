@@ -38,6 +38,7 @@ struct MolibooWorldView: View {
     enum Route: Hashable { case studio, inventory, photo, preview(String), districts, cards, settings }
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -79,7 +80,7 @@ struct MolibooWorldView: View {
     @State private var focusSession = FocusSession()
     // Presence S3 (§2): this visit's mode — a posture of this Moliboo,
     // resolved in the appear task (pre-selection → conversation → home
-    // default) and changed only by the user: the rail, the composer
+    // default) and changed only by the user: the edge reel, the composer
     // mode mark, or an accepted suggestion. Presentation state only.
     @State private var currentMode: MolibooMode = .companion
     @State private var activePreSelection: MolibooStagePreSelection?
@@ -95,6 +96,16 @@ struct MolibooWorldView: View {
                                    owns: { MascotWardrobeStore.shared.owns($0) })
     }
     private var modeAccent: Color { modeEffects.accent?.color ?? stageAccent }
+    /// The mode edge reel is the Product Hub's own shared notch, so it
+    /// reads the same stored hand: side (left / right / off), haptics
+    /// and sounds are the person's one choice in Settings > Gestures,
+    /// never a second set of toggles to keep in agreement. Off removes
+    /// the notch only -- the At home card's named menu and the composer
+    /// mode mark still switch posture.
+    @AppStorage(ProductHubSpinePreferences.sideKey) private var modeReelSide = ProductHubSpineSide.right.rawValue
+    @AppStorage(ProductHubSpinePreferences.hapticsKey) private var modeReelHaptics = true
+    @AppStorage(ProductHubSpinePreferences.soundsKey) private var modeReelSounds = true
+    @State private var modeReelPanelOpen = false
     @State private var gazeFollow: Double?
     @State private var gazeFollowAt: Date = .distantPast
     @State private var gazeDrift: Double = 0
@@ -295,6 +306,10 @@ struct MolibooWorldView: View {
             // Nothing scrolls under the clock: content fades out beneath a scene-coloured status-bar scrim.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in if route == nil, abs(y - scrollY) >= 8 { scrollY = y } }
             .modulaCustomScrollEdge([.top, .bottom])
+            // Outside tap dismisses the mode reel's named panel, as in
+            // the Hub: simultaneous, so the home keeps every scroll and
+            // tap -- this only closes the panel above it.
+            .simultaneousGesture(TapGesture().onEnded { modeReelPanelOpen = false })
             // Sticky chat bar: pinned above the safe area / keyboard (safeAreaInset follows the keyboard), over a
             // progressive bottom blur; the inset also pads the scroll content so nothing hides beneath it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -323,6 +338,7 @@ struct MolibooWorldView: View {
                         }
                 }
             }
+            modeEdgeReel
             if let toast { toastView(toast) }
             if showWelcome {
                 // First visit: the welcome lives over the World; "Let's go" morphs its hero onto the pedestal.
@@ -675,19 +691,6 @@ struct MolibooWorldView: View {
                     }
                 }
             }
-            .overlay(alignment: .trailing) {
-                // Presence S3 (§2.3): the modes rail — this Moliboo's own
-                // posture portraits on the stage's right edge, selected
-                // mode centred. Stage only: never the tab bar, never the
-                // Board. Re-ordering animates only when motion is allowed.
-                if !showWelcome, residentState.isResident {
-                    MolibooModeRail(kind: nil, outfit: .empty,
-                                    selected: currentMode, accent: modeAccent,
-                                    animates: motionAllowed) { userSelectedMode($0) }
-                        .padding(.trailing, 2)
-                        .accessibilityIdentifier("world.mode.rail")
-                }
-            }
             .overlay(alignment: .bottomLeading) {
                 // Play lives on the stage it plays on, not under the
                 // hero and the At home facts where nobody found it.
@@ -891,7 +894,7 @@ struct MolibooWorldView: View {
     /// The venue, in one card: where this Moliboo is, how it is present,
     /// and the doors that matter. Every fact is live state this view
     /// already holds — the chosen mode (a posture, switchable here as
-    /// well as on the stage rail), the identity's real Focus read-back,
+    /// well as on the edge reel), the identity's real Focus read-back,
     /// the time of day the stage is lit for, and the companion's current
     /// emotion. No other creatures are invented to make the World look
     /// busy: it is this Moliboo's home, honestly sparse.
@@ -1040,7 +1043,7 @@ struct MolibooWorldView: View {
                     HStack(spacing: 10) {
                         // Presence S3 (§2.3): the chat surface's mode
                         // control — the current mode's mark; tap cycles.
-                        // Changing mode here is a user choice, like the rail.
+                        // Changing mode here is a user choice, like the reel.
                         Button { userSelectedMode(currentMode.next) } label: {
                             Image(systemName: currentMode.symbol)
                                 .font(.body.weight(.semibold))
@@ -1103,6 +1106,55 @@ struct MolibooWorldView: View {
     }
 
     // MARK: Presence S3 — mode selection (§2.4)
+
+    /// The modes on the shared edge notch reel (2026-12-13): flush in
+    /// the physical screen edge like the Product Hub's districts,
+    /// placed from the measured container and the shell's bottom
+    /// chrome plus this home's composer, so it sits where a thumb is
+    /// and can never reach either. It exists only on the resident's
+    /// home itself -- no welcome, celebration, pushed route or sheet
+    /// ever has a hole cut in its edge, because the reel (and with it
+    /// its registered shell window) simply is not built then. A drag
+    /// previews and ticks; the posture changes once, on release
+    /// (`ModulaEdgeReelSelectionTiming.onRelease`), so Focus, Do Not
+    /// Disturb and dozing fences are never toggled by a finger passing
+    /// through, and the tick itself stays silent in all three.
+    @ViewBuilder private var modeEdgeReel: some View {
+        let side = ProductHubSpineSide(rawValue: modeReelSide) ?? .right
+        if side != .off, shows("stage"), residentState.isResident, !showWelcome,
+           celebrationStore?.presented == nil, route == nil, sheet == nil, game == nil,
+           !showSwitcher, !showCareSheet, !showAlivePlay, !showGoalsSheet {
+            GeometryReader { geometry in
+                ModulaEdgeNotchReel(
+                    items: MolibooMode.edgeReelItems,
+                    currentIndex: currentMode.edgeReelIndex, side: side,
+                    haptics: modeReelHaptics,
+                    sounds: modeReelSounds && currentMode != .focus
+                        && focusKind != .doNotDisturb && !stage.dozing,
+                    panelOpen: $modeReelPanelOpen,
+                    selectionTiming: .onRelease,
+                    accessibilityLabel: "Moliboo mode",
+                    accessibilityHint: "Swipe up or down to change posture. The same Moliboo in every mode.",
+                    accessibilityIdentifier: "world.mode.edge",
+                    rowIdentifier: { "world.mode.edge.\($0)" }) { index in
+                    guard MolibooMode.allCases.indices.contains(index) else { return }
+                    userSelectedMode(MolibooMode.allCases[index])
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: side == .left ? .topLeading : .topTrailing)
+                .padding(.top, ProductHubDistricts.notchTop(
+                    containerHeight: geometry.size.height,
+                    // The shell's chrome, and room for the sticky
+                    // composer riding above it on this home.
+                    bottomClearance: shellChromeMetrics.occupiedBottomHeight
+                        + shellChromeMetrics.opticalClearance + 84))
+            }
+            .ignoresSafeArea(edges: [.leading, .trailing])
+            // Physical sides, not leading/trailing: a left-handed
+            // person in an RTL language is still left-handed.
+            .environment(\.layoutDirection, .leftToRight)
+        }
+    }
 
     /// The user shifts their Moliboo's posture (§2.4.1): the choice
     /// sticks for this conversation, becomes the home default, clears

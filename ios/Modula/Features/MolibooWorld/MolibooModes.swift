@@ -70,17 +70,6 @@ enum MolibooMode: String, CaseIterable, Codable, Equatable, Sendable {
         }
     }
 
-    /// The resting-expression lean this posture gives the figure (§2.2
-    /// expression weighting), as a mascot mood for rail portraits.
-    var portraitMood: MascotMood {
-        switch self {
-        case .companion: .happy
-        case .planner: .thinking
-        case .coach: .excited
-        case .focus: .idle
-        }
-    }
-
     /// The next mode, for the chat-header cycle control (§2.3).
     var next: MolibooMode {
         let all = Self.allCases
@@ -489,83 +478,34 @@ enum MolibooWorldArrival {
     }
 }
 
-// MARK: - The rail (§2.3 — the World stage edge; this Moliboo's portraits)
+// MARK: - The edge notch reel (§2.3 — the World edge, like the Hub)
+//
+// Andrei, 2026-12-13, circling the floating glass rail over the stage
+// and pointing at the Product Hub: "where we have the focus, etc
+// Maybe add like product hub has". So the rail is gone, not restyled:
+// the modes run on the Hub's own shared notch reel
+// (`ModulaEdgeNotchReel`), cut flush into the physical screen edge,
+// the chosen posture named in the pill and its neighbours peeking as
+// quiet icons. Nothing floats over the Moliboo, and the stage keeps
+// its full width. This file lends the reel its stops and nothing
+// else: geometry, gesture, haptics, tick, named panel, VoiceOver and
+// the shell edge window are the one shared implementation.
 
-/// The rail's display order: the selected mode sits centred, the
-/// others wrap around it cyclically. Pure, so the re-ordering is
-/// testable; the view animates it only when motion is allowed (§1.4).
-enum MolibooModeRailOrder {
-    static func orderedModes(selected: MolibooMode) -> [MolibooMode] {
-        let all = MolibooMode.allCases
-        guard let i = all.firstIndex(of: selected), all.count > 1 else { return all }
-        // [previous, selected, next, …] — selected second of four reads
-        // as centred on a slim edge rail, and the wrap is cyclic so no
-        // mode ever leaves the rail.
-        return (0..<all.count).map { all[(i - 1 + $0 + all.count) % all.count] }
-    }
-}
-
-/// A slim edge rail on the World stage holding THIS Moliboo's posture
-/// portraits — the same figure in each posture (an expression pose of
-/// the one companion), never different characters. Stage only: not the
-/// tab bar, not the Board.
-struct MolibooModeRail: View {
-    let kind: ModulaMascotKind?
-    let outfit: MascotOutfit
-    let selected: MolibooMode
-    let accent: Color
-    /// True only when the S1 motion policy allows drift/morph-class
-    /// motion — otherwise the re-ordering cuts (§1.4).
-    let animates: Bool
-    let onSelect: (MolibooMode) -> Void
-
-    var body: some View {
-        VStack(spacing: 10) {
-            ForEach(MolibooModeRailOrder.orderedModes(selected: selected), id: \.self) { mode in
-                Button { onSelect(mode) } label: {
-                    portrait(mode)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(mode.title) mode")
-                .accessibilityValue(mode == selected ? "Selected" : "")
-                .accessibilityIdentifier("world.mode.rail.\(mode.rawValue)")
-            }
+extension MolibooMode {
+    /// The reel's stops, in the one fixed order every surface already
+    /// uses (Companion, Planner, Coach, Focus). The reel loops, so no
+    /// mode needs re-ordering to stay reachable, and a stop is a
+    /// posture's name and mark only — never a portrait, a colour or
+    /// anything else a mode is not allowed to touch.
+    static var edgeReelItems: [ModulaEdgeReelItem] {
+        allCases.map {
+            ModulaEdgeReelItem(id: $0.rawValue, title: $0.title,
+                               symbol: $0.symbol, label: $0.title)
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 6)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
-        .animation(animates ? .spring(response: 0.38, dampingFraction: 0.82) : nil, value: selected)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Moliboo mode")
     }
 
-    @ViewBuilder
-    private func portrait(_ mode: MolibooMode) -> some View {
-        let isSelected = mode == selected
-        VStack(spacing: 2) {
-            ZStack {
-                if let kind {
-                    ModulaMascotFigure(kind: kind, pose: .still(mode.portraitMood),
-                                       size: isSelected ? 30 : 24, outfit: outfit)
-                        .frame(width: 40, height: 40)
-                } else {
-                    Image(systemName: mode.symbol)
-                        .font(.system(size: isSelected ? 17 : 14, weight: .semibold))
-                        .frame(width: 40, height: 40)
-                }
-            }
-            .background(Circle().fill(accent.opacity(isSelected ? 0.28 : 0.10)))
-            .overlay(Circle().strokeBorder(accent.opacity(isSelected ? 0.85 : 0.25),
-                                           lineWidth: isSelected ? 1.6 : 0.8))
-            // Every posture named: an unlabelled glass icon is a guess.
-            Text(mode.title)
-                .font(.caption2.weight(isSelected ? .bold : .semibold))
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .lineLimit(1).minimumScaleFactor(0.75)
-        }
-        .frame(width: 68, height: 64)
-        .contentShape(Rectangle())
-    }
+    /// This mode's stop on the reel.
+    var edgeReelIndex: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
 /// The suggestion chip (§2.4.3): one offer, in the conversation, that

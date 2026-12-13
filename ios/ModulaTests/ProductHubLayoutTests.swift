@@ -749,6 +749,18 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 200), 1)
     }
 
+    /// The Hub still previews live after the reel was shared with the
+    /// Moliboo home: every new detent selects, and a release only
+    /// adds the detent a flick carried past the finger.
+    func testHubReelStillSelectsLive() {
+        let timing = ModulaEdgeReelSelectionTiming.live
+        XCTAssertEqual(timing.dragSelection(target: 2), 2)
+        XCTAssertNil(timing.releaseSelection(start: 0, target: 2, previewed: 2))
+        XCTAssertEqual(timing.releaseSelection(start: 0, target: 3, previewed: 2), 3)
+        XCTAssertEqual(timing.releaseSelection(start: 2, target: 2, previewed: 3), 2,
+                       "A live reel flicked back home hands the starting district back.")
+    }
+
     /// The shell strip yields exactly the notch window, on that side
     /// only, measured -- the rest of the edge stays the shell's.
     func testEdgeStripYieldsOnlyTheNotchWindow() {
