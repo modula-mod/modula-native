@@ -247,17 +247,15 @@ struct ImmersivePostCard: View {
         .zIndex(showsReactions || !bursts.isEmpty ? 5 : 0)
         .padding(.vertical, ModulaSpacing.xxs)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { linkBox.frame = $0 }
-        // Tap tracker (see PostCard): the touch-down point lets a link tap morph
-        // out of the actual link. Simultaneous so scrolling is unaffected.
-        // minimumDistance 8: a zero-distance drag claims the touch before
-        // the ScrollView pan and can starve the list.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                .onChanged { value in
-                    linkBox.tapPoint = value.location
-                    linkBox.tapDate = Date()
-                }
-        )
+        // Tap tracker (see PostCard): the touch point lets a link tap morph
+        // out of the actual link. A UIKit simultaneous recognizer, never a
+        // SwiftUI DragGesture: on iOS 26 a DragGesture on every card
+        // starved the feed's scroll pan (2026-12-13 P0), and at
+        // minimumDistance 8 it never even saw a real tap.
+        .gesture(ModulaSimultaneousDrag(onChanged: { value in
+            linkBox.tapPoint = value.location
+            linkBox.tapDate = Date()
+        }))
         // Gate post share/save pans while the dock or full emoji grid is up.
         .postReactionPickerPresented(showsReactions || showsReactionGrid)
         // A swipe pan took over the touch while the picker was open: the pan's
@@ -1165,15 +1163,16 @@ struct ImmersivePostCard: View {
         .padding(.leading, 12)
         .padding(.trailing, 62 + max(0, trailingInteractionInset * 0.25))
         .padding(.bottom, isVideo ? 28 : 10)
-        .gesture(
-            DragGesture(minimumDistance: PostGestureThresholds.dragActivationDistance)
-                .onEnded { value in
-                    if value.translation.height < -PostGestureThresholds.commentSheetThreshold {
-                        HapticEngine.shared.play(.contextOpen)
-                        onComment()
-                    }
+        // UIKit simultaneous: a scroll that starts on this strip still
+        // scrolls; only a clear upward flick opens comments.
+        .gesture(ModulaSimultaneousDrag(
+            minimumDistance: PostGestureThresholds.dragActivationDistance,
+            onEnded: { value in
+                if value.translation.height < -PostGestureThresholds.commentSheetThreshold {
+                    HapticEngine.shared.play(.contextOpen)
+                    onComment()
                 }
-        )
+            }))
         .accessibilityLabel("Add a comment")
         .accessibilityHint("Opens comments. Swipe up to open.")
         .accessibilityIdentifier("post.comment.prompt.\(post.id)")
@@ -1204,15 +1203,16 @@ struct ImmersivePostCard: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .gesture(
-            DragGesture(minimumDistance: PostGestureThresholds.dragActivationDistance)
-                .onEnded { value in
-                    if value.translation.height < -PostGestureThresholds.commentSheetThreshold {
-                        HapticEngine.shared.play(.contextOpen)
-                        onComment()
-                    }
+        // UIKit simultaneous: a scroll that starts on this strip still
+        // scrolls; only a clear upward flick opens comments.
+        .gesture(ModulaSimultaneousDrag(
+            minimumDistance: PostGestureThresholds.dragActivationDistance,
+            onEnded: { value in
+                if value.translation.height < -PostGestureThresholds.commentSheetThreshold {
+                    HapticEngine.shared.play(.contextOpen)
+                    onComment()
                 }
-        )
+            }))
         .accessibilityLabel("Add a comment")
         .accessibilityHint("Opens comments. Swipe up to open.")
         .accessibilityIdentifier("post.comment.prompt.\(post.id)")

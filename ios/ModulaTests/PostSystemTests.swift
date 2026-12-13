@@ -1079,3 +1079,62 @@ final class Find164FeedTruthTests: XCTestCase {
         }
     }
 }
+
+/// 2026-12-13 P0: posts would neither scroll nor swipe on Andrei's
+/// phone. These pin the arbitration that replaced the SwiftUI drags
+/// on every card and the swipe pan's failure requirement.
+final class PostGestureArbitrationTests: XCTestCase {
+    func testVerticalAndDiagonalFingersAreScrollings() {
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 0, height: -40), current: .undecided), .vertical)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 30, height: 30), current: .undecided), .vertical)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: -44, height: 30), current: .undecided), .vertical)
+    }
+
+    func testClearHorizontalFingersSwipeBothWays() {
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 40, height: 6), current: .undecided), .horizontal)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: -40, height: -6), current: .undecided), .horizontal)
+    }
+
+    func testNoDecisionBeforeTheFingerClearlyMoves() {
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 8, height: 0), current: .undecided), .undecided)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: .zero, current: .undecided), .undecided)
+    }
+
+    func testOneDecisionPerFingerNeverFlips() {
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 200, height: 0), current: .vertical), .vertical)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 0, height: 200), current: .horizontal), .horizontal)
+    }
+
+    func testShellEdgesAreNeverThePosts() {
+        XCTAssertTrue(PostGestureArbitration.startIsExcluded(x: 10, windowWidth: 393))
+        XCTAssertTrue(PostGestureArbitration.startIsExcluded(x: 385, windowWidth: 393))
+        XCTAssertFalse(PostGestureArbitration.startIsExcluded(x: 196, windowWidth: 393))
+        XCTAssertFalse(PostGestureArbitration.startIsExcluded(x: 32, windowWidth: 393))
+        XCTAssertFalse(PostGestureArbitration.startIsExcluded(x: 345, windowWidth: 393))
+    }
+
+    func testVerticalFeedWithWideRailsIsNotAHorizontalGallery() {
+        // The old failure requirement used width alone, so this feed
+        // blocked every swipe. A gallery scrolls sideways only.
+        XCTAssertFalse(PostGestureArbitration.isHorizontalScroll(
+            contentSize: CGSize(width: 430, height: 6000), boundsSize: CGSize(width: 393, height: 800)))
+        XCTAssertTrue(PostGestureArbitration.isHorizontalScroll(
+            contentSize: CGSize(width: 1600, height: 400), boundsSize: CGSize(width: 393, height: 400)))
+        XCTAssertFalse(PostGestureArbitration.isHorizontalScroll(
+            contentSize: CGSize(width: 393, height: 400), boundsSize: CGSize(width: 393, height: 400)))
+    }
+
+    func testCommitNeedsDistanceOrSameDirectionFlick() {
+        XCTAssertTrue(PostGestureArbitration.commits(translationX: 120, velocityX: 0, threshold: 92))
+        XCTAssertTrue(PostGestureArbitration.commits(translationX: -60, velocityX: -1400, threshold: 92))
+        XCTAssertFalse(PostGestureArbitration.commits(translationX: -60, velocityX: 1400, threshold: 92))
+        XCTAssertFalse(PostGestureArbitration.commits(translationX: 40, velocityX: 2000, threshold: 92))
+        XCTAssertFalse(PostGestureArbitration.commits(translationX: 0, velocityX: 0, threshold: 92))
+    }
+
+    func testClosedPanelShieldNeverOutlivesThePanel() {
+        XCTAssertTrue(PostGestureArbitration.panelShouldHide(isOpen: false, isSummonTracking: false))
+        XCTAssertFalse(PostGestureArbitration.panelShouldHide(isOpen: true, isSummonTracking: false))
+        XCTAssertFalse(PostGestureArbitration.panelShouldHide(isOpen: false, isSummonTracking: true))
+    }
+}
