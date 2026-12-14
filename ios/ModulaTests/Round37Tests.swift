@@ -25,14 +25,17 @@ final class Round37Tests: XCTestCase {
 @MainActor
 final class ReelsOverhaulTests: XCTestCase {
     private func postReel(status: String?, url: String? = "https://api.modula.digital/v1/attachments/a1/content",
-                          isFollowing: Bool? = true, audio: JSONValue? = nil) -> JSONValue {
+                          isFollowing: Bool? = true, audio: JSONValue? = nil,
+                          thumbnail: String? = "/v1/attachments/a1/thumbnail",
+                          preview: String? = nil) -> JSONValue {
         var attachment: [String: JSONValue] = [
             "id": .string("a1"), "kind": .string("video"), "mimeType": .string("video/mp4"),
             "duration": .number(14), "width": .number(1080), "height": .number(1920),
-            "thumbnailUrl": .string("/v1/attachments/a1/thumbnail"),
         ]
         if let status { attachment["status"] = .string(status) }
         if let url { attachment["originalURL"] = .string(url) }
+        if let thumbnail { attachment["thumbnailUrl"] = .string(thumbnail) }
+        if let preview { attachment["previewUrl"] = .string(preview) }
         var author: [String: JSONValue] = [
             "id": .string("profile-1"), "actorId": .string("actor-1"),
             "handle": .string("ana"), "displayName": .string("Ana"),
@@ -116,9 +119,13 @@ final class ReelsOverhaulTests: XCTestCase {
             GreenfieldMediaURLResolver.resolve(URL(string: "https://cdn.example.com/v.mp4"), baseURL: base)?.absoluteString,
             "https://cdn.example.com/v.mp4")
         for refused in ["http://api.modula.digital/v1/a", "//evil.example.com/v1/a", "/etc/passwd",
-                        "/v1/../secret", "v1/attachments/a1", "https://user:pass@api.modula.digital/v1/a"] {
+                        "/v1/../secret", "v1/attachments/a1", "https://user:pass@api.modula.digital/v1/a",
+                        "file:///etc/passwd", "file://localhost/tmp/video.mp4"] {
             XCTAssertNil(GreenfieldMediaURLResolver.resolve(URL(string: refused), baseURL: base), refused)
         }
+        // A payload file URL is never a local download: downloads enter
+        // through localFileURL and the download state, not this resolver.
+        XCTAssertNil(GreenfieldMediaURLResolver.resolve(URL(fileURLWithPath: "/tmp/video.mp4"), baseURL: base))
         XCTAssertNil(GreenfieldMediaURLResolver.resolve(URL(string: "/v1/a"), baseURL: URL(string: "http://api.modula.digital")))
     }
 
@@ -130,6 +137,102 @@ final class ReelsOverhaulTests: XCTestCase {
                        "https://api.modula.digital/v1/attachments/a1/content")
         XCTAssertEqual(resolved.attachment?.bestPreviewURL?.absoluteString,
                        "https://api.modula.digital/v1/attachments/a1/thumbnail")
+    }
+
+    func testRefusedVideoURLIsUnavailableAndCarriesNoCanonicalURLs() throws {
+        let base = URL(string: "https://api.modula.digital")!
+        for refused in ["http://api.modula.digital/v1/attachments/a1/content",
+                        "file:///etc/passwd", "//evil.example.com/v1/attachments/a1/content"] {
+            let reel = try XCTUnwrap(ReelPayloadDecoder.reel(postReel(
+                status: "ready", url: refused,
+                thumbnail: "http://api.modula.digital/v1/attachments/a1/thumbnail",
+                preview: "/v1/attachments/a1/preview")))
+            let resolved = reel.resolvingURLs { GreenfieldMediaURLResolver.resolve($0, baseURL: base) }
+            XCTAssertEqual(resolved.availability, .unavailable,
+                           "A refused URL is never playable, whatever the canonical post still spells: \(refused)")
+            let attachment = try XCTUnwrap(resolved.attachment)
+            XCTAssertNil(attachment.remoteURL, refused)
+            XCTAssertNil(attachment.playableURL, refused)
+            XCTAssertNil(attachment.localFileURL, refused)
+            XCTAssertNil(attachment.previewURL,
+                         "No canonical preview fallback reaches the image loader")
+            XCTAssertNil(attachment.thumbnailURL, refused)
+            XCTAssertNil(attachment.bestPreviewURL, refused)
+            XCTAssertNil(ReelLinkCandidate(reel: resolved).thumbnailURL, refused)
+        }
+    }
+
+    func testRelativePreviewResolvesAsThePoster() throws {
+        let base = URL(string: "https://api.modula.digital")!
+        let reel = try XCTUnwrap(ReelPayloadDecoder.reel(postReel(
+            status: "ready", url: "/v1/attachments/a1/content",
+            thumbnail: nil, preview: "/v1/attachments/a1/preview")))
+        let resolved = reel.resolvingURLs { GreenfieldMediaURLResolver.resolve($0, baseURL: base) }
+        XCTAssertEqual(resolved.availability, .playable)
+        let attachment = try XCTUnwrap(resolved.attachment)
+        XCTAssertEqual(attachment.remoteURL?.absoluteString,
+                       "https://api.modula.digital/v1/attachments/a1/content")
+        XCTAssertEqual(attachment.bestPreviewURL?.absoluteString,
+                       "https://api.modula.digital/v1/attachments/a1/preview",
+                       "The relative preview is resolved against the origin, never handed over unresolved")
+        XCTAssertNil(attachment.previewURL)
+    }
+
+    func testMultipleVideosUseTheSelectedReadyOneEverywhere() throws {
+        func block(_ order: Int, id: String, status: String, url: String, thumbnail: String,
+                   duration: Double, byteSize: Double, width: Double, height: Double) -> JSONValue {
+            .object([
+                "id": .string("block-\(id)"), "type": .string("video"), "order": .number(Double(order)),
+                "attachment": .object([
+                    "id": .string(id), "kind": .string("video"), "mimeType": .string("video/mp4"),
+                    "status": .string(status), "originalURL": .string(url),
+                    "thumbnailUrl": .string(thumbnail),
+                    "previewUrl": .string("http://evil.example.com/\(id)/preview"),
+                    "filename": .string("\(id).mp4"), "byteSize": .number(byteSize),
+                    "duration": .number(duration), "width": .number(width), "height": .number(height),
+                ]),
+            ])
+        }
+        let payload: JSONValue = .object(["post": .object([
+            "id": .string("post-2"), "createdAt": .string("2026-12-14T09:00:00Z"),
+            "author": .object([
+                "id": .string("profile-1"), "actorId": .string("actor-1"),
+                "handle": .string("ana"), "displayName": .string("Ana"),
+            ]),
+            "kind": .string("media"), "text": .string("Two videos"),
+            "content": .array([
+                block(0, id: "a-processing", status: "processing",
+                      url: "https://api.modula.digital/v1/attachments/a-processing/content",
+                      thumbnail: "/v1/attachments/a-processing/thumbnail",
+                      duration: 5, byteSize: 111, width: 1080, height: 1920),
+                block(1, id: "a-ready", status: "ready",
+                      url: "/v1/attachments/a-ready/content",
+                      thumbnail: "/v1/attachments/a-ready/thumbnail",
+                      duration: 22, byteSize: 222, width: 720, height: 1280),
+            ]),
+        ])])
+        let base = URL(string: "https://api.modula.digital")!
+        let reel = try XCTUnwrap(ReelPayloadDecoder.reel(payload))
+        let resolved = reel.resolvingURLs { GreenfieldMediaURLResolver.resolve($0, baseURL: base) }
+        XCTAssertEqual(resolved.media?.id, "a-ready", "The decoder picks the ready video")
+        XCTAssertEqual(resolved.availability, .playable)
+        let attachment = try XCTUnwrap(resolved.attachment)
+        XCTAssertEqual(attachment.id, "a-ready",
+                       "Never the canonical first video when the selected one differs")
+        XCTAssertEqual(attachment.remoteURL?.absoluteString,
+                       "https://api.modula.digital/v1/attachments/a-ready/content")
+        XCTAssertEqual(attachment.thumbnailURL?.absoluteString,
+                       "https://api.modula.digital/v1/attachments/a-ready/thumbnail")
+        XCTAssertNil(attachment.previewURL)
+        XCTAssertEqual(attachment.duration, 22)
+        XCTAssertEqual(attachment.byteSize, 222)
+        XCTAssertEqual(attachment.filename, "a-ready.mp4")
+        XCTAssertEqual(attachment.dimensions?.width, 720)
+        XCTAssertEqual(attachment.dimensions?.height, 1280)
+        let candidate = ReelLinkCandidate(reel: resolved)
+        XCTAssertEqual(candidate.thumbnailURL?.absoluteString,
+                       "https://api.modula.digital/v1/attachments/a-ready/thumbnail")
+        XCTAssertEqual(candidate.duration, 22)
     }
 
     func testPlaybackStateMachine() {

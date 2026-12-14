@@ -142,31 +142,36 @@ struct Reel: Identifiable, Hashable, Sendable {
     var creatorIsFollowing: Bool? = nil
     var videoStatus: ReelVideoStatus? = nil
 
+    /// The selected media alone decides. The canonical post keeps the
+    /// payload's unresolved spelling and may hold a different video
+    /// first (a processing one ahead of the ready one the decoder
+    /// picked), so counting its URL here made a refused HTTP or unsafe
+    /// URL read as playable with nothing to play.
     var availability: ReelVideoAvailability {
-        ReelVideoAvailability.resolve(status: videoStatus, hasURL: media?.url != nil || canonicalPost?.media.first(where: \.isVideo)?.url != nil)
+        ReelVideoAvailability.resolve(status: videoStatus, hasURL: media?.url != nil)
     }
 
+    /// Built from the selected, resolved media only: every URL comes
+    /// from `media`, never from the canonical post, whose preview and
+    /// thumbnail are unresolved payload spellings that must not reach
+    /// an image loader. Canonical metadata (mime, name, size, title)
+    /// is borrowed only from the entry whose id is the selected one.
     var attachment: ModulaAttachment? {
-        if let canonical = canonicalPost?.media.first(where: \.isVideo) {
-            let mapped = ModulaPostMapper.attachment(canonical)
-            // The reel's own media carries the URLs resolved against the
-            // API origin; the canonical post keeps the payload's spelling.
-            guard let media, media.id == mapped.id else { return mapped }
-            return ModulaAttachment(
-                id: mapped.id, kind: mapped.kind, remoteURL: media.url,
-                previewURL: mapped.previewURL, thumbnailURL: media.posterURL ?? mapped.thumbnailURL,
-                localFileURL: mapped.localFileURL, mimeType: mapped.mimeType, filename: mapped.filename,
-                byteSize: mapped.byteSize, dimensions: mapped.dimensions,
-                duration: mapped.duration ?? media.duration,
-                accessibilityDescription: mapped.accessibilityDescription,
-                metadata: mapped.metadata, remoteState: mapped.remoteState
-            )
-        }
         guard let media else { return nil }
+        let canonical = canonicalPost?.media.first { $0.id == media.id && $0.isVideo }
         return ModulaAttachment(
-            id: media.id, kind: .video, remoteURL: media.url, thumbnailURL: media.posterURL,
+            id: media.id, kind: .video, remoteURL: media.url,
+            previewURL: nil, thumbnailURL: media.posterURL,
+            localFileURL: nil, mimeType: canonical?.mimeType, filename: canonical?.filename,
+            byteSize: canonical?.byteSize,
             dimensions: media.dimensions.map { CGSize(width: $0.width, height: $0.height) },
-            duration: media.duration, accessibilityDescription: media.altText
+            duration: media.duration ?? canonical?.duration,
+            accessibilityDescription: media.altText,
+            metadata: AttachmentMetadata(
+                title: canonical?.title, creator: canonical?.creator,
+                pageCount: canonical?.pageCount
+            ),
+            remoteState: canonical.map { AttachmentRemoteState(parsing: $0.status) }
         )
     }
 

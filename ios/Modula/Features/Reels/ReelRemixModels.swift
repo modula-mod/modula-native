@@ -406,14 +406,16 @@ struct ReelLinkCandidate: Codable, Hashable, Sendable {
 
 extension ReelLinkCandidate {
     init(reel: Reel, recordedAt: Date = Date()) {
-        let video = reel.canonicalPost?.media.first(where: \.isVideo)
+        // The selected, resolved media only, as in `Reel.attachment`:
+        // the canonical post may hold a different video first and keeps
+        // unresolved payload URLs, and this snapshot is persisted.
         self.init(
             postID: reel.id,
             caption: reel.caption,
             publishedAt: reel.createdAt,
             recordedAt: recordedAt,
-            thumbnailURL: video?.thumbnailURL ?? video?.previewURL ?? reel.media?.posterURL,
-            duration: video?.duration ?? reel.media?.duration
+            thumbnailURL: reel.media?.posterURL,
+            duration: reel.media?.duration
         )
     }
 }

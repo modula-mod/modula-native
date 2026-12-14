@@ -438,6 +438,28 @@ final class ModulaVideoPlaybackController {
     }
 }
 
+/// Tap ownership, decided structurally rather than by a guard inside a
+/// handler. A child tap recogniser that does nothing still sits over the
+/// surface and can take the tap from a host's single/double-tap gesture,
+/// so when the host owns taps the player installs no content shape and
+/// no recogniser at all and takes no hits. Controls a host draws as
+/// siblings of the player (the data-saver gate) are outside this view
+/// and keep working; the player's own chrome is host-drawn in that mode.
+private struct ModulaVideoTapOwnership: ViewModifier {
+    let handlesTap: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if handlesTap {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: action)
+        } else {
+            content.allowsHitTesting(false)
+        }
+    }
+}
+
 struct ModulaVideoPlayer: View {
     let resource: MediaResource
     var isActive: Bool
@@ -454,7 +476,9 @@ struct ModulaVideoPlayer: View {
     var gravity: AVLayerVideoGravity = .resizeAspect
     /// False when the host owns every video gesture (Reels: tap, double
     /// tap, hold and long press live in one place, so a tap is never
-    /// claimed twice).
+    /// claimed twice). False installs no tap recogniser and takes no
+    /// hits at all (see `ModulaVideoTapOwnership`), so the host must
+    /// draw its own chrome, as Reels does with `showsChrome: false`.
     var handlesTap = true
     /// False when the host draws the poster itself (Reels: poster first,
     /// blurred backdrop for extreme ratios, never a black camera icon).
@@ -544,15 +568,14 @@ struct ModulaVideoPlayer: View {
                 }
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard handlesTap, isActive, resource.canPlayVideo else { return }
+        .modifier(ModulaVideoTapOwnership(handlesTap: handlesTap) {
+            guard isActive, resource.canPlayVideo else { return }
             controller.toggle()
             if controller.wantsPlayback, ModulaPreferences.hapticOnPlay {
                 HapticEngine.shared.play(.lightImpact)
             }
             onToggle?()
-        }
+        })
         .onChange(of: isActive) { _, active in
             if active { activate() } else { controller.suspend() }
         }

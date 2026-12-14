@@ -102,13 +102,15 @@ struct ModulaVideoFailure: Hashable, Sendable {
 
 /// Resolves media URLs a server payload may send relative to the API.
 /// Absolute HTTPS passes through; a relative URL is accepted only as an
-/// API path (`/v1/…`) on the configured HTTPS origin. Plain HTTP,
+/// API path (`/v1/…`) on the configured HTTPS origin. Plain HTTP, file,
 /// protocol-relative, credential-bearing and traversal URLs are refused
-/// rather than handed to AVFoundation or an image loader.
+/// rather than handed to AVFoundation or an image loader. This resolver
+/// only ever sees server payloads and seeds, so a `file:` URL in one is
+/// never a local download: downloads enter through `localFileURL` and
+/// the download state, not through payload resolution.
 enum GreenfieldMediaURLResolver {
     static func resolve(_ url: URL?, baseURL: URL?) -> URL? {
-        guard let url else { return nil }
-        if url.isFileURL { return url }
+        guard let url, !url.isFileURL else { return nil }
         if let scheme = url.scheme?.lowercased() {
             guard scheme == "https", url.host != nil, url.user == nil, url.password == nil else { return nil }
             return url
