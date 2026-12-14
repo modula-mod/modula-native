@@ -691,10 +691,10 @@ enum PremiumCatalog {
         .init(question: "Will anything free get worse?", answer: "No. Everything in Modula Core today stays free. Premium only adds new things."),
         .init(question: "Does the premium mark mean I’m verified?", answer: "No. The mark shows a paid membership. Verification is separate, free, and can never be bought."),
         .init(question: "What happens if I cancel or downgrade?", answer: "You keep your plan until the end of the period. Nothing is deleted: outfits, characters and scenes you claimed stay yours, and data over a limit becomes read-only, never removed."),
-        .init(question: "How would I cancel?", answer: "Apple manages subscriptions. Manage opens Apple\’s subscription controls for a confirmed membership; there is no retention maze."),
+        .init(question: "How would I cancel?", answer: "Apple manages subscriptions. Manage opens Apple’s subscription controls for a confirmed membership; there is no retention maze."),
         .init(question: "Is Premium on sale?", answer: "No. Benefits are being built first. Anything planned is labelled planned, and a Sandbox test is not a purchase."),
         .init(question: "Can I hide the badge?", answer: "Yes. Hiding the mark never removes any features."),
-        .init(question: "What does it cost?", answer: "Premium is not on sale, so there is no price to show. A configured Apple Sandbox product shows Apple\’s own price and never charges you."),
+        .init(question: "What does it cost?", answer: "Premium is not on sale, so there is no price to show. A configured Apple Sandbox product shows Apple’s own price and never charges you."),
     ]
 }
 
