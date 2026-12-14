@@ -9,21 +9,12 @@ import MediaPlayer
 // MARK: - Wallpaper tone for the edge blur
 
 extension BoardWallpaper {
-    /// The colour the Board's top and bottom edge blur settles into, taken from the wallpaper,
-    /// so the edges look like frosted wallpaper rather than a grey band. Nil means "None"
-    /// (the blur follows light/dark).
-    static func edgeTint(_ name: String) -> Color? {
-        if name == "none" { return nil }
-        if name == "spectral" { return Color(hex: "#1A1033") }
-        if let palette = meshPalette(name) {
-            let colors = palette.colors(dark: true)
-            return colors.indices.contains(4) ? colors[4] : colors.first
-        }
-        if let kind = NatureWallpaperView.Kind(rawValue: name) {
-            let colors = NatureWallpaperView.base(kind, dark: true)
-            return colors.last ?? colors.first
-        }
-        return Color.black
+    /// The colour the Board's top and bottom edge blur settles into, from
+    /// the same resolver that draws the wallpaper — in the scheme and
+    /// canvas actually chosen, never a dark-only guess. Nil for "None"
+    /// and for an unknown stored name, whose blur is the canvas itself.
+    static func edgeTint(_ name: String, context: BoardWallpaperContext) -> Color? {
+        BoardWallpaperPaletteResolver.resolve(name, context: context).edge?.color
     }
 }
 

@@ -33,10 +33,17 @@ final class Round19Tests: XCTestCase {
     }
 
     func testBoardEdgesAndWallpaperTone() {
-        XCTAssertNil(BoardWallpaper.edgeTint("none"))
-        XCTAssertNotNil(BoardWallpaper.edgeTint("spectral"))
-        XCTAssertNotNil(BoardWallpaper.edgeTint("mesh.nebula"))
-        XCTAssertNotNil(BoardWallpaper.edgeTint("aurora"))
+        // 2026-12-14: the tint comes from the Board resolver in the
+        // scheme and canvas chosen, in both schemes; "None" and an
+        // unknown name settle into the canvas itself, never black.
+        for scheme in [ColorScheme.light, .dark] {
+            let context = BoardWallpaperContext(selection: .standard, scheme: scheme)
+            XCTAssertNil(BoardWallpaper.edgeTint("none", context: context))
+            XCTAssertNil(BoardWallpaper.edgeTint("no-such-wallpaper", context: context))
+            XCTAssertNotNil(BoardWallpaper.edgeTint("spectral", context: context))
+            XCTAssertNotNil(BoardWallpaper.edgeTint("mesh.nebula", context: context))
+            XCTAssertNotNil(BoardWallpaper.edgeTint("aurora", context: context))
+        }
         XCTAssertGreaterThan(BoardEdges.bottomClearance(safeBottom: 80, pages: 2), BoardEdges.bottomClearance(safeBottom: 80, pages: 1),
                              "room for the page dots so labels never sit under them")
     }

@@ -1069,6 +1069,136 @@ enum BoardMetrics {
     }
 }
 
+/// The Board grid as numbers. The whole design canvas scales to the
+/// available width — unit and gap together — so every slot has exactly
+/// its canvas aspect on every phone. The old grid derived the cell from
+/// the width, kept a fixed gap and then added half the label room to
+/// every row, so a pill designed 362x80 was fitted into a taller slot
+/// and shrank to about 317 of its 366 points, and no slot quite matched
+/// the face inside it. Labels no longer take grid room at all: the chip
+/// straddles the tile's bottom edge, half in the gap.
+struct BoardGridGeometry: Equatable, Sendable {
+    let availableWidth: CGFloat
+    let scale: CGFloat
+    var cell: CGFloat { BoardMetrics.unit * scale }
+    var gap: CGFloat { BoardMetrics.gap * scale }
+
+    init(containerWidth: CGFloat, inset: CGFloat = ModulaLayout.contentInset) {
+        availableWidth = max(1, containerWidth - inset * 2)
+        // A full row is the medium canvas: four units and three gaps.
+        scale = availableWidth / BoardMetrics.canvas(.medium).width
+    }
+
+    func frame(_ slot: BoardGridPacker.Slot) -> CGRect {
+        CGRect(x: CGFloat(slot.x) * (cell + gap),
+               y: CGFloat(slot.y) * (cell + gap),
+               width: CGFloat(slot.w) * cell + CGFloat(slot.w - 1) * gap,
+               height: CGFloat(slot.h) * cell + CGFloat(slot.h - 1) * gap)
+    }
+
+    func frames(_ slots: [String: BoardGridPacker.Slot]) -> [String: CGRect] {
+        slots.mapValues(frame)
+    }
+
+    /// Where the next small widget would land, for edit mode's dashed
+    /// Add Widget slot on a sparse page. Pure packing of a throwaway
+    /// widget: nothing is stored, nothing is stretched or auto-added,
+    /// and the slot simply goes away when editing ends.
+    func nextSlot(after widgets: [BoardWidget]) -> (frame: CGRect, rows: Int)? {
+        var probeID = "board.addSlot"
+        while widgets.contains(where: { $0.id == probeID }) { probeID += "." }
+        var probe = BoardWidget(kind: .clock, size: .small)
+        probe.id = probeID
+        let packed = BoardGridPacker.pack(widgets + [probe])
+        guard let slot = packed.slots[probeID] else { return nil }
+        return (frame(slot), packed.rows)
+    }
+
+    /// Height of `rows` rows, with no trailing gap.
+    func contentHeight(rows: Int) -> CGFloat {
+        rows <= 0 ? 0 : CGFloat(rows) * cell + CGFloat(rows - 1) * gap
+    }
+}
+
+/// How a widget preview fits its stage: the design canvas scaled down to
+/// the stage, never up and never stretched, so the gallery, the settings
+/// sheet and the Board all show the same aspect.
+enum BoardPreviewGeometry {
+    static func fitted(_ size: BoardWidgetSize, availableWidth: CGFloat, maximumHeight: CGFloat) -> CGSize {
+        let canvas = BoardMetrics.canvas(size)
+        let scale = max(0.05, min(1, availableWidth / canvas.width, maximumHeight / canvas.height))
+        return CGSize(width: canvas.width * scale, height: canvas.height * scale)
+    }
+}
+
+/// Plain-glass backing over a wallpaper. Dark glass is smoked a little;
+/// light glass is lifted with pale white, which the forced-dark Board
+/// never needed and the light Board cannot read without.
+enum BoardGlassStyle {
+    static let darkBackingOpacity = 0.18
+    static let lightBackingOpacity = 0.28
+    static let hairlineOpacity = 0.14
+}
+
+/// Edit-mode jiggle as numbers. The old rock was a 0.28 s period at
+/// 30 fps — about eight frames a swing, so it read as a violent blur —
+/// with vertical drift, the label, shadow and shimmer all rotating, and
+/// no fade-out at all. This is a 0.40 s period, no drift, amplitudes
+/// chosen so no corner travels much past a point, and a smoothstep
+/// envelope in and out.
+enum BoardJiggleMath {
+    static let period = 0.40
+    static let envelopeDuration = 0.16
+    static let framesPerSecond = 60.0
+
+    /// Degrees. Larger tiles rock less, so corner travel stays near
+    /// 1.0-1.3 pt on the design canvas for every size.
+    static func amplitude(_ size: BoardWidgetSize) -> Double {
+        switch size {
+        case .small, .circle: 0.55
+        case .medium, .pill: 0.35
+        case .tall: 0.30
+        case .large: 0.25
+        case .extraLarge: 0.20
+        }
+    }
+
+    /// A per-widget phase, so neighbours never move in lockstep.
+    static func phase(seed: String) -> Double {
+        Double(seed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 997 }) / 997 * 2 * .pi
+    }
+
+    static func smoothstep(_ x: Double) -> Double {
+        let t = min(1, max(0, x))
+        return t * t * (3 - 2 * t)
+    }
+
+    /// 0 at rest, 1 while editing. `elapsed` is seconds since the jiggle
+    /// started; `stoppedAt`, when set, is the elapsed time it was told to
+    /// stop, and the envelope fades from wherever it had reached.
+    static func envelope(elapsed: Double, stoppedAt: Double? = nil) -> Double {
+        let risen = smoothstep(elapsed / envelopeDuration)
+        guard let stoppedAt else { return risen }
+        let atStop = smoothstep(stoppedAt / envelopeDuration)
+        return atStop * (1 - smoothstep((elapsed - stoppedAt) / envelopeDuration))
+    }
+
+    static func angle(size: BoardWidgetSize, seed: String, elapsed: Double,
+                      stoppedAt: Double? = nil, reduceMotion: Bool = false) -> Double {
+        guard !reduceMotion, elapsed >= 0 else { return 0 }
+        let swing = sin(elapsed * 2 * .pi / period + phase(seed: seed))
+        return amplitude(size) * swing * envelope(elapsed: elapsed, stoppedAt: stoppedAt)
+    }
+
+    /// How far the furthest corner of the design canvas travels, in points.
+    static func cornerTravel(_ size: BoardWidgetSize) -> Double {
+        let canvas = BoardMetrics.canvas(size)
+        let radius = (Double(canvas.width) * Double(canvas.width)
+                      + Double(canvas.height) * Double(canvas.height)).squareRoot() / 2
+        return radius * sin(amplitude(size) * .pi / 180)
+    }
+}
+
 /// Layout family for a size: what each face designs for.
 enum BoardFamily {
     case inline, round, square, wide, big, tall
@@ -1102,8 +1232,11 @@ struct BoardTileShape: Shape {
 struct BoardWidgetChrome<Content: View>: View {
     let size: BoardWidgetSize
     var tint: String = "glass"
+    /// Off while editing: a travelling shimmer on a rocking tile is blur.
+    var showsShimmer = true
     @ViewBuilder var content: Content
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -1115,22 +1248,32 @@ struct BoardWidgetChrome<Content: View>: View {
                 .frame(width: canvas.width, height: canvas.height)
                 .scaleEffect(scale)
                 .frame(width: fitted.width, height: fitted.height)
-                .background { BoardTint(rawValue: tint)?.fill }
-                // Round 19: on wallpapers (forced dark) plain glass gets a smoky tint and a soft top sheen,
-                // so faces read clearly over bright wallpaper patches.
+                // The tint is the only thing a style change animates:
+                // animating the whole widget ghosted the face through
+                // its own geometry.
                 .background {
-                    if tint == "glass" && scheme == .dark {
+                    BoardTint.selected(tint).fill
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: tint)
+                }
+                // Plain glass over a wallpaper: smoked in the dark,
+                // lifted with pale white in the light, with a soft top
+                // sheen either way, so faces read over bright patches.
+                .background {
+                    if BoardTint.selected(tint) == .glass {
                         ZStack {
-                            Color.black.opacity(0.22)
-                            LinearGradient(colors: [Color.white.opacity(0.10), .clear], startPoint: .top, endPoint: .center)
+                            scheme == .dark
+                                ? Color.black.opacity(BoardGlassStyle.darkBackingOpacity)
+                                : Color.white.opacity(BoardGlassStyle.lightBackingOpacity)
+                            LinearGradient(colors: [Color.white.opacity(scheme == .dark ? 0.10 : 0.18), .clear],
+                                           startPoint: .top, endPoint: .center)
                         }
                     }
                 }
                 .clipShape(shape)
                 .modulaGlass(in: shape, interactive: false)
-                .overlay(shape.boardHairline(Color.white.opacity(0.14), lineWidth: 0.7))
+                .overlay(shape.boardHairline(Color.primary.opacity(BoardGlassStyle.hairlineOpacity), lineWidth: 0.7))
                 // Round 8: light travelling round the glass edge (moves at Full only; a still highlight otherwise).
-                .modulaGlassShimmer(shape, tint: .white.opacity(0.9), lineWidth: 1, movesOnlyAtFull: true)
+                .modifier(BoardChromeShimmer(shape: shape, shows: showsShimmer))
                 .contentShape(shape)
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
@@ -1140,6 +1283,55 @@ struct BoardWidgetChrome<Content: View>: View {
 private extension Shape {
     func boardHairline(_ color: Color, lineWidth: CGFloat) -> some View {
         stroke(color, lineWidth: lineWidth).padding(lineWidth / 2)
+    }
+}
+
+private struct BoardChromeShimmer: ViewModifier {
+    let shape: BoardTileShape
+    let shows: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if shows {
+            content.modulaGlassShimmer(shape, tint: .white.opacity(0.9), lineWidth: 1, movesOnlyAtFull: true)
+        } else {
+            content
+        }
+    }
+}
+
+/// One widget preview, shared by the gallery and the settings sheet.
+/// The stage is clipped and its height is the only thing a size change
+/// animates: the new face arrives at its final geometry under a new
+/// identity and fades in, the old one leaves at once, and nothing inside
+/// interpolates. Two springs interpolating one face whose structure had
+/// already changed was the ghost in Andrei's video.
+struct BoardWidgetPreview: View {
+    let widget: BoardWidget
+    var maximumHeight: CGFloat = 340
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var availableWidth: CGFloat = 320
+
+    var body: some View {
+        let fitted = BoardPreviewGeometry.fitted(widget.size, availableWidth: availableWidth,
+                                                  maximumHeight: maximumHeight)
+        ZStack {
+            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) {
+                BoardWidgetView(widget: widget)
+            }
+            .frame(width: fitted.width, height: fitted.height)
+            .animation(nil, value: widget.size)
+            .id(widget.size)
+            .transition(.asymmetric(insertion: .opacity, removal: .identity))
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: fitted.height)
+        .clipped()
+        .allowsHitTesting(false)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if width > 1, abs(width - availableWidth) > 0.5 { availableWidth = width }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: widget.size)
     }
 }
 
@@ -2364,6 +2556,7 @@ struct BoardView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.modulaPaletteSelection) private var paletteSelection
     private var store: BoardStore { BoardStore.shared }
     @State private var editing = false
     // Scroll offset of the visible page (0 at rest) — drives the top blur.
@@ -2382,8 +2575,9 @@ struct BoardView: View {
     @State private var dragTranslation: CGSize = .zero
     @State private var lastSwap = Date.distantPast
 
-    static let gap: CGFloat = 14
-    static let labelRoom: CGFloat = 22
+    /// How far a label chip hangs below its tile, so the last row keeps
+    /// room for it. Labels take no grid room of their own.
+    static let labelOverhang: CGFloat = 10
 
     /// 0 at rest, 1 once the visible page has scrolled ~24pt.
     private var topBlurOpacity: CGFloat { min(1, max(0, topScroll / 24)) }
@@ -2393,7 +2587,9 @@ struct BoardView: View {
         GeometryReader { outer in
             let topClearance = outer.safeAreaInsets.top
             let bottomClearance = BoardEdges.bottomClearance(safeBottom: outer.safeAreaInsets.bottom, pages: layout.pages.count)
-            let edgeTint = BoardWallpaper.edgeTint(layout.wallpaper)
+            let edgeTint = BoardWallpaper.edgeTint(
+                layout.wallpaper,
+                context: BoardWallpaperContext(selection: paletteSelection, scheme: systemScheme))
             ZStack {
                 BoardWallpaper(name: layout.wallpaper).ignoresSafeArea()
                 TabView(selection: $page) {
@@ -2437,7 +2633,8 @@ struct BoardView: View {
             }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
-        .environment(\.colorScheme, layout.wallpaper == "none" ? systemScheme : .dark)
+        // No forced scheme: wallpapers resolve luminous colours for the
+        // scheme and canvas actually chosen (BoardWallpaperPaletteResolver).
         .navigationTitle(layout.pages.indices.contains(page) ? layout.pages[page].name : "Board")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
@@ -2571,20 +2768,11 @@ struct BoardView: View {
                             }
                         }
                         Divider()
-                        Menu("Wallpaper", systemImage: "photo.artframe") {
-                            Button("Choose Wallpaper…", systemImage: "rectangle.on.rectangle") { showsWallpaperPicker = true }
-                            Divider()
-                            Picker("Wallpaper", selection: Binding(get: { store.layout.wallpaper }, set: { v in withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = v } } })) {
-                                Text("Spectral").tag("spectral")
-                                ForEach(ModulaMeshPalette.allCases) { palette in Text(palette.title).tag("mesh.\(palette.rawValue)") }
-                                ForEach(NatureWallpaperView.Kind.allCases, id: \.rawValue) { kind in
-                                    Text(MessagesWallpaperTheme(rawValue: kind.rawValue)?.title ?? kind.rawValue.capitalized).tag(kind.rawValue)
-                                }
-                                Text("None").tag("none")
-                            }
-                            Divider()
-                            BoardEffectsMenuPicker()
-                        }
+                        // One door, not a menu inside a menu with a text
+                        // picker duplicating the real one. Effects live
+                        // in the picker itself.
+                        Button("Wallpaper", systemImage: "photo.artframe") { showsWallpaperPicker = true }
+                            .accessibilityIdentifier("board.wallpaper")
                         Toggle("Widget Labels", isOn: Binding(get: { store.layout.showsLabels }, set: { v in store.mutate { $0.showsLabels = v } }))
                         Button("Reset Board", systemImage: "arrow.counterclockwise", role: .destructive) {
                             let before = store.layout
@@ -2649,15 +2837,24 @@ struct BoardView: View {
     private func pageView(_ boardPage: BoardPage, at index: Int, topClearance: CGFloat, bottomClearance: CGFloat) -> some View {
         GeometryReader { geo in
             let inset = ModulaLayout.contentInset
-            let cell = max(40, (geo.size.width - inset * 2 - Self.gap * 3) / 4)
+            let grid = BoardGridGeometry(containerWidth: geo.size.width, inset: inset)
             let widgets = boardPage.widgets
             let packed = BoardGridPacker.packCached(widgets)
-            let labelRoom: CGFloat = store.layout.showsLabels ? Self.labelRoom : 0
-            let rowHeight = cell + labelRoom / 2
-            let frames = Self.frames(packed.slots, cell: cell, rowHeight: rowHeight, labelRoom: labelRoom)
+            let frames = grid.frames(packed.slots)
+            // A sparse page in edit mode offers the next slot, dashed.
+            // It is not a widget and is never stored.
+            let addSlot = editing && !widgets.isEmpty && dragID == nil ? grid.nextSlot(after: widgets) : nil
+            let shownRows = max(packed.rows, addSlot?.rows ?? 0)
             ScrollView {
                 ZStack(alignment: .topLeading) {
-                    Color.clear.frame(height: CGFloat(packed.rows) * (rowHeight + Self.gap))
+                    Color.clear.frame(height: grid.contentHeight(rows: shownRows)
+                                      + (store.layout.showsLabels && !widgets.isEmpty ? Self.labelOverhang : 0))
+                    if let addSlot {
+                        addSlotButton
+                            .frame(width: addSlot.frame.width, height: addSlot.frame.height)
+                            .offset(x: addSlot.frame.minX, y: addSlot.frame.minY)
+                            .transition(.opacity)
+                    }
                     ForEach(widgets) { widget in
                         if let frame = frames[widget.id] {
                             let isDragged = dragID == widget.id
@@ -2665,7 +2862,6 @@ struct BoardView: View {
                                 ? CGPoint(x: dragOrigin.x + dragTranslation.width, y: dragOrigin.y + dragTranslation.height)
                                 : frame.origin
                             BoardWidgetTile(widget: widget, editing: editing, lifted: isDragged, showsLabel: store.layout.showsLabels,
-                                            labelRoom: labelRoom,
                                             onTap: { tapped(widget) },
                                             onEdit: { configuringID = BoardConfigTarget(id: widget.id) },
                                             onRemove: { remove(widget.id) },
@@ -2686,7 +2882,12 @@ struct BoardView: View {
                 .padding(.horizontal, inset)
                 .padding(.top, topClearance + 14)
                 .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8), value: widgets)
-                if widgets.isEmpty { emptyPage }
+                if widgets.isEmpty {
+                    // Centred in the page, not pinned under the bar.
+                    emptyPage
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: max(320, geo.size.height - topClearance - bottomClearance - 28))
+                }
                 Color.clear.frame(height: bottomClearance)
             }
             .scrollIndicators(.hidden)
@@ -2707,12 +2908,25 @@ struct BoardView: View {
         }
     }
 
-    static func frames(_ slots: [String: BoardGridPacker.Slot], cell: CGFloat, rowHeight: CGFloat, labelRoom: CGFloat) -> [String: CGRect] {
-        slots.mapValues { slot in
-            let w = CGFloat(slot.w) * cell + CGFloat(slot.w - 1) * gap
-            let h = CGFloat(slot.h) * rowHeight + CGFloat(slot.h - 1) * gap
-            return CGRect(x: CGFloat(slot.x) * (cell + gap), y: CGFloat(slot.y) * (rowHeight + gap), width: w, height: h)
+    /// Edit mode's dashed next slot. Quiet, and only ever a door to the
+    /// gallery: it adds nothing by existing.
+    private var addSlotButton: some View {
+        Button { showsGallery = true } label: {
+            VStack(spacing: 8) {
+                Image(systemName: "plus").font(.title3.weight(.semibold))
+                Text("Add Widget").font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                RoundedRectangle(cornerRadius: BoardMetrics.radius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.35),
+                                  style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+            }
+            .contentShape(RoundedRectangle(cornerRadius: BoardMetrics.radius, style: .continuous))
         }
+        .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
+        .accessibilityIdentifier("board.addSlot")
     }
 
     private func reorderGesture(_ id: String, frame: CGRect, frames: [String: CGRect], pageID: String) -> some Gesture {
@@ -2834,7 +3048,6 @@ struct BoardWidgetTile: View {
     let editing: Bool
     var lifted = false
     var showsLabel = true
-    var labelRoom: CGFloat = 22
     var onTap: () -> Void
     /// Long-press menu's Edit Widget action (opens this widget's settings). Defaults to onTap when unset.
     var onEdit: (() -> Void)? = nil
@@ -2851,8 +3064,16 @@ struct BoardWidgetTile: View {
     var onMoveToPage: ((String) -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 6) {
-            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) {
+        ZStack {
+            // The shadow stays still while the tile rocks: a rotating
+            // shadow was half the old jiggle's blur.
+            BoardTileShape(size: widget.size)
+                .fill(Color.black.opacity(lifted ? 0.30 : 0.12))
+                .blur(radius: lifted ? 18 : 6)
+                .offset(y: lifted ? 10 : 3)
+                .allowsHitTesting(false)
+            Group {
+            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass"), showsShimmer: !editing) {
                 if widget.stack.isEmpty {
                     BoardWidgetView(widget: widget)
                 } else {
@@ -2889,14 +3110,9 @@ struct BoardWidgetTile: View {
             }
             .allowsHitTesting(!editing)
             .scaleEffect(lifted ? 1.06 : 1)
-            .shadow(color: .black.opacity(lifted ? 0.35 : 0.12), radius: lifted ? 18 : 6, y: lifted ? 10 : 3)
-            if showsLabel {
-                // Round 19: a glass chip instead of faint floating white text (legible on "None" in light mode too).
-                BoardWidgetLabel(title: widget.stack.isEmpty ? widget.kind.title : "Smart Stack", height: labelRoom - 6)
-                    .opacity(lifted ? 0 : 1)
             }
-        }
         // Remove badge sits outside the top-left corner, above the content (Home Screen style).
+        // Chrome and badge rock together; the shadow and label do not.
         .overlay(alignment: .topLeading) {
             if editing && !lifted {
                 Button(action: onRemove) {
@@ -2916,12 +3132,23 @@ struct BoardWidgetTile: View {
                 .accessibilityIdentifier("board.remove.\(widget.kind.rawValue)")
             }
         }
+        .modifier(BoardJiggle(active: editing && !lifted, seed: widget.id, size: widget.size))
+            if showsLabel {
+                // Round 19's glass chip, now straddling the bottom edge
+                // (half in the gap) instead of taking grid room, and
+                // still while the tile rocks.
+                BoardWidgetLabel(title: widget.stack.isEmpty ? widget.kind.title : "Smart Stack", height: 16)
+                    .opacity(lifted ? 0 : 1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .offset(y: 8)
+                    .allowsHitTesting(false)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture { onTap() }
         .modifier(BoardTileMenu(enabled: !editing, onEdit: onEdit ?? onTap, onEditBoard: onEditBoard ?? onLongPress,
                                 onDuplicate: onDuplicate, onRemove: onRemove,
                                 moveTargets: moveTargets, onMoveToPage: onMoveToPage))
-        .modifier(BoardJiggle(active: editing && !lifted && !reduceMotion, seed: widget.id, size: widget.size))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(widget.kind.title)
         .accessibilityHint(editing ? "Opens widget settings. Drag to reorder." : "Long-press to edit the Board")
@@ -2963,60 +3190,128 @@ struct BoardTileMenu: ViewModifier {
     }
 }
 
-/// Home Screen jiggle: a steady ±1.0° rock (≈0.14 s per swing) with a tiny drift, a per-widget
-/// phase so neighbours don't move in lockstep, and a short fade in/out. Driven by the frame
-/// clock rather than a repeat-forever animation, so it can't leak into other animations
-/// (that leak was the "jiggling a lot"). Larger widgets rock less so their corners don't swing.
+/// Home Screen jiggle, driven by `BoardJiggleMath`: a 0.40 s rock at up
+/// to 60 fps, no drift, a per-widget phase, and a smoothstep envelope in
+/// and out — the timeline keeps running for the fade-out, then pauses, so
+/// stopping never snaps. Driven by the frame clock rather than a
+/// repeat-forever animation, so it cannot leak into other animations.
+/// Reduce Motion is still, full stop. No drawing group: the tile is one
+/// glass shape and a face, and flattening it would cost the glass.
 struct BoardJiggle: ViewModifier {
     let active: Bool
     let seed: String
     let size: BoardWidgetSize
-    @State private var since = Date()
-
-    private var phase: Double {
-        Double(seed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 997 }) / 997 * 2 * .pi
-    }
-    private var amplitude: Double {
-        switch size {
-        case .small, .circle: 1.0
-        case .medium, .pill: 0.7
-        case .tall: 0.6
-        case .large: 0.45
-        case .extraLarge: 0.35
-        }
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var startedAt: Date?
+    @State private var stoppedElapsed: Double?
+    @State private var running = false
 
     func body(content: Content) -> some View {
-        // Speed: 30 fps is plenty for a ±1° rock and halves the per-tile redraws while editing a full Board.
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !active)) { ctx in
-            let t = ctx.date.timeIntervalSince(since)
-            let envelope = active ? min(1, t / 0.18) : 0
-            let swing = sin(t * 2 * .pi / 0.28 + phase)
-            content
-                .rotationEffect(.degrees(amplitude * swing * envelope))
-                .offset(y: 0.4 * cos(t * 2 * .pi / 0.28 + phase) * envelope)
+        TimelineView(.animation(minimumInterval: 1 / BoardJiggleMath.framesPerSecond, paused: !running)) { ctx in
+            content.rotationEffect(.degrees(angle(at: ctx.date)))
         }
-        .onChange(of: active) { _, on in if on { since = Date() } }
-        .onAppear { since = Date() }
+        .onChange(of: active) { _, on in
+            if on {
+                startedAt = Date()
+                stoppedElapsed = nil
+                running = !reduceMotion
+            } else if let startedAt {
+                stoppedElapsed = Date().timeIntervalSince(startedAt)
+            }
+        }
+        .task(id: active) {
+            // Let the fade-out finish, then pause the clock.
+            guard !active, running else { return }
+            try? await Task.sleep(for: .seconds(BoardJiggleMath.envelopeDuration + 0.05))
+            guard !Task.isCancelled, !active else { return }
+            running = false
+            startedAt = nil
+            stoppedElapsed = nil
+        }
+        .onAppear {
+            if active {
+                startedAt = Date()
+                running = !reduceMotion
+            }
+        }
+    }
+
+    private func angle(at date: Date) -> Double {
+        guard let startedAt else { return 0 }
+        return BoardJiggleMath.angle(size: size, seed: seed,
+                                     elapsed: date.timeIntervalSince(startedAt),
+                                     stoppedAt: stoppedElapsed, reduceMotion: reduceMotion)
     }
 }
 
+/// The Board wallpaper, from the one resolver. The same view draws the
+/// Board, the picker's live preview and its still tiles, so a tile can
+/// never promise a wallpaper the Board does not draw.
 struct BoardWallpaper: View {
     let name: String
+    /// False draws one still frame (picker tiles).
+    var animated = true
+    /// The picker's Light/Dark preview; nil follows the app.
+    var schemeOverride: ColorScheme? = nil
+    var tilt = true
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.modulaPaletteSelection) private var paletteSelection
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrast
+
     var body: some View {
-        Group {
-            if name == "spectral" {
-                SpectralRibbonsView(intensity: 0.75)
-            } else if let palette = Self.meshPalette(name) {
-                ModulaAnimatedMeshBackground(palette: palette)
-            } else if let kind = NatureWallpaperView.Kind(rawValue: name) {
-                NatureWallpaperView(kind: kind)
-            } else {
-                Color(uiColor: .systemBackground)
+        let scheme = schemeOverride ?? systemScheme
+        let context = BoardWallpaperContext(selection: paletteSelection, scheme: scheme)
+        let resolved = BoardWallpaperPaletteResolver.resolve(name, context: context)
+        ZStack {
+            content(resolved, context: context)
+            if resolved.kind != .plain, accessibilityVeil > 0 {
+                // Reduce Transparency / Increased Contrast: the canvas
+                // itself settles over the wallpaper, so glass and text
+                // keep the contrast those settings ask for.
+                context.canvas.opacity(accessibilityVeil)
             }
         }
+        .environment(\.colorScheme, scheme)
         // Round 8: the wallpaper drifts a little as you tilt the iPhone (Full effects only).
-        .modulaMotionTilt(parallax: name == "none" ? 0 : 12)
+        .modulaMotionTilt(parallax: tilt && resolved.kind != .plain ? 12 : 0)
+    }
+
+    private var accessibilityVeil: Double {
+        if reduceTransparency || inAppContrast == .reduceTransparency {
+            return BoardWallpaperPaletteResolver.reduceTransparencyVeil
+        }
+        if systemContrast == .increased || inAppContrast == .higherContrast {
+            return BoardWallpaperPaletteResolver.increasedContrastVeil
+        }
+        return 0
+    }
+
+    @ViewBuilder
+    private func content(_ resolved: BoardWallpaperResolution, context: BoardWallpaperContext) -> some View {
+        switch resolved.kind {
+        case .plain:
+            // "None" and any unknown stored name: the exact chosen canvas.
+            context.canvas
+        case .spectral:
+            SpectralRibbonsView(
+                intensity: 0.9,
+                animated: animated,
+                paletteOverride: SpectralRibbonPalette(
+                    accent: .purple, dark: context.dark,
+                    base: resolved.baseStops.map(\.color),
+                    bloom: resolved.blooms.first?.color ?? .purple,
+                    bloom2: resolved.blooms.last?.color ?? .blue,
+                    vignetteOpacity: resolved.vignetteOpacity))
+        case .mesh(let palette):
+            ModulaAnimatedMeshBackground(palette: palette, animated: animated,
+                                         colorsOverride: resolved.baseStops.map(\.color))
+        case .nature(let kind):
+            NatureWallpaperView(kind: kind, animated: animated,
+                                baseOverride: resolved.baseStops.map(\.color),
+                                veilOpacity: resolved.veilOpacity)
+        }
     }
 
     /// Round 8 animated mesh wallpapers are stored as "mesh.<palette>".
@@ -3051,7 +3346,9 @@ struct BoardWidgetGallery: View {
                     // Round 32 speed: counts are built once.
                     let count = BoardGalleryFacts.categoryCounts[c] ?? 0
                     Button {
-                        withAnimation(galleryReduceMotion ? nil : .snappy(duration: 0.25)) { category = c }
+                        // No animation around the list itself: cards
+                        // scaling past each other was another ghost.
+                        category = c
                         HapticEngine.shared.play(.selection)
                     } label: {
                         Label("\(c.title) \(count)", systemImage: c.symbol)
@@ -3073,12 +3370,14 @@ struct BoardWidgetGallery: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 18) {
                     categoryBar.padding(.horizontal, -ModulaLayout.contentInset)
+                        .id("board.gallery.top")
                     let shownKinds = kinds
                     ForEach(shownKinds) { kind in
-                        card(kind).transition(.opacity.combined(with: .scale(scale: 0.97)))
+                        card(kind)
                     }
                     // Round 32: say so when a search finds nothing.
                     if shownKinds.isEmpty {
@@ -3093,7 +3392,13 @@ struct BoardWidgetGallery: View {
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.bottom, 32)
             }
-            .searchable(text: $query, prompt: "Search widgets")
+            // A new category or search starts at the top, never halfway
+            // down a list that no longer exists.
+            .onChange(of: category) { _, _ in proxy.scrollTo("board.gallery.top", anchor: .top) }
+            .onChange(of: query) { _, _ in proxy.scrollTo("board.gallery.top", anchor: .top) }
+            }
+            // In the bar, always: the default bottom search covered the cards.
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search widgets")
             .navigationTitle("Add Widget")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
@@ -3103,8 +3408,6 @@ struct BoardWidgetGallery: View {
     private func card(_ kind: BoardWidgetKind) -> some View {
         let size = sizes[kind] ?? kind.defaultSize
         let preview = BoardWidget(kind: kind, size: size)
-        let (w, h) = size.span
-        let unit: CGFloat = 70
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: kind.symbol).font(.headline).frame(width: 34, height: 34).modulaGlass(in: Circle())
@@ -3125,15 +3428,14 @@ struct BoardWidgetGallery: View {
                         .accessibilityIdentifier("board.gallery.onBoard.\(kind.rawValue)")
                 }
             }
-            BoardWidgetChrome(size: size) { BoardWidgetView(widget: preview) }
-                .frame(width: CGFloat(w) * unit + CGFloat(w - 1) * 8, height: CGFloat(h) * unit * 0.85)
-                .frame(maxWidth: .infinity)
-                .allowsHitTesting(false)
-                .animation(galleryReduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.78), value: size)
+            // The shared preview owns the one size animation; the
+            // segmented control below lands its selection at once.
+            BoardWidgetPreview(widget: preview)
             ModulaSegmentedControl(segments: kind.sizes.map { .init(id: $0, title: $0.title) },
                                    selection: Binding(get: { size }, set: { sizes[kind] = $0 }),
                                    accessibilityLabel: "\(kind.title) size",
                                    identifier: { "board.gallery.\(kind.rawValue).\($0.rawValue)" })
+                .withoutSelectionAnimation()
             Button {
                 withAnimation(galleryReduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.75)) {
                     BoardStore.shared.add(BoardWidget(kind: kind, size: size), page: page)
@@ -3164,31 +3466,37 @@ struct BoardWidgetSettingsSheet: View {
             if let widget = store.widget(widgetID) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        let (w, h) = widget.size.span
-                        BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) { BoardWidgetView(widget: widget) }
-                            .frame(width: CGFloat(w) * 78 + CGFloat(w - 1) * 8, height: CGFloat(h) * 70)
-                            .frame(maxWidth: .infinity)
-                            .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.78), value: widget)
+                        // Same stage as the gallery. Nothing here animates
+                        // the whole widget: size animates the stage height
+                        // alone, style animates the tint alone.
+                        BoardWidgetPreview(widget: widget, maximumHeight: 360)
                         group("Size and shape") {
                             ModulaSegmentedControl(segments: widget.kind.sizes.map { .init(id: $0, title: $0.title) },
                                                    selection: Binding(get: { widget.size }, set: { v in var copy = widget; copy.size = v; store.update(copy) }),
                                                    accessibilityLabel: "Size", identifier: { "board.size.\($0.rawValue)" })
+                                .withoutSelectionAnimation()
                         }
                         group("Style") {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(BoardTint.allCases) { t in
-                                        let on = widget.setting("tint", "glass") == t.rawValue
+                                        let on = BoardTint.selected(widget.setting("tint", "glass")) == t
                                         Button {
-                                            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { set(widget, "tint", t.rawValue) }
+                                            // No spring around the change: it left
+                                            // Glass and Ocean both checked while
+                                            // the checkmarks crossed.
+                                            set(widget, "tint", t.rawValue)
                                             HapticEngine.shared.play(.selection)
                                         } label: {
                                             VStack(spacing: 6) {
                                                 Circle()
                                                     .fill(t.swatch)
                                                     .frame(width: 40, height: 40)
-                                                    .overlay(Circle().stroke(Color.primary.opacity(on ? 0.9 : 0.15), lineWidth: on ? 2.5 : 1).padding(-3))
-                                                    .overlay { if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(.white).transition(.scale.combined(with: .opacity)) } }
+                                                    // The ring alone animates; the check
+                                                    // is instant, so one style is ever checked.
+                                                    .overlay(Circle().stroke(Color.primary.opacity(on ? 0.9 : 0.15), lineWidth: on ? 2.5 : 1).padding(-3)
+                                                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: on))
+                                                    .overlay { if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(.white).transition(.identity) } }
                                                 Text(t.title).font(.caption2.weight(.semibold)).foregroundStyle(on ? .primary : .secondary)
                                             }
                                             .frame(minWidth: 48)
@@ -3196,6 +3504,7 @@ struct BoardWidgetSettingsSheet: View {
                                         .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
                                         .accessibilityLabel("\(t.title) style")
                                         .accessibilityAddTraits(on ? .isSelected : [])
+                                        .accessibilityIdentifier("board.style.\(t.rawValue)")
                                     }
                                 }
                                 .padding(.vertical, 4).padding(.horizontal, 2)
@@ -3726,6 +4035,10 @@ enum BoardTint: String, CaseIterable, Identifiable {
     case glass, graphite, ocean, sunset, forest, rose, lavender
     var id: Self { self }
     var title: String { rawValue.capitalized }
+    /// The one style a stored name means; an unknown name is plain glass.
+    /// Style rows ask this rather than comparing raw strings, so exactly
+    /// one swatch can ever be checked.
+    static func selected(_ rawValue: String) -> BoardTint { BoardTint(rawValue: rawValue) ?? .glass }
     private var colors: [Color] {
         switch self {
         case .glass: [.clear, .clear]

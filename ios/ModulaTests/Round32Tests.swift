@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Modula
 
 @MainActor
@@ -9,7 +10,17 @@ final class Round32Tests: XCTestCase {
         XCTAssertEqual(ids.last, "none")
         XCTAssertEqual(Set(ids).count, ids.count)
         XCTAssertEqual(ids.count, 2 + ModulaMeshPalette.allCases.count + NatureWallpaperView.Kind.allCases.count)
-        for id in ids { XCTAssertFalse(BoardWallpaperSwatch.colors(id).isEmpty, id) }
+        // 2026-12-14: no swatch gradients. Every name resolves through
+        // the one Board resolver, in both schemes, and the tiles draw
+        // the real wallpaper from it.
+        for scheme in [ColorScheme.light, .dark] {
+            let context = BoardWallpaperContext(selection: .standard, scheme: scheme)
+            for id in ids {
+                let resolved = BoardWallpaperPaletteResolver.resolve(id, context: context)
+                XCTAssertTrue(resolved.isKnown, id)
+                XCTAssertTrue(id == "none" ? resolved.baseStops.isEmpty : !resolved.baseStops.isEmpty, id)
+            }
+        }
     }
 
     func testCategoryCountsMatchFilter() {
@@ -27,5 +38,213 @@ final class Round32Tests: XCTestCase {
         XCTAssertEqual(BoardGalleryFacts.onBoardCount(.clock, in: layout), 2)
         XCTAssertEqual(BoardGalleryFacts.onBoardCount(.notes, in: layout), 1)
         XCTAssertEqual(BoardGalleryFacts.onBoardCount(.water, in: layout), 0)
+    }
+
+    // MARK: - Board overhaul, 2026-12-14 (Part A)
+
+    private func context(_ scheme: ColorScheme,
+                         light: AppearanceStore.LightStyle = .standard,
+                         dark: AppearanceStore.DarkStyle = .standard) -> BoardWallpaperContext {
+        BoardWallpaperContext(
+            selection: ModulaPaletteSelection(light: light, dark: dark,
+                                              accent: GeneratedDesignContract.accentDefaultColor),
+            scheme: scheme)
+    }
+
+    func testJiggleIsCalmBoundedAndFadesBothWays() {
+        XCTAssertEqual(BoardJiggleMath.period, 0.40, accuracy: 0.0001)
+        XCTAssertEqual(BoardJiggleMath.framesPerSecond, 60)
+        XCTAssertEqual(BoardJiggleMath.amplitude(.small), 0.55)
+        XCTAssertEqual(BoardJiggleMath.amplitude(.circle), 0.55)
+        XCTAssertEqual(BoardJiggleMath.amplitude(.medium), 0.35)
+        XCTAssertEqual(BoardJiggleMath.amplitude(.pill), 0.35)
+        XCTAssertEqual(BoardJiggleMath.amplitude(.tall), 0.30)
+        XCTAssertEqual(BoardJiggleMath.amplitude(.large), 0.25)
+        XCTAssertEqual(BoardJiggleMath.amplitude(.extraLarge), 0.20)
+        for size in BoardWidgetSize.allCases {
+            let travel = BoardJiggleMath.cornerTravel(size)
+            XCTAssertLessThanOrEqual(travel, 1.3, "\(size) corner travel")
+            XCTAssertGreaterThan(travel, 0.9, "\(size) still visibly rocks")
+            for step in 0...80 {
+                let angle = BoardJiggleMath.angle(size: size, seed: "widget-\(step % 5)",
+                                                  elapsed: Double(step) / 40)
+                XCTAssertLessThanOrEqual(abs(angle), BoardJiggleMath.amplitude(size) + 0.0001)
+            }
+            XCTAssertEqual(BoardJiggleMath.angle(size: size, seed: "a", elapsed: 1, reduceMotion: true), 0,
+                           "Reduce Motion is still")
+        }
+        // Smoothstep envelope: nothing at the start, full by 0.16 s, and
+        // a real fade-out from wherever it had reached.
+        XCTAssertEqual(BoardJiggleMath.envelope(elapsed: 0), 0)
+        XCTAssertEqual(BoardJiggleMath.envelope(elapsed: BoardJiggleMath.envelopeDuration), 1, accuracy: 0.0001)
+        XCTAssertEqual(BoardJiggleMath.envelope(elapsed: 2, stoppedAt: 2), 1, accuracy: 0.0001)
+        let halfway = BoardJiggleMath.envelope(elapsed: 2 + BoardJiggleMath.envelopeDuration / 2, stoppedAt: 2)
+        XCTAssertGreaterThan(halfway, 0.2)
+        XCTAssertLessThan(halfway, 0.8)
+        XCTAssertEqual(BoardJiggleMath.envelope(elapsed: 2 + BoardJiggleMath.envelopeDuration, stoppedAt: 2), 0, accuracy: 0.0001)
+        XCTAssertNotEqual(BoardJiggleMath.phase(seed: "one"), BoardJiggleMath.phase(seed: "two"))
+    }
+
+    func testGridSlotsMatchTheCanvasOnEveryPhoneAndThePillFills() {
+        for width in [CGFloat(320), 393, 402, 430] {
+            let grid = BoardGridGeometry(containerWidth: width)
+            XCTAssertEqual(grid.availableWidth, width - ModulaLayout.contentInset * 2, accuracy: 0.001)
+            for size in BoardWidgetSize.allCases {
+                let slot = BoardGridPacker.Slot(x: 0, y: 0, w: size.span.w, h: size.span.h)
+                let frame = grid.frame(slot)
+                let canvas = BoardMetrics.canvas(size)
+                XCTAssertEqual(frame.width / frame.height, canvas.width / canvas.height, accuracy: 0.0001,
+                               "\(size) at \(width)")
+            }
+            // The old bug: a pill fitted into a label-tall slot shrank to
+            // about 317 of 366 points. It fills the row now.
+            let pill = grid.frame(BoardGridPacker.Slot(x: 0, y: 0, w: 4, h: 1))
+            XCTAssertEqual(pill.width, grid.availableWidth, accuracy: 0.001)
+            XCTAssertEqual(grid.contentHeight(rows: 0), 0)
+            XCTAssertEqual(grid.contentHeight(rows: 2), grid.cell * 2 + grid.gap, accuracy: 0.001)
+        }
+        // The dashed add slot is packing only: the page is untouched.
+        let widgets = [BoardWidget(kind: .clock, size: .small)]
+        let grid = BoardGridGeometry(containerWidth: 393)
+        let next = grid.nextSlot(after: widgets)
+        XCTAssertEqual(widgets.count, 1)
+        XCTAssertEqual(next?.frame.minX ?? 0, grid.cell * 2 + grid.gap * 2, accuracy: 0.001)
+        XCTAssertEqual(next?.frame.minY ?? -1, 0, accuracy: 0.001)
+    }
+
+    func testPreviewKeepsTheCanvasAspectAndNeverStretches() {
+        for size in BoardWidgetSize.allCases {
+            let canvas = BoardMetrics.canvas(size)
+            for width in [CGFloat(260), 325, 380] {
+                let fitted = BoardPreviewGeometry.fitted(size, availableWidth: width, maximumHeight: 340)
+                XCTAssertEqual(fitted.width / fitted.height, canvas.width / canvas.height, accuracy: 0.0001,
+                               "\(size) at \(width)")
+                XCTAssertLessThanOrEqual(fitted.width, width + 0.001)
+                XCTAssertLessThanOrEqual(fitted.height, 340.001)
+                XCTAssertLessThanOrEqual(fitted.width, canvas.width + 0.001, "never scaled up")
+            }
+        }
+        XCTAssertEqual(BoardPreviewGeometry.fitted(.small, availableWidth: 380, maximumHeight: 340),
+                       BoardMetrics.canvas(.small))
+    }
+
+    func testExactlyOneStyleIsEverChecked() {
+        for stored in BoardTint.allCases.map(\.rawValue) + ["", "no-such-style"] {
+            let checked = BoardTint.allCases.filter { BoardTint.selected(stored) == $0 }
+            XCTAssertEqual(checked.count, 1, stored)
+        }
+        XCTAssertEqual(BoardTint.selected("no-such-style"), .glass)
+    }
+
+    func testWallpaperNamesAreExactlyTheStoredSeventeen() {
+        XCTAssertEqual(BoardWallpaperPaletteResolver.storedIDs,
+                       ["spectral", "mesh.lagoon", "mesh.nebula", "mesh.lava", "mesh.sorbet",
+                        "mesh.midnight", "mesh.citrus", "aurora", "waves", "forest", "rain",
+                        "snow", "starry", "sunset", "fireflies", "sakura", "none"])
+        XCTAssertEqual(BoardWallpaperOption.all.map(\.id), BoardWallpaperPaletteResolver.storedIDs)
+        XCTAssertEqual(BoardWallpaperOption.sections.map(\.title), ["Signature", "Mesh", "Nature", "Plain"])
+        XCTAssertEqual(BoardWallpaperOption.sections.flatMap { $0.options.map(\.id) },
+                       BoardWallpaperPaletteResolver.storedIDs, "every wallpaper in exactly one section")
+        for scheme in [ColorScheme.light, .dark] {
+            let context = context(scheme)
+            for id in BoardWallpaperPaletteResolver.storedIDs {
+                let resolved = BoardWallpaperPaletteResolver.resolve(id, context: context)
+                if id.hasPrefix("mesh.") { XCTAssertEqual(resolved.baseStops.count, 9, id) }
+                if NatureWallpaperView.Kind(rawValue: id) != nil {
+                    XCTAssertEqual(resolved.baseStops.count, 3, id)
+                    XCTAssertEqual(resolved.veilOpacity, scheme == .dark ? 0.14 : 0.08, accuracy: 0.0001, id)
+                }
+                if id == "spectral" {
+                    XCTAssertEqual(resolved.baseStops.count, 2)
+                    XCTAssertEqual(resolved.blooms.count, 2)
+                    XCTAssertEqual(resolved.vignetteOpacity, scheme == .dark ? 0.55 : 0.40, accuracy: 0.0001)
+                }
+            }
+        }
+    }
+
+    func testAllEightCanvasesAreExactAndNoneIsTheCanvas() {
+        let canvases: [(BoardWallpaperContext, String)] = [
+            (context(.light), "#F6F8FA"),
+            (context(.light, light: .paper), "#FAF6EE"),
+            (context(.dark), "#16181D"),
+            (context(.dark, dark: .dim), "#1D242E"),
+            (context(.dark, dark: .oled), "#000000"),
+            (context(.dark, dark: .midnight), "#0B1220"),
+            (context(.dark, dark: .forest), "#0D1712"),
+            (context(.dark, dark: .plum), "#191118"),
+        ]
+        for (context, hex) in canvases {
+            XCTAssertEqual(context.canvasColour.hex, hex)
+            // The colour drawn is the live palette's own canvas, and the
+            // numbers above are that same colour.
+            XCTAssertEqual(context.canvas, context.canvasColour.color, hex)
+            let plain = BoardWallpaperPaletteResolver.resolve("none", context: context)
+            XCTAssertEqual(plain.kind, .plain)
+            XCTAssertNil(plain.edge)
+            XCTAssertTrue(plain.isKnown)
+            // Unknown: the exact canvas too, never black, never rewritten.
+            let unknown = BoardWallpaperPaletteResolver.resolve("wallpaper-from-the-future", context: context)
+            XCTAssertEqual(unknown.kind, .plain)
+            XCTAssertNil(unknown.edge)
+            XCTAssertFalse(unknown.isKnown)
+            XCTAssertNil(BoardWallpaper.edgeTint("wallpaper-from-the-future", context: context))
+        }
+    }
+
+    func testWallpapersAreLuminousAndTextKeepsItsContrast() {
+        let contexts = [context(.light), context(.light, light: .paper), context(.dark),
+                        context(.dark, dark: .dim), context(.dark, dark: .oled),
+                        context(.dark, dark: .midnight), context(.dark, dark: .forest),
+                        context(.dark, dark: .plum)]
+        for context in contexts {
+            for id in BoardWallpaperPaletteResolver.storedIDs where id != "none" {
+                let resolved = BoardWallpaperPaletteResolver.resolve(id, context: context)
+                let text = context.dark ? BoardWallpaperColour.white : BoardWallpaperColour.black
+                for stop in resolved.baseStops {
+                    XCTAssertGreaterThanOrEqual(stop.contrastRatio(to: text), 4.5,
+                                                "\(id) \(stop.hex) on \(context.canvasColour.hex)")
+                }
+                XCTAssertEqual(BoardWallpaper.edgeTint(id, context: context), resolved.edge?.color, id)
+            }
+        }
+        // Not the chat near-blacks: every dark wallpaper has real light
+        // in it, and every light one stays light.
+        for id in BoardWallpaperPaletteResolver.storedIDs where id != "none" {
+            let dark = BoardWallpaperPaletteResolver.resolve(id, context: context(.dark))
+            XCTAssertGreaterThan(dark.baseStops.map(\.relativeLuminance).max() ?? 0, 0.01, id)
+            let light = BoardWallpaperPaletteResolver.resolve(id, context: context(.light))
+            XCTAssertGreaterThan(light.baseStops.map(\.relativeLuminance).min() ?? 0, 0.45, id)
+            XCTAssertNotEqual(dark.baseStops, light.baseStops, id)
+        }
+    }
+
+    func testCanvasFlavourPaperDimOLEDAndTheUntouched() {
+        func stops(_ id: String, _ context: BoardWallpaperContext) -> [BoardWallpaperColour] {
+            BoardWallpaperPaletteResolver.resolve(id, context: context).baseStops
+        }
+        // OLED: Deep sinks toward black, Glow (the mesh centre) untouched.
+        let standard = stops("mesh.lagoon", context(.dark))
+        let oled = stops("mesh.lagoon", context(.dark, dark: .oled))
+        XCTAssertLessThan(oled[0].relativeLuminance, standard[0].relativeLuminance)
+        XCTAssertEqual(oled[4], standard[4])
+        // Dim lifts Deep.
+        XCTAssertGreaterThan(stops("mesh.lagoon", context(.dark, dark: .dim))[0].relativeLuminance,
+                             standard[0].relativeLuminance)
+        // Paper warms the light anchors toward the page.
+        let paper = stops("mesh.lagoon", context(.light, light: .paper))
+        let light = stops("mesh.lagoon", context(.light))
+        XCTAssertNotEqual(paper, light)
+        XCTAssertEqual(paper[4], light[4].mixed(toward: BoardWallpaperColour(hex: 0xFAF6EE), amount: 0.12))
+        // Midnight, Forest and Plum take the dark anchors as they are.
+        for style in [AppearanceStore.DarkStyle.midnight, .forest, .plum] {
+            XCTAssertEqual(stops("mesh.lagoon", context(.dark, dark: style)), standard)
+            XCTAssertEqual(stops("aurora", context(.dark, dark: style)), stops("aurora", context(.dark)))
+        }
+        // Nature on OLED keeps its middle light.
+        let aurora = stops("aurora", context(.dark))
+        let auroraOLED = stops("aurora", context(.dark, dark: .oled))
+        XCTAssertEqual(auroraOLED[1], aurora[1])
+        XCTAssertLessThan(auroraOLED[0].relativeLuminance, aurora[0].relativeLuminance)
     }
 }
