@@ -496,6 +496,8 @@
 		C50100000000000000000002 /* CreationCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000002 /* CreationCapabilities.swift */; };
 		C50100000000000000000003 /* CreationStudioStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000003 /* CreationStudioStore.swift */; };
 		C50100000000000000000004 /* CreationStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000004 /* CreationStudioView.swift */; };
+		D12140000000000000000002 /* ComposerShapeEverywhere.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12140000000000000000001 /* ComposerShapeEverywhere.swift */; };
+		D12140000000000000000004 /* ComposerShapeEverywhereTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12140000000000000000003 /* ComposerShapeEverywhereTests.swift */; };
 		C50100000000000000000005 /* CreationComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000005 /* CreationComponents.swift */; };
 		C50100000000000000000006 /* AudiencePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000006 /* AudiencePicker.swift */; };
 		C50100000000000000000007 /* PollEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000007 /* PollEditor.swift */; };
@@ -1452,6 +1454,8 @@
 		C40100000000000000000002 /* CreationCapabilities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreationCapabilities.swift; path = Features/Creation/CreationCapabilities.swift; sourceTree = "<group>"; };
 		C40100000000000000000003 /* CreationStudioStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreationStudioStore.swift; path = Features/Creation/Composer/CreationStudioStore.swift; sourceTree = "<group>"; };
 		C40100000000000000000004 /* CreationStudioView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreationStudioView.swift; path = Features/Creation/Composer/CreationStudioView.swift; sourceTree = "<group>"; };
+		D12140000000000000000001 /* ComposerShapeEverywhere.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerShapeEverywhere.swift; path = Features/Creation/Composer/ComposerShapeEverywhere.swift; sourceTree = "<group>"; };
+		D12140000000000000000003 /* ComposerShapeEverywhereTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ComposerShapeEverywhereTests.swift; sourceTree = "<group>"; };
 		C40100000000000000000005 /* CreationComponents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreationComponents.swift; path = Features/Creation/Composer/CreationComponents.swift; sourceTree = "<group>"; };
 		C40100000000000000000006 /* AudiencePicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudiencePicker.swift; path = Features/Creation/Audience/AudiencePicker.swift; sourceTree = "<group>"; };
 		C40100000000000000000007 /* PollEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PollEditor.swift; path = Features/Creation/Poll/PollEditor.swift; sourceTree = "<group>"; };
@@ -2174,6 +2178,7 @@
 				84F9C588C6426638EC06E1C7 /* FeedsTests.swift */,
 				C352287D9604A85DA290D06B /* StarterPackTests.swift */,
 				3F9853B8A57C4817BF20B014 /* ChannelsTests.swift */,
+				D12140000000000000000003 /* ComposerShapeEverywhereTests.swift */,
 				0EA4A06EC9644DF9903AFABC /* FamilyCentreTests.swift */,
 				F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */,
 				CA12140000000000000000B2 /* ComposerDockLensTests.swift */,
@@ -2484,6 +2489,7 @@
 				C40100000000000000000002 /* CreationCapabilities.swift */,
 				C40100000000000000000003 /* CreationStudioStore.swift */,
 				C40100000000000000000004 /* CreationStudioView.swift */,
+				D12140000000000000000001 /* ComposerShapeEverywhere.swift */,
 				C40100000000000000000005 /* CreationComponents.swift */,
 				C40100000000000000000006 /* AudiencePicker.swift */,
 				C40100000000000000000007 /* PollEditor.swift */,
@@ -3504,6 +3510,7 @@
 				96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */,
 				C8094A1BC8EFB7A23595ED5D /* StarterPackTests.swift in Sources */,
 				0D9C63FB02FC4F6FBEDA54EB /* ChannelsTests.swift in Sources */,
+				D12140000000000000000004 /* ComposerShapeEverywhereTests.swift in Sources */,
 				0A7B1F007B134DEEA27C8B64 /* FamilyCentreTests.swift in Sources */,
 				703FAB9AF59340ADA494A53A /* ModulaMediaPanelTests.swift in Sources */,
 				CA12140000000000000000B1 /* ComposerDockLensTests.swift in Sources */,
@@ -4187,6 +4194,7 @@
 				C50100000000000000000002 /* CreationCapabilities.swift in Sources */,
 				C50100000000000000000003 /* CreationStudioStore.swift in Sources */,
 				C50100000000000000000004 /* CreationStudioView.swift in Sources */,
+				D12140000000000000000002 /* ComposerShapeEverywhere.swift in Sources */,
 				C50100000000000000000005 /* CreationComponents.swift in Sources */,
 				C50100000000000000000006 /* AudiencePicker.swift in Sources */,
 				C50100000000000000000007 /* PollEditor.swift in Sources */,
