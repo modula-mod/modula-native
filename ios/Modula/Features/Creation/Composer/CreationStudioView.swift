@@ -31,6 +31,8 @@ struct CreationStudioView: View {
     @State private var assistantCenter = InFeedAssistantCenter.shared
     /// P13: schedule picker sheet.
     @State private var showsScheduleSheet = false
+    /// Slice D: compose once, shape everywhere (ComposerShapeEverywhere.swift).
+    @State private var showsShapeEverywhere = false
     @AppStorage(ModulaMascotSettings.key(for: .other)) private var mascotShown = ModulaMascotSettings.defaultShown(.other)
     @State private var barScrollWidth: CGFloat = 0
     @State private var localLinkURL = "https://"
@@ -209,6 +211,14 @@ struct CreationStudioView: View {
                         onHashtagsTip: {
                             store.composerTip = "Type # to add a topic."
                             editorFocused = true
+                        },
+                        onShapeEverywhere: {
+                            // The More sheet is dismissing; presenting in
+                            // the same turn drops the second sheet.
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(350))
+                                showsShapeEverywhere = true
+                            }
                         }
                     )
                 }
@@ -229,6 +239,26 @@ struct CreationStudioView: View {
                             // At the caret the sheet resigned the field
                             // with, separated so the tag stays a tag.
                             _ = insertAtCaret("#" + tag, store, separated: true)
+                        }
+                    )
+                }
+            }
+            .modulaSheetStyle()
+        }
+        // Slice D: one draft shaped per destination, each sent only by
+        // its own button. The post variant is this composer's own publish
+        // flow, so upload, poll, acting identity and schedule guards are
+        // the ones already here.
+        .sheet(isPresented: $showsShapeEverywhere) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ComposerShapeEverywhereSheet(
+                        store: store,
+                        onPost: { startPublishing(store) },
+                        onAddPoll: {
+                            if store.draft.poll == nil {
+                                store.setPoll(PollDraft.blank(optionLimit: store.capabilities.maxPollOptions ?? 4))
+                            }
                         }
                     )
                 }

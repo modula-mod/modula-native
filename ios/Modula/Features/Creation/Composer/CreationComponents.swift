@@ -198,6 +198,7 @@ enum CreationMoreOption: String, Identifiable, CaseIterable, Sendable {
     case poll
     case mentions
     case hashtags
+    case shapeEverywhere
     case schedule
     case contentWarning
     case location
@@ -211,6 +212,7 @@ enum CreationMoreOption: String, Identifiable, CaseIterable, Sendable {
         case .poll: "Poll"
         case .mentions: "Mentions"
         case .hashtags: "Hashtags"
+        case .shapeEverywhere: "Shape everywhere"
         case .schedule: "Schedule"
         case .contentWarning: "Content warning"
         case .location: "Location"
@@ -224,6 +226,7 @@ enum CreationMoreOption: String, Identifiable, CaseIterable, Sendable {
         case .poll: "chart.bar.fill"
         case .mentions: "at"
         case .hashtags: "number"
+        case .shapeEverywhere: "rectangle.on.rectangle.angled"
         case .schedule: "calendar.badge.clock"
         case .contentWarning: "exclamationmark.shield"
         case .location: "location.fill"
@@ -237,6 +240,7 @@ enum CreationMoreOption: String, Identifiable, CaseIterable, Sendable {
         case .poll: "Add a poll people can vote on"
         case .mentions: "Type @ to find people"
         case .hashtags: "Type # for topic suggestions"
+        case .shapeEverywhere: "Preview this draft as a post, Story, channel message or In-Mail, and send each one yourself"
         case .schedule: "Not available yet — drafts stay local"
         case .contentWarning: "Not available for this post"
         case .location: "Not available for this post"
@@ -252,6 +256,7 @@ struct CreationMoreOptionsSheet: View {
     var onPoll: () -> Void
     var onMentionsTip: () -> Void
     var onHashtagsTip: () -> Void
+    var onShapeEverywhere: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -267,6 +272,9 @@ struct CreationMoreOptionsSheet: View {
                         tile(.files, enabled: capabilities.mediaUpload) { onFiles() }
                         tile(.link, enabled: true) { onLink() }
                         tile(.poll, enabled: true) { onPoll() }
+                    }
+                    section("Send") {
+                        tile(.shapeEverywhere, enabled: true) { onShapeEverywhere() }
                     }
                     section("Writing") {
                         tile(.mentions, enabled: true) { onMentionsTip() }
