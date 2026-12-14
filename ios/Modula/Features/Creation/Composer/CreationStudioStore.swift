@@ -822,21 +822,21 @@ final class CreationStudioStore {
             resetActiveUploads(to: .failed, message: "Sync required")
             draft.state = .failed
             persist(debounce: false)
-            publishError = sync.localizedDescription
+            publishError = queuedMessage(for: sync) ?? sync.localizedDescription
             HapticEngine.shared.play(.failure)
             return nil
         } catch let api as APIError {
             resetActiveUploads(to: .failed, message: "Sync required")
             draft.state = .failed
             persist(debounce: false)
-            publishError = Self.publishFailureMessage(api)
+            publishError = queuedMessage(for: api) ?? Self.publishFailureMessage(api)
             HapticEngine.shared.play(.failure)
             return nil
         } catch {
             resetActiveUploads(to: .failed, message: "Upload failed")
             draft.state = .failed
             persist(debounce: false)
-            publishError = Self.publishKeptDraftMessage
+            publishError = queuedMessage(for: error) ?? Self.publishKeptDraftMessage
             ModulaLog.app.error("create.publish.failed diagnostic=\(String(describing: error), privacy: .private)")
             HapticEngine.shared.play(.failure)
             return nil
@@ -1049,6 +1049,21 @@ final class CreationStudioStore {
     /// Uploads in flight per batch. Kept at 3: enough to cut a 4-photo publish
     /// to ~2 sequential rounds, small enough to stay polite on cellular.
     private static let maxConcurrentUploads = 3
+
+    /// Slice C: a publish that failed for a reason a later attempt can
+    /// fix (no connection, the server unavailable, draft sync waiting)
+    /// goes into the offline queue with its exact words, identity and
+    /// idempotency key, and the copy says so. Anything else — a
+    /// validation refusal, a conflict, a poll, whose second endpoint
+    /// this queue does not own — is not queued and keeps its own copy.
+    private func queuedMessage(for error: any Error) -> String? {
+        guard DraftTimeMachineLogic.isRetryable(error) else { return nil }
+        guard drafts.enqueueOfflinePublish(draft, error: error) == nil else { return nil }
+        return Self.publishQueuedMessage
+    }
+
+    nonisolated static let publishQueuedMessage =
+        "Couldn't publish your post. It's queued on this iPhone and will post on its own when the connection is back — see Drafts."
 
     /// Creation-studio failure copy. The draft stays on disk either way.
     private nonisolated static let publishKeptDraftMessage = "Couldn't publish your post. Your draft is safe."

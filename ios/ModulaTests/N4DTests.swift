@@ -493,6 +493,11 @@ final class CollectionsDraftsShareTests: XCTestCase {
         XCTAssertEqual(reloaded.stories.first?.media, photo)
         XCTAssertEqual(reloaded.stories.first?.visibility, "followers")
         reloaded.discardStory(id: "story-primary")
+        // Slice C: a discarded draft is recoverable for 30 days, so its
+        // media is kept with it; deleting forever is what removes it.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: media.fileURL(photo).path))
+        let deleted = try XCTUnwrap(reloaded.deletedDrafts.first)
+        reloaded.deleteForever(id: deleted.id)
         XCTAssertFalse(FileManager.default.fileExists(atPath: media.fileURL(photo).path))
     }
 

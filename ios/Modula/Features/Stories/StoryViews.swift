@@ -5043,7 +5043,7 @@ struct StoryCreateView: View {
             published = true
             ModulaMascotEvent.post(.published)
             CelebrationCenter.shared.reach(.firstStory)
-            app.drafts.discardStory(id: draftID)
+            app.drafts.discardStory(id: draftID, keepForRecovery: false)
             app.navigation.close()
             HapticEngine.shared.play(.success)
             if ModulaPreferences.offerToSaveStories {

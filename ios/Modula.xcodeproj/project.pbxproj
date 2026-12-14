@@ -541,6 +541,8 @@
 		D50100000000000000000010 /* DraftModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000010 /* DraftModels.swift */; };
 		D50100000000000000000011 /* DraftStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000011 /* DraftStore.swift */; };
 		D50100000000000000000012 /* DraftsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000012 /* DraftsView.swift */; };
+		C1214000000000000000003 /* DraftTimeMachineViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1214000000000000000004 /* DraftTimeMachineViews.swift */; };
+		C1214000000000000000001 /* DraftTimeMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1214000000000000000002 /* DraftTimeMachine.swift */; };
 		D50100000000000000000013 /* ModulaShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000013 /* ModulaShareSheet.swift */; };
 		D50100000000000000000014 /* QuickActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000014 /* QuickActions.swift */; };
 		D50100000000000000000015 /* AppIntentsFoundation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000015 /* AppIntentsFoundation.swift */; };
@@ -828,6 +830,7 @@
 		D51C00010000000000000001 /* DraftFamilySyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51C00010000000000000002 /* DraftFamilySyncTests.swift */; };
 		F16700000000000000000005 /* Find167RedactionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16700000000000000000006 /* Find167RedactionTests.swift */; };
 		C0MM00010000000000000063 /* PostComposerSchedulingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000064 /* PostComposerSchedulingTests.swift */; };
+		C1214000000000000000005 /* DraftTimeMachineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1214000000000000000006 /* DraftTimeMachineTests.swift */; };
 		F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */; };
 		N5010000000000000000000E /* ReelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000E /* ReelModels.swift */; };
 		N5010000000000000000000F /* ReelViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000F /* ReelViewer.swift */; };
@@ -1472,6 +1475,8 @@
 		D40100000000000000000010 /* DraftModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DraftModels.swift; path = Features/Drafts/DraftModels.swift; sourceTree = "<group>"; };
 		D40100000000000000000011 /* DraftStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DraftStore.swift; path = Features/Drafts/DraftStore.swift; sourceTree = "<group>"; };
 		D40100000000000000000012 /* DraftsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DraftsView.swift; path = Features/Drafts/DraftsView.swift; sourceTree = "<group>"; };
+		C1214000000000000000004 /* DraftTimeMachineViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DraftTimeMachineViews.swift; path = Features/Drafts/DraftTimeMachineViews.swift; sourceTree = "<group>"; };
+		C1214000000000000000002 /* DraftTimeMachine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DraftTimeMachine.swift; path = Features/Drafts/DraftTimeMachine.swift; sourceTree = "<group>"; };
 		D40100000000000000000013 /* ModulaShareSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaShareSheet.swift; path = Features/UniversalShare/ModulaShareSheet.swift; sourceTree = "<group>"; };
 		D40100000000000000000014 /* QuickActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QuickActions.swift; path = Features/SystemIntegration/QuickActions.swift; sourceTree = "<group>"; };
 		D40100000000000000000015 /* AppIntentsFoundation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppIntentsFoundation.swift; path = Features/SystemIntegration/AppIntentsFoundation.swift; sourceTree = "<group>"; };
@@ -1785,6 +1790,7 @@
 		D51C00010000000000000002 /* DraftFamilySyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DraftFamilySyncTests.swift; sourceTree = "<group>"; };
 		F16700000000000000000006 /* Find167RedactionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Find167RedactionTests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000064 /* PostComposerSchedulingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PostComposerSchedulingTests.swift; sourceTree = "<group>"; };
+		C1214000000000000000006 /* DraftTimeMachineTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DraftTimeMachineTests.swift; sourceTree = "<group>"; };
 		97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round28Tests.swift; path = Round28Tests.swift; sourceTree = "<group>"; };
 		N4010000000000000000000E /* ReelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelModels.swift; path = Features/Reels/ReelModels.swift; sourceTree = "<group>"; };
 		N4010000000000000000000F /* ReelViewer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelViewer.swift; path = Features/Reels/ReelViewer.swift; sourceTree = "<group>"; };
@@ -2051,6 +2057,7 @@
 				D51C00010000000000000002 /* DraftFamilySyncTests.swift */,
 				F16700000000000000000006 /* Find167RedactionTests.swift */,
 				C0MM00010000000000000064 /* PostComposerSchedulingTests.swift */,
+				C1214000000000000000006 /* DraftTimeMachineTests.swift */,
 				97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */,
 				775DC34FE761435741076D26 /* MOL01Tests.swift */,
 				4E0161FE70848D4DA9D9A80B /* Round36Tests.swift */,
@@ -2442,6 +2449,8 @@
 				D40100000000000000000010 /* DraftModels.swift */,
 				D40100000000000000000011 /* DraftStore.swift */,
 				D40100000000000000000012 /* DraftsView.swift */,
+				C1214000000000000000004 /* DraftTimeMachineViews.swift */,
+				C1214000000000000000002 /* DraftTimeMachine.swift */,
 				C40100000000000000000001 /* CreationModels.swift */,
 				C40100000000000000000002 /* CreationCapabilities.swift */,
 				C40100000000000000000003 /* CreationStudioStore.swift */,
@@ -3397,6 +3406,7 @@
 				D51C00010000000000000001 /* DraftFamilySyncTests.swift in Sources */,
 				F16700000000000000000005 /* Find167RedactionTests.swift in Sources */,
 				C0MM00010000000000000063 /* PostComposerSchedulingTests.swift in Sources */,
+				C1214000000000000000005 /* DraftTimeMachineTests.swift in Sources */,
 				F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */,
 				17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */,
 				70848D4DA9D9A80B2A4A5A29 /* Round36Tests.swift in Sources */,
@@ -4127,6 +4137,8 @@
 				D50100000000000000000010 /* DraftModels.swift in Sources */,
 				D50100000000000000000011 /* DraftStore.swift in Sources */,
 				D50100000000000000000012 /* DraftsView.swift in Sources */,
+				C1214000000000000000003 /* DraftTimeMachineViews.swift in Sources */,
+				C1214000000000000000001 /* DraftTimeMachine.swift in Sources */,
 				C50100000000000000000001 /* CreationModels.swift in Sources */,
 				C50100000000000000000002 /* CreationCapabilities.swift in Sources */,
 				C50100000000000000000003 /* CreationStudioStore.swift in Sources */,

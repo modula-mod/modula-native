@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UserNotifications
 
 struct DraftPublishOutcome: Sendable {
     let draft: GreenfieldPostDraft
@@ -607,6 +608,11 @@ final class DraftStore {
     private(set) var syncError: String?
     private(set) var isRefreshing = false
     var pendingResumeID: String?
+    /// Slice C: versions, branches, recently deleted, the offline
+    /// publish queue, captures and finish-reminders, in the same
+    /// account folder as the drafts (see `DraftTimeMachine.swift`).
+    private(set) var timeArchive = DraftTimeArchive()
+    private var queueRetryInFlight = false
 
     init(
         client: GreenfieldClient? = nil,
@@ -692,8 +698,17 @@ final class DraftStore {
         let legacyPosts = accountID == nil ? posts : []
         let legacyMail = accountID == nil ? inMails : []
         let legacyStories = accountID == nil ? stories : []
+        let legacyArchive = accountID == nil ? timeArchive : DraftTimeArchive()
         accountID = next
         load()
+        // Signed-out history follows the signed-out drafts it belongs
+        // to, only into an account folder that has none of its own.
+        // Sign-out purges the whole drafts domain and resets memory, so
+        // a previous account's archive can never be the legacy one.
+        if next != nil, timeArchive.isEmpty, !legacyArchive.isEmpty,
+           !legacyPosts.isEmpty || !legacyMail.isEmpty || !legacyStories.isEmpty {
+            timeArchive = legacyArchive
+        }
         if next != nil, syncEnabled || inMailSyncEnabled || storySyncEnabled,
            posts.isEmpty, inMails.isEmpty, stories.isEmpty,
            !legacyPosts.isEmpty || !legacyMail.isEmpty || !legacyStories.isEmpty {
@@ -745,6 +760,11 @@ final class DraftStore {
         isRefreshing = false
         pendingResumeID = nil
         lastPullAt = nil
+        // Slice C: pending finish-reminders are removed, not just
+        // forgotten, so one can never fire under the next account.
+        cancelAllFinishReminders()
+        timeArchive = DraftTimeArchive()
+        queueRetryInFlight = false
     }
 
     func lastAudience() -> AudienceSelection {
@@ -821,20 +841,31 @@ final class DraftStore {
         postDraft(id: id)?.asCreationDraft(fallbackAccount: accountID ?? "")
     }
 
-    func discardPost(id: String = "post-primary") {
+    func discardPost(id: String = "post-primary", keepForRecovery: Bool = true) {
         cancelPending(id: id)
         let existing = posts.first { $0.id == id } ?? pendingPosts[id]
         if syncEnabled, let serverID = existing?.serverID, let version = existing?.serverVersion {
             pendingDeletes.removeAll { $0.serverID == serverID }
             pendingDeletes.append(DeleteMutation(serverID: serverID, expectedVersion: version))
         }
-        removeLocalPost(id: id, removeMedia: true)
+        // Slice C: the server copy is still really deleted; a local
+        // copy is kept for 30 days so the discard can be undone. Its
+        // history and media stay referenced until it is restored or
+        // deleted forever.
+        if keepForRecovery, let existing, existing.hasContent {
+            self.keepForRecovery(.post(existing))
+        } else {
+            forgetTimeMachine(draftID: id)
+        }
+        timeArchive.queue.removeAll { $0.id == id }
+        removeLocalPost(id: id, removeMedia: !keepForRecovery)
         _ = persist()
         replayDeletesSoon()
         ModulaLog.app.info("draft.discard kind=post count=\(self.posts.count, privacy: .public)")
     }
 
     func markPublished(id: String) {
+        forgetTimeMachine(draftID: id)
         removeLocalPost(id: id, removeMedia: true)
         _ = persist()
     }
@@ -882,6 +913,7 @@ final class DraftStore {
             }
             post = try await repository.post(id: postID)
         }
+        forgetTimeMachine(draftID: creation.id)
         removeLocalPost(id: creation.id, removeMedia: true)
         syncError = nil
         _ = persist()
@@ -1096,8 +1128,14 @@ final class DraftStore {
 
     func inMailDraft(id: String = "inmail-primary") -> PersistedInMailDraft? { inMails.first { $0.id == id } }
 
-    func discardInMail(id: String = "inmail-primary") {
+    func discardInMail(id: String = "inmail-primary", keepForRecovery: Bool = true) {
         cancelPending(id: id)
+        // A sent letter is discarded with `keepForRecovery: false`:
+        // recovery is for drafts the person threw away, never a hidden
+        // copy of mail that went out.
+        if keepForRecovery, let existing = inMails.first(where: { $0.id == id }), existing.hasContent {
+            self.keepForRecovery(.inMail(existing))
+        }
         if inMailSyncEnabled, let existing = inMails.first(where: { $0.id == id }),
            let serverID = existing.serverID, let version = existing.serverVersion {
             pendingDeletes.removeAll { $0.serverID == serverID && $0.family == "inmail" }
@@ -1116,8 +1154,11 @@ final class DraftStore {
         schedule(id: draft.id, debounce: debounce) { [weak self] in self?.writeStory(safe) }
     }
 
-    func discardStory(id: String) {
+    func discardStory(id: String, keepForRecovery: Bool = true) {
         cancelPending(id: id)
+        if keepForRecovery, let existing = stories.first(where: { $0.id == id }), existing.hasContent {
+            self.keepForRecovery(.story(existing))
+        }
         if storySyncEnabled, let existing = stories.first(where: { $0.id == id }),
            let serverID = existing.serverID, let version = existing.serverVersion {
             pendingDeletes.removeAll { $0.serverID == serverID && $0.family == "story" }
@@ -1126,7 +1167,7 @@ final class DraftStore {
         let previous = stories
         stories.removeAll { $0.id == id }
         guard persist() else { stories = previous; return }
-        if let media = previous.first(where: { $0.id == id })?.media { mediaStore.remove(media) }
+        if !keepForRecovery, let media = previous.first(where: { $0.id == id })?.media { mediaStore.remove(media) }
         replayDeletesSoon()
     }
 
@@ -1820,6 +1861,7 @@ final class DraftStore {
             next.syncConflict = existing.syncConflict
             next.syncState = existing.syncState == .conflict ? .conflict : (accountID == nil || !syncEnabled ? .localOnly : .pending)
         }
+        checkpointIfDue(previous: posts.first { $0.id == next.id }, next: next)
         if let index = posts.firstIndex(where: { $0.id == next.id }) { posts[index] = next } else { posts.append(next) }
         if persist() { markSaved() }
         if syncEnabled, next.syncState == .pending { Task { [weak self] in _ = await self?.syncPost(id: next.id) } }
@@ -1895,6 +1937,7 @@ final class DraftStore {
            let decoded = try? JSONDecoder().decode(SyncCache.self, from: data) {
             pendingDeletes = decoded.deletes
         } else { pendingDeletes = [] }
+        loadTimeArchive()
     }
 
     @discardableResult
@@ -1903,6 +1946,7 @@ final class DraftStore {
         do {
             try fileStore.saveData(try JSONEncoder().encode(index), filename: filename)
             try fileStore.saveData(try JSONEncoder().encode(SyncCache(deletes: pendingDeletes)), filename: syncFilename)
+            try fileStore.saveData(try JSONEncoder().encode(timeArchive), filename: timeFilename)
             saveError = nil
             return true
         } catch {
@@ -1927,6 +1971,7 @@ final class DraftStore {
         guard let accountID else { return }
         let referenced = Set((posts + Array(pendingPosts.values)).flatMap { $0.media.map(\.id) + $0.mediaReferences }
             + stories.flatMap { $0.mediaAssetIDs + ($0.media.map { [$0.id] } ?? []) })
+            .union(timeArchive.referencedMediaIDs)
         mediaStore.cleanupOrphans(referenced: referenced, accountID: accountID)
     }
 
@@ -1945,5 +1990,478 @@ final class DraftStore {
     private static func isNotFound(_ error: APIError) -> Bool {
         if case .rejected(404, _) = error { return true }
         return false
+    }
+}
+
+// MARK: - Slice C: time machine, offline queue, captures, reminders
+//
+// In this file on purpose: these methods are part of the one draft
+// engine (the same account folder, the same persist, the same media
+// cleanup and the same sync), not a second store beside it. Models and
+// pure logic live in `DraftTimeMachine.swift`.
+
+struct DraftBranchResult: Equatable, Sendable {
+    var draftID: String
+    var label: String
+    /// Media that only existed as a server attachment of the original
+    /// draft. A branch cannot share that attachment — the server
+    /// reserves it for one draft — so it is left behind and named.
+    var droppedMediaCount: Int
+}
+
+extension DraftStore {
+
+    var timeFilename: String {
+        if let accountID, !accountID.isEmpty { return "accounts/\(sanitize(accountID))/draft-time.json" }
+        return "draft-time.json"
+    }
+
+    func loadTimeArchive() {
+        if let data = try? fileStore.loadData(filename: timeFilename),
+           let decoded = try? JSONDecoder().decode(DraftTimeArchive.self, from: data) {
+            timeArchive = decoded
+            timeArchive.deleted = DraftTimeMachineLogic.retainedDeleted(decoded.deleted, now: Date())
+        } else {
+            timeArchive = DraftTimeArchive()
+        }
+    }
+
+    // MARK: Versions
+
+    func versions(for draftID: String) -> [DraftVersion] {
+        timeArchive.versions.filter { $0.draftID == draftID }.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// Records `draft` as a checkpoint unless the newest checkpoint
+    /// already holds exactly this content.
+    func checkpoint(_ draft: PostDraft, reason: String, now: Date = Date()) {
+        guard draft.hasContent else { return }
+        if let latest = versions(for: draft.id).first,
+           DraftTimeMachineLogic.sameContent(latest.snapshot, draft) { return }
+        timeArchive.versions.append(DraftVersion(
+            id: UUID().uuidString, draftID: draft.id, createdAt: now,
+            reason: reason, snapshot: draft
+        ))
+        timeArchive.versions = DraftTimeMachineLogic.trimmedVersions(timeArchive.versions)
+    }
+
+    /// The autosave hook: the words being replaced are checkpointed, at
+    /// most every two minutes, so history is useful rather than a
+    /// keystroke log.
+    func checkpointIfDue(previous: PostDraft?, next: PostDraft, now: Date = Date()) {
+        guard let previous,
+              DraftTimeMachineLogic.shouldCheckpoint(
+                previous: previous, next: next,
+                lastVersionAt: versions(for: next.id).first?.createdAt, now: now
+              ) else { return }
+        checkpoint(previous, reason: "Autosave", now: now)
+    }
+
+    @discardableResult
+    func saveVersionNow(id: String) -> Bool {
+        guard let draft = postDraft(id: id), draft.hasContent else { return false }
+        checkpoint(draft, reason: "Saved by you")
+        return persist()
+    }
+
+    /// Restoring is itself undoable: the current words are checkpointed
+    /// first, and the draft keeps its server binding and idempotency key
+    /// so sync updates the same server draft instead of forking it.
+    @discardableResult
+    func restoreVersion(_ version: DraftVersion) -> Bool {
+        guard let current = postDraft(id: version.draftID) else { return false }
+        checkpoint(current, reason: "Before restoring")
+        var restored = version.snapshot
+        restored.id = current.id
+        restored.accountID = current.accountID
+        restored.idempotencyKey = current.idempotencyKey
+        restored.state = CreationState.editing.rawValue
+        restored.syncConflict = current.syncConflict
+        upsertPost(restored, debounce: false)
+        return persist()
+    }
+
+    // MARK: Branches
+
+    func branchMeta(for draftID: String) -> DraftBranchMeta? {
+        timeArchive.branches.first { $0.draftID == draftID }
+    }
+
+    /// "Version B of …" for a branch, nil for an ordinary draft.
+    func branchLabel(for draftID: String) -> String? {
+        branchMeta(for: draftID).map { "Version \($0.label)" }
+    }
+
+    func branches(of draftID: String) -> [DraftBranchMeta] {
+        let root = branchMeta(for: draftID)?.rootID ?? draftID
+        return timeArchive.branches.filter { $0.rootID == root }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// Forks a post draft into an independent draft that syncs on its
+    /// own. Local media files are copied under new ids — sharing a file
+    /// or a server attachment would let deleting one version break the
+    /// other — and server-only media is dropped and counted, never
+    /// silently shared.
+    func createBranch(from draftID: String) -> DraftBranchResult? {
+        guard let source = postDraft(id: draftID), source.hasContent, let accountID else { return nil }
+        var copied: [CreationMedia] = []
+        var dropped = 0
+        for item in source.media {
+            guard !item.filename.hasPrefix("greenfield-"),
+                  let data = try? mediaStore.read(item), let data,
+                  var copy = try? mediaStore.importData(
+                    data, accountID: accountID, kind: item.kind,
+                    mimeType: item.mimeType ?? "application/octet-stream",
+                    originalFilename: item.originalFilename ?? URL(fileURLWithPath: item.filename).lastPathComponent,
+                    width: item.pixelWidth, height: item.pixelHeight,
+                    duration: item.duration, pageCount: item.pageCount
+                  ) else {
+                dropped += 1
+                continue
+            }
+            copy.altText = item.altText
+            copy.sensitive = item.sensitive
+            copied.append(copy)
+        }
+        var branch = source
+        branch.id = UUID().uuidString
+        branch.idempotencyKey = UUID().uuidString
+        branch.serverID = nil
+        branch.serverVersion = nil
+        branch.serverUpdatedAt = nil
+        branch.publishedPostID = nil
+        branch.syncConflict = nil
+        branch.scheduledAt = nil
+        branch.state = CreationState.editing.rawValue
+        branch.media = copied
+        branch.mediaReferences = copied.map(\.id)
+        branch.altTextByMediaID = Dictionary(uniqueKeysWithValues: copied.compactMap {
+            $0.hasAltText ? ($0.id, $0.altText) : nil
+        })
+        branch.lastEdited = Date()
+        let root = branchMeta(for: draftID)?.rootID ?? draftID
+        let label = DraftTimeMachineLogic.branchLabel(
+            existingBranchCount: timeArchive.branches.filter { $0.rootID == root }.count
+        )
+        timeArchive.branches.append(DraftBranchMeta(
+            draftID: branch.id, rootID: root, label: label, createdAt: Date()
+        ))
+        upsertPost(branch, debounce: false)
+        _ = persist()
+        return DraftBranchResult(draftID: branch.id, label: label, droppedMediaCount: dropped)
+    }
+
+    // MARK: Recently deleted
+
+    var deletedDrafts: [DeletedDraft] {
+        timeArchive.deleted.sorted { $0.deletedAt > $1.deletedAt }
+    }
+
+    func keepForRecovery(_ payload: DeletedDraftPayload, now: Date = Date()) {
+        timeArchive.deleted.removeAll { $0.payload.draftID == payload.draftID && $0.payload.kind == payload.kind }
+        timeArchive.deleted.append(DeletedDraft(id: UUID().uuidString, deletedAt: now, payload: payload))
+        timeArchive.deleted = DraftTimeMachineLogic.retainedDeleted(timeArchive.deleted, now: now)
+    }
+
+    /// Restores a deleted draft as a fresh draft. The server copy was
+    /// really deleted, so the restored draft gets a new idempotency key
+    /// and no server binding, and media that only existed on the server
+    /// is not pretended back into existence.
+    @discardableResult
+    func restoreDeleted(id: String) -> Bool {
+        guard let item = timeArchive.deleted.first(where: { $0.id == id }) else { return false }
+        timeArchive.deleted.removeAll { $0.id == id }
+        switch item.payload {
+        case .post(var draft):
+            if posts.contains(where: { $0.id == draft.id }) { draft.id = UUID().uuidString }
+            draft.idempotencyKey = UUID().uuidString
+            draft.serverID = nil
+            draft.serverVersion = nil
+            draft.serverUpdatedAt = nil
+            draft.publishedPostID = nil
+            draft.syncConflict = nil
+            draft.state = CreationState.editing.rawValue
+            draft.media = draft.media.filter { !$0.filename.hasPrefix("greenfield-") }.map { media in
+                var media = media
+                media.remoteAttachmentID = nil
+                media.uploadSessionID = nil
+                media.pendingAttachmentID = nil
+                media.uploadState = .readyToUpload
+                return media
+            }
+            draft.mediaReferences = draft.media.map(\.id)
+            upsertPost(draft, debounce: false)
+        case .inMail(var draft):
+            if inMails.contains(where: { $0.id == draft.id }) { draft.id = UUID().uuidString }
+            draft.idempotencyKey = UUID().uuidString
+            draft.serverID = nil
+            draft.serverVersion = nil
+            draft.serverUpdatedAt = nil
+            draft.sentMessageID = nil
+            draft.syncConflict = nil
+            draft.state = "editing"
+            draft.attachmentIDs = []
+            inMails.append(draft)
+        case .story(var draft):
+            if stories.contains(where: { $0.id == draft.id }) { draft.id = UUID().uuidString }
+            draft.idempotencyKey = UUID().uuidString
+            draft.serverID = nil
+            draft.serverVersion = nil
+            draft.serverUpdatedAt = nil
+            draft.publishedStoryID = nil
+            draft.syncConflict = nil
+            draft.state = "editing"
+            draft.media?.remoteAttachmentID = nil
+            draft.media?.uploadSessionID = nil
+            draft.media?.pendingAttachmentID = nil
+            stories.append(draft)
+        }
+        return persist()
+    }
+
+    func deleteForever(id: String) {
+        timeArchive.deleted.removeAll { $0.id == id }
+        _ = persist()
+        cleanupMedia()
+    }
+
+    /// A draft that published or was scheduled leaves no history behind:
+    /// its versions, queue item and reminder go with it, so local media
+    /// is not held for a draft that no longer exists.
+    func forgetTimeMachine(draftID: String) {
+        timeArchive.versions.removeAll { $0.draftID == draftID }
+        timeArchive.queue.removeAll { $0.id == draftID }
+        if let reminder = timeArchive.reminders.first(where: { $0.draftID == draftID }) {
+            UNUserNotificationCenter.current()
+                .removePendingNotificationRequests(withIdentifiers: [reminder.identifier])
+        }
+        timeArchive.reminders.removeAll { $0.draftID == draftID }
+    }
+
+    // MARK: Offline publish queue
+
+    var offlineQueue: [OfflinePublishItem] {
+        timeArchive.queue.sorted { $0.queuedAt < $1.queuedAt }
+    }
+
+    func queuedItem(for draftID: String) -> OfflinePublishItem? {
+        timeArchive.queue.first { $0.id == draftID }
+    }
+
+    /// Queues a publish that failed for a retryable reason. Returns the
+    /// plain refusal when it must not queue (a poll, an empty draft, a
+    /// failure retrying cannot fix), nil on success.
+    func enqueueOfflinePublish(_ creation: CreationDraft, error: (any Error)?, now: Date = Date()) -> String? {
+        if let error, !DraftTimeMachineLogic.isRetryable(error) {
+            return "This couldn’t be queued — retrying on its own wouldn’t fix it."
+        }
+        guard accountID != nil, belongsToCurrentAccount(creation.accountID) else {
+            return "Sign in to queue this post."
+        }
+        let snapshot = postDraft(id: creation.id) ?? PostDraft(creation)
+        if let refusal = DraftTimeMachineLogic.queueRefusal(for: snapshot) { return refusal }
+        timeArchive.queue.removeAll { $0.id == creation.id }
+        timeArchive.queue.append(OfflinePublishItem(
+            id: creation.id, snapshot: snapshot, actingActorId: creation.actingActorId,
+            queuedAt: now, attempts: 1,
+            nextAttemptAt: now.addingTimeInterval(DraftTimeMachineLogic.backoff(attempts: 1)),
+            lastError: error.map { ($0 as? APIError)?.userFacingMessage ?? "The connection didn’t get through." },
+            blockedReason: nil
+        ))
+        return persist() ? nil : (saveError ?? "The queue couldn’t be saved on this iPhone.")
+    }
+
+    func removeFromOfflineQueue(id: String) {
+        timeArchive.queue.removeAll { $0.id == id }
+        _ = persist()
+    }
+
+    /// Retries due queue items through the ordinary publish path — the
+    /// same draft-sync publish or direct create, the same idempotency
+    /// key, the same acting identity. Missing media uploads first.
+    /// Returns how many posts went out.
+    @discardableResult
+    func retryOfflineQueue(publisher: PublishingRepository, force: Bool = false, now: Date = Date()) async -> Int {
+        guard accountID != nil, !queueRetryInFlight else { return 0 }
+        queueRetryInFlight = true
+        defer { queueRetryInFlight = false }
+        var published = 0
+        for item in offlineQueue {
+            guard item.blockedReason == nil, force || item.nextAttemptAt <= now else { continue }
+            guard let current = postDraft(id: item.id) else {
+                blockQueueItem(item.id, reason: "The draft is no longer in Drafts, so this wasn’t posted.")
+                continue
+            }
+            guard DraftTimeMachineLogic.sameContent(current, item.snapshot) else {
+                blockQueueItem(item.id, reason: "You edited this draft after queueing it, so nothing was posted. Open it and post the version you want.")
+                continue
+            }
+            do {
+                try await uploadQueuedMedia(draftID: item.id)
+                guard let ready = postDraft(id: item.id) else { continue }
+                var creation = ready.asCreationDraft(fallbackAccount: accountID ?? "")
+                creation.idempotencyKey = item.snapshot.idempotencyKey
+                creation.actingActorId = item.actingActorId
+                creation.scheduledAt = nil
+                creation.state = .editing
+                _ = try await publish(creation, fallback: publisher)
+                timeArchive.queue.removeAll { $0.id == item.id }
+                published += 1
+            } catch {
+                if DraftTimeMachineLogic.isRetryable(error) {
+                    if let index = timeArchive.queue.firstIndex(where: { $0.id == item.id }) {
+                        timeArchive.queue[index].attempts += 1
+                        timeArchive.queue[index].nextAttemptAt = Date().addingTimeInterval(
+                            DraftTimeMachineLogic.backoff(attempts: timeArchive.queue[index].attempts)
+                        )
+                        timeArchive.queue[index].lastError =
+                            (error as? APIError)?.userFacingMessage ?? "The connection didn’t get through."
+                    }
+                } else {
+                    blockQueueItem(item.id, reason: (error as? APIError)?.userFacingMessage
+                        ?? (error as? DraftSyncError)?.localizedDescription
+                        ?? "This post needs your attention before it can go out.")
+                }
+            }
+            _ = persist()
+        }
+        return published
+    }
+
+    private func blockQueueItem(_ id: String, reason: String) {
+        guard let index = timeArchive.queue.firstIndex(where: { $0.id == id }) else { return }
+        timeArchive.queue[index].blockedReason = reason
+        _ = persist()
+    }
+
+    private func uploadQueuedMedia(draftID: String) async throws {
+        guard let index = posts.firstIndex(where: { $0.id == draftID }) else { return }
+        for media in posts[index].media where media.remoteAttachmentID == nil {
+            guard !media.filename.hasPrefix("greenfield-"), let familyRemote else {
+                throw MediaUploadError.failed
+            }
+            let attachmentID = try await familyRemote.uploadAttachment(
+                media: media, fileURL: mediaStore.fileURL(media)
+            )
+            guard let at = posts.firstIndex(where: { $0.id == draftID }),
+                  let mediaAt = posts[at].media.firstIndex(where: { $0.id == media.id }) else { return }
+            posts[at].media[mediaAt].remoteAttachmentID = attachmentID
+            posts[at].media[mediaAt].uploadState = .ready
+            _ = persist()
+        }
+    }
+
+    // MARK: Capture inbox
+
+    var captures: [CaptureItem] {
+        timeArchive.captures.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    @discardableResult
+    func addCapture(rawText: String, source: String) -> Bool {
+        guard accountID != nil, let parts = DraftTimeMachineLogic.captureParts(rawText) else { return false }
+        timeArchive.captures.append(CaptureItem(
+            id: UUID().uuidString, createdAt: Date(), text: parts.text,
+            urlString: parts.urlString, media: nil,
+            source: parts.urlString != nil && source == "Text" ? "Link" : source
+        ))
+        return persist()
+    }
+
+    @discardableResult
+    func addCapturePhoto(jpeg: Data, width: Int?, height: Int?, caption: String = "") -> Bool {
+        guard let accountID,
+              let media = try? mediaStore.importJPEG(jpeg, accountID: accountID, width: width, height: height)
+        else { return false }
+        timeArchive.captures.append(CaptureItem(
+            id: UUID().uuidString, createdAt: Date(),
+            text: caption.trimmingCharacters(in: .whitespacesAndNewlines),
+            urlString: nil, media: media, source: "Photo"
+        ))
+        return persist()
+    }
+
+    func deleteCapture(id: String) {
+        timeArchive.captures.removeAll { $0.id == id }
+        _ = persist()
+        cleanupMedia()
+    }
+
+    /// Turns a capture into an ordinary synced draft and removes it from
+    /// the inbox only once the draft is stored. The photo file moves
+    /// with it — same private media id, now referenced by the draft.
+    func draftFromCapture(id: String) -> String? {
+        guard let capture = timeArchive.captures.first(where: { $0.id == id }), let accountID else { return nil }
+        let draft = PostDraft(
+            id: UUID().uuidString, accountID: accountID,
+            creationKind: capture.media == nil ? CreationKind.post.rawValue : CreationKind.photo.rawValue,
+            text: capture.text,
+            mediaReferences: capture.media.map { [$0.id] } ?? [],
+            media: capture.media.map { [$0] } ?? [],
+            linkURL: capture.urlString,
+            audience: lastAudience().greenfieldValue,
+            lastEdited: Date()
+        )
+        guard draft.hasContent else { return nil }
+        upsertPost(draft, debounce: false)
+        guard postDraft(id: draft.id) != nil else { return nil }
+        timeArchive.captures.removeAll { $0.id == id }
+        _ = persist()
+        return draft.id
+    }
+
+    // MARK: Remind me to finish
+
+    func reminder(for draftID: String) -> DraftFinishReminder? {
+        timeArchive.reminders.first { $0.draftID == draftID }
+    }
+
+    /// A local notification, asked for only when the person sets a
+    /// reminder. The identifier is account-scoped and the account-change
+    /// reset removes every pending one, so a reminder can never surface
+    /// under the next account. Returns a plain refusal or nil.
+    func setFinishReminder(draftID: String, fireAt: Date) async -> String? {
+        guard let accountID, let draft = postDraft(id: draftID) else { return "That draft is no longer here." }
+        guard fireAt > Date() else { return "Choose a time in the future." }
+        let center = UNUserNotificationCenter.current()
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+        guard granted else {
+            return "Notifications are off for Modula, so a reminder can’t reach you. Turn them on in iOS Settings."
+        }
+        cancelFinishReminder(draftID: draftID)
+        let identifier = "draft-finish.\(sanitize(accountID)).\(draftID)"
+        let content = UNMutableNotificationContent()
+        content.title = "Finish your draft"
+        content.body = draft.preview
+        content.sound = .default
+        let trigger = UNCalendarNotificationTrigger(
+            dateMatching: Calendar.current.dateComponents(
+                [.year, .month, .day, .hour, .minute], from: fireAt
+            ),
+            repeats: false
+        )
+        do {
+            try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+        } catch {
+            return "The reminder couldn’t be set on this iPhone."
+        }
+        timeArchive.reminders.append(DraftFinishReminder(draftID: draftID, fireAt: fireAt, identifier: identifier))
+        return persist() ? nil : (saveError ?? "The reminder couldn’t be saved.")
+    }
+
+    func cancelFinishReminder(draftID: String) {
+        if let existing = reminder(for: draftID) {
+            UNUserNotificationCenter.current()
+                .removePendingNotificationRequests(withIdentifiers: [existing.identifier])
+        }
+        timeArchive.reminders.removeAll { $0.draftID == draftID }
+        _ = persist()
+    }
+
+    func cancelAllFinishReminders() {
+        let identifiers = timeArchive.reminders.map(\.identifier)
+        if !identifiers.isEmpty {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+        }
     }
 }
