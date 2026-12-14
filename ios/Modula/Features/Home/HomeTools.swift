@@ -1943,7 +1943,7 @@ struct BoardActivityFace: View {
         let week = (0..<7).reversed().map { store.minutes(daysAgo: $0, now: now) }
         let peak = max(goal, week.max() ?? 1)
         let progress = min(1, Double(today) / Double(goal))
-        Group {
+        return Group {
             switch BoardFamily(size) {
             case .inline:
                 HStack(spacing: 12) {
