@@ -475,7 +475,7 @@ struct ModulaVideoPlayer: View {
                     .opacity(controller.state == .idle ? 0 : 1)
             }
             if showsChrome, controller.state == .paused || controller.state == .ready || !isActive {
-                Image(systemName: controller.wantsPlayback ? "pause.fill" : "play.fill")
+                Image(systemName: "play.fill")
                     .font(.system(size: 36, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(18)
