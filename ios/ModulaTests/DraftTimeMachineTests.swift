@@ -270,6 +270,89 @@ final class DraftTimeMachineTests: XCTestCase {
         XCTAssertEqual(store.postDraft(id: "q5")?.text, "Still here")
     }
 
+    /// The review blocker, on the wire: a primary post (nil acting
+    /// actor) queued offline, then a switch to a company identity,
+    /// then the retry with draft sync off — the direct-create fallback
+    /// must send NO `X-Acting-Actor`, not the client's current one. A
+    /// queued page post in the same retry still sends its own page,
+    /// both keep their idempotency keys, and a draft naming another
+    /// account is refused before any request.
+    func testQueuedPrimaryNeverAdoptsLaterActingIdentity() async throws {
+        QueueWireProtocol.captured = []
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [QueueWireProtocol.self]
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://queue-wire-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: configuration)
+        )
+        _ = try await client.signIn(email: "queue@example.com", password: "test-only")
+        let (store, _, root) = makeStore(account: "account")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var primary = CreationDraft.fresh(kind: .post, accountID: "account", audience: .onlyMe)
+        primary.id = "q-primary"; primary.text = "My own words"
+        primary.idempotencyKey = "primary-key-750"
+        XCTAssertNil(primary.actingActorId)
+        store.upsertCreation(primary, debounce: false)
+        XCTAssertNil(store.enqueueOfflinePublish(
+            primary, error: URLError(.notConnectedToInternet),
+            now: Date(timeIntervalSince1970: 1_000)))
+        var page = CreationDraft.fresh(kind: .post, accountID: "account", audience: .onlyMe)
+        page.id = "q-page"; page.text = "Page words"; page.actingActorId = "page-7"
+        page.idempotencyKey = "page-key-750"
+        store.upsertCreation(page, debounce: false)
+        XCTAssertNil(store.enqueueOfflinePublish(
+            page, error: URLError(.timedOut), now: Date(timeIntervalSince1970: 1_001)))
+
+        // The person switches to a company before the retry runs.
+        await client.setActingActorId("company-9")
+        let repository = GreenfieldPublishingRepository(client: client, capabilities: .production)
+        let count = await store.retryOfflineQueue(publisher: repository, force: true)
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(QueueWireProtocol.captured.count, 2)
+        XCTAssertNil(QueueWireProtocol.captured[0].actingActor,
+                     "primary words must never go out under the company switched to later")
+        XCTAssertEqual(QueueWireProtocol.captured[0].body?["idempotencyKey"]?.string, "primary-key-750")
+        XCTAssertEqual(QueueWireProtocol.captured[0].body?["text"]?.string, "My own words")
+        XCTAssertEqual(QueueWireProtocol.captured[1].actingActor, "page-7")
+        XCTAssertEqual(QueueWireProtocol.captured[1].body?["idempotencyKey"]?.string, "page-key-750")
+        XCTAssertTrue(store.offlineQueue.isEmpty)
+
+        var stray = CreationDraft.fresh(kind: .post, accountID: "someone-else", audience: .onlyMe)
+        stray.text = "Not yours"
+        do {
+            _ = try await repository.publish(stray)
+            XCTFail("a draft naming another account must be refused")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .accountChanged)
+        }
+        XCTAssertEqual(QueueWireProtocol.captured.count, 2, "refused before any request")
+    }
+
+    /// An account switch while a retry is in flight stops it without
+    /// posting a count, blocking, backing off or persisting anything
+    /// under the next account; the queued post is intact on return.
+    func testAccountSwitchMidRetryLeavesQueueUntouched() async throws {
+        let (store, _, root) = makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var creation = CreationDraft.fresh(kind: .post, accountID: "acct-c", audience: .onlyMe)
+        creation.id = "q-acct"; creation.text = "Still mine"
+        store.upsertCreation(creation, debounce: false)
+        XCTAssertNil(store.enqueueOfflinePublish(creation, error: URLError(.timedOut)))
+        let spy = QueueSpyPublisher()
+        spy.onPublish = { store.setAccountID("someone-else") }
+        let count = await store.retryOfflineQueue(publisher: spy, force: true)
+        XCTAssertEqual(count, 0)
+        XCTAssertEqual(store.accountID, "someone-else")
+        XCTAssertTrue(store.offlineQueue.isEmpty)
+        XCTAssertTrue(store.posts.isEmpty, "nothing landed under the next account")
+        store.setAccountID("acct-c")
+        let item = try XCTUnwrap(store.queuedItem(for: "q-acct"))
+        XCTAssertNil(item.blockedReason)
+        XCTAssertEqual(item.attempts, 1, "no backoff was recorded for a switch")
+        XCTAssertEqual(store.postDraft(id: "q-acct")?.text, "Still mine")
+    }
+
     // MARK: Quiet Hours
 
     func testQuietHoursMovesToWindowEndInSavedZone() throws {
@@ -356,8 +439,10 @@ final class DraftTimeMachineTests: XCTestCase {
 private final class QueueSpyPublisher: PublishingRepository, @unchecked Sendable {
     var published: [CreationDraft] = []
     var error: (any Error)?
+    var onPublish: (@MainActor () -> Void)?
 
     func publish(_ draft: CreationDraft) async throws -> SocialPost {
+        if let onPublish { await onPublish() }
         if let error { throw error }
         published.append(draft)
         return Self.post(text: draft.text)
@@ -378,4 +463,43 @@ private extension QueueSpyPublisher {
                                        likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0)
         )
     }
+}
+
+/// Captures the acting-actor header and body of post creates, so the
+/// offline queue's identity binding is proven on the wire, not just
+/// in the draft handed to a spy.
+private final class QueueWireProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var captured: [(actingActor: String?, body: JSONValue?)] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let method = request.httpMethod ?? ""
+        let path = request.url?.path ?? ""
+        let responseBody: String
+        switch (method, path) {
+        case ("POST", "/v1/sessions"):
+            let future = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3_600))
+            responseBody = #"{"ok":true,"data":{"accessToken":"access","refreshToken":"refresh","sessionId":"session","accessExpiresAt":"\#(future)","refreshExpiresAt":"\#(future)"}}"#
+        case ("GET", "/v1/accounts/me"):
+            responseBody = #"{"ok":true,"data":{"accountId":"account","primaryHandle":"me","status":"active"}}"#
+        case ("POST", "/v1/posts"):
+            Self.captured.append((request.value(forHTTPHeaderField: "X-Acting-Actor"),
+                                  urlProtocolJSONBody(request)))
+            responseBody = #"{"ok":true,"data":{"post":{"id":"66666666-6666-4666-8666-666666666666","createdAt":"2026-11-03T10:00:00.000Z","text":"Posted","kind":"text","audience":"private","media":[]}}}"#
+        default:
+            responseBody = #"{"ok":false,"error":{"code":"NOT_FOUND"}}"#
+        }
+        let status = responseBody.contains(#""ok":true"#) ? 200 : 404
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(responseBody.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

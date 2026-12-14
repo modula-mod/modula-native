@@ -24,7 +24,8 @@ actor GreenfieldDraftRepository {
 
     init(client: GreenfieldClient) { self.client = client }
 
-    func allDrafts() async throws -> [GreenfieldPostDraft] {
+    func allDrafts(expectedAccountID: String? = nil) async throws -> [GreenfieldPostDraft] {
+        let binding = try await client.accountBinding(expectedAccountID: expectedAccountID)
         var result: [GreenfieldPostDraft] = []
         var cursor: String?
         repeat {
@@ -32,28 +33,31 @@ actor GreenfieldDraftRepository {
             components.queryItems = [URLQueryItem(name: "limit", value: "50"), URLQueryItem(name: "cursor", value: cursor)]
                 .filter { $0.value != nil }
             let path = "/v1/me/drafts?\(components.percentEncodedQuery ?? "limit=50")"
-            let value = try await client.authenticatedJSON("GET", path: path)
+            let value = try await client.authenticatedJSON("GET", path: path, expectedAccount: binding)
             result.append(contentsOf: try (value["items"]?.array ?? []).map(Self.decode))
             cursor = value["nextCursor"]?.string
         } while cursor != nil
         return result
     }
 
-    func draft(id: String) async throws -> GreenfieldPostDraft {
-        let value = try await client.authenticatedJSON("GET", path: Self.path(id))
+    func draft(id: String, expectedAccountID: String? = nil) async throws -> GreenfieldPostDraft {
+        let binding = try await client.accountBinding(expectedAccountID: expectedAccountID)
+        let value = try await client.authenticatedJSON("GET", path: Self.path(id), expectedAccount: binding)
         return try Self.decode(value["draft"] ?? value)
     }
 
-    func create(_ draft: PostDraft) async throws -> GreenfieldPostDraft {
-        let value = try await client.authenticatedJSON("POST", path: "/v1/me/drafts", body: Self.body(draft, creating: true))
+    func create(_ draft: PostDraft, expectedAccountID: String? = nil) async throws -> GreenfieldPostDraft {
+        let binding = try await client.accountBinding(expectedAccountID: expectedAccountID)
+        let value = try await client.authenticatedJSON("POST", path: "/v1/me/drafts", body: Self.body(draft, creating: true), expectedAccount: binding)
         return try Self.decode(value["draft"] ?? value)
     }
 
-    func update(_ draft: PostDraft) async throws -> GreenfieldPostDraft {
+    func update(_ draft: PostDraft, expectedAccountID: String? = nil) async throws -> GreenfieldPostDraft {
         guard let id = draft.serverID, let version = draft.serverVersion else { throw APIError.invalidResponse }
+        let binding = try await client.accountBinding(expectedAccountID: expectedAccountID)
         var body = Self.bodyObject(draft)
         body["expectedVersion"] = .number(Double(version))
-        let value = try await client.authenticatedJSON("PATCH", path: Self.path(id), body: .object(body))
+        let value = try await client.authenticatedJSON("PATCH", path: Self.path(id), body: .object(body), expectedAccount: binding)
         return try Self.decode(value["draft"] ?? value)
     }
 
@@ -63,17 +67,19 @@ actor GreenfieldDraftRepository {
         )
     }
 
-    func publish(id: String, expectedVersion: Int) async throws -> DraftPublishOutcome {
+    func publish(id: String, expectedVersion: Int, expectedAccountID: String? = nil) async throws -> DraftPublishOutcome {
+        let binding = try await client.accountBinding(expectedAccountID: expectedAccountID)
         let value = try await client.authenticatedJSON("POST", path: "\(Self.path(id))/publish", body: .object([
             "expectedVersion": .number(Double(expectedVersion)),
-        ]))
+        ]), expectedAccount: binding)
         guard let postID = value["postId"]?.string else { throw APIError.invalidResponse }
         return DraftPublishOutcome(draft: try Self.decode(value["draft"] ?? value), postID: postID)
     }
 
-    func post(id: String) async throws -> SocialPost {
+    func post(id: String, expectedAccountID: String? = nil) async throws -> SocialPost {
+        let binding = try await client.accountBinding(expectedAccountID: expectedAccountID)
         let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        let value = try await client.authenticatedJSON("GET", path: "/v1/posts/\(escaped)")
+        let value = try await client.authenticatedJSON("GET", path: "/v1/posts/\(escaped)", expectedAccount: binding)
         guard let post = SocialPayloadDecoder.post(value["post"] ?? value) else { throw APIError.invalidResponse }
         return post
     }
@@ -612,7 +618,9 @@ final class DraftStore {
     /// publish queue, captures and finish-reminders, in the same
     /// account folder as the drafts (see `DraftTimeMachine.swift`).
     private(set) var timeArchive = DraftTimeArchive()
-    private var queueRetryInFlight = false
+    /// Token, not a flag: a retry left in flight by an account switch
+    /// must not clear the next account's retry when it finally returns.
+    private var queueRetryToken: UUID?
 
     init(
         client: GreenfieldClient? = nil,
@@ -764,7 +772,7 @@ final class DraftStore {
         // forgotten, so one can never fire under the next account.
         cancelAllFinishReminders()
         timeArchive = DraftTimeArchive()
-        queueRetryInFlight = false
+        queueRetryToken = nil
     }
 
     func lastAudience() -> AudienceSelection {
@@ -796,6 +804,12 @@ final class DraftStore {
     private func belongsToCurrentAccount(_ draftAccountID: String?) -> Bool {
         guard let draftAccountID, !draftAccountID.isEmpty else { return true }
         return draftAccountID == accountID
+    }
+
+    /// Work bound to the account it started under refuses to land —
+    /// post, mutate or persist — once a different account is current.
+    private func requireAccount(_ boundAccountID: String?) throws {
+        guard accountID == boundAccountID else { throw APIError.accountChanged }
     }
 
     func upsertPost(_ draft: PostDraft, debounce: Bool = true) {
@@ -871,6 +885,11 @@ final class DraftStore {
     }
 
     func publish(_ creation: CreationDraft, fallback: PublishingRepository) async throws -> SocialPost {
+        // Bound to the account current at entry, rechecked after every
+        // await before anything mutates or persists: a publish that
+        // spans an account switch (an offline-queue retry, say) must
+        // never land in, or clear drafts from, the next account.
+        let boundAccountID = accountID
         upsertCreation(creation, debounce: false)
         guard flush() else { throw DraftSyncError.localSave(saveError ?? "The draft could not be saved locally.") }
         // Company Pages §3/§8 rule 3: the draft-sync publish endpoint
@@ -880,18 +899,26 @@ final class DraftStore {
         // does resolve it), never silently under the wrong name.
         if let actingActorId = creation.actingActorId, !actingActorId.isEmpty {
             let post = try await fallback.publish(creation)
+            try requireAccount(boundAccountID)
             markPublished(id: creation.id)
             return post
         }
         guard syncEnabled, let repository, accountID != nil else {
+            // Direct create with a nil acting actor: the repository
+            // sends it as the primary actor explicitly, so this can
+            // never adopt a company or page switched to meanwhile.
             let post = try await fallback.publish(creation)
+            try requireAccount(boundAccountID)
             markPublished(id: creation.id)
             return post
         }
         for _ in 0..<3 {
-            if await syncPost(id: creation.id), postDraft(id: creation.id)?.syncState == .synced { break }
+            let synced = await syncPost(id: creation.id)
+            try requireAccount(boundAccountID)
+            if synced, postDraft(id: creation.id)?.syncState == .synced { break }
             if postDraft(id: creation.id)?.syncState == .conflict { break }
             try? await Task.sleep(for: .milliseconds(80))
+            try requireAccount(boundAccountID)
         }
         guard let local = postDraft(id: creation.id) else { throw APIError.invalidResponse }
         guard local.syncConflict == nil else {
@@ -902,17 +929,18 @@ final class DraftStore {
         }
         let post: SocialPost
         do {
-            let outcome = try await repository.publish(id: serverID, expectedVersion: version)
-            post = try await repository.post(id: outcome.postID)
+            let outcome = try await repository.publish(id: serverID, expectedVersion: version, expectedAccountID: boundAccountID)
+            post = try await repository.post(id: outcome.postID, expectedAccountID: boundAccountID)
         } catch {
             // The publish endpoint is exactly-once. If its response was lost after commit,
             // recover the published identity instead of issuing a second logical publish.
-            guard let recovered = try? await repository.draft(id: serverID),
+            guard let recovered = try? await repository.draft(id: serverID, expectedAccountID: boundAccountID),
                   recovered.state == "published", let postID = recovered.publishedPostID else {
                 throw error
             }
-            post = try await repository.post(id: postID)
+            post = try await repository.post(id: postID, expectedAccountID: boundAccountID)
         }
+        try requireAccount(boundAccountID)
         forgetTimeMachine(draftID: creation.id)
         removeLocalPost(id: creation.id, removeMedia: true)
         syncError = nil
@@ -1195,13 +1223,17 @@ final class DraftStore {
     @discardableResult
     private func syncPost(id: String) async -> Bool {
         guard syncEnabled, let repository, accountID != nil else { return true }
+        let boundAccountID = accountID
         guard !syncingIDs.contains(id), let snapshot = postDraft(id: id), snapshot.syncState != .conflict else { return false }
         let payload = GreenfieldDraftRepository.payload(snapshot)
         guard !payload.text.isEmpty || !payload.content.isEmpty else { return false }
         syncingIDs.insert(id)
         defer { syncingIDs.remove(id) }
         do {
-            let server = snapshot.serverID == nil ? try await repository.create(snapshot) : try await repository.update(snapshot)
+            let server = snapshot.serverID == nil
+                ? try await repository.create(snapshot, expectedAccountID: boundAccountID)
+                : try await repository.update(snapshot, expectedAccountID: boundAccountID)
+            guard accountID == boundAccountID else { return false }
             guard let index = posts.firstIndex(where: { $0.id == id }) else {
                 // The user discarded this draft while creation was in flight. Remove the
                 // just-created server record through the authenticated replay queue.
@@ -1226,7 +1258,8 @@ final class DraftStore {
             return currentPayload == payload
         } catch let api as APIError where Self.isConflict(api) {
             if snapshot.serverID == nil,
-               let recovered = (try? await repository.allDrafts())?.first(where: { $0.idempotencyKey == snapshot.idempotencyKey }),
+               let recovered = (try? await repository.allDrafts(expectedAccountID: boundAccountID))?.first(where: { $0.idempotencyKey == snapshot.idempotencyKey }),
+               accountID == boundAccountID,
                let index = posts.firstIndex(where: { $0.id == id }) {
                 posts[index].serverID = recovered.id
                 posts[index].serverVersion = recovered.version
@@ -1236,7 +1269,9 @@ final class DraftStore {
                 Task { [weak self] in _ = await self?.syncPost(id: id) }
                 return false
             }
-            if let serverID = snapshot.serverID, let server = try? await repository.draft(id: serverID),
+            guard accountID == boundAccountID else { return false }
+            if let serverID = snapshot.serverID, let server = try? await repository.draft(id: serverID, expectedAccountID: boundAccountID),
+               accountID == boundAccountID,
                let index = posts.firstIndex(where: { $0.id == id }) {
                 if server.state == "editing", GreenfieldDraftRepository.payload(server) == payload {
                     posts[index].serverVersion = server.version
@@ -1251,11 +1286,12 @@ final class DraftStore {
                 posts[index].syncConflict = DraftSyncConflict(server: server, detectedAt: Date())
                 syncError = "This draft has a newer server revision. Your local edit has been preserved."
                 _ = persist()
-            } else {
+            } else if accountID == boundAccountID {
                 syncError = api.userFacingMessage
             }
             return false
         } catch {
+            guard accountID == boundAccountID else { return false }
             if let index = posts.firstIndex(where: { $0.id == id }), posts[index].syncState != .conflict {
                 posts[index].syncState = .pending
             }
@@ -2286,14 +2322,31 @@ extension DraftStore {
     /// Returns how many posts went out.
     @discardableResult
     func retryOfflineQueue(publisher: PublishingRepository, force: Bool = false, now: Date = Date()) async -> Int {
-        guard accountID != nil, !queueRetryInFlight else { return 0 }
-        queueRetryInFlight = true
-        defer { queueRetryInFlight = false }
+        guard let boundAccountID = accountID, queueRetryToken == nil else { return 0 }
+        let token = UUID()
+        queueRetryToken = token
+        defer { if queueRetryToken == token { queueRetryToken = nil } }
         var published = 0
         for item in offlineQueue {
+            // Bound to the account the retry started under, rechecked
+            // at every item and after every await below: a switch
+            // mid-retry stops it where it is — nothing posts, blocks,
+            // backs off or persists under the next account, and the
+            // queued posts stay exactly as they were for their own.
+            guard accountID == boundAccountID else { return published }
             guard item.blockedReason == nil, force || item.nextAttemptAt <= now else { continue }
+            if let snapshotAccountID = item.snapshot.accountID, !snapshotAccountID.isEmpty,
+               snapshotAccountID != boundAccountID {
+                blockQueueItem(item.id, reason: "This post belongs to another account, so it wasn’t posted.")
+                continue
+            }
             guard let current = postDraft(id: item.id) else {
                 blockQueueItem(item.id, reason: "The draft is no longer in Drafts, so this wasn’t posted.")
+                continue
+            }
+            if let currentAccountID = current.accountID, !currentAccountID.isEmpty,
+               currentAccountID != boundAccountID {
+                blockQueueItem(item.id, reason: "This post belongs to another account, so it wasn’t posted.")
                 continue
             }
             guard DraftTimeMachineLogic.sameContent(current, item.snapshot) else {
@@ -2301,17 +2354,26 @@ extension DraftStore {
                 continue
             }
             do {
-                try await uploadQueuedMedia(draftID: item.id)
+                try await uploadQueuedMedia(draftID: item.id, boundAccountID: boundAccountID)
+                guard accountID == boundAccountID else { return published }
                 guard let ready = postDraft(id: item.id) else { continue }
-                var creation = ready.asCreationDraft(fallbackAccount: accountID ?? "")
+                var creation = ready.asCreationDraft(fallbackAccount: boundAccountID)
+                creation.accountID = boundAccountID
                 creation.idempotencyKey = item.snapshot.idempotencyKey
+                // Nil here is the primary actor, recorded at queue time;
+                // the direct create sends it as primary explicitly and
+                // the draft-sync publish always authors as primary, so
+                // a later company or page switch cannot adopt it.
                 creation.actingActorId = item.actingActorId
                 creation.scheduledAt = nil
                 creation.state = .editing
                 _ = try await publish(creation, fallback: publisher)
+                guard accountID == boundAccountID else { return published }
                 timeArchive.queue.removeAll { $0.id == item.id }
                 published += 1
             } catch {
+                guard accountID == boundAccountID else { return published }
+                if let api = error as? APIError, api == .accountChanged { return published }
                 if DraftTimeMachineLogic.isRetryable(error) {
                     if let index = timeArchive.queue.firstIndex(where: { $0.id == item.id }) {
                         timeArchive.queue[index].attempts += 1
@@ -2327,6 +2389,7 @@ extension DraftStore {
                         ?? "This post needs your attention before it can go out.")
                 }
             }
+            guard accountID == boundAccountID else { return published }
             _ = persist()
         }
         return published
@@ -2338,7 +2401,7 @@ extension DraftStore {
         _ = persist()
     }
 
-    private func uploadQueuedMedia(draftID: String) async throws {
+    private func uploadQueuedMedia(draftID: String, boundAccountID: String) async throws {
         guard let index = posts.firstIndex(where: { $0.id == draftID }) else { return }
         for media in posts[index].media where media.remoteAttachmentID == nil {
             guard !media.filename.hasPrefix("greenfield-"), let familyRemote else {
@@ -2347,6 +2410,7 @@ extension DraftStore {
             let attachmentID = try await familyRemote.uploadAttachment(
                 media: media, fileURL: mediaStore.fileURL(media)
             )
+            try requireAccount(boundAccountID)
             guard let at = posts.firstIndex(where: { $0.id == draftID }),
                   let mediaAt = posts[at].media.firstIndex(where: { $0.id == media.id }) else { return }
             posts[at].media[mediaAt].remoteAttachmentID = attachmentID
