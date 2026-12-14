@@ -675,9 +675,18 @@ struct ProfileView: View {
 
     /// 0 at rest (cover fully visible) → 1 over a short 24 pt range once the cover's bottom
     /// reaches the bottom of the header bar.
+    /// The header band on show: the person's cinematic cover, or the
+    /// shorter architectural band a non-person identity carries. The
+    /// blur and the compact title follow whichever is really there.
+    private var headerBandHeight: CGFloat {
+        let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+        if let profile, !presentation(profile).isPersonal { return safeTop + 104 }
+        return ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: profileTypeSize.isAccessibilitySize)
+    }
+
     private var topBlurOpacity: CGFloat {
         let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
-        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: profileTypeSize.isAccessibilitySize)
+        let cover = headerBandHeight
         let start = cover - (safeTop + 44)
         return min(max((scrollOffset - start) / 24, 0), 1)
     }
@@ -696,7 +705,7 @@ struct ProfileView: View {
     /// Offset past which `navBarProgress` is fully 1 (nothing above it changes the header).
     private var navBarBandEnd: CGFloat {
         let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
-        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: profileTypeSize.isAccessibilitySize)
+        let cover = headerBandHeight + (profile.map { presentation($0).isPersonal } == false ? 64 : 0)
         let avatar = ProfileIdentityMetrics.avatarSize(sizeClass: sizeClass)
         return cover + 24 + 0 * avatar - (safeTop + 44) + 36
     }
@@ -705,8 +714,9 @@ struct ProfileView: View {
     private var navBarProgress: CGFloat {
         // The big name sits just under the avatar, below the cover. Only once it has
         // scrolled up under the header bar does the compact avatar + name fade in.
+        // A kind header's name sits below its seal, a little further down its band.
         let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
-        let cover = ProfileFullBleedMetrics.coverHeight(sizeClass: sizeClass, safeAreaTop: safeTop, accessibility: profileTypeSize.isAccessibilitySize)
+        let cover = headerBandHeight + (profile.map { presentation($0).isPersonal } == false ? 64 : 0)
         let avatar = ProfileIdentityMetrics.avatarSize(sizeClass: sizeClass)
         // Name now sits beside the avatar, just under the cover edge.
         let nameY = cover + 24 + 0 * avatar
