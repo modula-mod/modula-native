@@ -835,4 +835,35 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertLessThan(ShellTabBarMetrics.spacesPanelMaximumWidth, 375 - 24,
                           "The cap fits the narrowest phone inside the margins")
     }
+
+    /// 2026-12-14 phone QA: two spaces floated in a slab over half the
+    /// screen tall, because a flexible scroll view claimed its cap.
+    /// The list is its rows, bounded -- never the cap by default.
+    func testSpacesListFitsItsRowsAndScrollsPastHalfTheScreen() {
+        // Two rows before measurement: the rows' own minimums.
+        XCTAssertEqual(SpacesPanelLayout.listHeight(measured: 0, rowCount: 2, screenHeight: 874),
+                       2 * SpacesPanelLayout.rowMinimumHeight + SpacesPanelLayout.rowSpacing)
+        XCTAssertLessThan(SpacesPanelLayout.listHeight(measured: 0, rowCount: 2, screenHeight: 874),
+                          874 * 0.2, "Two spaces are two rows, not a void")
+        // Measured content wins over the estimate, up or down.
+        XCTAssertEqual(SpacesPanelLayout.listHeight(measured: 180, rowCount: 2, screenHeight: 874), 180)
+        XCTAssertEqual(SpacesPanelLayout.listHeight(measured: 90, rowCount: 2, screenHeight: 874), 90)
+        // Many spaces, or accessibility text: bounded, and the list scrolls.
+        XCTAssertEqual(SpacesPanelLayout.listHeight(measured: 2_000, rowCount: 30, screenHeight: 874),
+                       874 * SpacesPanelLayout.listScreenFraction)
+        XCTAssertEqual(SpacesPanelLayout.listHeight(measured: 0, rowCount: 30, screenHeight: 874),
+                       874 * SpacesPanelLayout.listScreenFraction)
+        XCTAssertEqual(SpacesPanelLayout.listHeight(measured: 0, rowCount: 0, screenHeight: 874), 0)
+        XCTAssertEqual(SpacesPanelLayout.listHeight(measured: -10, rowCount: 0, screenHeight: 874), 0)
+    }
+
+    func testAccessoryCapsuleStandsDownForSpacesOnly() {
+        XCTAssertFalse(ExpandableBarState.spaces.showsAccessoryCapsule,
+                       "No Modules pill piled under Spaces")
+        XCTAssertFalse(ExpandableBarState.accessories.showsAccessoryCapsule,
+                       "The blurred region already replaces the capsule")
+        for state in [ExpandableBarState.resting, .panel, .menu, .suppressed] {
+            XCTAssertTrue(state.showsAccessoryCapsule, "\(state) keeps the capsule")
+        }
+    }
 }

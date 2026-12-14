@@ -53,6 +53,20 @@ struct ModulaGlassAccessibility: Equatable {
             opaque: systemReduceTransparency || inApp == .reduceTransparency,
             increasedContrast: systemContrast == .increased || inApp == .higherContrast)
     }
+
+    /// Clear glass only where it was chosen, contrast allows it, and the
+    /// surface carries no text that must stay readable over live content.
+    /// A readable panel (Spaces) is regular Liquid Glass even under the
+    /// Clear intensity: clear glass over a hero card left rows fighting
+    /// the sharp colours and words behind them (2026-12-12 video), and
+    /// the answer is the system's own regular glass -- which blurs and
+    /// adapts what is behind it -- never a material slab laid under
+    /// glass, which is what made Spaces read as opaque (2026-12-14).
+    static func usesClearGlass(intensity: ModulaGlassIntensity,
+                               increasedContrast: Bool,
+                               neverClear: Bool) -> Bool {
+        intensity == .clear && !increasedContrast && !neverClear
+    }
 }
 
 private struct ModulaContrastTransparencyKey: EnvironmentKey {
@@ -90,6 +104,8 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
     var tint: Color?
     var prominent = false
     var specular = false
+    /// Real text over live content: regular glass even under Clear.
+    var neverClear = false
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
@@ -167,9 +183,12 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
 
     @available(iOS 26.0, *)
     private var glass: Glass {
-        // Clear glass is the one intensity increased contrast overrules:
-        // text over whatever scrolls behind it is exactly the failure.
-        var value = intensity == .clear && !accessibility.increasedContrast ? Glass.clear : Glass.regular
+        // Clear glass is the one intensity increased contrast and a
+        // readable text surface overrule (usesClearGlass).
+        var value = ModulaGlassAccessibility.usesClearGlass(
+            intensity: intensity,
+            increasedContrast: accessibility.increasedContrast,
+            neverClear: neverClear) ? Glass.clear : Glass.regular
         if let tint { value = value.tint(prominent ? tint : tint.opacity(0.55)) }
         else if intensity == .frosted { value = value.tint(.white.opacity(0.12)) }
         return interactive ? value.interactive() : value
@@ -223,12 +242,12 @@ private struct ModulaChromePanelModifier<S: Shape>: ViewModifier {
 
 extension View {
     /// Liquid Glass on iOS 26 (material fallback when unavailable or with Reduce Transparency).
-    func modulaGlass<S: Shape>(in shape: S, interactive: Bool = true, tint: Color? = nil, prominent: Bool = false, specular: Bool = false) -> some View {
-        modifier(ModulaGlassModifier(shape: shape, interactive: interactive, tint: tint, prominent: prominent, specular: specular))
+    func modulaGlass<S: Shape>(in shape: S, interactive: Bool = true, tint: Color? = nil, prominent: Bool = false, specular: Bool = false, neverClear: Bool = false) -> some View {
+        modifier(ModulaGlassModifier(shape: shape, interactive: interactive, tint: tint, prominent: prominent, specular: specular, neverClear: neverClear))
     }
 
     /// A temporary chrome panel carrying real text over live content
-    /// (identity, Spaces, the accessory panel): frosted material under
+    /// (identity, the accessory panel): frosted material under
     /// the shared glass, never clear glass alone. Clear Liquid Glass is
     /// for controls; over a hero card it left panel rows fighting the
     /// sharp colours and words behind them (2026-12-12 video, 0:16 and

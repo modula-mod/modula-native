@@ -34,6 +34,49 @@ enum ExpandableBarState: Equatable, Sendable {
     case panel
     case menu
     case suppressed
+
+    /// The slim accessory capsule stands down while Spaces is open
+    /// (2026-12-14 phone QA): Spaces, the Modules/Product Hub pill and
+    /// the tab bar were three bars piled at the bottom of the screen.
+    /// The tab capsule itself always stays, so the spaces glyph that
+    /// opened the panel is still the one that closes it, and no gesture
+    /// or tab changes hands. Accessories open already replaces the
+    /// capsule with its blurred region, as before.
+    var showsAccessoryCapsule: Bool {
+        self != .accessories && self != .spaces
+    }
+}
+
+/// Spaces panel geometry, pure so the void cannot come back unnoticed
+/// (2026-12-14 phone QA: two rows floating in the middle of a dark slab
+/// more than half the screen tall). The old list was a ViewThatFits
+/// around a ScrollView inside a maxHeight frame, and the flexible
+/// scroll view claimed the whole cap whatever the rows needed. The list
+/// is now exactly as tall as its measured rows, bounded at half the
+/// screen, inside which it scrolls -- many spaces and accessibility
+/// text sizes scroll, two spaces are two rows.
+enum SpacesPanelLayout {
+    /// One row at rest: a little over a minimum touch target, so the
+    /// active row's pill has air around its two lines.
+    static let rowMinimumHeight: CGFloat = 56
+    static let rowSpacing: CGFloat = 2
+    /// The list never takes more than half the screen; the header and
+    /// Manage spaces stay fixed outside it.
+    static let listScreenFraction: CGFloat = 0.5
+
+    /// Before the first measurement, the rows' own minimums -- never
+    /// zero (a panel that flashes empty) and never the cap (the void).
+    static func estimatedListHeight(rowCount: Int) -> CGFloat {
+        guard rowCount > 0 else { return 0 }
+        return CGFloat(rowCount) * rowMinimumHeight
+            + CGFloat(rowCount - 1) * rowSpacing
+    }
+
+    static func listHeight(measured: CGFloat, rowCount: Int,
+                           screenHeight: CGFloat) -> CGFloat {
+        let content = measured > 0 ? measured : estimatedListHeight(rowCount: rowCount)
+        return min(max(content, 0), max(screenHeight, 0) * listScreenFraction)
+    }
 }
 
 @MainActor @Observable
@@ -876,6 +919,9 @@ struct ExpandableTabBar: View {
     @State private var switchingSpaceId: String?
     @State private var spaceSwitchError: String?
     @AccessibilityFocusState private var spacesHeaderFocused: Bool
+    /// Measured height of the Spaces rows, so the glass fits its
+    /// content instead of claiming a cap (SpacesPanelLayout).
+    @State private var spacesRowsHeight: CGFloat = 0
     @State private var showsIdentities = false
     @State private var showsDimonWallet = false
     @State private var scrubbedRow: Int?
@@ -978,14 +1024,30 @@ struct ExpandableTabBar: View {
                     // splitting the row (the #594 width lesson).
                     spacesPanel
                         .frame(maxWidth: ShellTabBarMetrics.spacesPanelMaximumWidth)
-                        .modulaChromePanel(
-                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)
+                        // True Liquid Glass, the tab capsule's own answer
+                        // (Andrei, 2026-12-14: "make it glass, Liquid
+                        // Glass"). modulaChromePanel lays regularMaterial
+                        // and a canvas wash UNDER the glass, so the glass
+                        // sampled pre-blurred grey and the panel read as
+                        // an opaque slab. modulaGlass alone is real
+                        // glassEffect on iOS 26 inside this same
+                        // ModulaGlassGroup, a material before it, and the
+                        // theme palette's opaque surface under Reduce
+                        // Transparency -- all eight themes, one kit.
+                        // neverClear: real rows over the live feed are
+                        // regular Liquid Glass even under the Clear
+                        // intensity, so the text stays readable without
+                        // a material slab under the glass.
+                        .modulaGlass(
+                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
+                            interactive: false,
+                            neverClear: true
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, ShellTabBarMetrics.expansionGap)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
-                if showsAccessory, store.state != .accessories, let current = currentAccessoryContext {
+                if showsAccessory, store.state.showsAccessoryCapsule, let current = currentAccessoryContext {
                     // The accessory layer, visible at rest (v2): a slim
                     // capsule above the tab capsule. Open, it is not here
                     // at all: the blurred region is hosted by the shell
@@ -1215,8 +1277,12 @@ struct ExpandableTabBar: View {
     /// content language at anchored scale — check on the current space,
     /// and only the metadata the switcher already shows: no invented
     /// member counts or activity, because a space is an arrangement, not
-    /// a room. The list scrolls inside a cap; the header and footer do
-    /// not, so the swipe-down close lives on the header alone.
+    /// a room. A space carries no art or image in the store, so none is
+    /// invented here. The glass fits the measured rows and the list
+    /// scrolls only past half the screen; the header and footer do not,
+    /// so the swipe-down close lives on the header alone. Create,
+    /// rename and the rest stay in the one management surface the
+    /// footer opens -- no second, partial spaces UI.
     private var spacesPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: ModulaSpacing.sm) {
@@ -1241,11 +1307,21 @@ struct ExpandableTabBar: View {
                 .accessibilityIdentifier("tabbar.spaces.close")
             }
             .modifier(PanelHeaderSwipeDown(enabled: true) { store.collapse() })
-            ViewThatFits(in: .vertical) {
+            // Content-fitted, then bounded: the rows measure themselves
+            // and the scroll view is exactly that tall, up to half the
+            // screen. No ViewThatFits, no maxHeight for a flexible scroll
+            // view to claim -- that pair was the giant empty slab.
+            ScrollView {
                 spacesRows
-                ScrollView { spacesRows }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        spacesRowsHeight = height
+                    }
             }
-            .frame(maxHeight: UIScreen.main.bounds.height * 0.5)
+            .frame(height: SpacesPanelLayout.listHeight(
+                measured: spacesRowsHeight,
+                rowCount: app.profileAssemblies.profiles.count,
+                screenHeight: UIScreen.main.bounds.height))
+            .scrollBounceBehavior(.basedOnSize)
             if let spaceSwitchError {
                 // Failure honesty, where the tap happened: the panel stays
                 // open, the check stays on the space the server confirmed.
@@ -1284,11 +1360,16 @@ struct ExpandableTabBar: View {
         .accessibilityIdentifier("tabbar.spaces.panel")
         .accessibilityAction(.escape) { store.dismiss() }
         .onAppear { spacesHeaderFocused = true }
+        .onChange(of: app.profileAssemblies.profiles.count) { _, _ in
+            // A space arrived or left: re-measure rather than fit the
+            // glass to a list that is no longer there.
+            spacesRowsHeight = 0
+        }
     }
 
     private var spacesRows: some View {
         let spaces = app.profileAssemblies
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: SpacesPanelLayout.rowSpacing) {
             ForEach(spaces.profiles) { space in
                 let isActive = space.id == spaces.activeProfileId
                 Button {
@@ -1301,16 +1382,26 @@ struct ExpandableTabBar: View {
                             ProgressView()
                         } else if isActive {
                             Image(systemName: "checkmark")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(app.appearance.liveAccent)
+                                .accessibilityHidden(true)
                         }
                     }
-                    .frame(minHeight: 52)
+                    .padding(.horizontal, ModulaSpacing.xs)
+                    .frame(minHeight: SpacesPanelLayout.rowMinimumHeight)
+                    // The current space is a quiet accent pill inside the
+                    // glass, never colour alone: the check, the Active
+                    // subtitle and the selected trait all say it too.
+                    // Accent and primary come from the live theme, so the
+                    // pill is right on all eight, glass or opaque.
+                    .background(
+                        isActive ? app.appearance.liveAccent.opacity(contrast == .increased ? 0.24 : 0.15) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
                 .disabled(switchingSpaceId != nil)
-                .accessibilityLabel(space.name)
+                .accessibilityLabel("\(space.name), \(ProfileAssemblyRowLabel.subtitle(space, isActive: isActive))")
                 .accessibilityValue(isActive ? "Current space" : "")
                 .accessibilityAddTraits(isActive ? [.isSelected, .isButton] : .isButton)
                 .accessibilityIdentifier("tabbar.spaces.row.\(space.id)")
@@ -1618,8 +1709,7 @@ struct ExpandableTabBar: View {
         return "Identity, \(name), \(focus)"
     }
 
-    /// The shared identity image (IdentityImageView) — the capsule and
-    /// the Modules Dock footer render the same resolution, never two.
+    /// The shared identity image (IdentityImageView), one resolution.
     private func capsuleAvatar(size: CGFloat) -> some View {
         IdentityImageView(actingName: store.actingIdentityName,
                           actingAvatarURL: store.actingIdentityAvatarURL,
