@@ -284,6 +284,10 @@ final class AppEnvironment {
                 // Synchronous bind first: every Genesis store result is
                 // checked against this account and generation, so a
                 // departed identity's late load/rename/reveal never lands.
+                // The purge dropped the departing account's open
+                // time-in-Modula interval; this account's starts now,
+                // rather than at the next backgrounding.
+                if UIApplication.shared.applicationState == .active { BoardStore.shared.appBecameActive() }
                 MolibooResidentCenter.shared.activate(accountID: accountID)
                 MolibooResidentWardrobeStore.shared.activate(accountID: accountID)
                 MolibooSoundSettingsStore.shared.activate(accountID: accountID)
@@ -597,14 +601,19 @@ final class AppEnvironment {
             drafts.flush()
             // The Board view's own flush only runs while that view is in the
             // hierarchy; flush here too so a pending coalesced Board save is
-            // never lost to a kill inside its 350 ms window.
-            BoardStore.shared.flush()
+            // never lost to a kill inside its 350 ms window. Resigning also
+            // banks the open time-in-Modula interval, wherever in the app
+            // the person was when they left.
+            BoardStore.shared.appResigned()
             appLock.recordBackground()
             refreshLaunchState()
             Task { [intelligence] in await intelligence.unloadNodus() }
         case .inactive:
-            break
+            // Not in Modula any more (app switcher, a call, the shade):
+            // bank the interval rather than counting time spent elsewhere.
+            BoardStore.shared.appResigned()
         case .active:
+            BoardStore.shared.appBecameActive()
             appLock.evaluateForeground()
             refreshLaunchState()
             resumePendingSignupIfNeeded()
@@ -706,6 +715,14 @@ final class AppEnvironment {
         MessagingExtras.shared.resetForAccountChange()
         SpatialRecents.clear()
         commandRecents.clear()
+        // Board device singletons: the next event's title and place, a
+        // photo from the library and what was playing are this iPhone's,
+        // but they were read under the departing account and must not be
+        // sitting in memory for the next one. Each reloads only when its
+        // widget is shown again.
+        BoardCalendarModel.shared.resetForAccountChange()
+        BoardMemoriesModel.shared.resetForAccountChange()
+        BoardNowPlayingModel.shared.resetForAccountChange()
         AccountScopedDefaultsPurge.purge()
     }
 

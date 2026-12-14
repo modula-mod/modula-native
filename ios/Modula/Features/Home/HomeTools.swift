@@ -465,13 +465,16 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case checklist, dayLeft
     /// Round 56: Week number and Days since (BoardRound56Widgets.swift).
     case weekNumber, daysSince
+    /// 2026-12-14 Board overhaul: the real Modula surfaces the Board was
+    /// missing. Raw values are the stored ids — never rename a case.
+    case notifications, inMail, scheduled, recents, stories
     var id: Self { self }
 
     var title: String {
         switch self {
         case .clock: "Clock"
         case .worldClock: "World Clock"
-        case .activity: "Activity"
+        case .activity: "Time in Modula"
         case .weather: "Weather"
         case .today: "Today"
         case .notes: "Notes"
@@ -489,7 +492,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .connectNumber: "Modula Number"
         case .focus: "Focus"
         case .decide: "Decide"
-        case .quote: "Quote"
+        case .quote: "Daily line"
         case .breathe: "Breathe"
         case .water: "Water"
         case .yearProgress: "Year"
@@ -512,6 +515,11 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .dayLeft: "Day"
         case .weekNumber: "Week"
         case .daysSince: "Since"
+        case .notifications: "Notifications"
+        case .inMail: "In-Mail"
+        case .scheduled: "Scheduled"
+        case .recents: "Recents"
+        case .stories: "Stories"
         }
     }
 
@@ -560,6 +568,11 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .dayLeft: "sun.horizon"
         case .weekNumber: "calendar.badge.clock"
         case .daysSince: "calendar.badge.checkmark"
+        case .notifications: "bell.fill"
+        case .inMail: "envelope.fill"
+        case .scheduled: "clock.badge.checkmark"
+        case .recents: "clock.arrow.circlepath"
+        case .stories: "circle.dashed"
         }
     }
 
@@ -568,7 +581,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .clock: "Analog or digital, with seconds"
         case .worldClock: "Three cities at a glance"
         case .activity: "Your time in Modula today"
-        case .weather: "Forecast (needs a weather service, coming soon)"
+        case .weather: "Not available — Modula has no weather service"
         case .today: "Date, week and day progress"
         case .notes: "A note you pin to the Board"
         case .battery: "Battery level and charging"
@@ -582,10 +595,10 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .countdown: "Days until something good"
         case .stopwatch: "Start, stop, lap"
         case .callsFavourites: "Call your favourites"
-        case .connectNumber: "Your Modula Number"
+        case .connectNumber: "Not available — no Modula Number has been issued"
         case .focus: "A focus timer with a ring"
         case .decide: "Flip a coin, roll a die, yes or no"
-        case .quote: "A new line every day"
+        case .quote: "A short line for the day, with no claimed author"
         case .breathe: "A one-minute breathing guide"
         case .water: "Tap to log a glass, resets daily"
         case .yearProgress: "How much of the year has gone"
@@ -608,6 +621,11 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .dayLeft: "How much of your waking day is left"
         case .weekNumber: "Week number, day of the week and weeks left this year"
         case .daysSince: "Days since a date you pick"
+        case .notifications: "Unread notifications and the latest ones"
+        case .inMail: "Unread In-Mail and your latest threads"
+        case .scheduled: "Your next scheduled post, and any that failed"
+        case .recents: "Places you opened recently on this iPhone"
+        case .stories: "Stories from people you follow"
         }
     }
 
@@ -630,7 +648,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .converter: [.medium, .large]
         case .photoFrame: [.small, .medium, .large, .tall, .circle]
         case .molibooCare: [.small, .medium]
-        case .drafts: [.medium]
+        case .drafts: [.medium, .small, .large]
         case .trending: [.medium, .large]
         case .mood: [.medium, .small, .large, .circle, .pill]
         case .tally: [.small, .circle, .medium, .pill]
@@ -646,14 +664,56 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .daysSince: [.small, .circle, .medium, .pill]
         case .photos: [.small, .medium, .large, .tall, .circle]
         case .nowPlaying: [.medium, .small, .large, .pill]
+        case .notifications, .inMail: [.medium, .small, .large, .pill]
+        case .scheduled: [.medium, .small, .large]
+        case .recents: [.medium, .large, .small]
+        case .stories: [.medium, .small, .large, .pill]
         default: [.small, .medium, .circle, .pill, .large]
         }
     }
 
     var defaultSize: BoardWidgetSize { sizes[0] }
 
-    /// Widgets whose data source isn't available yet show an honest placeholder.
-    var isGated: Bool { self == .weather }
+    /// Widgets with no real data source. They are not offered in the
+    /// gallery or a Smart Stack any more; a tile somebody already has
+    /// keeps rendering, saying plainly that it is not available and how
+    /// to remove it, and never shows an invented number or forecast.
+    var isGated: Bool { self == .weather || self == .connectNumber }
+
+    /// Account-scoped surfaces whose stores are not acting-aware: the
+    /// reads behind them carry no `X-Acting-Actor` (that header is sent
+    /// per write, see `GreenfieldClient`), so while acting as another
+    /// identity they would show the main account's private data. Those
+    /// tiles pause instead, until the stores themselves become
+    /// acting-aware. Device and Board-local widgets (clocks, notes,
+    /// calendar, photos, time in Modula) are this iPhone's, not an
+    /// identity's, and keep working.
+    var pausesWhileActing: Bool {
+        switch self {
+        case .notifications, .messages, .inMail, .scheduled, .drafts,
+             .modules, .moliboo, .molibooCare, .stories, .recents,
+             .trending, .callsFavourites:
+            true
+        default:
+            false
+        }
+    }
+
+    /// The gallery, in order: real Modula surfaces first, then the useful
+    /// device widgets, with the near-duplicate date cards last rather
+    /// than ahead of everything the app actually knows. Gated kinds are
+    /// absent. A test pins that this is every non-gated kind, once.
+    static let galleryOrder: [BoardWidgetKind] = [
+        .notifications, .messages, .inMail, .molibooCare, .moliboo,
+        .drafts, .scheduled, .modules, .stories, .recents, .trending,
+        .callsFavourites, .quickActions, .activity, .streak,
+        .nextEvent, .notes, .sticky, .checklist, .focus, .clock,
+        .worldClock, .battery, .stopwatch, .countdown, .calculator,
+        .converter, .tally, .habit, .mood, .water, .breathe,
+        .nowPlaying, .photos, .photoFrame, .quote, .decide, .dice,
+        .moonPhase, .today, .month, .weekend, .dayLeft, .weekNumber,
+        .yearProgress, .daysSince
+    ]
 }
 
 struct BoardWidget: Codable, Identifiable, Equatable, Hashable, Sendable {
@@ -692,26 +752,30 @@ struct BoardLayout: Codable, Equatable, Sendable {
     var wallpaper = "spectral"
     var showsLabels = true
 
+    /// A NEW Board starts with Modula itself — what is waiting for you,
+    /// your Moliboo, what you were writing — and keeps the clocks on the
+    /// second page. This is only ever the starting point for a layout
+    /// that does not exist yet (or an explicit Reset Board): a saved
+    /// layout is loaded exactly as saved, never migrated, topped up or
+    /// rearranged.
     static let `default` = BoardLayout(pages: [
         BoardPage(name: "Console", widgets: [
+            BoardWidget(kind: .notifications, size: .medium),
+            BoardWidget(kind: .messages, size: .small),
+            BoardWidget(kind: .molibooCare, size: .small),
+            BoardWidget(kind: .drafts, size: .medium),
+            BoardWidget(kind: .scheduled, size: .medium),
+            BoardWidget(kind: .nextEvent, size: .medium),
+            BoardWidget(kind: .modules, size: .medium)
+        ]),
+        BoardPage(name: "Life", widgets: [
             BoardWidget(kind: .clock, size: .small, settings: ["style": "analog"]),
             BoardWidget(kind: .today, size: .small),
             BoardWidget(kind: .quickActions, size: .medium),
-            BoardWidget(kind: .messages, size: .small),
-            BoardWidget(kind: .streak, size: .circle),
             BoardWidget(kind: .activity, size: .medium),
-            BoardWidget(kind: .notes, size: .medium, settings: ["text": "Long-press the Board to edit. Tap a widget in edit mode to change its size and settings."]),
-            BoardWidget(kind: .drafts, size: .medium)
-        ]),
-        BoardPage(name: "Life", widgets: [
-            BoardWidget(kind: .worldClock, size: .medium),
             BoardWidget(kind: .battery, size: .small),
             BoardWidget(kind: .moliboo, size: .small),
-            BoardWidget(kind: .molibooCare, size: .medium),
-            BoardWidget(kind: .countdown, size: .medium),
-            BoardWidget(kind: .stopwatch, size: .pill),
-            BoardWidget(kind: .connectNumber, size: .small),
-            BoardWidget(kind: .callsFavourites, size: .small)
+            BoardWidget(kind: .stopwatch, size: .pill)
         ])
     ])
 }
@@ -757,53 +821,114 @@ struct BoardStopwatchState: Codable, Equatable, Sendable {
     func total(at date: Date) -> TimeInterval { elapsed + (started.map { date.timeIntervalSince($0) } ?? 0) }
 }
 
+/// Time in Modula as numbers, so the arithmetic is testable without a
+/// clock or a view. An active interval is split at every midnight it
+/// crosses: the old code banked the whole interval under the day it
+/// ended, so an evening that ran past midnight moved yesterday's
+/// minutes into today.
+enum BoardScreenTime {
+    /// The stored day key, unchanged from the first Board ("2026-12-14").
+    static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    }
+
+    /// Seconds per day key for one active interval. Empty when the
+    /// interval is empty or backwards (a clock change must not bank
+    /// negative minutes).
+    static func allocations(start: Date, end: Date, calendar: Calendar = .current) -> [String: TimeInterval] {
+        guard end > start else { return [:] }
+        var result: [String: TimeInterval] = [:]
+        var cursor = start
+        while cursor < end {
+            let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: cursor)) ?? end
+            let sliceEnd = min(end, midnight)
+            guard sliceEnd > cursor else { break }
+            result[dayKey(cursor, calendar: calendar), default: 0] += sliceEnd.timeIntervalSince(cursor)
+            cursor = sliceEnd
+        }
+        return result
+    }
+
+    /// Consecutive recorded days ending today, or yesterday when today
+    /// has not been recorded yet. Only days that were actually recorded
+    /// count — nothing is inferred from a total.
+    static func recordedStreak(days: Set<String>, today: Date, calendar: Calendar = .current) -> Int {
+        var cursor = calendar.startOfDay(for: today)
+        if !days.contains(dayKey(cursor, calendar: calendar)) {
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
+            cursor = yesterday
+        }
+        var count = 0
+        while days.contains(dayKey(cursor, calendar: calendar)) {
+            count += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = previous
+        }
+        return count
+    }
+
+    /// The newest `limit` day keys. Keys are unpadded ("2026-9-3"), so
+    /// they are ordered by their numbers, never as strings.
+    static func trimmed(_ days: Set<String>, limit: Int) -> [String] {
+        func numbers(_ key: String) -> [Int] { key.split(separator: "-").map { Int($0) ?? 0 } }
+        return Array(days.sorted { numbers($0).lexicographicallyPrecedes(numbers($1)) }.suffix(limit))
+    }
+
+    /// The last seven days, oldest first, each true only when that day
+    /// was recorded.
+    static func recordedWeek(days: Set<String>, today: Date, calendar: Calendar = .current) -> [(date: Date, recorded: Bool)] {
+        (0..<7).reversed().map { daysAgo in
+            let date = calendar.date(byAdding: .day, value: -daysAgo, to: calendar.startOfDay(for: today)) ?? today
+            return (date, days.contains(dayKey(date, calendar: calendar)))
+        }
+    }
+}
+
+/// What a data-backed tile may honestly show. Unloaded is not empty and
+/// failed is not zero: a tile that has not heard from the server yet
+/// says so, instead of the old confident "0 unread chats".
+enum BoardLoadPresentation: Equatable, Sendable {
+    case loading, failed, empty, content
+
+    static func resolve(loaded: Bool, failed: Bool, hasContent: Bool) -> BoardLoadPresentation {
+        if hasContent { return .content }
+        if failed { return .failed }
+        return loaded ? .empty : .loading
+    }
+}
+
 /// Persists the Board on this iPhone and tracks a light, local activity signal.
 @MainActor @Observable
 final class BoardStore {
     static let shared = BoardStore()
     private static let key = "board.layout.v1"
-    /// Set once the one-time Care/Drafts migration has run (see below).
-    private static let migratedWidgetsKey = "board.migratedWidgets.v1"
+    private let defaults: UserDefaults
+    private let calendar: Calendar
     private(set) var layout: BoardLayout
 
-    private init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
+    init(defaults: UserDefaults = .standard, calendar: Calendar = .current) {
+        self.defaults = defaults
+        self.calendar = calendar
+        if let data = defaults.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(BoardLayout.self, from: data), !saved.pages.isEmpty {
+            // Exactly as saved. The one-time Care/Drafts top-up that used
+            // to run here is gone: a person's Board is theirs, and new
+            // widgets are offered in the gallery, never inserted.
             layout = saved
-            migrateMissingWidgets()
         } else {
             layout = .default
         }
-    }
-
-    /// One-time: saved layouts predate the Care + Drafts widgets, so add them
-    /// once (Care beside the Moliboo widget, Drafts on the first page). Runs
-    /// exactly once per device — a user who removes them is never re-added.
-    private func migrateMissingWidgets() {
-        guard !UserDefaults.standard.bool(forKey: Self.migratedWidgetsKey) else { return }
-        UserDefaults.standard.set(true, forKey: Self.migratedWidgetsKey)
-        var changed = false
-        let kinds = layout.pages.flatMap(\.widgets).map(\.kind)
-        if !kinds.contains(.molibooCare) {
-            let widget = BoardWidget(kind: .molibooCare, size: .medium)
-            if let i = layout.pages.firstIndex(where: { $0.widgets.contains { $0.kind == .moliboo } }) {
-                layout.pages[i].widgets.append(widget)
-            } else if !layout.pages.isEmpty {
-                layout.pages[0].widgets.append(widget)
-            }
-            changed = true
+        if let data = defaults.data(forKey: Self.stopwatchKey),
+           let saved = try? JSONDecoder().decode([String: BoardStopwatchState].self, from: data) {
+            stopwatches = saved
         }
-        if !kinds.contains(.drafts), !layout.pages.isEmpty {
-            layout.pages[0].widgets.append(BoardWidget(kind: .drafts, size: .medium))
-            changed = true
-        }
-        if changed { save() }
     }
 
     private func save() {
         pendingSave?.cancel()
         pendingSave = nil
-        if let data = try? JSONEncoder().encode(layout) { UserDefaults.standard.set(data, forKey: Self.key) }
+        if let data = try? JSONEncoder().encode(layout) { defaults.set(data, forKey: Self.key) }
     }
 
     /// Speed: a live drag reorders on every slot crossing, and each step used to JSON-encode the whole Board
@@ -926,6 +1051,18 @@ final class BoardStore {
         // Find 31: Board reset (and the account-change purge, which resets
         // the Board first) ends every Focus Live Activity.
         FocusLiveActivityController.endAll()
+        // The in-memory leftovers go too, or they outlive the reset and
+        // the account purge alike: stopwatches for widgets that no longer
+        // exist (which the next stopwatch write would persist again), the
+        // Undo slot holding a removed widget's words, and the open
+        // screen-time interval, whose minutes belong to whoever was here
+        // before. The interval is dropped, never banked.
+        stopwatches = [:]
+        defaults.removeObject(forKey: Self.stopwatchKey)
+        lastRemoved = nil
+        checkpointTask?.cancel()
+        checkpointTask = nil
+        activeSince = nil
         mutate { $0 = .default }
     }
 
@@ -935,11 +1072,7 @@ final class BoardStore {
     // MARK: Stopwatches (model state, so edit mode / page swipes / relaunch don't reset them)
 
     private static let stopwatchKey = "board.stopwatch.v1"
-    private(set) var stopwatches: [String: BoardStopwatchState] = {
-        guard let data = UserDefaults.standard.data(forKey: BoardStore.stopwatchKey),
-              let saved = try? JSONDecoder().decode([String: BoardStopwatchState].self, from: data) else { return [:] }
-        return saved
-    }()
+    private(set) var stopwatches: [String: BoardStopwatchState] = [:]
 
     func stopwatch(_ id: String) -> BoardStopwatchState { stopwatches[id] ?? BoardStopwatchState() }
 
@@ -951,51 +1084,121 @@ final class BoardStore {
             let base = entry.key.hasPrefix("focus.") ? String(entry.key.dropFirst(6)) : entry.key
             return live.contains(base) || entry.key == id
         }
-        if let data = try? JSONEncoder().encode(stopwatches) { UserDefaults.standard.set(data, forKey: Self.stopwatchKey) }
+        if let data = try? JSONEncoder().encode(stopwatches) { defaults.set(data, forKey: Self.stopwatchKey) }
     }
 
-    // MARK: Local activity (minutes in Modula today) and day streak
+    // MARK: Time in Modula and the day streak
+    //
+    // Driven by the app's scene phase (`AppEnvironment.handleScenePhase`,
+    // plus once at launch), never by the Board being on screen. The old
+    // tracking lived in `BoardView`: leaving the Board left no store
+    // listening, coming back reset the open interval, and backgrounding
+    // from anywhere else banked nothing — which is how a day in the app
+    // read "0 min" in Andrei's video.
 
-    private var activeSince: Date?
+    private(set) var activeSince: Date?
+    @ObservationIgnored private var checkpointTask: Task<Void, Never>?
 
-    func appBecameActive() {
-        activeSince = Date()
-        let defaults = UserDefaults.standard
-        let today = Self.dayKey(Date())
+    /// Idempotent: a second "active" (launch, then the scene phase) must
+    /// not restart the interval and lose the minutes already open.
+    func appBecameActive(now: Date = Date()) {
+        recordDay(now)
+        guard activeSince == nil else { return }
+        activeSince = now
+        checkpointTask?.cancel()
+        checkpointTask = Task { @MainActor [weak self] in
+            // Bank once a minute while active, so a kill, a crash or a
+            // flat battery loses at most a minute, and midnight is
+            // recorded even when the app never leaves the foreground.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled, let self, self.activeSince != nil else { return }
+                self.checkpoint()
+            }
+        }
+    }
+
+    func appResigned(now: Date = Date()) {
+        flush()
+        checkpointTask?.cancel()
+        checkpointTask = nil
+        bank(until: now)
+        activeSince = nil
+    }
+
+    /// Banks the open interval and opens a fresh one at `now`.
+    func checkpoint(now: Date = Date()) {
+        guard activeSince != nil else { return }
+        bank(until: now)
+        activeSince = now
+        recordDay(now)
+    }
+
+    private func bank(until now: Date) {
+        guard let since = activeSince else { return }
+        for (day, seconds) in BoardScreenTime.allocations(start: since, end: now, calendar: calendar) {
+            let key = "board.activity.\(day)"
+            defaults.set(defaults.double(forKey: key) + seconds, forKey: key)
+        }
+    }
+
+    /// Records today as a day Modula was opened, and keeps the legacy
+    /// count/last pair moving so a streak built before days were recorded
+    /// is not thrown away. The weekday strip reads the recorded days
+    /// only; the count alone never lights a weekday.
+    private func recordDay(_ now: Date) {
+        let today = BoardScreenTime.dayKey(now, calendar: calendar)
+        var days = recordedDays
+        if days.insert(today).inserted {
+            // Bounded: two years of day keys is plenty for a streak and
+            // a week strip.
+            defaults.set(BoardScreenTime.trimmed(days, limit: 730), forKey: Self.recordedDaysKey)
+        }
         let last = defaults.string(forKey: "board.streak.last")
         if last != today {
-            let yesterday = Self.dayKey(Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date())
-            let streak = last == yesterday ? defaults.integer(forKey: "board.streak.count") + 1 : 1
-            defaults.set(streak, forKey: "board.streak.count")
+            let yesterday = calendar.date(byAdding: .day, value: -1, to: now)
+                .map { BoardScreenTime.dayKey($0, calendar: calendar) }
+            let count = last == yesterday ? defaults.integer(forKey: "board.streak.count") + 1 : 1
+            defaults.set(count, forKey: "board.streak.count")
             defaults.set(today, forKey: "board.streak.last")
         }
     }
 
-    func appResigned() {
-        flush()
-        guard let since = activeSince else { return }
-        activeSince = nil
-        let key = "board.activity.\(Self.dayKey(Date()))"
-        UserDefaults.standard.set(UserDefaults.standard.double(forKey: key) + Date().timeIntervalSince(since), forKey: key)
-    }
+    private static let recordedDaysKey = "board.streak.days.v1"
 
-    func minutesToday() -> Int {
-        let stored = UserDefaults.standard.double(forKey: "board.activity.\(Self.dayKey(Date()))")
-        let live = activeSince.map { Date().timeIntervalSince($0) } ?? 0
+    var recordedDays: Set<String> { Set(defaults.stringArray(forKey: Self.recordedDaysKey) ?? []) }
+
+    func minutesToday(now: Date = Date()) -> Int { minutes(daysAgo: 0, now: now) }
+
+    func minutes(daysAgo: Int, now: Date = Date()) -> Int {
+        let day = calendar.date(byAdding: .day, value: -daysAgo, to: now) ?? now
+        let key = BoardScreenTime.dayKey(day, calendar: calendar)
+        let stored = defaults.double(forKey: "board.activity.\(key)")
+        let live = activeSince.map {
+            BoardScreenTime.allocations(start: $0, end: now, calendar: calendar)[key] ?? 0
+        } ?? 0
         return Int((stored + live) / 60)
     }
 
-    func minutes(daysAgo: Int) -> Int {
-        let day = Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date()) ?? Date()
-        if daysAgo == 0 { return minutesToday() }
-        return Int(UserDefaults.standard.double(forKey: "board.activity.\(Self.dayKey(day))") / 60)
+    /// Days in a row, from the recorded days when there are any beyond
+    /// the legacy count's reach, else the legacy count itself. Zero when
+    /// nothing was ever recorded — never a flattering 1.
+    func streakCount(now: Date = Date()) -> Int {
+        max(BoardScreenTime.recordedStreak(days: recordedDays, today: now, calendar: calendar),
+            legacyStreak(now: now))
     }
 
-    var streak: Int { max(1, UserDefaults.standard.integer(forKey: "board.streak.count")) }
+    var streak: Int { streakCount() }
 
-    private static func dayKey(_ date: Date) -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
-        return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    /// The pre-recorded-days count, only while it is still current: its
+    /// last day must be today or yesterday, or the run is over.
+    private func legacyStreak(now: Date) -> Int {
+        guard let last = defaults.string(forKey: "board.streak.last") else { return 0 }
+        let today = BoardScreenTime.dayKey(now, calendar: calendar)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: now)
+            .map { BoardScreenTime.dayKey($0, calendar: calendar) }
+        guard last == today || last == yesterday else { return 0 }
+        return defaults.integer(forKey: "board.streak.count")
     }
 }
 
@@ -1355,6 +1558,59 @@ struct BoardFaceHeader: View {
     }
 }
 
+/// The honest in-between states every data-backed tile shares: still
+/// loading, could not load, nothing there, or paused. One face, so no
+/// widget invents its own way of saying "I do not know yet".
+struct BoardStatusFace: View {
+    let size: BoardWidgetSize
+    let title: String
+    let symbol: String
+    let message: String
+    var isLoading = false
+
+    var body: some View {
+        Group {
+            switch BoardFamily(size) {
+            case .inline:
+                HStack(spacing: 10) {
+                    Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(title).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                    Spacer(minLength: 4)
+                    if isLoading { ProgressView().controlSize(.small) }
+                    Text(message).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                }
+                .padding(.horizontal, 24)
+            case .round:
+                VStack(spacing: 6) {
+                    if isLoading { ProgressView() } else {
+                        Image(systemName: symbol).font(.system(size: 24, weight: .semibold)).foregroundStyle(.secondary)
+                    }
+                    Text(message).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).minimumScaleFactor(0.6)
+                }
+                .padding(28)
+            default:
+                VStack(alignment: .leading, spacing: 10) {
+                    BoardFaceHeader(title: title, symbol: symbol)
+                    Spacer(minLength: 0)
+                    if isLoading { ProgressView() }
+                    Text(message)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .padding(BoardMetrics.padding)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title). \(message)")
+    }
+}
+
 /// One widget's face.
 struct BoardWidgetView: View {
     let widget: BoardWidget
@@ -1367,10 +1623,17 @@ struct BoardWidgetView: View {
 
     var body: some View {
         Group {
+            if shownKind.pausesWhileActing, app?.actingActor.isActingAsNonPrimary == true {
+                // The stores behind these tiles are not acting-aware, so
+                // showing them would show the main account's private data
+                // under another identity's name. Paused, and said plainly.
+                BoardStatusFace(size: size, title: shownKind.title, symbol: "pause.circle",
+                                message: "Paused while you're acting as another identity.")
+            } else {
             switch shownKind {
             case .clock: BoardClockFace(style: widget.setting("style", "analog"), size: size, showsSeconds: widget.setting("seconds", "on") == "on")
             case .worldClock: BoardWorldClock(size: size, zones: widget.setting("zones", "Europe/London,America/New_York,Asia/Tokyo"))
-            case .activity: BoardActivityFace(size: size)
+            case .activity: BoardActivityFace(size: size, goal: Int(widget.setting("goal", "30")) ?? 30)
             case .today: BoardTodayFace(size: size)
             case .notes: BoardNotesFace(size: size, text: widget.setting("text", ""))
             case .battery: BoardBatteryFace(size: size)
@@ -1379,10 +1642,10 @@ struct BoardWidgetView: View {
             case .streak: BoardStreakFace(size: size)
             case .quickActions: BoardQuickActions(size: size)
             case .modules: BoardModulesFace(size: size)
-            case .countdown: BoardCountdownFace(size: size, title: widget.setting("title", "Weekend"), target: widget.setting("date", ""))
+            case .countdown: BoardCountdownFace(size: size, title: widget.setting("title", ""), target: widget.setting("date", ""))
             case .stopwatch: BoardStopwatchFace(size: size, widgetID: widget.id)
             case .callsFavourites: BoardFavouritesFace(size: size)
-            case .connectNumber: BoardConnectFace(size: size)
+            case .connectNumber: BoardGatedFace(kind: shownKind, size: size)
             case .focus: BoardFocusFace(size: size, widgetID: widget.id, minutes: Int(widget.setting("minutes", "25")) ?? 25)
             case .decide: BoardDecideFace(size: size, mode: widget.setting("mode", "coin"))
             case .quote: BoardQuoteFace(size: size)
@@ -1414,6 +1677,12 @@ struct BoardWidgetView: View {
             case .photos: BoardMemoriesFace(size: size)
             case .nowPlaying: BoardNowPlayingFace(size: size)
             case .weather: BoardGatedFace(kind: shownKind, size: size)
+            case .notifications: BoardNotificationsFace(size: size)
+            case .inMail: BoardInMailFace(size: size)
+            case .scheduled: BoardScheduledFace(size: size)
+            case .recents: BoardRecentsFace(size: size)
+            case .stories: BoardStoriesFace(size: size)
+            }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1657,12 +1926,21 @@ struct BoardWorldClock: View {
 
 struct BoardActivityFace: View {
     let size: BoardWidgetSize
-    private let goal = 30
+    /// Minutes a day, chosen in the widget's settings. It used to be a
+    /// hard-coded 30 nobody had agreed to.
+    var goal = 30
 
     var body: some View {
+        // Ticks with the clock: the old face read the store once and
+        // then sat at whatever it first showed.
+        TimelineView(.everyMinute) { context in content(now: context.date) }
+    }
+
+    private func content(now: Date) -> some View {
         let store = BoardStore.shared
-        let today = store.minutesToday()
-        let week = (0..<7).reversed().map { store.minutes(daysAgo: $0) }
+        let goal = max(1, self.goal)
+        let today = store.minutesToday(now: now)
+        let week = (0..<7).reversed().map { store.minutes(daysAgo: $0, now: now) }
         let peak = max(goal, week.max() ?? 1)
         let progress = min(1, Double(today) / Double(goal))
         Group {
@@ -1687,7 +1965,7 @@ struct BoardActivityFace: View {
                 .padding(22)
             case .square:
                 VStack(alignment: .leading, spacing: 6) {
-                    BoardFaceHeader(title: "Activity", symbol: "chart.bar.fill")
+                    BoardFaceHeader(title: "Time in Modula", symbol: "chart.bar.fill")
                     Spacer(minLength: 0)
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text("\(today)").font(.system(size: 44, weight: .bold, design: .rounded)).monospacedDigit()
@@ -1698,7 +1976,7 @@ struct BoardActivityFace: View {
                 .padding(BoardMetrics.padding)
             case .wide, .big, .tall:
                 VStack(alignment: .leading, spacing: 10) {
-                    BoardFaceHeader(title: "Activity", symbol: "chart.bar.fill", trailing: "Goal \(goal) min")
+                    BoardFaceHeader(title: "Time in Modula", symbol: "chart.bar.fill", trailing: "Goal \(goal) min")
                     HStack(alignment: .bottom, spacing: 16) {
                         VStack(alignment: .leading, spacing: 0) {
                             Text("\(today)").font(.system(size: 52, weight: .bold, design: .rounded)).monospacedDigit()
@@ -1723,7 +2001,7 @@ struct BoardActivityFace: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Activity: \(today) minutes in Modula today")
+        .accessibilityLabel("Time in Modula: \(today) minutes today")
     }
 
     private func ring(_ progress: Double, line: CGFloat) -> some View {
@@ -1768,7 +2046,10 @@ struct BoardStreakFace: View {
     @State private var milestone = 0
 
     var body: some View {
-        let streak = max(BoardStore.shared.streak, MascotProgressStore.shared.streak)
+        // This iPhone's recorded days only. The Moliboo's own streak is
+        // a different run and lives on Moliboo Care; taking the larger
+        // of the two claimed days neither had recorded.
+        let streak = BoardStore.shared.streak
         content(streak)
             .modulaBurst(trigger: milestone, style: BoardFamily(size) == .round ? .stars : .confetti)
             .task(id: streak) {
@@ -1792,16 +2073,25 @@ struct BoardStreakFace: View {
                     Text(streak == 1 ? "day" : "days").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    ForEach(0..<7, id: \.self) { i in
-                        let lit = (6 - i) < streak
-                        let day = Calendar.current.date(byAdding: .day, value: i - 6, to: Date()) ?? Date()
-                        VStack(spacing: 4) {
-                            Image(systemName: lit ? "flame.fill" : "circle").font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(lit ? Color.orange : Color.primary.opacity(0.25))
-                            Text(day, format: .dateTime.weekday(.narrow)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                // A weekday lights only when that day was recorded. The
+                // old strip inferred the week from the total, so a count
+                // of five always drew five flames ending today whether
+                // or not those days ever happened. With no recorded days
+                // yet there is no strip at all, only the count.
+                let recorded = BoardStore.shared.recordedDays
+                if recorded.isEmpty {
+                    Text("Days you open Modula will show here.")
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 8) {
+                        ForEach(Array(BoardScreenTime.recordedWeek(days: recorded, today: Date()).enumerated()), id: \.offset) { _, day in
+                            VStack(spacing: 4) {
+                                Image(systemName: day.recorded ? "flame.fill" : "circle").font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(day.recorded ? Color.orange : Color.primary.opacity(0.25))
+                                Text(day.date, format: .dateTime.weekday(.narrow)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
                     }
                 }
             }
@@ -1936,7 +2226,7 @@ struct BoardNotesFace: View {
 
     var body: some View {
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let shown = empty ? "Tap Edit, then this note, to write something." : text
+        let shown = empty ? "Tap to write something." : text
         VStack(alignment: .leading, spacing: 8) {
             BoardFaceHeader(title: "Note", symbol: "note.text")
             Text(shown)
@@ -1952,16 +2242,39 @@ struct BoardNotesFace: View {
     }
 }
 
+/// Your Moliboo — the Genesis resident, by name, from the same centre
+/// Moliboo Care reads. This tile used to draw a generic empty-state
+/// mascot and call it your companion; an unresolved resident now says
+/// so honestly and shows no being at all.
 struct BoardMolibooFace: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppEnvironment.self) private var app: AppEnvironment?
     let size: BoardWidgetSize
     @State private var pets = 0
     @State private var bounce = false
     @State private var reaction: String?
     private static let reactions = ["Hehe!", "More pats!", "♥", "Yay!", "That tickles!", "Best day!"]
 
+    private var residentState: MolibooResidentState { MolibooResidentCenter.shared.state }
+
     var body: some View {
-        face
+        Group {
+            if let companion = residentState.companion {
+                pettable(companion)
+            } else {
+                BoardStatusFace(size: size, title: "Moliboo", symbol: "pawprint.fill",
+                                message: residentState.unresolvedTitle ?? "Your Moliboo",
+                                isLoading: residentState == .loading)
+            }
+        }
+        .task {
+            guard let app else { return }
+            await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId)
+        }
+    }
+
+    private func pettable(_ companion: MolibooGenesisCompanion) -> some View {
+        face(companion)
             .scaleEffect(bounce ? 1.08 : 1, anchor: .bottom)
             .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.42), value: bounce)
             .overlay(alignment: .top) {
@@ -1977,7 +2290,7 @@ struct BoardMolibooFace: View {
                 }
             }
             .contentShape(Rectangle())
-            // Pet Moliboo: a 2D bounce, a haptic and a little speech bubble.
+            // Pet your Moliboo: a bounce, a haptic and a little speech bubble.
             .onTapGesture {
                 pets += 1
                 bounce = true
@@ -1992,35 +2305,42 @@ struct BoardMolibooFace: View {
                     if pets == count { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { reaction = nil } }
                 }
             }
-            .accessibilityAction(named: "Pet Moliboo") { pets += 1; HapticEngine.shared.play(.lightImpact) }
-            // Round 8: 2D hearts float up with every pat (haptic already played above).
+            .accessibilityAction(named: "Pet \(companion.displayName)") { pets += 1; HapticEngine.shared.play(.lightImpact) }
             .modulaBurst(trigger: pets, style: .hearts, colors: ModulaBurstPalette.hearts, haptic: false)
     }
 
     @ViewBuilder
-    private var face: some View {
+    private func face(_ companion: MolibooGenesisCompanion) -> some View {
         let hour = Calendar.current.component(.hour, from: Date())
         let line = HomeMolibooGreeting.mood(hour: hour, streak: MascotProgressStore.shared.streak)
         switch BoardFamily(size) {
-        // Round 19: figure sizes now fit their tiles. MolibooEmptyArt lays out about 2.6× `size` wide and
-        // 2× tall, so the old 84 / 112 / 150 overflowed and pushed the line of text out of the tile.
-        case .round, .inline:
-            MolibooEmptyArt(mood: .happy, size: size == .pill ? 30 : 64)
+        case .round:
+            figure(companion, 124)
+        case .inline:
+            HStack(spacing: 12) {
+                figure(companion, 58)
+                Text(companion.displayName).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 22)
         case .square:
             VStack(spacing: 4) {
-                MolibooEmptyArt(mood: .happy, size: 44)
-                Text(line).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.6)
+                figure(companion, 98)
+                Text(companion.displayName).font(.system(size: 15, weight: .bold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                Text(line).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).minimumScaleFactor(0.6)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(12)
         case .wide:
-            HStack(spacing: 10) {
-                MolibooEmptyArt(mood: .happy, size: 56)
+            HStack(spacing: 14) {
+                figure(companion, 132)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Moliboo").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(line).font(.system(size: 17, weight: .semibold)).minimumScaleFactor(0.6)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(companion.displayName).font(.system(size: 19, weight: .bold, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                    Text(line).font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
+                        .minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
@@ -2028,83 +2348,73 @@ struct BoardMolibooFace: View {
         case .big, .tall:
             VStack(spacing: 10) {
                 Spacer(minLength: 0)
-                MolibooEmptyArt(mood: .happy, size: size == .tall ? 64 : 96)
-                Text(line).font(.system(size: 19, weight: .semibold)).multilineTextAlignment(.center).minimumScaleFactor(0.6)
+                figure(companion, size == .tall ? 140 : 210)
+                Text(companion.displayName).font(.system(size: 22, weight: .bold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                Text(line).font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).minimumScaleFactor(0.6)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(MascotProgressStore.shared.streak)-day streak").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
             .padding(BoardMetrics.padding)
         }
     }
-}
 
-struct BoardConnectFace: View {
-    let size: BoardWidgetSize
-    var body: some View {
-        let raw = ModulaNumberStore.shared.number
-        let shown = raw.count > 4 ? String(raw.prefix(4)) + " " + String(raw.dropFirst(4)) : raw
-        switch BoardFamily(size) {
-        case .inline:
-            HStack(spacing: 12) {
-                ModulaConnectMark(size: 34, animated: false)
-                Text(shown.isEmpty ? "Modula Number" : shown).font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 22)
-        case .round:
-            VStack(spacing: 6) {
-                ModulaConnectMark(size: 48, animated: false)
-                Text("Connect").font(.system(size: 14, weight: .semibold))
-            }
-        default:
-            // Round 19: the number keeps its full line height (it was clipped at the bottom of small tiles).
-            VStack(alignment: .leading, spacing: 2) {
-                ModulaConnectMark(size: size == .small ? 30 : 36, animated: false)
-                Spacer(minLength: 4)
-                Text("Modula Number").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                    .minimumScaleFactor(0.7)
-                Text(shown.isEmpty ? "Get yours" : shown).font(.system(size: size == .small ? 22 : 30, weight: .bold, design: .rounded))
-                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.45)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 2)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .padding(.horizontal, BoardMetrics.padding)
-            .padding(.top, BoardMetrics.padding)
-            .padding(.bottom, BoardMetrics.padding - 2)
+    @ViewBuilder
+    private func figure(_ companion: MolibooGenesisCompanion, _ height: CGFloat) -> some View {
+        if let dna = companion.dna {
+            MolibooGenesisDNAFigure(dna: dna, size: height)
+        } else {
+            Image(systemName: "pawprint.fill").font(.system(size: height * 0.4)).foregroundStyle(.secondary)
+                .frame(height: height)
         }
     }
 }
 
+/// A tile somebody already has whose data source does not exist. Not
+/// "coming soon" — nothing is promised — and never an invented forecast
+/// or a locally made-up Modula Number. It says what is missing and how
+/// to take it off the Board; tapping it opens its settings, where
+/// Remove Widget is.
 struct BoardGatedFace: View {
     let kind: BoardWidgetKind
     let size: BoardWidgetSize
+
+    private var reason: String {
+        switch kind {
+        case .weather: "Modula has no weather service, so there is no forecast to show."
+        case .connectNumber: "No Modula Number has been issued to you, so there is no number to show."
+        default: "This widget has no data source."
+        }
+    }
+
     var body: some View {
         Group {
             if size == .pill {
                 HStack(spacing: 10) {
-                    Image(systemName: kind.symbol).font(.system(size: 20, weight: .semibold))
-                    Text(kind.title).font(.system(size: 17, weight: .semibold))
+                    Image(systemName: kind.symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(kind.title).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                     Spacer(minLength: 0)
-                    Text("Coming soon").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+                    Text("Not available").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 24)
             } else {
                 VStack(spacing: 8) {
-                    Image(systemName: kind.symbol).font(.system(size: size == .small || size == .circle ? 30 : 44, weight: .semibold))
-                        .symbolRenderingMode(.multicolor)
-                        // Find 109: "coming soon" is not an ongoing state;
-                        // a board of these must not pulse forever.
-                    Text(kind.title).font(.system(size: 16, weight: .semibold))
-                    Text("Coming soon").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    // Find 109: not an ongoing state, so nothing pulses.
+                    Image(systemName: kind.symbol).font(.system(size: size == .small || size == .circle ? 28 : 40, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(kind.title).font(.system(size: 16, weight: .semibold)).multilineTextAlignment(.center)
+                    Text(reason).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).minimumScaleFactor(0.7)
+                    if size != .circle {
+                        Text("Tap to remove it.").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    }
                 }
-                .padding(BoardMetrics.padding)
+                .padding(size == .circle ? 30 : BoardMetrics.padding)
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(kind.title), coming soon")
+        .accessibilityLabel("\(kind.title), not available. \(reason) Tap to remove it.")
     }
 }
 
@@ -2183,31 +2493,67 @@ struct BoardMessagesFace: View {
     @Environment(AppEnvironment.self) private var app: AppEnvironment?
 
     var body: some View {
-        let unread = app?.messaging.accountUnreadCount ?? 0
-        let all = app?.messaging.visibleConversations ?? []
+        Group { content }
+            .task { await app?.messaging.loadInboxIfNeeded() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        let store = app?.messaging
+        let all = store?.boardConversations ?? []
+        let state = store?.conversationState ?? .idle
+        let presentation = BoardLoadPresentation.resolve(
+            loaded: state == .loaded,
+            failed: { if case .failed = state { return true }; return false }(),
+            hasContent: !all.isEmpty)
+        switch presentation {
+        case .loading:
+            BoardStatusFace(size: size, title: "Messages", symbol: "bubble.left.and.bubble.right.fill",
+                            message: "Loading your chats…", isLoading: true)
+        case .failed:
+            BoardStatusFace(size: size, title: "Messages", symbol: "bubble.left.and.bubble.right.fill",
+                            message: "Couldn't load your chats.")
+        case .empty:
+            BoardStatusFace(size: size, title: "Messages", symbol: "bubble.left.and.bubble.right.fill",
+                            message: "No chats yet.")
+        case .content:
+            chats(all, unread: store?.accountUnreadCount)
+        }
+    }
+
+    @ViewBuilder
+    private func chats(_ all: [Conversation], unread: Int?) -> some View {
         switch BoardFamily(size) {
         case .inline, .round, .square:
-            BoardMetricFace(size: size, value: "\(unread)", label: unread == 1 ? "unread chat" : "unread chats", symbol: "bubble.left.and.bubble.right.fill")
+            // The server's unread total, or a dash when it has not
+            // answered — never a zero summed from the rows on screen.
+            BoardMetricFace(size: size, value: unread.map { "\($0)" } ?? "—",
+                            label: "unread",
+                            symbol: "bubble.left.and.bubble.right.fill")
         case .wide, .big, .tall:
             let recent = Array(all.prefix(size == .medium ? 2 : 6))
             VStack(alignment: .leading, spacing: 10) {
-                BoardFaceHeader(title: "Messages", symbol: "bubble.left.and.bubble.right.fill", trailing: unread > 0 ? "\(unread) unread" : nil)
-                if recent.isEmpty {
-                    Spacer(minLength: 0)
-                    HStack { Spacer(); Label("All caught up", systemImage: "checkmark.circle").font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary); Spacer() }
-                    Spacer(minLength: 0)
-                } else {
-                    ForEach(recent) { c in
+                BoardFaceHeader(title: "Messages", symbol: "bubble.left.and.bubble.right.fill",
+                                trailing: (unread ?? 0) > 0 ? "\(unread ?? 0) unread" : nil)
+                ForEach(recent) { c in
+                    Button {
+                        app?.navigation.push(.messages(.conversation(c.id)))
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
                         HStack(spacing: 10) {
                             let p = c.participants.first
                             ModulaAvatar(initials: p?.initials ?? "?", url: p?.avatarURL, size: 36, name: c.title)
-                            Text(c.title).font(.system(size: 15, weight: c.isUnread ? .bold : .medium)).lineLimit(2).minimumScaleFactor(0.8)
+                            Text(c.title).font(.system(size: 15, weight: c.isUnread ? .bold : .medium))
+                                .foregroundStyle(.primary).lineLimit(2).minimumScaleFactor(0.8)
                             Spacer(minLength: 4)
                             if c.isUnread { Circle().fill(Color.primary).frame(width: 8, height: 8) }
                         }
+                        .contentShape(Rectangle())
                     }
-                    Spacer(minLength: 0)
+                    .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
+                    .accessibilityLabel(c.isUnread ? "\(c.title), unread" : c.title)
                 }
+                Spacer(minLength: 0)
             }
             .padding(BoardMetrics.padding)
         }
@@ -2219,8 +2565,41 @@ struct BoardModulesFace: View {
     @Environment(AppEnvironment.self) private var app: AppEnvironment?
 
     var body: some View {
-        let ids = app?.catalogue.installedIDs ?? []
-        let products = (app?.catalogue.products ?? []).filter { ids.contains($0.moduleId) }
+        Group { content }
+            .task {
+                // `installationsLoaded` is the only thing that can back a
+                // count; the catalogue alone landing cannot.
+                guard let app, !app.catalogue.installationsLoaded else { return }
+                await app.catalogue.load()
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        let catalogue = app?.catalogue
+        let ids = catalogue?.installedIDs ?? []
+        let products = (catalogue?.products ?? []).filter { ids.contains($0.moduleId) }
+        let presentation = BoardLoadPresentation.resolve(
+            loaded: catalogue?.installationsLoaded == true,
+            failed: catalogue?.error != nil && catalogue?.loading != true,
+            hasContent: catalogue?.installationsLoaded == true && !ids.isEmpty)
+        switch presentation {
+        case .loading:
+            BoardStatusFace(size: size, title: "Modules", symbol: "shippingbox.fill",
+                            message: "Loading your modules…", isLoading: true)
+        case .failed:
+            BoardStatusFace(size: size, title: "Modules", symbol: "shippingbox.fill",
+                            message: "Couldn't load your modules.")
+        case .empty:
+            BoardStatusFace(size: size, title: "Modules", symbol: "shippingbox.fill",
+                            message: "Nothing installed yet. Tap to open Product Hub.")
+        case .content:
+            installed(ids: ids, products: products)
+        }
+    }
+
+    @ViewBuilder
+    private func installed(ids: Set<String>, products: [CatalogueProduct]) -> some View {
         switch BoardFamily(size) {
         case .inline, .round, .square:
             BoardMetricFace(size: size, value: "\(ids.count)", label: ids.count == 1 ? "module" : "modules", symbol: "shippingbox.fill")
@@ -2228,8 +2607,11 @@ struct BoardModulesFace: View {
             VStack(alignment: .leading, spacing: 12) {
                 BoardFaceHeader(title: "Modules", symbol: "shippingbox.fill", trailing: "\(ids.count) installed")
                 if products.isEmpty {
+                    // Installed, but the catalogue did not describe them:
+                    // say that, rather than "install modules".
                     Spacer(minLength: 0)
-                    Text("Install modules from Product Hub.").font(.system(size: 15)).foregroundStyle(.secondary)
+                    Text("Your installed modules couldn't be listed. Tap to open Product Hub.")
+                        .font(.system(size: 15)).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                 } else {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
@@ -2382,6 +2764,9 @@ struct BoardFavouritesFace: View {
                 }
             }
         }
+        // Favourites are conversation ids; without the inbox loaded they
+        // resolve to nobody and the tile claimed there were none.
+        .task { await app?.messaging.loadInboxIfNeeded() }
     }
 
     private func avatar(_ c: CallsContact, _ d: CGFloat, labelled: Bool) -> some View {
@@ -2405,13 +2790,27 @@ struct BoardCountdownFace: View {
     let title: String
     let target: String
 
-    private var targetDate: Date {
-        if let d = BoardISO.date(target) { return d }
-        let cal = Calendar.current
-        return cal.nextDate(after: Date(), matching: DateComponents(weekday: 7), matchingPolicy: .nextTime) ?? Date()
+    /// Nil until a date is chosen. The old face quietly counted down to
+    /// Saturday and called it "Weekend", which is a different widget.
+    private var targetDate: Date? { BoardISO.date(target) }
+
+    private var shownTitle: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Countdown" : trimmed
     }
 
     var body: some View {
+        Group {
+            if let targetDate {
+                counting(to: targetDate)
+            } else {
+                BoardStatusFace(size: size, title: "Countdown", symbol: "hourglass",
+                                message: "Tap to choose a date.")
+            }
+        }
+    }
+
+    private func counting(to targetDate: Date) -> some View {
         TimelineView(.periodic(from: .now, by: 60)) { ctx in
             let cal = Calendar.current
             let days = max(0, cal.dateComponents([.day], from: cal.startOfDay(for: ctx.date), to: cal.startOfDay(for: targetDate)).day ?? 0)
@@ -2420,7 +2819,7 @@ struct BoardCountdownFace: View {
             case .inline:
                 HStack(spacing: 10) {
                     Image(systemName: "hourglass").font(.system(size: 18, weight: .semibold))
-                    Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(shownTitle).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                     Spacer(minLength: 4)
                     Text("\(days)").font(.system(size: 26, weight: .bold, design: .rounded)).monospacedDigit()
                     Text(unit).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
@@ -2430,11 +2829,11 @@ struct BoardCountdownFace: View {
                 VStack(spacing: 0) {
                     Text("\(days)").font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit()
                     Text(unit).font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 30)
+                    Text(shownTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 30)
                 }
             default:
                 VStack(alignment: .leading, spacing: 2) {
-                    BoardFaceHeader(title: title, symbol: "hourglass")
+                    BoardFaceHeader(title: shownTitle, symbol: "hourglass")
                     Spacer(minLength: 0)
                     Text("\(days)").font(.system(size: size == .small ? 56 : 72, weight: .bold, design: .rounded)).monospacedDigit()
                         .contentTransition(.numericText())
@@ -2554,7 +2953,6 @@ struct BoardView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.modulaPaletteSelection) private var paletteSelection
     private var store: BoardStore { BoardStore.shared }
@@ -2687,7 +3085,9 @@ struct BoardView: View {
         }
         .onAppear {
             if page >= store.layout.pages.count { page = 0 }
-            store.appBecameActive()
+            // Time in Modula is tracked by the app's scene phase, not by
+            // this view appearing: entering the Board used to restart
+            // the open interval and lose the day.
         }
         .overlay(alignment: .bottom) { undoPill }
         .task(id: store.lastRemoved?.widget.id) {
@@ -2699,9 +3099,6 @@ struct BoardView: View {
         }
         .onDisappear { store.flush(); store.clearUndo(); app.boardEdit.isEditing = false }
         .onChange(of: editing) { _, isEditing in app.boardEdit.isEditing = isEditing }
-        .onChange(of: phase) { _, p in
-            if p == .active { store.appBecameActive() } else if p == .background { store.appResigned() }
-        }
         .accessibilityIdentifier("board.root")
     }
 
@@ -2780,6 +3177,9 @@ struct BoardView: View {
                             dragID = nil
                             page = 0
                             withAnimation(reduceMotion ? nil : .spring) { store.reset() }
+                            // Reset drops the open interval; the app is in
+                            // front of the person, so a fresh one starts.
+                            store.appBecameActive()
                             offerLayoutUndo("Board reset", symbol: "arrow.counterclockwise", snapshot: before, page: previousPage)
                         }
                     } label: {
@@ -2999,15 +3399,26 @@ struct BoardView: View {
             return
         }
         HapticEngine.shared.play(.navigation)
+        // A paused tile opens its settings, not the main account's
+        // surface under another identity; a gated tile does the same,
+        // because Remove Widget is the only useful thing on it.
+        if widget.kind.isGated || (widget.kind.pausesWhileActing && app.actingActor.isActingAsNonPrimary) {
+            configuringID = BoardConfigTarget(id: widget.id)
+            return
+        }
         switch widget.kind {
         case .messages: app.navigation.push(.messages(.inbox))
         case .callsFavourites: app.navigation.push(.messages(.calls))
         case .modules: app.navigation.push(.productHub(.collection(.installed)))
-        case .connectNumber: app.navigation.open(.module(ConnectPreview.moduleID, localPath: nil))
         case .moliboo: app.navigation.push(.settings(.moliboo))
         case .molibooCare: app.navigation.push(.settings(.moliboo))
         case .drafts: resumeLatestDraft()
         case .trending: app.navigation.push(.discover(.topics))
+        case .notifications: app.navigation.open(.activity(.all))
+        case .inMail: app.navigation.push(.messages(.inMail(.inbox)))
+        case .scheduled: app.navigation.push(.drafts(.root))
+        case .stories: app.navigation.open(.stories(.root))
+        case .recents: break // its rows are the doors
         case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally: break
         case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase, .month, .weekend, .dayLeft, .weekNumber: break
         default: configuringID = BoardConfigTarget(id: widget.id)
@@ -3329,12 +3740,12 @@ struct BoardWidgetGallery: View {
     @State private var sizes: [BoardWidgetKind: BoardWidgetSize] = [:]
     @State private var query = ""
     @State private var added: BoardWidgetKind?
-    @State private var category: BoardWidgetCategory = .all
+    @State private var category: BoardWidgetCategory = .modula
     @Environment(\.accessibilityReduceMotion) private var galleryReduceMotion
 
     private var kinds: [BoardWidgetKind] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return BoardWidgetKind.allCases.filter {
+        return BoardWidgetKind.galleryOrder.filter {
             (category == .all || $0.category == category) && (q.isEmpty || $0.title.lowercased().contains(q) || $0.blurb.lowercased().contains(q))
         }
     }
@@ -3531,7 +3942,7 @@ struct BoardWidgetSettingsSheet: View {
                                 .frame(minHeight: 40)
                             }
                             Menu {
-                                ForEach(BoardWidgetKind.allCases.filter { !widget.kinds.contains($0) }) { kind in
+                                ForEach(BoardWidgetKind.galleryOrder.filter { !widget.kinds.contains($0) }) { kind in
                                     Button(kind.title, systemImage: kind.symbol) { var copy = widget; copy.stack.append(kind); store.update(copy) }
                                 }
                             } label: {
@@ -3590,12 +4001,24 @@ struct BoardWidgetSettingsSheet: View {
                     .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         case .countdown:
-            group("Countdown") {
-                TextField("Title", text: binding(widget, "title", "Weekend"))
+            group("Countdown", footer: BoardISO.date(widget.setting("date", "")) == nil
+                  ? "No date chosen yet, so the widget counts down to nothing." : nil) {
+                TextField("What are you counting down to?", text: binding(widget, "title", ""))
                     .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 DatePicker("Date", selection: Binding(get: {
                     BoardISO.date(widget.setting("date", "")) ?? Date().addingTimeInterval(86_400 * 7)
                 }, set: { d in set(widget, "date", BoardISO.formatter.string(from: d)) }), displayedComponents: .date)
+                if BoardISO.date(widget.setting("date", "")) == nil {
+                    Button("Count Down to This Date") {
+                        set(widget, "date", BoardISO.formatter.string(from: Date().addingTimeInterval(86_400 * 7)))
+                    }
+                    .buttonStyle(.modulaPrimary)
+                }
+            }
+        case .activity:
+            group("Daily goal", footer: "Minutes in Modula a day. Counted on this iPhone only, while the app is in front of you.") {
+                ModulaSegmentedControl(segments: ["15", "30", "60", "120"].map { .init(id: $0, title: "\($0) min") },
+                                       selection: binding(widget, "goal", "30"), accessibilityLabel: "Daily goal", identifier: { "board.activity.goal.\($0)" })
             }
         case .focus:
             group("Focus length") {
@@ -3665,7 +4088,9 @@ struct BoardWidgetSettingsSheet: View {
         default:
             if widget.kind.isGated {
                 group(widget.kind.title) {
-                    Text("This widget needs a data source that isn't switched on yet. It will fill in automatically when it is.")
+                    Text(widget.kind == .weather
+                         ? "Modula has no weather service, so this widget cannot show a forecast. It is no longer offered in the gallery; remove it below."
+                         : "No Modula Number has been issued to you, so there is no number to show. It is no longer offered in the gallery; remove it below.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -3695,14 +4120,43 @@ struct BoardWidgetSettingsSheet: View {
     }
 }
 
+/// What Home's Board rail shows, as numbers. Every size, from every
+/// page, in Board order: the old rail took small and circle widgets from
+/// the first page only, so a Board of medium widgets read "Set up your
+/// Board" in Andrei's video while the Board itself was full.
+enum BoardRailFacts {
+    static let height: CGFloat = 132
+    static let maximumWidth: CGFloat = 264
+
+    static func widgets(in layout: BoardLayout, limit: Int = 6) -> [BoardWidget] {
+        Array(layout.pages.flatMap(\.widgets).prefix(limit))
+    }
+
+    static func total(in layout: BoardLayout) -> Int {
+        layout.pages.reduce(0) { $0 + $1.widgets.count }
+    }
+
+    /// The design canvas fitted into the rail, never stretched: a medium
+    /// stays wide, a pill stays a pill, a large stays square.
+    static func frame(_ size: BoardWidgetSize) -> CGSize {
+        BoardPreviewGeometry.fitted(size, availableWidth: maximumWidth, maximumHeight: height)
+    }
+}
+
 /// Home strip: the first few Board widgets as a horizontal rail (Edit Home › Board).
 struct HomeBoardRail: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
-        let widgets = Array(BoardStore.shared.layout.pages.first?.widgets.filter { $0.size == .small || $0.size == .circle }.prefix(6) ?? [])
+        let layout = BoardStore.shared.layout
+        let widgets = BoardRailFacts.widgets(in: layout)
+        let total = BoardRailFacts.total(in: layout)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Board").font(.headline)
+                if total > 0 {
+                    Text(total == 1 ? "1 widget" : "\(total) widgets")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Open") { app.navigation.push(.board); HapticEngine.shared.play(.navigation) }
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
@@ -3710,9 +4164,20 @@ struct HomeBoardRail: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(widgets) { widget in
+                        let fitted = BoardRailFacts.frame(widget.size)
                         BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) { BoardWidgetView(widget: widget) }
-                            .frame(width: 132, height: 132)
+                            .frame(width: fitted.width, height: fitted.height)
+                            // A preview, not a second Board: the tile's own
+                            // buttons and gestures stay off, and any tap
+                            // opens the Board itself.
+                            .allowsHitTesting(false)
+                            .frame(height: BoardRailFacts.height)
+                            .contentShape(Rectangle())
                             .onTapGesture { app.navigation.push(.board) }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(widget.kind.title)
+                            .accessibilityHint("Opens the Board")
+                            .accessibilityAddTraits(.isButton)
                     }
                     if widgets.isEmpty {
                         Button { app.navigation.push(.board) } label: {
@@ -4247,7 +4712,9 @@ struct BoardDecideFace: View {
     }
 }
 
-/// The quote of the day (same list as the Home quote card).
+/// A short line for the day. The list is shared with the Home card, but
+/// no author is claimed here: those attributions were never verified,
+/// and several of them are the usual internet misattributions.
 struct BoardQuoteFace: View {
     let size: BoardWidgetSize
     var body: some View {
@@ -4263,12 +4730,11 @@ struct BoardQuoteFace: View {
             .padding(.horizontal, 22)
         default:
             VStack(alignment: .leading, spacing: 10) {
-                BoardFaceHeader(title: "Quote", symbol: "quote.opening")
+                BoardFaceHeader(title: "Daily line", symbol: "quote.opening")
                 Text(q.0)
                     .font(.system(size: size == .small ? 16 : size == .medium ? 19 : 26, weight: .semibold, design: .serif))
                     .minimumScaleFactor(0.55)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Text("— \(q.1)").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
             }
             .padding(BoardMetrics.padding)
         }
@@ -4931,28 +5397,30 @@ struct BoardPhotoFrameFace: View {
 // MARK: - Widget gallery categories
 
 enum BoardWidgetCategory: String, CaseIterable, Identifiable {
-    case all, time, productivity, wellbeing, people, fun
+    /// Modula first, and the gallery opens on it: the app's own surfaces
+    /// before clocks. "People" is gone — favourites, stories and trending
+    /// are Modula surfaces, not a separate drawer.
+    case modula, all, time, productivity, wellbeing, fun
     var id: String { rawValue }
     var title: String {
-        switch self { case .all: "All"; case .time: "Time"; case .productivity: "Productivity"; case .wellbeing: "Wellbeing"; case .people: "People"; case .fun: "Fun" }
+        switch self { case .modula: "Modula"; case .all: "All"; case .time: "Time"; case .productivity: "Productivity"; case .wellbeing: "Wellbeing"; case .fun: "Fun" }
     }
     var symbol: String {
-        switch self { case .all: "square.grid.2x2"; case .time: "clock"; case .productivity: "checklist"; case .wellbeing: "heart"; case .people: "person.2"; case .fun: "sparkles" }
+        switch self { case .modula: "square.grid.2x2.fill"; case .all: "square.grid.2x2"; case .time: "clock"; case .productivity: "checklist"; case .wellbeing: "heart"; case .fun: "sparkles" }
     }
 }
 
 extension BoardWidgetKind {
     var category: BoardWidgetCategory {
         switch self {
-        case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress: .time
-        case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts, .tally, .sticky: .productivity
-        case .nextEvent, .month, .weekend, .dayLeft, .weekNumber, .daysSince: .time
-        case .checklist: .productivity
-        case .dice, .moonPhase: .fun
-        case .activity, .streak, .breathe, .water, .habit, .mood: .wellbeing
-        case .messages, .callsFavourites, .connectNumber: .people
-        case .moliboo, .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather, .molibooCare: .fun
-        case .trending: .people
+        case .notifications, .messages, .inMail, .scheduled, .drafts, .modules,
+             .moliboo, .molibooCare, .stories, .recents, .trending,
+             .callsFavourites, .quickActions, .activity, .streak, .connectNumber: .modula
+        case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress,
+             .nextEvent, .month, .weekend, .dayLeft, .weekNumber, .daysSince: .time
+        case .notes, .focus, .calculator, .converter, .battery, .tally, .sticky, .checklist: .productivity
+        case .breathe, .water, .habit, .mood: .wellbeing
+        case .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather, .dice, .moonPhase: .fun
         }
     }
 }

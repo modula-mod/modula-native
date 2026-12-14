@@ -503,8 +503,10 @@ struct BoardWallpaperPicker: View {
 /// every gallery render); "On Board" counts how many of a kind your Board already has.
 enum BoardGalleryFacts {
     @MainActor static let categoryCounts: [BoardWidgetCategory: Int] = {
-        var counts: [BoardWidgetCategory: Int] = [.all: BoardWidgetKind.allCases.count]
-        for kind in BoardWidgetKind.allCases { counts[kind.category, default: 0] += 1 }
+        // The gallery's own list, so a chip never counts a gated widget
+        // the list does not offer.
+        var counts: [BoardWidgetCategory: Int] = [.all: BoardWidgetKind.galleryOrder.count]
+        for kind in BoardWidgetKind.galleryOrder { counts[kind.category, default: 0] += 1 }
         return counts
     }()
 
