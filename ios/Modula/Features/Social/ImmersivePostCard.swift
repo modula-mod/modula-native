@@ -315,11 +315,20 @@ struct ImmersivePostCard: View {
         return Array(pages.prefix(10))
     }
 
-    /// Native aspect, clamped so photos fill the card: 4:5 tallest, 1.2:1 widest (rail always fits).
-    private func stageRatio(_ attachment: ModulaAttachment?) -> CGFloat {
-        // Unknown size (e.g. media still loading or missing): a shorter landscape stage instead of a tall dark slab.
-        guard let size = attachment?.dimensions, size.width > 0, size.height > 0 else { return 1.2 }
-        return min(max(size.width / size.height, 0.8), 1.2)
+    /// Adaptive geometry lives in PostMediaAspect (shared with the
+    /// inline renderer): exact-aspect fill for conventional single
+    /// media, whole tall/wide/unknown media, side-by-side carousel
+    /// cards for several. This seam only says how much room this
+    /// card's overlaid chrome needs, so a tall card's own bottom
+    /// caption is never under the post caption. PR #758's detail
+    /// story sheet shrinks the bottom clearance here when it lands.
+    private func mediaClearance(pages: [ModulaAttachment]) -> PostMediaChromeClearance {
+        PostMediaAspectPolicy.immersiveClearance(
+            hasText: post.text?.isEmpty == false,
+            hasReactionSummary: reactionCount > 0 && !topReactionEmojis.isEmpty,
+            isCarousel: pages.count > 1,
+            showsCommentStrip: showsCommentAffordances,
+            isAccessibilitySize: postTypeSize.isAccessibilitySize)
     }
 
     private var font: Font.Design { app.appearance.fontDesign }
@@ -403,13 +412,21 @@ struct ImmersivePostCard: View {
     }
 
     private func mediaStageBaseLoaded(pages: [ModulaAttachment]) -> some View {
-        Color.black
-            .aspectRatio(stageRatio(pages.first), contentMode: .fit)
-            .frame(maxWidth: .infinity)
-            .overlay { mediaPager(pages) }
-            .overlay(alignment: .top) { mediaTopFade }
-            .overlay(alignment: .bottom) { mediaBottomFade }
-            .overlay { DoubleTapHeartBurst(trigger: heartBurst) }
+        PostMediaAspectContainer(
+            items: pages.map(PostMediaAspectItem.init),
+            context: isDetail ? .detail : .feed,
+            clearance: mediaClearance(pages: pages)
+        ) { plan in
+            Color.black
+                .overlay { mediaPager(pages, plan: plan) }
+                // Scrims belong to media the chrome sits on. A preserved
+                // picture or carousel has its own chrome clearance, so a
+                // fade would only darken the picture it was kept off.
+                .overlay(alignment: .top) { if plan.fillsFrame { mediaTopFade } }
+                .overlay(alignment: .bottom) { if plan.fillsFrame { mediaBottomFade } }
+                .overlay { DoubleTapHeartBurst(trigger: heartBurst) }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var mediaTopFade: some View {
@@ -439,35 +456,53 @@ struct ImmersivePostCard: View {
     }
 
     @ViewBuilder
-    private func mediaPager(_ pages: [ModulaAttachment]) -> some View {
-        if pages.count == 1 {
-            mediaPage(pages[0], gallery: pages)
-        } else {
-            // Horizontal paging owns only horizontal drags; the feed keeps vertical scrolling.
+    private func mediaPager(_ pages: [ModulaAttachment], plan: PostMediaAspectPlan) -> some View {
+        if plan.isCarousel {
+            // Side-by-side cards at one common height, each as wide as
+            // its own aspect makes it, the next peeking in. The same
+            // native horizontal ScrollView + rail as before (#737):
+            // horizontal drags belong to the carousel, vertical
+            // scrolling stays with the feed, and no SwiftUI drag
+            // gesture is added anywhere near it.
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 8) {
-                    ForEach(Array(pages.enumerated()), id: \.element.id) { index, attachment in
-                        mediaPage(attachment, gallery: pages)
-                            .containerRelativeFrame([.horizontal, .vertical])
+                LazyHStack(alignment: .center, spacing: PostMediaAspectPolicy.spacing) {
+                    ForEach(Array(pages.enumerated()), id: \.offset) { index, attachment in
+                        mediaPage(attachment, gallery: pages,
+                                  size: plan.itemSizes.indices.contains(index) ? plan.itemSizes[index] : CGSize(width: plan.containerWidth, height: plan.mediaHeight),
+                                  fillsFrame: false)
+                            .frame(height: plan.mediaHeight)
                             .id(index)
                             .accessibilityLabel("\(attachment.accessibilityLabel), \(index + 1) of \(pages.count)")
                     }
                 }
                 .scrollTargetLayout()
             }
+            .contentMargins(.leading, PostMediaAspectPolicy.horizontalInset, for: .scrollContent)
+            // Room to scroll the last card clear of the action rail.
+            .contentMargins(.trailing, PostMediaAspectPolicy.horizontalInset + plan.trailingClearance, for: .scrollContent)
             .modulaHorizontalRail()
-            .scrollTargetBehavior(.paging)
+            .scrollTargetBehavior(.viewAligned)
             .scrollIndicators(.hidden)
             .scrollPosition(id: $page)
             .onChange(of: page) { _, _ in HapticEngine.shared.play(.selection) }
+            .padding(.top, plan.topClearance)
+            .padding(.bottom, plan.bottomClearance)
+        } else if let attachment = pages.first {
+            mediaPage(attachment, gallery: pages,
+                      size: plan.itemSizes.first ?? CGSize(width: plan.containerWidth, height: plan.mediaHeight),
+                      fillsFrame: plan.fillsFrame)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.top, plan.topClearance)
+                .padding(.bottom, plan.bottomClearance)
         }
     }
 
     @ViewBuilder
-    private func mediaPage(_ attachment: ModulaAttachment, gallery: [ModulaAttachment]) -> some View {
+    private func mediaPage(_ attachment: ModulaAttachment, gallery: [ModulaAttachment], size: CGSize, fillsFrame: Bool) -> some View {
         Group {
             if attachment.isMissingMedia {
                 MediaUnavailableStage(kind: attachment.kind, count: 1)
+                    .frame(width: size.width, height: size.height)
             } else if attachment.resolvedRemoteState != .ready {
                 ZStack {
                     Color(white: 0.12)
@@ -476,18 +511,21 @@ struct ImmersivePostCard: View {
                         Text("Processing").font(.system(.caption, design: font, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
                     }
                 }
+                .frame(width: size.width, height: size.height)
             } else if attachment.kind == .video {
                 ModulaVideoSurface(
                     attachment: attachment,
                     coordinator: videoCoordinator,
                     onExpand: { viewer = ImmersiveViewerItem(attachment: attachment, gallery: gallery) },
                     height: nil,
-                    cornerRadius: 0,
-                    immersive: true
+                    cornerRadius: fillsFrame ? 0 : 16,
+                    immersive: true,
+                    preservesAspect: true
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: size.width, height: size.height)
             } else {
-                SmartCropImage(attachment: attachment)
+                PostMediaAspectImage(attachment: attachment, displaySize: size,
+                                     fillsFrame: fillsFrame, cornerRadius: fillsFrame ? 0 : 16)
                     .scaleEffect(pinchScale)
                     .animation(calm ? nil : .interactiveSpring(response: 0.28, dampingFraction: 0.82), value: pinchScale)
                     .contentShape(Rectangle())
@@ -1424,58 +1462,6 @@ struct RingedAvatar: View {
                 )
             }
             .frame(width: size, height: size)
-    }
-}
-
-/// Aspect-fill photo with a "smart" crop: portrait frames keep the upper-middle (where faces are).
-struct SmartCropImage: View {
-    let attachment: ModulaAttachment
-    @State private var retryID = 0
-
-    var body: some View {
-        GeometryReader { geo in
-            ModulaRemoteImage(
-                url: attachment.bestPreviewURL ?? attachment.playableURL,
-                cacheKey: "attachment:\(attachment.id):feed-image",
-                maximumPixelSize: ModulaFeedImage.maxPixels,
-                retryID: retryID
-            ) { phase in
-                switch phase {
-                case .success(let image):
-                    cropped(image, in: geo.size)
-                case .failure:
-                    ZStack {
-                        Color(white: 0.14)
-                        VStack(spacing: 8) {
-                            Label("Couldn’t load photo", systemImage: "photo.badge.exclamationmark")
-                                .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
-                            Button("Retry", systemImage: "arrow.clockwise") { retryID += 1 }
-                                .font(.caption.weight(.semibold))
-                                .buttonStyle(.modulaSecondary)
-                        }
-                    }
-                case .loading:
-                    Color(white: 0.14).modulaShimmer()
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .clipped()
-        .accessibilityIdentifier("post.attachment.\(attachment.id)")
-    }
-
-    private func cropped(_ image: UIImage, in box: CGSize) -> some View {
-        let size = image.size
-        let scale = max(box.width / max(size.width, 1), box.height / max(size.height, 1))
-        let drawn = CGSize(width: size.width * scale, height: size.height * scale)
-        // Horizontal crops stay centred; vertical crops favour the upper third.
-        let x = (box.width - drawn.width) / 2
-        let y = (box.height - drawn.height) * 0.38
-        return Image(uiImage: image)
-            .resizable()
-            .frame(width: drawn.width, height: drawn.height)
-            .offset(x: x, y: y)
-            .frame(width: box.width, height: box.height, alignment: .topLeading)
     }
 }
 

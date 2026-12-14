@@ -1591,19 +1591,24 @@ extension HomeView {
             for media in next.media.prefix(2) {
                 let attachment = ModulaPostMapper.attachment(media)
                 // Round 12: video posters too, so a video card scrolls in with its
-                // frame instead of a grey placeholder. 800 px is the size the
-                // player actually asks for (ModulaVideoPlayer); prefetching at
-                // 1,600 decoded four times the pixels into the shared cache.
+                // frame instead of a grey placeholder, from the 1,280 px
+                // preview the post player actually asks for.
                 if attachment.kind == .video {
-                    ModulaImagePrefetcher.prefetch(url: attachment.bestPreviewURL, cacheKey: "media:\(attachment.id):poster",
-                                                   maximumPixelSize: 800, client: app.client)
+                    ModulaImagePrefetcher.prefetch(url: attachment.previewURL ?? attachment.thumbnailURL, cacheKey: "media:\(attachment.id):poster-v2",
+                                                   maximumPixelSize: 1_280, client: app.client)
                     continue
                 }
                 guard attachment.kind == .image else { continue }
+                // The card's own adaptive request: prefetching the old
+                // thumbnail key warmed 480 px bytes the card must not use.
+                let request = PostMediaAspectPolicy.prefetchImageRequest(
+                    for: attachment,
+                    containerWidth: UIScreen.main.bounds.width - 2 * ModulaLayout.postBleedGutter,
+                    scale: UIScreen.main.scale)
                 ModulaImagePrefetcher.prefetch(
-                    url: attachment.bestPreviewURL ?? attachment.playableURL,
-                    cacheKey: "attachment:\(attachment.id):feed-image",
-                    maximumPixelSize: ModulaFeedImage.maxPixels,
+                    url: request.url,
+                    cacheKey: request.cacheKey,
+                    maximumPixelSize: request.maximumPixelSize,
                     client: app.client
                 )
             }

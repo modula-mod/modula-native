@@ -279,6 +279,9 @@ struct ModulaVideoPlayer: View {
     /// Round 12 memory: hand the player back to the pool when the cell scrolls away (feed cells that
     /// own their controller); the position is kept in memory so scrolling back carries on.
     var releasesOffscreen = false
+    /// Post media: poster fits (never crops) and loads under a v2 key,
+    /// because the v1 disk entry may hold 480 px thumbnail bytes.
+    var preservesPosterAspect = false
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -411,20 +414,29 @@ struct ModulaVideoPlayer: View {
     @ViewBuilder
     private var poster: some View {
         if let fallbackPoster {
-            Image(uiImage: fallbackPoster).resizable().scaledToFill()
+            posterImage(fallbackPoster)
         } else if let posterURL = resource.posterURL ?? (resource.kind == .image ? resource.url : nil) {
-            // Speed: posters are shown on a ~390 pt card — 1600 px decoded 4× the
-            // pixels for no visible gain. 800 px covers @2x with headroom.
-            ModulaRemoteImage(url: posterURL, cacheKey: "media:\(resource.id):poster", maximumPixelSize: 800) { phase in
+            // Speed: posters are shown on a ~390 pt card. 800 px for fill
+            // surfaces; post media decodes the 1,280 px preview it loaded.
+            ModulaRemoteImage(url: posterURL, cacheKey: preservesPosterAspect ? "media:\(resource.id):poster-v2" : "media:\(resource.id):poster", maximumPixelSize: preservesPosterAspect ? 1_280 : 800) { phase in
                 switch phase {
                 case .success(let image):
-                    Image(uiImage: image).resizable().scaledToFill()
+                    posterImage(image)
                 default:
                     posterPlaceholder
                 }
             }
         } else {
             posterPlaceholder
+        }
+    }
+
+    @ViewBuilder
+    private func posterImage(_ image: UIImage) -> some View {
+        if preservesPosterAspect {
+            Image(uiImage: image).resizable().scaledToFit()
+        } else {
+            Image(uiImage: image).resizable().scaledToFill()
         }
     }
 

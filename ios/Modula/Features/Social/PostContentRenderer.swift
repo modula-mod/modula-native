@@ -185,6 +185,8 @@ struct ModulaPostContentRenderer: View {
     /// Flush attachments into the parent card (no nested card chrome).
     var embeddedAttachments = false
 
+    private var aspectContext: PostMediaAspectContext { presentation == .detail ? .detail : .inline }
+
     private var visibleBlocks: [PostContentBlock] {
         presentation == .detail
             ? post.content
@@ -216,11 +218,21 @@ struct ModulaPostContentRenderer: View {
         } else {
             switch block {
             case .image(let value):
-                ModulaPostImage(attachment: value.attachment, immersive: true) { onOpenAttachment(value.attachment) }
+                ModulaPostImage(attachment: value.attachment, immersive: true, context: aspectContext) { onOpenAttachment(value.attachment) }
             case .imageGallery(let value):
-                ModulaPostImageGallery(attachments: value.attachments, onOpen: onOpenAttachment)
+                ModulaPostImageGallery(attachments: value.attachments, context: aspectContext, onOpen: onOpenAttachment)
             case .video(let value):
-                ModulaVideoSurface(attachment: value.attachment, coordinator: videoCoordinator) { onOpenAttachment(value.attachment) }
+                // Same plan as a single image: a tall video is a tall
+                // narrow surface, a wide one is not letterboxed into a
+                // fixed 280 pt slab, and the player keeps its aspect.
+                PostMediaAspectContainer(items: [PostMediaAspectItem(value.attachment)], context: aspectContext) { plan in
+                    ModulaVideoSurface(attachment: value.attachment, coordinator: videoCoordinator,
+                                       onExpand: { onOpenAttachment(value.attachment) },
+                                       height: nil, preservesAspect: true)
+                        .frame(width: plan.itemSizes.first?.width ?? plan.containerWidth,
+                               height: plan.itemSizes.first?.height ?? plan.mediaHeight)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             case .pdf(let value):
                 ModulaPDFSurface(attachment: value.attachment, onOpen: { onOpenAttachment(value.attachment) }, embedded: embeddedAttachments, shareGate: .post(post.id))
             case .document(let value):
@@ -297,59 +309,36 @@ private struct AttachmentRemoteStateSurface: View {
 struct ModulaPostImage: View {
     let attachment: ModulaAttachment
     var immersive = false
+    var context: PostMediaAspectContext = .inline
     var onOpen: () -> Void
-    @State private var retryID = 0
 
     var body: some View {
-        ModulaRemoteImage(
-            url: attachment.bestPreviewURL ?? attachment.playableURL,
-            cacheKey: "attachment:\(attachment.id):feed-image",
-            maximumPixelSize: ModulaFeedImage.maxPixels,
-            retryID: retryID
-        ) { phase in
-            switch phase {
-            case .success(let image): Image(uiImage: image).resizable().scaledToFit()
-            case .failure: attachmentFailure
-            case .loading: attachmentPlaceholder.overlay { ProgressView().controlSize(.small) }
-            }
+        // Shared adaptive plan (PostMediaAspect): conventional media
+        // at its exact aspect, tall/wide/unknown whole inside the
+        // caps, sharp source for the size on screen. No fixed height,
+        // no thumbnail stretched across the card.
+        PostMediaAspectContainer(items: [PostMediaAspectItem(attachment)], context: context) { plan in
+            PostMediaAspectImage(
+                attachment: attachment,
+                displaySize: plan.itemSizes.first ?? CGSize(width: plan.containerWidth, height: plan.mediaHeight),
+                fillsFrame: plan.fillsFrame,
+                cornerRadius: immersive ? ModulaRadius.small : ModulaRadius.medium)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onOpen)
         }
-        .frame(maxWidth: .infinity)
-        .frame(maxHeight: adaptiveMaximumHeight)
-        .background(Color.primary.opacity(0.035))
-        .clipShape(RoundedRectangle(cornerRadius: immersive ? ModulaRadius.small : ModulaRadius.medium, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
         .accessibilityLabel(attachment.accessibilityLabel)
         .accessibilityHint("Opens full-screen media viewer")
         .accessibilityIdentifier("post.attachment.\(attachment.id)")
-    }
-
-    private var adaptiveMaximumHeight: CGFloat {
-        guard let dimensions = attachment.dimensions, dimensions.width > 0 else { return 360 }
-        return dimensions.height / dimensions.width > 2.2 ? 440 : 520
-    }
-
-    private var attachmentPlaceholder: some View {
-        Rectangle().fill(Color.primary.opacity(0.07)).frame(minHeight: 180)
-    }
-
-    private var attachmentFailure: some View {
-        attachmentPlaceholder.overlay {
-            VStack(spacing: ModulaSpacing.xs) {
-                Label("Couldn’t load photo", systemImage: "photo.badge.exclamationmark")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Button("Retry", systemImage: "arrow.clockwise") { retryID += 1 }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.modulaSecondary)
-            }
-        }
     }
 }
 
 struct ModulaPostImageGallery: View {
     let attachments: [ModulaAttachment]
+    var context: PostMediaAspectContext = .inline
     var onOpen: (ModulaAttachment) -> Void
     @State private var page = 0
+    @State private var scrollPage: Int? = 0
     @State private var counterVisible = true
     @State private var surface = PostGallerySurfaceState()
     @Namespace private var gallerySpace
@@ -387,7 +376,6 @@ struct ModulaPostImageGallery: View {
                 }
             }
         }
-        .frame(height: Self.surfaceHeight)
         .overlay(alignment: .topLeading) { modeControl }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Image gallery, \(surface.mode.spokenState)")
@@ -411,16 +399,43 @@ struct ModulaPostImageGallery: View {
     // MARK: Browse
 
     private var carousel: some View {
+        // Side-by-side cards at one common height (PostMediaAspect),
+        // not full-width pages at a fixed 330 pt: tall images keep
+        // their whole picture and the next card peeks in. Top and
+        // bottom clearance hold the gather control, counter and dots
+        // off the pictures. Native horizontal ScrollView only, so
+        // the feed keeps vertical scrolling (#737).
+        PostMediaAspectContainer(
+            items: visible.map(PostMediaAspectItem.init), context: context,
+            clearance: PostMediaChromeClearance(top: 52, bottom: 28)
+        ) { plan in
         ZStack(alignment: .topTrailing) {
-            TabView(selection: $page) {
-                ForEach(Array(visible.enumerated()), id: \.element.id) { index, attachment in
-                    ModulaPostImage(attachment: attachment, immersive: true) { onOpen(attachment) }
-                        .tag(index)
-                        .accessibilityLabel("\(attachment.accessibilityLabel), image \(index + 1) of \(attachments.count)")
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .center, spacing: PostMediaAspectPolicy.spacing) {
+                    ForEach(Array(visible.enumerated()), id: \.offset) { index, attachment in
+                        PostMediaAspectImage(
+                            attachment: attachment,
+                            displaySize: plan.itemSizes.indices.contains(index) ? plan.itemSizes[index] : CGSize(width: plan.containerWidth, height: plan.mediaHeight),
+                            cornerRadius: ModulaRadius.small)
+                            .frame(height: plan.mediaHeight)
+                            .contentShape(Rectangle())
+                            .onTapGesture { onOpen(attachment) }
+                            .id(index)
+                            .accessibilityLabel("\(attachment.accessibilityLabel), image \(index + 1) of \(attachments.count)")
+                            .accessibilityHint("Opens full-screen media viewer")
+                    }
                 }
+                .scrollTargetLayout()
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            .contentMargins(.horizontal, PostMediaAspectPolicy.horizontalInset, for: .scrollContent)
+            .modulaHorizontalRail()
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
+            .scrollPosition(id: $scrollPage)
+            .onChange(of: scrollPage) { _, value in if let value { page = value } }
             .onChange(of: page) { _, _ in HapticEngine.shared.play(.selection) }
+            .padding(.top, plan.topClearance)
+            .padding(.bottom, plan.bottomClearance)
             // Counter shows while you swipe, then fades after a moment so it doesn't sit on the photo.
             Text("\(page + 1) / \(attachments.count)")
                 .font(.caption2.monospacedDigit().weight(.bold))
@@ -457,6 +472,7 @@ struct ModulaPostImageGallery: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
+        }
     }
 
     // MARK: Gathered
@@ -473,6 +489,7 @@ struct ModulaPostImageGallery: View {
                 }
             }
         }
+        .frame(height: Self.surfaceHeight)
         .transition(.opacity)
     }
 
@@ -483,28 +500,11 @@ struct ModulaPostImageGallery: View {
                 surface.focus(attachment.id)
             }
         } label: {
-            // The carousel's cache key at tile size: a page already
-            // decoded full-width is reused as it stands, and a page
-            // never visited decodes small instead of at feed size.
-            ModulaRemoteImage(
-                url: attachment.bestPreviewURL ?? attachment.playableURL,
-                cacheKey: "attachment:\(attachment.id):feed-image",
-                maximumPixelSize: 600
-            ) { phase in
-                switch phase {
-                case .success(let image):
-                    Image(uiImage: image).resizable().scaledToFill()
-                case .failure:
-                    Color.primary.opacity(0.07).overlay {
-                        Image(systemName: "photo.badge.exclamationmark")
-                            .foregroundStyle(.secondary)
-                    }
-                case .loading:
-                    Color.primary.opacity(0.07).overlay { ProgressView().controlSize(.small) }
-                }
-            }
-            .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.small, style: .continuous))
+            // Gathered is an overview, not a licence to crop: the
+            // whole picture fits its tile, from the smallest source
+            // that is sharp at tile size.
+            PostMediaAspectImage(attachment: attachment, displaySize: size,
+                                 cornerRadius: ModulaRadius.small)
             .overlay {
                 if index == page {
                     // The page the person gathered from, still marked.
@@ -525,8 +525,7 @@ struct ModulaPostImageGallery: View {
     // MARK: Focused
 
     private func focused(_ attachment: ModulaAttachment) -> some View {
-        ModulaPostImage(attachment: attachment, immersive: true) { onOpen(attachment) }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ModulaPostImage(attachment: attachment, immersive: true, context: context) { onOpen(attachment) }
             .matchedGeometryEffect(id: attachment.id, in: gallerySpace)
             .overlay(alignment: .bottomTrailing) {
                 Text("\(page + 1) / \(attachments.count)")
@@ -556,7 +555,7 @@ struct ModulaPostImageGallery: View {
                         identifier: "post.gallery.gather") { move { surface.gather() } }
             case .gathered:
                 control("rectangle.stack.fill", label: "Browse images one at a time",
-                        identifier: "post.gallery.browse") { move { surface.browse() } }
+                        identifier: "post.gallery.browse") { move { surface.browse(); scrollPage = page } }
             case .focused:
                 HStack(spacing: ModulaSpacing.xs) {
                     control("square.grid.2x2.fill", label: "Back to gathered images",
@@ -606,6 +605,10 @@ struct ModulaVideoSurface: View {
     var immersive = false
     /// Optional host-owned controller (Reels drives pause/speed/mute from its own gestures).
     var externalController: ModulaVideoPlaybackController? = nil
+    /// Post media sized by PostMediaAspect: the poster fits the same
+    /// aspect the player keeps, from the 1,280 px preview rather than
+    /// the 480 px thumbnail. Stories/Reels keep their fill.
+    var preservesAspect = false
     @State private var ownController = ModulaVideoPlaybackController()
     private var controller: ModulaVideoPlaybackController { externalController ?? ownController }
     @State private var download = AttachmentDownloadModel()
@@ -638,7 +641,7 @@ struct ModulaVideoSurface: View {
                     id: attachment.id,
                     kind: .video,
                     url: playableURL,
-                    posterURL: attachment.bestPreviewURL,
+                    posterURL: preservesAspect ? (attachment.previewURL ?? attachment.thumbnailURL) : attachment.bestPreviewURL,
                     altText: attachment.accessibilityDescription,
                     dimensions: attachment.dimensions.map { MediaDimensions(width: Int($0.width), height: Int($0.height)) },
                     duration: attachment.duration
@@ -647,7 +650,8 @@ struct ModulaVideoSurface: View {
                 controller: controller,
                 fallbackPoster: decodedPoster,
                 showsChrome: !immersive,
-                releasesOffscreen: externalController == nil
+                releasesOffscreen: externalController == nil,
+                preservesPosterAspect: preservesAspect
             )
             .frame(maxWidth: .infinity).frame(height: height)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
