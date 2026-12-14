@@ -229,10 +229,18 @@ struct PostDetailContentPlan: Equatable, Sendable {
                 if !claimHero(value.attachment.id) { blocks.append(block) }
             case .imageGallery(let value):
                 let remaining = value.attachments.filter { !claimHero($0.id) }
-                if remaining.count == 1 {
-                    blocks.append(.image(.init(attachment: remaining[0])))
-                } else if !remaining.isEmpty {
-                    blocks.append(.imageGallery(.init(attachments: remaining)))
+                // The canonical gallery shows ten, so a longer
+                // remainder becomes galleries it can really draw
+                // instead of one that silently stops at ten.
+                var start = 0
+                while start < remaining.count {
+                    let chunk = Array(remaining[start..<min(start + 10, remaining.count)])
+                    if chunk.count == 1 {
+                        blocks.append(.image(.init(attachment: chunk[0])))
+                    } else {
+                        blocks.append(.imageGallery(.init(attachments: chunk)))
+                    }
+                    start += 10
                 }
             case .pdf, .document, .audio, .link:
                 blocks.append(block)

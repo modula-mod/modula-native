@@ -234,7 +234,7 @@ struct ImmersivePostCard: View {
     /// the overlays, gestures and the swipe-takeover observer. Extracted from
     /// `body` so the compiler type-checks it as its own expression.
     private var cardBody: some View {
-        let canonical = ModulaPostMapper.map(post)
+        let canonical = ModulaPostMapper.map(post, galleryLimit: isDetail ? nil : 10)
         let pages = Self.mediaPages(canonical)
         return Group {
             if isDetail {

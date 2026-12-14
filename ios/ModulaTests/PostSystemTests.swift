@@ -1414,6 +1414,17 @@ final class PostDetailContentPlanTests: XCTestCase {
             hero: Array(gallery.prefix(2)), variant: .gallery)
         XCTAssertEqual(remainder.sheetBlocks, [.image(.init(attachment: gallery[2]))])
 
+        // Detail maps an all-image post without the feed's ten-page
+        // limit, and the sheet remainder is chunked to the ten the
+        // canonical gallery really draws.
+        let many = (1...25).map { attachment("many-\($0)", .image) }
+        let long = resolve(
+            post([.imageGallery(.init(attachments: many))]),
+            hero: Array(many.prefix(10)), variant: .gallery)
+        XCTAssertEqual(long.heroAttachmentIDs, many.prefix(10).map(\.id))
+        XCTAssertEqual(attachmentIDs(long.sheetBlocks), many.dropFirst(10).map(\.id))
+        XCTAssertEqual(long.sheetBlocks.count, 2)
+
         // Claiming is by occurrence: a repeated id keeps its copy.
         let repeated = attachment("same", .image)
         let copy = resolve(
