@@ -92,8 +92,11 @@ struct OwnedIdentity: Equatable, Sendable, Identifiable {
     var kind: String
     var isPrimary: Bool
     var transferable: Bool
-    var followerCount: Int
-    var postCount: Int
+    /// Absent when the read did not send them -- `GET /v1/me/identities`
+    /// sends neither, and defaulting both to 0 printed a fabricated
+    /// "0 followers · 0 posts" under every secondary identity.
+    var followerCount: Int?
+    var postCount: Int?
 
     var id: String { actorId }
 
@@ -104,11 +107,12 @@ struct OwnedIdentity: Equatable, Sendable, Identifiable {
             profileId: value["profileId"]?.string,
             handle: value["handle"]?.string ?? "",
             displayName: value["displayName"]?.string ?? value["handle"]?.string ?? "",
-            kind: value["kind"]?.string ?? "person",
+            // Absent is unknown, never a person (IdentityKind).
+            kind: value["kind"]?.string ?? "",
             isPrimary: value["isPrimary"]?.bool ?? false,
             transferable: value["transferable"]?.bool ?? false,
-            followerCount: value["followerCount"]?.int ?? 0,
-            postCount: value["postCount"]?.int ?? 0
+            followerCount: value["followerCount"]?.int,
+            postCount: value["postCount"]?.int
         )
     }
 }

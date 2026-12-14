@@ -1,0 +1,374 @@
+import Foundation
+import XCTest
+@testable import Modula
+
+/// Identity-kind layouts (Andrei, 2026-12-14 10:03): the resolver
+/// matrix over the server's real taxonomy, section and action sets per
+/// architecture and standing, the must-not-show gates, and the
+/// founding state machine. Pure values throughout; no simulator.
+@MainActor
+final class IdentityPresentationTests: XCTestCase {
+
+    private func json(_ object: [String: Any]) -> JSONValue {
+        let data = try! JSONSerialization.data(withJSONObject: object)
+        return try! JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    // MARK: Resolver matrix
+
+    func testPersonOrganisationTeam() {
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "person", pageCategory: nil), .personal)
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "organisation", pageCategory: nil), .organisation)
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "team", pageCategory: nil), .team)
+    }
+
+    func testEveryCategoryOnBothKinds() {
+        for category in PageCategory.allCases {
+            XCTAssertEqual(
+                IdentityPresentation.resolve(rawKind: "organisation", pageCategory: category.rawValue),
+                .page(kind: .organisation, category: category))
+            // A team can hold a company page; the flat enum this
+            // replaces would have misrendered exactly this.
+            XCTAssertEqual(
+                IdentityPresentation.resolve(rawKind: "team", pageCategory: category.rawValue),
+                .page(kind: .team, category: category))
+        }
+    }
+
+    func testGhostsBotsAndAbsenceNeverBecomeAPerson() {
+        for raw in ["creator", "professional", "service", "", "something-new"] {
+            let resolved = IdentityPresentation.resolve(rawKind: raw, pageCategory: nil)
+            XCTAssertNotEqual(resolved, .personal, raw)
+            if case .unknown = resolved {} else { XCTFail("\(raw) should be plain unknown") }
+            XCTAssertFalse(resolved.showsPersonFurniture, raw)
+        }
+    }
+
+    func testPrimaryIsPersonalByFactAndAPageOnAPersonIsNotGuessed() {
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "", pageCategory: nil, isPrimary: true), .personal)
+        if case .unknown = IdentityPresentation.resolve(rawKind: "person", pageCategory: "company") {} else {
+            XCTFail("a page block on a person is a contract break, not a layout")
+        }
+    }
+
+    func testUnknownCategoryKeepsThePageArchitecture() {
+        XCTAssertEqual(
+            IdentityPresentation.resolve(rawKind: "organisation", pageCategory: "cooperative"),
+            .page(kind: .organisation, category: nil))
+    }
+
+    func testSilhouettes() {
+        XCTAssertEqual(IdentityPresentation.personal.markShape, .circle)
+        XCTAssertEqual(IdentityPresentation.organisation.markShape, .seal)
+        XCTAssertEqual(IdentityPresentation.team.markShape, .cluster)
+        XCTAssertEqual(IdentityPresentation.page(kind: .team, category: .company).markShape, .cluster)
+        XCTAssertEqual(IdentityPresentation.page(kind: .organisation, category: .creator).markShape, .seal)
+        XCTAssertEqual(IdentityPresentation.unknown("x").markShape, .plain)
+    }
+
+    // MARK: Sections
+
+    private var full: IdentitySurfaceFacts {
+        IdentitySurfaceFacts(hasAbout: true, hasLinks: true, teamCount: 12,
+                             hasPublicCommunitiesOrChannels: true)
+    }
+
+    func testCategoryOrders() {
+        func sections(_ category: PageCategory?) -> [IdentitySurfaceSection] {
+            IdentityPresentation.page(kind: .organisation, category: category)
+                .sections(facts: full, standing: .visitor)
+        }
+        XCTAssertEqual(sections(.company), [.about, .links, .people, .communities, .posts])
+        XCTAssertEqual(sections(.brand), [.posts, .about, .links, .people, .communities])
+        XCTAssertEqual(sections(.publication), [.posts, .about, .links, .communities, .people])
+        XCTAssertEqual(sections(.community), [.communities, .people, .about, .links, .posts])
+        XCTAssertEqual(sections(.creator), [.posts, .about, .links, .communities, .people])
+        XCTAssertEqual(sections(nil), [.about, .links, .people, .communities, .posts])
+    }
+
+    func testEmptyFactsOmitSectionsAndPostsAlwaysStands() {
+        let empty = IdentitySurfaceFacts()
+        for category in PageCategory.allCases {
+            XCTAssertEqual(
+                IdentityPresentation.page(kind: .team, category: category)
+                    .sections(facts: empty, standing: .visitor),
+                [.posts], category.rawValue)
+        }
+        // A zero people count is also an unmet verification gate.
+        var facts = full
+        facts.teamCount = 0
+        XCTAssertFalse(IdentityPresentation.page(kind: .organisation, category: .company)
+            .sections(facts: facts, standing: .owner).contains(.people))
+    }
+
+    func testSetupCardIsTheOwnersAlone() {
+        for presentation in [IdentityPresentation.organisation, .team] {
+            XCTAssertEqual(presentation.sections(facts: full, standing: .owner), [.setup, .posts])
+            XCTAssertEqual(presentation.sections(facts: full, standing: .visitor), [.posts])
+            XCTAssertEqual(presentation.sections(facts: full, standing: .editor), [.posts])
+        }
+        XCTAssertEqual(IdentityPresentation.unknown("x").sections(facts: full, standing: .owner), [.posts])
+        XCTAssertEqual(IdentityPresentation.personal.sections(facts: full, standing: .primary), [])
+    }
+
+    func testBrandOpensOnMediaOnlyWhenMediaExists() {
+        let brand = IdentityPresentation.page(kind: .organisation, category: .brand)
+        XCTAssertEqual(brand.initialShelfKey(hasMedia: true), "media")
+        XCTAssertEqual(brand.initialShelfKey(hasMedia: false), "posts")
+        XCTAssertEqual(IdentityPresentation.page(kind: .organisation, category: .company)
+            .initialShelfKey(hasMedia: true), "posts")
+    }
+
+    // MARK: Must not show
+
+    func testNonPeopleCarryNoPersonFurnitureOrDeadShelves() {
+        let all: [IdentityPresentation] = [.organisation, .team, .unknown("x")]
+            + PageCategory.allCases.map { .page(kind: .organisation, category: $0) }
+            + PageCategory.allCases.map { .page(kind: .team, category: $0) }
+        for presentation in all {
+            XCTAssertFalse(presentation.showsPersonFurniture)
+            for dead in ["modules", "saved", "reels", "liked", "replies"] {
+                XCTAssertFalse(presentation.shelfKeys.contains(dead), "\(presentation) \(dead)")
+            }
+        }
+        XCTAssertEqual(IdentityPresentation.organisation.shelfKeys, ["posts", "media"])
+        XCTAssertEqual(IdentityPresentation.unknown("x").shelfKeys, ["posts"])
+    }
+
+    func testCompanyVerificationIsThePageFieldAlone() {
+        XCTAssertTrue(IdentityPresentation.page(kind: .organisation, category: .company)
+            .showsVerifiedOrganisation(pageVerifiedOrganisation: true))
+        XCTAssertFalse(IdentityPresentation.page(kind: .organisation, category: .company)
+            .showsVerifiedOrganisation(pageVerifiedOrganisation: false))
+        // No page, no marker -- whatever the owner's account holds.
+        XCTAssertFalse(IdentityPresentation.organisation
+            .showsVerifiedOrganisation(pageVerifiedOrganisation: true))
+        XCTAssertFalse(IdentityPresentation.team
+            .showsVerifiedOrganisation(pageVerifiedOrganisation: true))
+    }
+
+    func testPrivateCommunitiesNeverReachTheSurface() {
+        let rows = [
+            PageCommunityRef(communityId: "1", slug: "open", name: "Open",
+                             description: nil, category: nil, visibility: "public"),
+            PageCommunityRef(communityId: "2", slug: "closed", name: "Closed",
+                             description: nil, category: nil, visibility: "private"),
+            PageCommunityRef(communityId: "3", slug: "unsaid", name: "Unsaid",
+                             description: nil, category: nil, visibility: nil),
+        ]
+        XCTAssertEqual(IdentityPresentation.publicCommunities(rows).map(\.communityId), ["1"])
+    }
+
+    func testAbsentCountsAndKindStayAbsent() {
+        let identity = OwnedIdentity.from(json([
+            "actorId": "actor-1", "handle": "acme", "displayName": "Acme",
+            "kind": "organisation", "isPrimary": false, "transferable": true,
+        ]))
+        XCTAssertNil(identity?.followerCount)
+        XCTAssertNil(identity?.postCount)
+        let kindless = OwnedIdentity.from(json(["actorId": "actor-2", "handle": "x"]))
+        XCTAssertEqual(kindless?.kind, "")
+        XCTAssertNotEqual(kindless?.presentation, .personal)
+    }
+
+    func testBotsAreNotListedOrActable() {
+        let bot = OwnedIdentity.from(json([
+            "actorId": "actor-bot", "handle": "", "displayName": "",
+            "kind": "service", "isPrimary": false, "transferable": false,
+        ]))!
+        XCTAssertFalse(bot.isListedIdentity)
+        XCTAssertFalse(bot.isActableIdentity)
+        let team = OwnedIdentity.from(json([
+            "actorId": "actor-3", "handle": "crew", "displayName": "Crew",
+            "kind": "team", "isPrimary": false, "transferable": true,
+        ]))!
+        XCTAssertTrue(team.isListedIdentity)
+        XCTAssertTrue(team.isActableIdentity)
+    }
+
+    // MARK: Standing and actions
+
+    func testStandingRefinesTheRelationshipWithoutGuessing() {
+        XCTAssertEqual(IdentityStanding.resolve(relationship: .primary, hasOwnedRecord: false, pageAccess: nil), .primary)
+        XCTAssertEqual(IdentityStanding.resolve(relationship: .other, hasOwnedRecord: false, pageAccess: nil), .visitor)
+        XCTAssertEqual(IdentityStanding.resolve(relationship: .acting, hasOwnedRecord: true, pageAccess: "owner"), .owner)
+        XCTAssertEqual(IdentityStanding.resolve(relationship: .owned, hasOwnedRecord: false, pageAccess: nil), .owner)
+        XCTAssertEqual(IdentityStanding.resolve(relationship: .pageRole, hasOwnedRecord: false, pageAccess: "admin"), .admin)
+        XCTAssertEqual(IdentityStanding.resolve(relationship: .pageRole, hasOwnedRecord: false, pageAccess: "editor"), .editor)
+        XCTAssertEqual(IdentityStanding.resolve(relationship: .pageRole, hasOwnedRecord: false, pageAccess: nil), .roleHeld)
+    }
+
+    func testActionsByStanding() {
+        let page = IdentityPresentation.page(kind: .organisation, category: .company)
+
+        let visitor = page.actions(standing: .visitor, isActing: false)
+        XCTAssertTrue(visitor.follow && visitor.share)
+        XCTAssertFalse(visitor.actAs || visitor.editPage || visitor.manageIdentity || visitor.createPage)
+
+        let owner = page.actions(standing: .owner, isActing: false)
+        XCTAssertTrue(owner.actAs && owner.editPage && owner.manageIdentity)
+        XCTAssertFalse(owner.follow || owner.createPage)
+
+        let actingOwner = page.actions(standing: .owner, isActing: true)
+        XCTAssertTrue(actingOwner.actAsYourself)
+        XCTAssertFalse(actingOwner.actAs)
+
+        let admin = page.actions(standing: .admin, isActing: false)
+        XCTAssertTrue(admin.actAs && admin.editPage && admin.pageTeam)
+        XCTAssertFalse(admin.manageIdentity)
+
+        // An Editor acts, and that is all: page fields are owner/Admin.
+        let editor = page.actions(standing: .editor, isActing: false)
+        XCTAssertTrue(editor.actAs && editor.share)
+        XCTAssertFalse(editor.editPage || editor.pageTeam || editor.manageIdentity || editor.follow)
+
+        let unnamed = page.actions(standing: .roleHeld, isActing: false)
+        XCTAssertTrue(unnamed.actAs)
+        XCTAssertFalse(unnamed.editPage)
+
+        let plainOwner = IdentityPresentation.team.actions(standing: .owner, isActing: false)
+        XCTAssertTrue(plainOwner.createPage && plainOwner.manageIdentity)
+        XCTAssertFalse(plainOwner.editPage)
+
+        // Unknown presumes nothing, whoever is looking.
+        for standing in [IdentityStanding.visitor, .owner, .admin, .editor] {
+            let actions = IdentityPresentation.unknown("x").actions(standing: standing, isActing: false)
+            XCTAssertEqual(actions, IdentitySurfaceActions(share: true))
+        }
+    }
+
+    func testMonogram() {
+        XCTAssertEqual(IdentityMonogram.initials(name: "Acme Studio"), "AS")
+        XCTAssertEqual(IdentityMonogram.initials(name: "Modula"), "MO")
+        XCTAssertEqual(IdentityMonogram.initials(name: "", handle: "acme-studio"), "AS")
+        XCTAssertEqual(IdentityMonogram.initials(name: "  ", handle: ""), "?")
+    }
+
+    // MARK: Founding
+
+    private func makeDraft() -> IdentityFoundingDraft {
+        var draft = IdentityFoundingDraft()
+        draft.kind = .organisation
+        draft.displayName = "Acme Studio"
+        draft.handle = "acme-studio"
+        return draft
+    }
+
+    func testFoundingCapsAreTheTighterHonestNumbers() {
+        var draft = makeDraft()
+        XCTAssertTrue(draft.nameStepIsValid(handleAvailable: true))
+        XCTAssertTrue(draft.nameStepIsValid(handleAvailable: nil),
+                      "an unanswered check does not block; the server decides")
+        XCTAssertFalse(draft.nameStepIsValid(handleAvailable: false))
+
+        draft.displayName = String(repeating: "a", count: 51)
+        XCTAssertFalse(draft.nameStepIsValid(handleAvailable: true))
+        draft = makeDraft()
+        draft.bio = String(repeating: "b", count: 161)
+        XCTAssertFalse(draft.nameStepIsValid(handleAvailable: true))
+        draft = makeDraft()
+        draft.handle = "ab"
+        XCTAssertFalse(draft.nameStepIsValid(handleAvailable: true))
+        draft.handle = "-acme-"
+        XCTAssertFalse(draft.nameStepIsValid(handleAvailable: true))
+    }
+
+    func testFoundingPageStep() {
+        var draft = makeDraft()
+        XCTAssertTrue(draft.pageStepIsValid, "no page is a real end state")
+        draft.wantsPage = true
+        XCTAssertFalse(draft.pageStepIsValid, "a page needs a category")
+        draft.category = .company
+        XCTAssertTrue(draft.pageStepIsValid)
+        draft.links = [PageLinkItem(label: "", url: "")]
+        XCTAssertTrue(draft.pageStepIsValid, "a blank row is not a link")
+        draft.links = [PageLinkItem(label: "Website", url: "example.com")]
+        XCTAssertFalse(draft.pageStepIsValid, "http or https only")
+        draft.links = [PageLinkItem(label: "Website", url: "https://example.com")]
+        XCTAssertTrue(draft.pageStepIsValid)
+        draft.links = (0..<9).map { PageLinkItem(label: "L\($0)", url: "https://example.com") }
+        XCTAssertFalse(draft.pageStepIsValid)
+        draft.links = []
+        draft.about = String(repeating: "a", count: 5_001)
+        XCTAssertFalse(draft.pageStepIsValid)
+    }
+
+    func testFoundingPresentationFollowsTheChoices() {
+        var draft = makeDraft()
+        XCTAssertEqual(draft.presentation, .organisation)
+        draft.kind = .team
+        XCTAssertEqual(draft.presentation, .team)
+        draft.wantsPage = true
+        draft.category = .publication
+        XCTAssertEqual(draft.presentation, .page(kind: .team, category: .publication))
+    }
+
+    func testPartialFailureRetriesThePageAlone() {
+        let identity = OwnedIdentity.from(json([
+            "actorId": "actor-9", "handle": "acme-studio", "displayName": "Acme Studio",
+            "kind": "organisation", "isPrimary": false, "transferable": true,
+        ]))!
+        XCTAssertEqual(IdentityFoundingProgress.editing.claimingSubmit(wantsPage: false).target, .identityOnly)
+        XCTAssertEqual(IdentityFoundingProgress.editing.claimingSubmit(wantsPage: true).target, .identityThenPage)
+        XCTAssertEqual(
+            IdentityFoundingProgress.pageFailed(identity: identity, message: "refused")
+                .claimingSubmit(wantsPage: true).target,
+            .pageOnly(identity: identity))
+        XCTAssertEqual(
+            IdentityFoundingProgress.working(createdIdentity: nil).claimingSubmit(wantsPage: true).target,
+            .none)
+        XCTAssertEqual(
+            IdentityFoundingProgress.done(identity: identity, pageCreated: true)
+                .claimingSubmit(wantsPage: true).target,
+            .none)
+    }
+
+    /// The review blocker: the claim itself must move progress to
+    /// working, in the button action and before any Task, so a second
+    /// tap claims nothing -- and a page retry keeps the created
+    /// identity through the working state.
+    func testSubmitClaimTransitionClaimsOnceAndKeepsTheCreatedIdentity() {
+        let identity = OwnedIdentity.from(json([
+            "actorId": "actor-9", "handle": "acme-studio", "displayName": "Acme Studio",
+            "kind": "organisation", "isPrimary": false, "transferable": true,
+        ]))!
+
+        let first = IdentityFoundingProgress.editing.claimingSubmit(wantsPage: true)
+        XCTAssertEqual(first.progress, .working(createdIdentity: nil))
+        XCTAssertEqual(first.target, .identityThenPage)
+        let secondTap = first.progress.claimingSubmit(wantsPage: true)
+        XCTAssertEqual(secondTap.progress, first.progress, "a second tap changes nothing")
+        XCTAssertEqual(secondTap.target, .none, "a second tap sends no second POST")
+
+        let retry = IdentityFoundingProgress.pageFailed(identity: identity, message: "refused")
+            .claimingSubmit(wantsPage: true)
+        XCTAssertEqual(retry.progress, .working(createdIdentity: identity))
+        XCTAssertEqual(retry.target, .pageOnly(identity: identity))
+        XCTAssertEqual(retry.progress.identityAwaitingPage, identity)
+        XCTAssertEqual(retry.progress.claimingSubmit(wantsPage: true).target, .none)
+
+        let done = IdentityFoundingProgress.done(identity: identity, pageCreated: true)
+        XCTAssertEqual(done.claimingSubmit(wantsPage: true).progress, done)
+        XCTAssertEqual(done.claimingSubmit(wantsPage: true).target, .none)
+    }
+
+    func testFoundingLimitCountIsUnknownUntilIdentitiesLoadAndLinksSubmitTrimmed() {
+        XCTAssertNil(IdentityFoundingDraft.knownSecondaryCount(in: []),
+                     "unloaded or failed is never 0 of 10")
+        let primary = OwnedIdentity.from(json([
+            "actorId": "actor-1", "handle": "owner", "kind": "person", "isPrimary": true,
+        ]))!
+        let service = OwnedIdentity.from(json([
+            "actorId": "actor-2", "handle": "helper", "kind": "service", "isPrimary": false,
+        ]))!
+        XCTAssertEqual(IdentityFoundingDraft.knownSecondaryCount(in: [primary]), 0)
+        XCTAssertEqual(IdentityFoundingDraft.knownSecondaryCount(in: [primary, service]), 1,
+                       "service identities count")
+
+        var draft = makeDraft()
+        draft.links = [PageLinkItem(label: "  Website ", url: " https://example.com\n"),
+                       PageLinkItem(label: " ", url: "")]
+        XCTAssertEqual(draft.enteredLinks,
+                       [PageLinkItem(label: "Website", url: "https://example.com")])
+    }
+}

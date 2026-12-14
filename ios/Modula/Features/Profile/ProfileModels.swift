@@ -478,7 +478,9 @@ enum ProfilePayloadDecoder {
             actorID: payload["actorId"]?.string ?? payload["actor_id"]?.string,
             handle: handle,
             displayName: display,
-            kind: payload["kind"]?.string ?? "person",
+            // Absent is unknown, never a person: a missing kind used
+            // to dress a company in a person's Focus (IdentityKind).
+            kind: payload["kind"]?.string ?? "",
             avatarURL: url(payload["avatarUri"]?.string ?? payload["avatarUrl"]?.string ?? payload["avatar"]?.string),
             coverURL: url(payload["coverUri"]?.string ?? payload["coverUrl"]?.string ?? payload["cover"]?.string),
             coverColour: emptyToNil(payload["coverColour"]?.string ?? payload["cover_colour"]?.string),
