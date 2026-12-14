@@ -380,20 +380,22 @@ struct ProfileView: View {
                     offset: context.geometry.contentOffset.y + context.geometry.contentInsets.top
                 )
             }
-            // No top content margin, and no negative padding cancelling
-            // one (Andrei's 2026-12-13 video): that pair put the refresh
-            // control in the inset band the full-bleed cover was drawn
-            // over, so the cover stretched across the spinner and, at
-            // the trigger, the control's inset change dropped the cover
-            // a safe area for a few frames -- the flat grey band, then a
-            // snap back, with no spinner ever seen. The cover rests at
-            // the scroll view's true top (`ignoresSafeArea` below), a
-            // pull reveals the system spinner's band continuously above
-            // a bounded cover stretch, and nothing re-anchors at the
-            // threshold. The bottom margin is RootView's in a tab and
-            // nobody's in the panel; this page sets neither.
-            .refreshable {
-                // Own task so the refresh control tearing down can't cancel the request.
+            // No top content margin, no negative padding cancelling one,
+            // and no system refresh control (Andrei, 2026-12-13 22:24:
+            // the cover stretches up and morphs). A system control lives
+            // in the band a pull reveals, so keeping it meant the cover
+            // could not stretch to the top edge -- filmed, a dark empty
+            // band over a cover sliding down, and before that the cover
+            // painting over the spinner and a grey flash at the trigger
+            // when the control changed the inset. The page's own pull
+            // (`profileCoverRefresh`, Home's pattern) reads the same
+            // geometry, changes no inset ever, and puts its indicator
+            // over the stretched cover: no band, no duplicate spinner,
+            // no jump at the threshold, and release is the scroll
+            // view's own bounce. The bottom margin is RootView's in a
+            // tab and nobody's in the panel; this page sets neither.
+            .profileCoverRefresh {
+                // Own task so the pull tearing down can't cancel the request.
                 await Task { await refreshCurrent() }.value
                 HapticEngine.shared.play(.lightImpact)
                 ModulaMascotEvent.post(.refresh)
@@ -890,6 +892,9 @@ struct ProfileView: View {
     /// with the avatar, the seam, or the handle.
     private func heroMedia(_ profile: ModulaProfile) -> some View {
         let avatarSize = ProfileIdentityMetrics.avatarSize(sizeClass: sizeClass)
+        let coverHeight = ProfileFullBleedMetrics.coverHeight(
+            sizeClass: sizeClass, safeAreaTop: ProfileFullBleedMetrics.windowSafeAreaTop,
+            accessibility: profileTypeSize.isAccessibilitySize)
         return VStack(alignment: .leading, spacing: 0) {
             // Same header as Edit Identity: the avatar nests in a notch cut into the cover.
             ProfileCover(
@@ -929,6 +934,18 @@ struct ProfileView: View {
                     .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
                     .padding(.top, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // The pull's morph, answered below the cover too: avatar and
+            // name grow two and a half percent about their own corner as
+            // the cover stretches, and settle with its bounce. Visual
+            // only -- no layout, no state per frame, and the avatar's
+            // centre moves about a point, so it never leaves its notch.
+            // Their resting place is the cover's bottom edge, so the
+            // pull is how far that edge has come down.
+            .visualEffect { [coverHeight, systemReduceMotion] content, proxy in
+                let pull = max(0, proxy.frame(in: .scrollView).minY - coverHeight)
+                let scale = ProfileScrollMath.heroScale(pull: pull, reduceMotion: systemReduceMotion)
+                return content.scaleEffect(x: scale, y: scale, anchor: .topLeading)
             }
         }
     }
