@@ -552,8 +552,10 @@ struct ImmersivePostCard: View {
             .aspectRatio(stageRatio(pages.first), contentMode: .fit)
             .frame(maxWidth: .infinity)
             .overlay { mediaPager(pages) }
-            .overlay(alignment: .top) { mediaTopFade }
-            .overlay(alignment: .bottom) { mediaBottomFade }
+            // Fades exist for detail's overlaid chrome; the frameless feed
+            // overlays nothing, so the media is shown as it is.
+            .overlay(alignment: .top) { if isDetail { mediaTopFade } }
+            .overlay(alignment: .bottom) { if isDetail { mediaBottomFade } }
             .overlay { DoubleTapHeartBurst(trigger: heartBurst) }
     }
 
@@ -1742,26 +1744,16 @@ struct ImmersivePostCard: View {
 
     /// The media itself, rounded and clipped, with a hairline so a white
     /// photo still has an edge in light mode. No fades over it, no header or
-    /// caption on it, no rail, and nothing cast around it. Sizing and paging
-    /// are `stageRatio` and `mediaPager` untouched, so the tall-media
-    /// carousel lands in this same stage.
+    /// caption on it, no rail, and nothing cast around it. Sizing and paging are the shared stage base untouched, so the
+    /// tall-media carousel lands in this same stage.
     @ViewBuilder
     private func feedMediaStage(_ pages: [ModulaAttachment]) -> some View {
         let current = min(max(page ?? 0, 0), pages.count - 1)
         VStack(alignment: .leading, spacing: 6) {
-            Group {
-                if pages.allSatisfy(\.isMissingMedia) {
-                    MediaUnavailableStage(kind: pages.first?.kind ?? .image, count: pages.count)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: ModulaLayout.mediaUnavailableHeight)
-                } else {
-                    Color.black
-                        .aspectRatio(stageRatio(pages.first), contentMode: .fit)
-                        .frame(maxWidth: .infinity)
-                        .overlay { mediaPager(pages) }
-                        .overlay { DoubleTapHeartBurst(trigger: heartBurst) }
-                }
-            }
+            // The shared stage base, not a copy: sizing, paging, processing
+            // and missing states stay owned by the media track, and the
+            // tall-media carousel lands here without a second implementation.
+            mediaStageBase(pages: pages)
             .clipShape(RoundedRectangle(cornerRadius: FramelessFeedPostPolicy.mediaCornerRadius, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: FramelessFeedPostPolicy.mediaCornerRadius, style: .continuous)
