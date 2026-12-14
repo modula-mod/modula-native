@@ -298,7 +298,7 @@ struct NotificationCategoriesView: View {
             // below binds this one, exactly like the Push page: a
             // disabled toggle still shows the previous choices.
             if model.accountID == app.auth.account?.accountId {
-                SettingsGroup(title: "", subtitle: "Saved to your account and applied on every device. A type that’s off is never created, so it won’t appear in Activity either.") {
+                SettingsGroup(title: scope == .social ? "People" : "Modules", subtitle: "Saved to your account and applied on every device. A type that’s off is never created, so it won’t appear in Activity either.") {
                     SettingsToggleCard {
                         ForEach(rows) { row in toggleRow(row) }
                     }
@@ -322,11 +322,26 @@ struct NotificationCategoriesView: View {
                         }
                     }
                 }
+            } else if !app.auth.isSignedIn {
+                // Was a blank page: the account guard hid everything and
+                // nothing explained why.
+                SettingsGroup(title: "Your account") {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                        Text("Sign in to choose what reaches you. These choices are saved to your account and applied on every device.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ModulaButton(title: "Sign In", symbol: "person.crop.circle") {
+                            app.navigation.open(.auth(.login))
+                        }
+                    }
+                    .padding(.vertical, ModulaSpacing.xs)
+                }
+            } else {
+                ModulaLoadingState(title: "Loading your choices…")
             }
         }
-        .tint(.primary)
         .modulaSoftScrollEdge()
-        .navigationTitle(scope == .social ? "Social Notifications" : "Module Notifications")
+        .navigationTitle(scope == .social ? "Social" : "Modules")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: app.auth.account?.accountId) { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
         .refreshable { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) }
@@ -468,43 +483,66 @@ struct QuietHoursSettingsView: View {
     @State private var model = PushPreferencesModel.shared
 
     var body: some View {
-        Form {
+        // Was the last system Form in Settings: grey grouped background,
+        // different insets, and the whole page disabled when signed out.
+        SettingsScrollCanvas {
             if let prefs = model.accountID == app.auth.account?.accountId ? model.preferences : nil {
-                Section {
-                    Toggle("Quiet hours", isOn: Binding(
-                        get: { prefs.quietHours.enabled },
-                        set: { value in save(PushPreferencesModel.quietHoursPatch(enabled: value)) }
-                    ))
-                    if prefs.quietHours.enabled {
-                        DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in save(PushPreferencesModel.quietHoursPatch(start: clock)) }, displayedComponents: .hourAndMinute)
-                        DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in save(PushPreferencesModel.quietHoursPatch(end: clock)) }, displayedComponents: .hourAndMinute)
-                    }
-                    if prefs.quietHours.timezone != TimeZone.current.identifier {
-                        Button("Use this iPhone’s time zone (\(TimeZone.current.identifier))") {
-                            model.patch(["quietHours": .object(["timezone": .string(TimeZone.current.identifier)])], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
+                SettingsGroup(
+                    title: "Quiet hours",
+                    subtitle: "While quiet hours are on, push is held and delivered when the window ends, no digest is emailed, and the Activity badge stays hidden — one window for everything, the same one as Settings → Notifications → Push. Saved to your account; times use \(prefs.quietHours.timezone)."
+                ) {
+                    SettingsToggleCard {
+                        Toggle("Quiet hours", isOn: Binding(
+                            get: { prefs.quietHours.enabled },
+                            set: { value in save(PushPreferencesModel.quietHoursPatch(enabled: value)) }
+                        ))
+                        .accessibilityIdentifier("settings.quietHours.enabled")
+                        if prefs.quietHours.enabled {
+                            DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in save(PushPreferencesModel.quietHoursPatch(start: clock)) }, displayedComponents: .hourAndMinute)
+                            DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in save(PushPreferencesModel.quietHoursPatch(end: clock)) }, displayedComponents: .hourAndMinute)
                         }
-                        .accessibilityIdentifier("settings.quietHours.useDeviceTimeZone")
+                        if prefs.quietHours.timezone != TimeZone.current.identifier {
+                            Button("Use this iPhone’s time zone (\(TimeZone.current.identifier))") {
+                                model.patch(["quietHours": .object(["timezone": .string(TimeZone.current.identifier)])], transport: app.client.settingsTransport, accountID: app.auth.account?.accountId)
+                            }
+                            .accessibilityIdentifier("settings.quietHours.useDeviceTimeZone")
+                        }
                     }
-                } footer: {
-                    Text("While quiet hours are on, push is held and delivered when the window ends, no digest is emailed, and the Activity badge stays hidden — one window for everything, the same one as Settings → Notifications → Push. Saved to your account; times use \(prefs.quietHours.timezone).")
                 }
-            } else if model.loading {
-                Section { ProgressView() }
+                SettingsGroup(title: "Related") {
+                    VStack(spacing: 0) {
+                        SettingsNavigationRow(title: "Push", subtitle: "Permission and categories", symbol: "iphone.radiowaves.left.and.right") {
+                            app.navigation.open(.settings(.notifications(.push)))
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Digests", subtitle: "Weekly and morning summaries", symbol: "envelope.open") {
+                            app.navigation.open(.settings(.digests(.root)))
+                        }
+                    }
+                }
             } else if !app.auth.isSignedIn {
-                Section {
-                    Text("Sign in to change quiet hours — the window is saved to your account.")
-                        .foregroundStyle(.secondary)
+                SettingsGroup(title: "Your account") {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                        Text("Sign in to change quiet hours — the window is saved to your account.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ModulaButton(title: "Sign In", symbol: "person.crop.circle") {
+                            app.navigation.open(.auth(.login))
+                        }
+                    }
+                    .padding(.vertical, ModulaSpacing.xs)
                 }
+            } else if model.error == nil {
+                ModulaLoadingState(title: "Loading quiet hours…")
             }
             if let error = model.error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                ModulaNotice(tone: .error, message: error, actionTitle: "Try Again",
+                             action: { Task { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } })
             }
         }
-        .tint(.primary)
-        .modulaSoftScrollEdge()
         .navigationTitle("Quiet Hours")
         .navigationBarTitleDisplayMode(.inline)
-        .disabled(model.accountID != app.auth.account?.accountId || model.preferences == nil)
+        .accessibilityIdentifier("settings.quietHours")
         .task(id: app.auth.account?.accountId) { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
         .refreshable { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
         .onDisappear { Task { await model.flushNow() } }
@@ -552,9 +590,9 @@ struct MyReportsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "") {
+            SettingsGroup(title: "How reporting works") {
                 SettingsToggleCard {
-                    Label("Report a post or profile from its ••• menu. Choose what happened and add context; reports are private.", systemImage: "exclamationmark.bubble")
+                    Label("Report a post or identity from its ••• menu. Choose what happened and add context; reports are private.", systemImage: "exclamationmark.bubble")
                         .font(.subheadline)
             
                 }
@@ -613,7 +651,7 @@ struct MyReportsView: View {
     nonisolated static func targetLabel(_ type: String) -> String {
         switch type {
         case "post": "Post"
-        case "profile", "actor": "Profile"
+        case "profile", "actor": "Identity"
         case "comment": "Comment"
         case "message": "Message"
         default: type.capitalized

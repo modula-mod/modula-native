@@ -34,13 +34,13 @@ struct PremiumDashboardView: View {
 
             LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 dashboardCard("Visitor insights", "Coming soon", "chart.bar") { open(.visitors) }
-                dashboardCard("Storage", "\(store.plan.storageGB) GB in the catalogue", "internaldrive") { open(.storage) }
+                dashboardCard("Storage", "\(store.plan.storageGB) GB planned", "internaldrive") { open(.storage) }
                 dashboardCard("Premium badge", store.plan.shortTitle, "seal") { open(.badge) }
                 dashboardCard("In-Mail", "In Creator tools", "envelope") { open(.creator) }
             }
 
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                Text("\(store.plan.shortTitle) includes").font(.headline)
+                Text("\(store.plan.shortTitle) catalogue").font(.headline)
                 TelegramSettingsCard {
                     let included = PremiumFeature.allCases.filter { store.plan.includes($0.minimumPlan) }
                     if included.isEmpty {
@@ -51,7 +51,7 @@ struct PremiumDashboardView: View {
                     } else {
                         ForEach(Array(included.enumerated()), id: \.element.id) { index, feature in
                             HStack(spacing: ModulaSpacing.sm) {
-                                Image(systemName: "checkmark")
+                                Image(systemName: feature.isLiveBenefit ? "checkmark.circle.fill" : "circle.dashed")
                                     .foregroundStyle(.primary)
                                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text(feature.title).font(.subheadline.weight(.semibold))
@@ -105,7 +105,7 @@ struct PremiumDashboardView: View {
             if let slots = store.plan.moduleSlots { return "Up to \(slots) modules in the catalogue." }
             return "No module cap in the catalogue."
         default:
-            return feature.minimumPlan == store.plan ? "Included with \(store.plan.shortTitle)." : "Included."
+            return feature.availability
         }
     }
 
@@ -160,8 +160,8 @@ struct PremiumFeaturesView: View {
         SettingsScrollCanvas {
             PremiumMasthead(
                 eyebrow: store.selectedPlan.shortTitle.uppercased(),
-                title: "Choose features",
-                subtitle: "What’s in \(store.selectedPlan.title). Nothing here turns a feature on by itself."
+                title: "Plan catalogue",
+                subtitle: "Live and planned pieces for \(store.selectedPlan.title), named separately. Nothing here turns a feature on."
             )
             ModulaSegmentedControl("Plan", selection: $store.selectedPlan, options: PremiumPlan.allCases) { $0.shortTitle }
             .accessibilityIdentifier("premium.features.plan")
@@ -169,11 +169,11 @@ struct PremiumFeaturesView: View {
                 ForEach(Array(PremiumFeature.allCases.enumerated()), id: \.element.id) { index, feature in
                     let included = store.selectedPlan.includes(feature.minimumPlan)
                     HStack(spacing: ModulaSpacing.sm) {
-                        Image(systemName: included ? "checkmark.circle.fill" : "circle")
+                        Image(systemName: included && feature.isLiveBenefit ? "checkmark.circle.fill" : (included ? "circle.dashed" : "circle"))
                             .foregroundStyle(included ? app.appearance.liveAccent : Color.secondary)
                         VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(feature.title).font(.subheadline.weight(.semibold))
-                            Text(included ? "Included" : "From \(feature.minimumPlan.shortTitle)")
+                            Text(included ? feature.availability : "Planned from \(feature.minimumPlan.shortTitle) · \(feature.availability)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -190,7 +190,7 @@ struct PremiumFeaturesView: View {
                 .foregroundStyle(.secondary)
             PremiumDisclaimerText()
         }
-        .navigationTitle("Choose features")
+        .navigationTitle("Plan catalogue")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.features")
     }
@@ -214,7 +214,7 @@ struct PremiumManageView: View {
                 Text(app.premiumPurchases.displayPrice(plan: store.plan, billing: store.selectedBilling)
                      ?? (store.plan.isPaid ? "Managed by Apple" : "Free"))
                     .font(.subheadline.monospacedDigit())
-                Text(store.isPreviewing ? "Preview on this device" : (store.plan.isPaid ? "On this device" : "No paid plan"))
+                Text(store.isPreviewing ? "Debug preview — not a membership" : (store.plan.isPaid ? "Confirmed by GreenField" : "No paid plan"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(app.appearance.liveAccent)
             }
@@ -238,7 +238,7 @@ struct PremiumManageView: View {
                     app.navigation.open(.settings(.monetisation(.invoices)))
                 }
                 TelegramDivider()
-                manageRow("Badge visibility", "On your profile", "seal") {
+                manageRow("Mark visibility", "On your identity", "seal") {
                     app.navigation.open(.settings(.premium(.badge)))
                 }
                 TelegramDivider()
@@ -252,13 +252,13 @@ struct PremiumManageView: View {
             Text(billingNote).font(.footnote).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Text("What you can do here").font(.subheadline.weight(.semibold))
-                Text("Change plan compares what each plan includes before you switch. Billing and invoices lists past charges from your account. Badge visibility controls whether your membership mark shows on your profile.")
+                Text("Compare shows the planned catalogue. Billing and invoices opens your account records. Mark visibility controls whether a confirmed membership mark shows on your identity.")
                 if store.isPreviewing { Text("You're previewing a plan on this device only; nothing has been charged.") }
             }
             .font(.footnote).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if store.plan.isPaid {
+            if store.plan.isPaid && !store.isPreviewing {
                 Button {
                     confirming = true
                 } label: {
@@ -375,7 +375,7 @@ struct PremiumStudioView: View {
                 .font(.largeTitle.weight(.bold))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
-            Text(PremiumPricing.priceLine(.studio, billing: .monthly))
+            Text(PremiumDisplayPrice.line(plan: .studio, billing: .monthly, applePrice: app.premiumPurchases.displayPrice(plan: .studio, billing: .monthly)))
                 .font(.headline.monospacedDigit())
                 .frame(maxWidth: .infinity)
             Text("Give your team more room to connect and create. Seats and roles aren’t available yet.")
@@ -411,6 +411,7 @@ struct PremiumStudioView: View {
         .navigationTitle("Studio")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.studio")
+        .task { await app.premiumPurchases.prepare() }
     }
 
     private static let rows = [
@@ -455,8 +456,8 @@ struct PremiumStorageView: View {
                 .frame(width: 120, height: 120)
                 .accessibilityElement(children: .combine)
                 VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                    Text("Included with \(store.plan.shortTitle)").font(.headline)
-                    Text("Cloud usage isn’t reported yet, so the ring shows your allowance, not a guess.")
+                    Text("Catalogue for \(store.plan.shortTitle)").font(.headline)
+                    Text("This is a planned catalogue figure, not a live cloud allowance. Cloud usage isn’t reported, so nothing is guessed.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let local {
                         Label("\(ByteCountFormatter.string(fromByteCount: local.totalBytes, countStyle: .file)) on this iPhone", systemImage: "iphone")
@@ -470,7 +471,7 @@ struct PremiumStorageView: View {
             .accessibilityIdentifier("premium.storage.allowance")
 
             Text("Need more space?").font(.title3.bold())
-            Text("Higher storage limits come with Horizon and Studio.").font(.subheadline).foregroundStyle(.secondary)
+            Text("Higher limits are in the planned Horizon and Studio catalogue.").font(.subheadline).foregroundStyle(.secondary)
             VStack(spacing: ModulaSpacing.xs) {
                 ForEach(Self.rows, id: \.0) { row in
                     HStack(spacing: ModulaSpacing.sm) {
@@ -521,11 +522,11 @@ struct PremiumVisitorsView: View {
     var body: some View {
         SettingsScrollCanvas {
             Text("Visitor insights").modulaType(.hero, shrinks: true).frame(maxWidth: .infinity, alignment: .leading)
-            Text("Who views your profile.").modulaType(.callout, color: .secondary)
+            Text("Counted activity, without inventing visitors.").modulaType(.callout, color: .secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Profile visitors").font(.headline)
                 Text("Coming soon").font(.title2.weight(.semibold))
-                Text("Profile views aren’t shown. Modula doesn’t estimate them.")
+                Text("Identity views aren’t shown. Modula doesn’t estimate them.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -542,7 +543,7 @@ struct PremiumVisitorsView: View {
                     SettingsStatChip(label: "Likes & reactions", value: (insights.totals.likes + insights.totals.reactions).formatted(), symbol: "heart")
                     SettingsStatChip(label: "Comments", value: insights.totals.comments.formatted(), symbol: "bubble.left")
                 }
-                SettingsAPIFootnote(text: "From your posts and profile, excluding your own. Not tracked: \(CreatorInsightsView.untrackedLabel(insights.notTracked)).")
+                SettingsAPIFootnote(text: "From your posts and identity, excluding your own. Not tracked: \(CreatorInsightsView.untrackedLabel(insights.notTracked)).")
             } else if let error {
                 ModulaNotice(
                     tone: .error,
@@ -610,7 +611,7 @@ struct PremiumCreatorView: View {
                 TelegramDivider()
                 creatorRow("Custom links", true, nil)
                 TelegramDivider()
-                creatorRow("Priority support", false, .settings(.help(.contact)))
+                creatorRow("Priority support", true, nil)
                 TelegramDivider()
                 creatorRow("Content planning", true, nil)
             }
@@ -665,10 +666,10 @@ struct PremiumPossibilitiesView: View {
                 possibility(.plus)
                 possibility(.horizon)
             }
-            Text("What you get").font(.headline)
+            Text("Live and planned").font(.headline)
             LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 SettingsFeatureTile(title: "More storage", detail: "Up to \(PremiumPlan.horizon.storageGB) GB in the Horizon catalogue.", symbol: "internaldrive", tint: app.appearance.liveAccent)
-                SettingsFeatureTile(title: "Premium tools", detail: "Modules, In-Mail and a membership mark.", symbol: "sparkles", tint: app.appearance.liveAccent)
+                SettingsFeatureTile(title: "Premium tools", detail: "In-Mail and counted activity are live. Premium limits are planned.", symbol: "sparkles", tint: app.appearance.liveAccent)
                 SettingsFeatureTile(title: "Deeper insights", detail: "Counted activity is live. Profile visitors are coming soon.", symbol: "chart.bar", tint: app.appearance.liveAccent)
                 SettingsFeatureTile(title: "Priority support", detail: "Coming soon.", symbol: "headphones", tint: app.appearance.liveAccent)
             }
@@ -677,8 +678,8 @@ struct PremiumPossibilitiesView: View {
                 app.navigation.open(.settings(.premium(.purchase)))
             } label: {
                 VStack(spacing: ModulaSpacing.hairline) {
-                    Text("Get Modula Horizon")
-                    Text("\(PremiumPricing.priceLine(.horizon, billing: .monthly)) · Sandbox, nothing is charged")
+                    Text(app.premiumPurchases.displayPrice(plan: .horizon, billing: .monthly) == nil ? "Horizon is not on sale yet" : "Test Horizon in Sandbox")
+                    Text(PremiumDisplayPrice.line(plan: .horizon, billing: .monthly, applePrice: app.premiumPurchases.displayPrice(plan: .horizon, billing: .monthly)))
                         .font(.caption)
                 }
                 .font(.body.weight(.semibold))
@@ -687,13 +688,14 @@ struct PremiumPossibilitiesView: View {
             }
             .buttonStyle(ModulaPressStyle(scale: 0.97))
             .modulaPrimaryCTA()
+            .disabled(app.premiumPurchases.displayPrice(plan: .horizon, billing: .monthly) == nil)
             .accessibilityIdentifier("premium.possibilities.horizon")
             PremiumDisclaimerText()
         }
         .navigationTitle("More possibilities")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
         .accessibilityIdentifier("premium.possibilities")
+        .task { await app.premiumPurchases.prepare() }
     }
 
     private func possibility(_ plan: PremiumPlan) -> some View {
@@ -703,7 +705,7 @@ struct PremiumPossibilitiesView: View {
                 Text("Recommended").font(.caption2.weight(.semibold)).foregroundStyle(app.appearance.liveAccent)
             }
             Text(plan.shortTitle).font(.headline)
-            Text(plan.isPaid ? PremiumPricing.priceLine(plan, billing: .monthly) : "Free")
+            Text(PremiumDisplayPrice.line(plan: plan, billing: .monthly, applePrice: app.premiumPurchases.displayPrice(plan: plan, billing: .monthly)))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             Text(plan.tagline).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
@@ -731,8 +733,11 @@ struct PremiumSceneHeader: View {
 
     var body: some View {
         ShellSceneImage(scene: scene)
-            .scaledToFit()
+            .scaledToFill()
+            .frame(height: 128)
             .frame(maxWidth: .infinity)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
             .accessibilityHidden(true)
     }
 }

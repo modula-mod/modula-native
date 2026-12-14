@@ -10,84 +10,62 @@ struct PersonalisationSettingsHost: View {
     @AppStorage("settings.personalisation.storyAutoAdvance") private var storyAutoAdvance = true
     @AppStorage("settings.personalisation.captionSize") private var captionSize = "standard"
 
+    // One page, not a menu of three one-switch pages (Andrei, 2026-12-14:
+    // "not to jump, try to make it a flow"). The old sub-routes land here
+    // with their own title, and every search anchor is on this page, so a
+    // searched-for switch still scrolls into view and takes focus.
     var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Personalisation",
+                subtitle: "How Modula ranks and presents content for you — separate from theme, type, and Edge Picker.",
+                symbol: "slider.horizontal.3", showsTitle: false)
+            SettingsSceneGraphic(style: .constellation)
+            SettingsGroup(title: "Recommendations", subtitle: "Controls the suggested people and featured modules on Discover → Trending. Search and the People and Modules tabs aren’t affected.") {
+                SettingsToggleCard {
+                    Toggle("Suggested people", isOn: $suggestedPeople).settingsAnchor("settings.personalisation.suggestedPeople")
+                    Toggle("Suggested modules", isOn: $moduleSuggestions).settingsAnchor("settings.personalisation.moduleSuggestions")
+                }
+            }
+            SettingsGroup(title: "Stories", subtitle: "Saved on this device.") {
+                SettingsToggleCard {
+                    Toggle("Auto-advance stories", isOn: $storyAutoAdvance)
+                }
+            }
+            SettingsGroup(title: "Caption density", subtitle: "Changes post text size, line spacing and how much shows before “Show more”.") {
+                SettingsToggleCard {
+                    Picker("Size", selection: $captionSize) {
+                        Text("Compact").tag("compact")
+                        Text("Standard").tag("standard")
+                        Text("Comfortable").tag("comfortable")
+                    }
+                    .pickerStyle(.inline).settingsAnchor("settings.personalisation.captionSize")
+                }
+            }
+            SettingsGroup(title: "Related") {
+                VStack(spacing: 0) {
+                    SettingsNavigationRow(title: "Feed", subtitle: "Home defaults and filters", symbol: "rectangle.stack") {
+                        app.navigation.open(.settings(.feed(.root)))
+                    }
+                    SettingsDivider()
+                    SettingsNavigationRow(title: "Appearance", subtitle: "Theme, type and the Edge Picker", symbol: "paintpalette") {
+                        app.navigation.open(.settings(.appearance(.root)))
+                    }
+                }
+            }
+            SettingsAPIFootnote(text: "Saved on this device only.")
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.personalisation")
+    }
+
+    private var title: String {
         switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(
-                    title: "Personalisation",
-                    subtitle: "How Modula ranks and presents content for you — separate from theme, type, and Edge Picker.",
-                    symbol: "slider.horizontal.3"
-                )
-                SettingsSceneGraphic(style: .constellation)
-                SettingsGroup(title: "Destinations") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(
-                            title: "Recommendations",
-                            subtitle: "Suggested people and modules",
-                            symbol: "sparkles"
-                        ) { app.navigation.open(.settings(.personalisation(.recommendations))) }
-                        SettingsDivider()
-                        SettingsNavigationRow(
-                            title: "Stories",
-                            subtitle: "Auto-advance and viewing prefs",
-                            symbol: "circle.dashed"
-                        ) { app.navigation.open(.settings(.personalisation(.stories))) }
-                        SettingsDivider()
-                        SettingsNavigationRow(
-                            title: "Captions",
-                            subtitle: "Post caption density",
-                            symbol: "text.alignleft"
-                        ) { app.navigation.open(.settings(.personalisation(.captions))) }
-                    }
-                }
-                SettingsAPIFootnote(text: "Saved on this device only. Theme and Edge Picker options are in Appearance.")
-            }
-            .navigationTitle("Personalisation")
-            .navigationBarTitleDisplayMode(.inline)
-            .accessibilityIdentifier("settings.personalisation")
-        case .recommendations:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "", subtitle: "Controls the suggested people and featured modules on Discover → Trending. Search and the People and Modules tabs aren’t affected.") {
-                    SettingsToggleCard {
-                        Toggle("Suggested people", isOn: $suggestedPeople).settingsAnchor("settings.personalisation.suggestedPeople")
-                        Toggle("Suggested modules", isOn: $moduleSuggestions).settingsAnchor("settings.personalisation.moduleSuggestions")
-                
-                    }
-                }
-            }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Recommendations")
-            .navigationBarTitleDisplayMode(.inline)
-        case .stories:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "", subtitle: "Saved on this device.") {
-                    SettingsToggleCard {
-                        Toggle("Auto-advance stories", isOn: $storyAutoAdvance)
-                
-                    }
-                }
-            }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Stories")
-            .navigationBarTitleDisplayMode(.inline)
-        case .captions:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "Caption density", subtitle: "Changes post text size, line spacing and how much shows before “Show more”.") {
-                    SettingsToggleCard {
-                        Picker("Size", selection: $captionSize) {
-                            Text("Compact").tag("compact")
-                            Text("Standard").tag("standard")
-                            Text("Comfortable").tag("comfortable")
-                        }
-                        .pickerStyle(.inline).settingsAnchor("settings.personalisation.captionSize")
-                
-                    }
-                }
-            }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Captions")
-            .navigationBarTitleDisplayMode(.inline)
+        case .root: "Personalisation"
+        case .recommendations: "Recommendations"
+        case .stories: "Stories"
+        case .captions: "Captions"
         }
     }
 }
@@ -107,8 +85,7 @@ struct LanguageSettingsHost: View {
                 SettingsHeroBanner(
                     title: "Language & Region",
                     subtitle: "Display language for Modula on this device.",
-                    symbol: "globe"
-                )
+                    symbol: "globe", showsTitle: false)
                 // The in-app override was never applied anywhere. iOS already
                 // offers a per-app language picker, so link to it instead.
                 SettingsGroup(title: "App language", subtitle: "iOS keeps a separate language for each app. Tapping opens Modula in iOS Settings, where you pick it; Modula restarts in that language.") {
@@ -140,7 +117,7 @@ struct LanguageSettingsHost: View {
                 }
                 SettingsAPIFootnote(text: "Modula uses the language you choose for it in iOS Settings.")
             }
-            .navigationTitle("Language")
+            .navigationTitle("Language & Region")
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("settings.language")
         }
@@ -163,28 +140,44 @@ struct MediaSettingsHost: View {
 
     var body: some View {
         switch route {
-        case .root:
+        case .downloads:
+            MediaDownloadsView()
+        case .root, .video, .images:
+            // Video and Images were two thin pages behind a menu, with
+            // non-interactive grey tiles repeating the rows below them.
+            // One page now; the old routes land here and their anchors
+            // still scroll to the right switch.
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Media",
                     subtitle: "Playback and upload quality on this device.",
-                    symbol: "photo.on.rectangle.angled"
-                )
+                    symbol: "photo.on.rectangle.angled", showsTitle: false)
                 MediaQualityGraphic(quality: videoQuality)
-                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
-                    SettingsFeatureTile(title: "Video", detail: "Quality & mute", symbol: "film", tint: app.appearance.liveAccent)
-                    SettingsFeatureTile(title: "Images", detail: "Upload originals", symbol: "photo", tint: app.appearance.liveAccent)
+                SettingsGroup(title: "Video", subtitle: "Auto streams feed videos ahead of time on Wi‑Fi only. Data saver waits until you tap Play video. High streams ahead except on expensive networks. Streamed videos also play at a lower bitrate in Data saver, and in Auto on cellular.") {
+                    SettingsToggleCard {
+                        Picker("Playback quality", selection: $videoQuality) {
+                            Text("Auto").tag("auto")
+                            Text("Data saver").tag("saver")
+                            Text("High").tag("high")
+                        }.settingsAnchor("settings.media.videoQuality")
+                        Toggle("Start muted", isOn: $muteStart).settingsAnchor("settings.media.muteStart")
+                    }
                 }
-                SettingsGroup(title: "Open") {
+                if ModulaPiP.isSupported {
+                    SettingsGroup(title: "Picture in Picture", subtitle: "A video playing with sound keeps playing in a floating window when you go to another app. Long-press a reel or use a video's Keep watching menu for the in-app mini player.") {
+                        SettingsToggleCard {
+                            Toggle("Picture in Picture when leaving the app", isOn: $autoPiP)
+                        }
+                    }
+                }
+                SettingsGroup(title: "Images", subtitle: "High resolution uploads photos up to 4096 px (2048 px when off or with Data saver). Photos you add in the composer and in comments are re-encoded so location and camera details stay on your iPhone, unless you keep original file data with high-resolution uploads on. If a photo cannot be re-encoded, it is not added. GIFs and videos are uploaded as they are, so any details inside those files go with them.") {
+                    SettingsToggleCard {
+                        Toggle("Prefer high-resolution uploads", isOn: $highResUploads).settingsAnchor("settings.media.highResUploads")
+                        Toggle("Keep original file data", isOn: $saveOriginals).settingsAnchor("settings.media.saveOriginals")
+                    }
+                }
+                SettingsGroup(title: "More media") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Video", subtitle: "Playback quality", symbol: "film") {
-                            app.navigation.open(.settings(.media(.video)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Images", subtitle: "Upload preferences", symbol: "photo") {
-                            app.navigation.open(.settings(.media(.images)))
-                        }
-                        SettingsDivider()
                         SettingsNavigationRow(title: "Downloads", subtitle: "Offline media", symbol: "arrow.down.circle") {
                             app.navigation.open(.settings(.media(.downloads)))
                         }
@@ -200,45 +193,9 @@ struct MediaSettingsHost: View {
                 }
                 SettingsAPIFootnote(text: "Saved on this device.")
             }
-            .navigationTitle("Media")
+            .navigationTitle(route == .video ? "Video" : route == .images ? "Images" : "Media")
             .navigationBarTitleDisplayMode(.inline)
-        case .video:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "", subtitle: "Auto streams feed videos ahead of time on Wi‑Fi only. Data saver waits until you tap Play video. High streams ahead except on expensive networks. Streamed videos also play at a lower bitrate in Data saver, and in Auto on cellular.") {
-                    SettingsToggleCard {
-                        Picker("Playback quality", selection: $videoQuality) {
-                            Text("Auto").tag("auto")
-                            Text("Data saver").tag("saver")
-                            Text("High").tag("high")
-                        }.settingsAnchor("settings.media.videoQuality")
-                        Toggle("Start muted", isOn: $muteStart).settingsAnchor("settings.media.muteStart")
-                    }
-                }
-                if ModulaPiP.isSupported {
-                    SettingsGroup(title: "", subtitle: "A video playing with sound keeps playing in a floating window when you go to another app. Long-press a reel or use a video's Keep watching menu for the in-app mini player.") {
-                        SettingsToggleCard {
-                            Toggle("Picture in Picture when leaving the app", isOn: $autoPiP)
-                        }
-                    }
-                }
-            }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Video")
-            .navigationBarTitleDisplayMode(.inline)
-        case .images:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "", subtitle: "High resolution uploads photos up to 4096 px (2048 px when off or with Data saver). Photos you add in the composer and in comments are re-encoded so location and camera details stay on your iPhone, unless you keep original file data with high-resolution uploads on. If a photo cannot be re-encoded, it is not added. GIFs and videos are uploaded as they are, so any details inside those files go with them.") {
-                    SettingsToggleCard {
-                        Toggle("Prefer high-resolution uploads", isOn: $highResUploads).settingsAnchor("settings.media.highResUploads")
-                        Toggle("Keep original file data", isOn: $saveOriginals).settingsAnchor("settings.media.saveOriginals")
-                    }
-                }
-            }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Images")
-            .navigationBarTitleDisplayMode(.inline)
-        case .downloads:
-            MediaDownloadsView()
+            .accessibilityIdentifier("settings.media")
         }
     }
 }
@@ -258,8 +215,7 @@ struct FeedSettingsHost: View {
                 SettingsHeroBanner(
                     title: "Feed",
                     subtitle: "Home defaults — distinct from Personalisation recommendations and Appearance.",
-                    symbol: "rectangle.stack"
-                )
+                    symbol: "rectangle.stack", showsTitle: false)
                 FeedCompositionGraphic(mode: defaultMode)
                 SettingsGroup(title: "Default Home mode", anchor: "settings.feed.defaultMode") {
                     VStack(spacing: 0) {
@@ -270,10 +226,12 @@ struct FeedSettingsHost: View {
                         feedMode("Modules", "Module activity", "modules", "shippingbox")
                     }
                 }
-                SettingsToggleCard {
+                SettingsGroup(title: "Filters and threads") {
+                  SettingsToggleCard {
                     Toggle("Media only by default", isOn: $mediaOnly).settingsAnchor("settings.feed.mediaOnly")
                     Toggle("Hide module posts by default", isOn: $hideModulePosts).settingsAnchor("settings.feed.hideModulePosts")
                     Toggle("Expand reply threads in posts", isOn: $showReplies).settingsAnchor("settings.feed.showReplies")
+                  }
                 }
                 SettingsAPIFootnote(text: "Home opens on your default feed next time Modula starts. Media only and Hide module posts apply to every Home feed until you change that feed’s own filter on Home. Reply threads open automatically for the first few comments on a post.")
             }
@@ -321,16 +279,17 @@ struct BatterySettingsHost: View {
                 SettingsHeroBanner(
                     title: "Battery & Data",
                     subtitle: "Keep Modula light when power or cellular is constrained.",
-                    symbol: "battery.100.bolt"
-                )
+                    symbol: "battery.100.bolt", showsTitle: false)
                 BatteryDataGraphic(dataSaver: dataSaver, pauseAutoplay: pauseAutoplay)
-                SettingsToggleCard {
+                SettingsGroup(title: "Power and data") {
+                  SettingsToggleCard {
                     Toggle("Data saver", isOn: $dataSaver)
                         .settingsAnchor("battery.dataSaver")
                     Toggle("Pause autoplay in Low Power Mode", isOn: $pauseAutoplay)
                         .settingsAnchor("battery.lowPower")
                     Toggle("Extra motion reduction", isOn: $reduceMotionExtra)
                         .settingsAnchor("battery.motion")
+                  }
                 }
                 SettingsAPIFootnote(text: "Data saver stops feed videos downloading on their own, stops autoplay on cellular, skips chat link previews and uploads smaller photos. Extra motion reduction calms animations and Metal effects across Modula, like Reduce Motion. Low Power Mode and Low Data Mode are set in iOS Settings.")
             }
@@ -351,8 +310,7 @@ struct SafetySettingsHost: View {
                 SettingsHeroBanner(
                     title: "Safety",
                     subtitle: "Reporting, muting, and sensitive content controls.",
-                    symbol: "shield.checkered"
-                )
+                    symbol: "shield.checkered", showsTitle: false)
                 SettingsGroup(title: "Tools") {
                     VStack(spacing: 0) {
                         SettingsNavigationRow(title: "Reporting", subtitle: "How reports work", symbol: "exclamationmark.bubble") {
@@ -368,7 +326,7 @@ struct SafetySettingsHost: View {
                         }
                     }
                 }
-                SettingsAPIFootnote(text: "You can block or mute people from their posts and profiles, and report a safety concern from Help → Contact.")
+                SettingsAPIFootnote(text: "You can block or mute people from their posts and identities, and report a safety concern from Help → Contact.")
             }
             .navigationTitle("Safety")
             .navigationBarTitleDisplayMode(.inline)
@@ -379,7 +337,7 @@ struct SafetySettingsHost: View {
             MutedWordsAndAccountsView()
         case .sensitive:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Sensitive content", subtitle: "Warnings before opening media.", symbol: "eye.trianglebadge.exclamationmark")
+                SettingsHeroBanner(title: "Sensitive content", subtitle: "Warnings before opening media.", symbol: "eye.trianglebadge.exclamationmark", showsTitle: false)
                 SettingsGroup(title: "What you can do now") {
                     VStack(spacing: 0) {
                         SettingsNavigationRow(title: "Report a safety concern", subtitle: "Open a case with the team", symbol: "shield.lefthalf.filled") {
@@ -387,7 +345,7 @@ struct SafetySettingsHost: View {
                         }
                     }
                 }
-                SettingsAPIFootnote(text: "Modula doesn’t label sensitive media yet, so there’s no warning to switch on. You can report a post or profile from its menu.")
+                SettingsAPIFootnote(text: "Modula doesn’t label sensitive media yet, so there’s no warning to switch on. You can report a post or identity from its menu.")
             }
             .navigationTitle("Sensitive content")
             .navigationBarTitleDisplayMode(.inline)
@@ -411,7 +369,7 @@ struct IntegrationsSettingsHost: View {
     var body: some View {
         SettingsDesignedUnavailableCanvas(
             title: "Integrations",
-            subtitle: "Modules and services that extend Modula — not Profile social connections.",
+            subtitle: "Modules and services that extend Modula.",
             symbol: "puzzlepiece.extension",
             tiles: [
                 ("Webhooks", "Outbound events", "antenna.radiowaves.left.and.right"),
@@ -430,7 +388,6 @@ struct IntegrationsSettingsHost: View {
                     ("Modules", "Install and manage modules", "shippingbox", .modules(.root))
                 ]
         )
-        .navigationTitle("Integrations")
     }
 }
 
@@ -445,14 +402,9 @@ struct MonetisationSettingsHost: View {
                 SettingsHeroBanner(
                     title: "Monetisation",
                     subtitle: "Plans, payouts, and invoices.",
-                    symbol: "creditcard"
-                )
+                    symbol: "creditcard", showsTitle: false)
                 SettingsSceneGraphic(style: .meter)
-                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
-                    SettingsFeatureTile(title: "Plans", detail: "Subscriptions", symbol: "rectangle.stack", tint: app.appearance.liveAccent)
-                    SettingsFeatureTile(title: "Payouts", detail: "Creator earnings", symbol: "banknote", tint: app.appearance.liveAccent)
-                }
-                SettingsGroup(title: "Browse") {
+                SettingsGroup(title: "Earning") {
                     VStack(spacing: 0) {
                         SettingsNavigationRow(title: "Creator dashboard", subtitle: "Subscriptions, tips and gifts", symbol: "heart.circle") {
                             app.navigation.open(.settings(.monetisation(.dashboard)))
@@ -536,10 +488,9 @@ struct ChatsSettingsHost: View {
                 SettingsHeroBanner(
                     title: "Chats",
                     subtitle: "Composer, previews, and local privacy defaults.",
-                    symbol: "bubble.left.and.bubble.right"
-                )
+                    symbol: "bubble.left.and.bubble.right", showsTitle: false)
                 ChatsPrivacyGraphic(receipts: readReceiptsDisplay)
-                SettingsGroup(title: "Open") {
+                SettingsGroup(title: "Writing and privacy") {
                     VStack(spacing: 0) {
                         SettingsNavigationRow(title: "Composer", subtitle: "Moliboo, enter to send, spell check", symbol: "keyboard") {
                             app.navigation.open(.settings(.chats(.composer)))
@@ -575,7 +526,7 @@ struct ChatsSettingsHost: View {
             .accessibilityIdentifier("settings.chats")
         case .composer:
             SettingsScrollCanvas {
-                SettingsGroup(title: "") {
+                SettingsGroup(title: "Typing") {
                     SettingsToggleCard {
                         Toggle("Enter to send", isOn: $enterToSend)
                         Toggle("Spell check", isOn: $spellCheck)
@@ -588,7 +539,7 @@ struct ChatsSettingsHost: View {
             .navigationBarTitleDisplayMode(.inline)
         case .previews:
             SettingsScrollCanvas {
-                SettingsGroup(title: "", subtitle: "Image links in messages show as images. Other links show a preview card. Post and comment previews are fetched through Modula’s link preview service. Data saver turns link previews off.") {
+                SettingsGroup(title: "Previews", subtitle: "Image links in messages show as images. Other links show a preview card. Post and comment previews are fetched through Modula’s link preview service. Data saver turns link previews off.") {
                     SettingsToggleCard {
                         Toggle("Preview media inline", isOn: $previewMedia).settingsAnchor("settings.chats.previewMedia")
                         Toggle("Link previews", isOn: $linkPreviews).settingsAnchor("settings.chats.linkPreviews")
@@ -675,7 +626,7 @@ struct ChatsSettingsHost: View {
         case .privacy:
             SettingsScrollCanvas {
                 if app.messaging.capabilities.privacyControls {
-                    SettingsGroup(title: "", subtitle: "These apply across your chats. Turning receipts or last seen off is reciprocal — you won't see other people's either. One exception: opening a disappearing encrypted message sends the read signal that starts its timer, so its disappearance can reveal roughly when you opened it.") {
+                    SettingsGroup(title: "Across your chats", subtitle: "These apply across your chats. Turning receipts or last seen off is reciprocal — you won't see other people's either. One exception: opening a disappearing encrypted message sends the read signal that starts its timer, so its disappearance can reveal roughly when you opened it.") {
                         SettingsToggleCard {
                         Toggle("Read receipts", isOn: Binding(
                             get: { app.messaging.privacy.readReceipts },
@@ -695,7 +646,7 @@ struct ChatsSettingsHost: View {
                         }
                         }
                     }
-                    SettingsGroup(title: "", subtitle: "Controls what a message notification can show on the lock screen. Your phone still needs notifications allowed.") {
+                    SettingsGroup(title: "Lock screen", subtitle: "Controls what a message notification can show on the lock screen. Your phone still needs notifications allowed.") {
                         SettingsToggleCard {
                         Picker("Lock screen preview", selection: Binding(
                             get: { app.messaging.privacy.notificationPreview },
@@ -708,9 +659,9 @@ struct ChatsSettingsHost: View {
                         }
                     }
                 }
-                SettingsGroup(title: "", subtitle: "Only changes what you see on this iPhone. It doesn’t change what others see.") {
+                SettingsGroup(title: "On this iPhone", subtitle: "Only changes what you see on this iPhone. It doesn’t change what others see.") {
                     SettingsToggleCard {
-                        Toggle("Show read receipts (display)", isOn: $readReceiptsDisplay).settingsAnchor("settings.chats.readReceiptsDisplay")
+                        Toggle("Show read receipts to me", isOn: $readReceiptsDisplay).settingsAnchor("settings.chats.readReceiptsDisplay")
                     }
                 }
             }
@@ -734,90 +685,60 @@ struct AudioSettingsHost: View {
     @AppStorage("settings.audio.raiseToListen") private var raiseToListen = false
     @AppStorage(ModulaFeedback.interfaceSoundsKey) private var interfaceSounds = true
 
+    // One page: Playback, Voice and Haptics were three pages of one or two
+    // switches each. Old routes land here; anchors keep search exact.
     var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(
-                    title: "Audio",
-                    subtitle: "Playback, voice notes, and haptics.",
-                    symbol: "speaker.wave.2"
-                )
-                AudioWaveGraphic()
-                SettingsGroup(title: "Open") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Playback", subtitle: "Autoplay and quality feel", symbol: "play.circle") {
-                            app.navigation.open(.settings(.audio(.playback)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Voice", subtitle: "Voice note speed", symbol: "waveform") {
-                            app.navigation.open(.settings(.audio(.voice)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Haptics", subtitle: "Feel on play", symbol: "hand.tap") {
-                            app.navigation.open(.settings(.audio(.haptics)))
-                        }
-                    }
-                }
-                SettingsGroup(title: "Interface", subtitle: "Small sounds for opening, sending and completing things. The silent switch always silences them, and a sound is never the only sign something happened.") {
-                    SettingsToggleCard {
-                        Toggle("Interface sounds", isOn: $interfaceSounds)
-                            .settingsAnchor("settings.audio.interfaceSounds")
-                            .accessibilityIdentifier("settings.audio.interfaceSounds")
-                    }
-                }
-                SettingsAPIFootnote(text: "Applies to audio posts and video in Modula. Volume is managed by iOS.")
-            }
-            .navigationTitle("Audio")
-            .navigationBarTitleDisplayMode(.inline)
-            .accessibilityIdentifier("settings.audio")
-        case .playback:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "", subtitle: "Starts audio as soon as you open it.") {
-                    SettingsToggleCard {
-                        Toggle("Autoplay previews", isOn: $autoplayPreviews).settingsAnchor("settings.audio.autoplayPreviews")
-                    }
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Audio",
+                subtitle: "Playback, voice notes, sounds and haptics.",
+                symbol: "speaker.wave.2", showsTitle: false)
+            AudioWaveGraphic()
+            SettingsGroup(title: "Playback", subtitle: "Autoplay starts audio as soon as you open it.") {
+                SettingsToggleCard {
+                    Toggle("Autoplay previews", isOn: $autoplayPreviews).settingsAnchor("settings.audio.autoplayPreviews")
+                    Toggle("Haptic on play", isOn: $hapticOnPlay)
+                        .settingsAnchor("audio.haptics")
                 }
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Playback")
-            .navigationBarTitleDisplayMode(.inline)
-        case .voice:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "", subtitle: "While audio plays, holding your iPhone to your ear switches to the earpiece (only if Modula already has microphone access, which iOS requires for the earpiece).") {
-                    SettingsToggleCard {
-                        Toggle("Raise to listen", isOn: $raiseToListen).settingsAnchor("settings.audio.raiseToListen")
-                    }
-                }
-                SettingsGroup(title: "") {
-                    SettingsToggleCard {
-                        VStack(alignment: .leading) {
+            SettingsGroup(title: "Voice notes", subtitle: "While audio plays, holding your iPhone to your ear switches to the earpiece (only if Modula already has microphone access, which iOS requires for the earpiece).") {
+                SettingsToggleCard {
+                    Toggle("Raise to listen", isOn: $raiseToListen).settingsAnchor("settings.audio.raiseToListen")
+                    VStack(alignment: .leading) {
+                        HStack {
                             Text("Voice playback speed")
-                            Slider(value: $voiceSpeed, in: 0.75...2.0, step: 0.25)
-                                .accessibilityLabel("Voice playback speed")
-                                .accessibilityValue(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + " times").settingsAnchor("settings.audio.voicePlaybackSpeed")
+                            Spacer()
                             Text(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + "×")
-                                .font(.caption)
+                                .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
+                        Slider(value: $voiceSpeed, in: 0.75...2.0, step: 0.25)
+                            .accessibilityLabel("Voice playback speed")
+                            .accessibilityValue(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + " times").settingsAnchor("settings.audio.voicePlaybackSpeed")
                     }
+                    .padding(.vertical, ModulaSpacing.xs)
                 }
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Voice")
-            .navigationBarTitleDisplayMode(.inline)
-        case .haptics:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "") {
-                    SettingsToggleCard {
-                        Toggle("Haptic on play", isOn: $hapticOnPlay)
-                            .settingsAnchor("audio.haptics")
-                    }
+            SettingsGroup(title: "Interface", subtitle: "Small sounds for opening, sending and completing things. The silent switch always silences them, and a sound is never the only sign something happened.") {
+                SettingsToggleCard {
+                    Toggle("Interface sounds", isOn: $interfaceSounds)
+                        .settingsAnchor("settings.audio.interfaceSounds")
+                        .accessibilityIdentifier("settings.audio.interfaceSounds")
                 }
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Haptics")
-            .navigationBarTitleDisplayMode(.inline)
+            SettingsAPIFootnote(text: "Applies to audio posts and video in Modula. Volume is managed by iOS.")
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.audio")
+    }
+
+    private var title: String {
+        switch route {
+        case .root: "Audio"
+        case .playback: "Playback"
+        case .voice: "Voice"
+        case .haptics: "Haptics"
         }
     }
 }
@@ -858,6 +779,7 @@ struct MutedWordsAndAccountsView: View {
             case .accounts: RelationshipListView(kind: .muted)
             }
         }
+        .settingsFlowPage()
         .navigationTitle("Muted")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -870,7 +792,7 @@ struct MutedWordsEditor: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "", subtitle: "Posts containing these are hidden from Home. Saved on this device only.") {
+            SettingsGroup(title: "Muted words", subtitle: "Posts containing these are hidden from Home. Saved on this device only.") {
                 SettingsToggleCard {
                     HStack {
                         TextField("Add a word, phrase or #tag", text: $draft)
@@ -884,7 +806,9 @@ struct MutedWordsEditor: View {
                     }
                 }
             }
-            if !app.home.mutedWords.isEmpty {
+            if app.home.mutedWords.isEmpty {
+                SettingsAPIFootnote(text: "Nothing is muted yet. Add a word, phrase or #tag above and posts containing it stay out of Home on this iPhone.")
+            } else {
                 SettingsGroup(title: "\(app.home.mutedWords.count) muted") {
                     SettingsToggleCard {
                         ForEach(app.home.mutedWords, id: \.self) { word in

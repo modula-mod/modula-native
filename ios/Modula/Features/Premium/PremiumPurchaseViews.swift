@@ -286,21 +286,23 @@ struct PremiumPurchaseView: View {
                 .tracking(1.4)
                 .foregroundStyle(app.appearance.liveAccent)
                 .frame(maxWidth: .infinity)
-            if let asset = PremiumBadgeAsset.profileMark(for: store.selectedPlan) {
-                PremiumBadgeImage(asset: asset, size: 96).frame(maxWidth: .infinity)
+            Group {
+                if let asset = PremiumBadgeAsset.profileMark(for: store.selectedPlan) {
+                    PremiumBadgeImage(asset: asset, size: 96)
+                } else {
+                    ModulaUnitMark(style: .glass()).frame(width: 96, height: 96)
+                }
             }
+            .frame(maxWidth: .infinity, minHeight: 96)
             Text(store.selectedPlan.title).font(.largeTitle.weight(.bold)).frame(maxWidth: .infinity)
-            Text(app.premiumPurchases.displayPrice(plan: store.selectedPlan, billing: store.selectedBilling) ?? "Unavailable")
+            Text(PremiumDisplayPrice.line(plan: store.selectedPlan, billing: store.selectedBilling, applePrice: app.premiumPurchases.displayPrice(plan: store.selectedPlan, billing: store.selectedBilling)))
                 .font(.title3.weight(.semibold).monospacedDigit())
                 .frame(maxWidth: .infinity)
-            if let id = app.premiumPurchases.productID(plan: store.selectedPlan, billing: store.selectedBilling) {
-                Text(id).font(.caption.monospaced()).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-            }
             Text(PremiumPurchaseCopy.sandbox)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Text("Products come from GreenField’s confirmed App Store Connect mapping. The bundled StoreKit file is local-test data, not Apple sandbox evidence.")
+            Text("Only a product GreenField has confirmed with Apple can be tested here. StoreKit never grants Premium on this iPhone — GreenField verifies Apple’s transaction first.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -314,7 +316,7 @@ struct PremiumPurchaseView: View {
             }
             .buttonStyle(ModulaPressStyle(scale: 0.97))
             .modulaPrimaryCTA()
-            .disabled(app.premiumPurchases.phase.busy || !store.selectedPlan.isPaid)
+            .disabled(app.premiumPurchases.phase.busy || !store.selectedPlan.isPaid || app.premiumPurchases.displayPrice(plan: store.selectedPlan, billing: store.selectedBilling) == nil)
             .accessibilityIdentifier("premium.purchase.confirm")
             Button("Restore purchases") {
                 Task { _ = await app.premiumPurchases.restore() }
@@ -340,7 +342,7 @@ struct PremiumPurchaseView: View {
         case .purchasing: "Waiting for Apple…"
         case .restoring: "Restoring…"
         case .pending: "Pending Apple approval"
-        default: store.selectedPlan.isPaid ? "Continue with Apple Sandbox" : "Choose a paid plan"
+        default: !store.selectedPlan.isPaid ? "Choose a paid plan" : (app.premiumPurchases.displayPrice(plan: store.selectedPlan, billing: store.selectedBilling) == nil ? "Not on sale yet" : "Continue with Apple Sandbox")
         }
     }
 
@@ -362,10 +364,15 @@ struct PremiumWelcomeView: View {
     var body: some View {
         SettingsScrollCanvas {
             PremiumSceneHeader(scene: .sunrise)
-            if let asset = PremiumBadgeAsset.profileMark(for: store.plan) {
-                PremiumBadgeImage(asset: asset, size: 108).frame(maxWidth: .infinity)
+            Group {
+                if let asset = PremiumBadgeAsset.profileMark(for: store.plan) {
+                    PremiumBadgeImage(asset: asset, size: 108)
+                } else {
+                    ModulaUnitMark(style: .glass()).frame(width: 108, height: 108)
+                }
             }
-            Text(PremiumPurchaseCopy.welcomeTitle)
+            .frame(maxWidth: .infinity, minHeight: 108)
+            Text(store.plan.isPaid ? PremiumPurchaseCopy.welcomeTitle : "You’re on Core")
                 .font(.largeTitle.weight(.bold))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -379,7 +386,7 @@ struct PremiumWelcomeView: View {
             Button {
                 app.navigation.open(.settings(.premium(.profile)))
             } label: {
-                Text("Your Premium profile")
+                Text("Your identity")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.modulaOnPrimary)
                     .frame(maxWidth: .infinity, minHeight: 52)
@@ -391,7 +398,7 @@ struct PremiumWelcomeView: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
             PremiumDisclaimerText()
         }
-        .navigationTitle("You’re Premium")
+        .navigationTitle(store.plan.isPaid ? "You’re Premium" : "Modula Core")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.welcome")
     }
@@ -401,7 +408,7 @@ struct PremiumWelcomeView: View {
         if store.entitlement.source == .serverVerified {
             return "GreenField verified your Apple Sandbox membership: \(store.plan.title)."
         }
-        return "You’re on \(store.plan.title)."
+        return "No paid membership is confirmed. Core stays complete, and nothing has been charged."
     }
 }
 
@@ -416,7 +423,7 @@ struct PremiumProfilePreviewView: View {
         profile?.displayName
             ?? app.auth.account?.displayName
             ?? app.auth.account?.primaryHandle
-            ?? "Your profile"
+            ?? "Your identity"
     }
 
     private var handle: String? { profile?.handle ?? app.auth.account?.primaryHandle }
@@ -424,7 +431,7 @@ struct PremiumProfilePreviewView: View {
     var body: some View {
         SettingsScrollCanvas {
             if let profile, profile.coverURL != nil || profile.coverColour != nil {
-                Text("Cover and photo come from your profile.")
+                Text("Cover and photo come from your identity.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -455,21 +462,21 @@ struct PremiumProfilePreviewView: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text("Open your profile once to load posts and followers. They aren’t estimated here.")
+                Text("Open your identity once to load posts and followers. They aren’t estimated here.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             Text(verificationNote).font(.footnote).foregroundStyle(.secondary)
             if profile?.isVerified == true {
-                Text("This profile is verified. That check is not Premium.")
+                Text("This identity is verified. That check is not Premium.")
                     .font(.footnote.weight(.semibold))
             }
-            Button("Edit profile") { app.navigation.open(.me(.edit)) }
+            Button("Edit identity") { app.navigation.open(.me(.edit)) }
                 .font(.body.weight(.semibold))
                 .frame(minHeight: 44)
             PremiumDisclaimerText()
         }
-        .navigationTitle("Your Premium profile")
+        .navigationTitle("Your identity")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.profile")
         .task { await loadVerification() }
@@ -508,7 +515,7 @@ struct PremiumMemberSettingsView: View {
         SettingsScrollCanvas {
             ModulaPageTitle(title: "Premium settings", subtitle: store.plan.title)
             TelegramSettingsCard {
-                TelegramRow(title: "Badge", symbol: "seal.fill", tint: app.appearance.liveAccent, value: store.badgeVisible ? "Shown" : "Hidden") {
+                TelegramRow(title: "Membership mark", symbol: "seal.fill", tint: app.appearance.liveAccent, value: store.badgeVisible ? "Shown" : "Hidden") {
                     app.navigation.open(.settings(.premium(.badge)))
                 }
                 TelegramDivider()
@@ -520,7 +527,7 @@ struct PremiumMemberSettingsView: View {
                     app.navigation.open(.settings(.premium(.manage)))
                 }
             }
-            Text("Apple manages the payment method for your subscription; change it from Manage subscription. Hiding the badge never removes features.")
+            Text("Apple manages any subscription payment method. Hiding the membership mark never removes a confirmed membership.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if let next = Self.upsell(from: store.plan) {
@@ -567,16 +574,16 @@ struct PremiumUpsellView: View {
             if let reason = target.recommendationReason {
                 Text(reason).font(.subheadline).foregroundStyle(.secondary)
             }
-            Text(PremiumPricing.priceLine(target, billing: store.selectedBilling))
+            Text(PremiumDisplayPrice.line(plan: target, billing: store.selectedBilling, applePrice: app.premiumPurchases.displayPrice(plan: target, billing: store.selectedBilling)))
                 .font(.title3.weight(.semibold).monospacedDigit())
             Text("No countdown and no scarcity. You can stay on \(store.plan.shortTitle).")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button {
                 store.selectedPlan = target
-                app.navigation.open(.settings(.premium(.purchase)))
+                app.navigation.open(.settings(.premium(app.premiumPurchases.displayPrice(plan: target, billing: store.selectedBilling) == nil ? .compare : .purchase)))
             } label: {
-                Text("Preview \(target.shortTitle) in sandbox")
+                Text(app.premiumPurchases.displayPrice(plan: target, billing: store.selectedBilling) == nil ? "See the planned catalogue" : "Test \(target.shortTitle) in Sandbox")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.modulaOnPrimary)
                     .frame(maxWidth: .infinity, minHeight: 52)
@@ -592,5 +599,6 @@ struct PremiumUpsellView: View {
         .navigationTitle(target.shortTitle)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.upsell")
+        .task { await app.premiumPurchases.prepare() }
     }
 }

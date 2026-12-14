@@ -8,9 +8,8 @@ import SwiftUI
 // appeal history, and appeals for declined or revoked decisions
 // (`POST …/applications/:id/appeals`).
 //
-// Verification is free and decided on identity. The paid tier section is
-// informational only — paid-tier billing depends on P2, so there is no
-// payment, no price and no purchase action on this page.
+// Verification is free and decided on identity. It is never sold, never
+// bundled with Premium, and no price or purchase action appears here.
 
 // MARK: - Page
 
@@ -27,7 +26,7 @@ struct VerificationSettingsView: View {
         SettingsScrollCanvas {
             SettingsHeroBanner(
                 title: "Verification",
-                subtitle: "Proof of identity for your account. Verification confirms who you are — it is never bought.",
+                subtitle: "Proof of who this identity is. Free, reviewed on identity, and never sold or bundled with Premium.",
                 symbol: "checkmark.seal"
             )
 
@@ -42,12 +41,15 @@ struct VerificationSettingsView: View {
                 if let status = store.status, !status.appeals.isEmpty {
                     appealsGroup(status: status)
                 }
-                paidTierGroup()
+                separationGroup()
             } else {
                 ProgressView("Loading verification…")
+                    .frame(maxWidth: .infinity, minHeight: 160)
                     .accessibilityIdentifier("settings.verification.loading")
             }
         }
+        .navigationTitle("Verification")
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.verification")
         .task {
             if store == nil {
@@ -109,6 +111,15 @@ struct VerificationSettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                        steps(state: status.state)
+                        if let effective = status.effectiveAt, status.state == .verified {
+                            Text("Verified since \(effective.formatted(date: .abbreviated, time: .omitted))\(status.verifiedVia == "trusted_verifier" ? " through a trusted verifier" : "")")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let verifier = status.trustedVerifier, verifier.showsScallop {
+                            Label("Trusted verifier: \(verifier.name)", systemImage: "checkmark.seal")
+                                .font(.caption.weight(.semibold))
+                        }
                         if didSubmit {
                             Text("Application sent. We will let you know the outcome here.")
                                 .font(.subheadline)
@@ -121,19 +132,47 @@ struct VerificationSettingsView: View {
         }
     }
 
+    /// The whole journey in one stable row, derived from the server
+    /// state — no invented review time and no step ticked early.
+    private func steps(state: VerificationAccountState) -> some View {
+        let done: Int = switch state {
+        case .unverified, .denied, .revoked: 0
+        case .pending: 1
+        case .underReview, .accepted, .paused: 2
+        case .verified: 3
+        }
+        let labels = ["Apply", "Review", "Decision"]
+        return HStack(alignment: .top, spacing: 8) {
+            ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
+                VStack(spacing: 5) {
+                    Image(systemName: index < done ? "checkmark.circle.fill" : (index == done ? "circle.circle.fill" : "circle"))
+                        .foregroundStyle(index <= done ? app.appearance.liveAccent : Color.secondary)
+                    Text(label).font(.caption2.weight(.semibold))
+                        .foregroundStyle(index <= done ? .primary : .secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(index < done ? "Done" : (index == done ? "Current" : "Not yet"))
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityIdentifier("settings.verification.steps")
+    }
+
     // MARK: Apply
 
     @ViewBuilder
     private func applyGroup(store: VerificationStore) -> some View {
-        SettingsGroup(title: "Apply for verification", subtitle: "Free. We review every application by hand.") {
+        SettingsGroup(title: "Apply", subtitle: "1 · Choose what this identity is. 2 · Add anything that helps the reviewer. 3 · The decision appears here. Free, with no Premium route around review.") {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(VerificationType.allCases, id: \.self) { type in
                     Button {
                         selectedType = type
+                        HapticEngine.shared.play(.selection)
                     } label: {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: selectedType == type ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(selectedType == type ? Color.accentColor : Color.secondary)
+                                .foregroundStyle(selectedType == type ? app.appearance.liveAccent : Color.secondary)
                                 .padding(.top, 2)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(type.title)
@@ -145,16 +184,27 @@ struct VerificationSettingsView: View {
                             }
                             Spacer(minLength: 0)
                         }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                        .background(selectedType == type ? app.appearance.liveAccent.opacity(0.12) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(selectedType == type ? app.appearance.liveAccent : Color.primary.opacity(0.10),
+                                          lineWidth: selectedType == type ? 2 : 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(selectedType == type ? .isSelected : [])
                     .accessibilityIdentifier("settings.verification.type.\(type.rawValue)")
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Tell us why this account should be verified")
+                    Text("What should the reviewer know?")
                         .font(.subheadline.weight(.semibold))
                     TextEditor(text: $statement)
                         .frame(minHeight: 110)
+                        .scrollContentBackground(.hidden)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .stroke(Color.primary.opacity(0.15), lineWidth: 1)
@@ -287,19 +337,22 @@ struct VerificationSettingsView: View {
         }
     }
 
-    // MARK: Paid tier
+    // MARK: Premium separation
 
     @ViewBuilder
-    private func paidTierGroup() -> some View {
-        SettingsGroup(title: "Paid verification") {
+    private func separationGroup() -> some View {
+        SettingsGroup(title: "Verification and Premium") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Not available yet")
+                Label("Different things, always", systemImage: "checkmark.seal")
                     .font(.subheadline.weight(.semibold))
-                Text(VerificationPaidTier.planned.note)
+                Text("Verification confirms identity. Premium is a membership being built separately — it never grants, speeds up or bundles verification, and a membership mark is not a verification badge.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings.verification.separation")
         }
     }
 
@@ -318,6 +371,8 @@ struct VerificationSettingsView: View {
                             .font(.subheadline.weight(.semibold))
                         TextEditor(text: $appealStatement)
                             .frame(minHeight: 140)
+                        .scrollContentBackground(.hidden)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .stroke(Color.primary.opacity(0.15), lineWidth: 1)
@@ -362,8 +417,10 @@ struct VerificationSettingsView: View {
                     .disabled(store?.isSubmitting == true || !VerificationModels.isValidStatement(appealStatement, required: true))
                     .accessibilityIdentifier("settings.verification.appeal.submit")
                 }
-                .padding()
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.vertical, 18)
             }
+            .modulaCanvas()
             .navigationTitle("Appeal decision")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

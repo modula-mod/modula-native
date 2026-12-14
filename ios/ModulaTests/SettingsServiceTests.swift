@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import XCTest
 @testable import Modula
@@ -452,5 +453,13 @@ final class SettingsServiceTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+    }
+
+    func testCameraAccessLabelsAreTheRealIOSAnswer() {
+        // The Camera page used to say only "System" beside a dead chevron.
+        XCTAssertEqual(CameraSettingsHost.statusLabel(.authorized), "Allowed")
+        XCTAssertEqual(CameraSettingsHost.statusLabel(.denied), "Not allowed")
+        XCTAssertEqual(CameraSettingsHost.statusLabel(.restricted), "Restricted")
+        XCTAssertEqual(CameraSettingsHost.statusLabel(.notDetermined), "Not asked yet")
     }
 }

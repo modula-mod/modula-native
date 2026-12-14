@@ -145,12 +145,13 @@ struct NodusModelSettingsCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("settings.intelligence.nodus.status")
-                SettingsDivider()
-                Toggle("Use Nodus for AI Chat", isOn: $models.usesNodusForChat)
-                    .disabled(!models.isShipped)
-                    .padding(.horizontal, ModulaSpacing.sm)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("settings.intelligence.nodus.useForChat")
+                if models.isShipped {
+                    SettingsDivider()
+                    Toggle("Use Nodus for AI Chat", isOn: $models.usesNodusForChat)
+                        .padding(.horizontal, ModulaSpacing.sm)
+                        .frame(minHeight: 52)
+                        .accessibilityIdentifier("settings.intelligence.nodus.useForChat")
+                }
                 actions(models)
             }
         }

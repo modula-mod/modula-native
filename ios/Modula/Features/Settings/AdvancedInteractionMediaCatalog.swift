@@ -32,6 +32,7 @@ struct MediaCatalogPage: View {
             ModulaMediaViewer(items: items, initialID: initialID) { viewerPresented = false }
         }
         .navigationTitle("Media")
+        .settingsCatalogChrome()
     }
 
     private func mediaSymbol(_ item: ModulaMediaViewerItem) -> String {
@@ -68,6 +69,7 @@ struct SharingCatalogPage: View {
             }
         }
         .navigationTitle("Sharing")
+        .settingsCatalogChrome()
     }
 }
 
@@ -120,5 +122,6 @@ struct ComposerCatalogPage: View {
             text = value ? "This is a longer composer fixture that wraps onto multiple lines while preserving a minimum forty-four point target." : ""
         }
         .navigationTitle("Composer")
+        .settingsCatalogChrome()
     }
 }

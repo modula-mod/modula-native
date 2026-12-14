@@ -3,17 +3,32 @@ import SwiftUI
 
 // MARK: - Creator Insights (`/v1/creator/insights`)
 
+/// Real activity, read calmly. One chart leads — the chosen metric, its
+/// total for the period and which way it moved — then the period's totals
+/// as plain rows in one card, then the top posts. No grid of grey slabs,
+/// no full-saturation bars: the chart is drawn in the live theme's accent
+/// pulled towards its canvas, with only the busiest day at full strength,
+/// so a red accent stays red without shouting in any of the eight themes.
+///
+/// The request carries no acting-identity header, so these numbers are
+/// always the personal identity's; the page names that identity rather
+/// than letting a company identity appear to own them.
 struct CreatorInsightsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ModulaLivePalette private var palette
     @State private var window = 28
     @State private var insights: CreatorInsightsResponse?
+    /// The period `insights` was actually loaded for. Changing the period
+    /// never relabels the previous period's numbers while the new ones
+    /// are on their way — that relabel was the jump.
+    @State private var loadedWindow: Int?
     @State private var error: String?
     @State private var metric: Metric = .engagement
-    @State private var revealed = false
 
     enum Metric: String, CaseIterable, Identifiable {
-        case engagement = "Engagement", followers = "New followers", comments = "Comments", storyViews = "Story views", postViews = "Post views", profileViews = "Profile views", reach = "Reach"
+        case engagement = "Engagement", followers = "New followers", comments = "Comments", storyViews = "Story views", postViews = "Post views", profileViews = "Identity views", reach = "Reach"
         var id: String { rawValue }
         func value(_ point: CreatorInsightsResponse.Point) -> Int {
             switch self {
@@ -40,16 +55,38 @@ struct CreatorInsightsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Your activity")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(palette.primary)
+                    .accessibilityAddTraits(.isHeader)
+                Text(identityLine)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ModulaSegmentedControl("Period", selection: $window, segments: [(7, "7 days"), (28, "28 days"), (90, "90 days")])
-            if let insights {
-                summary(insights)
+            if let insights, loadedWindow == window {
                 chart(insights)
+                totals(insights)
                 topPosts(insights)
-                SettingsAPIFootnote(text: "Counted from real activity on your posts and profile, excluding your own. Modula doesn’t track \(Self.untrackedLabel(insights.notTracked)), so they aren’t shown or estimated.")
-            } else if let error {
-                ModulaEmptyState(title: "Insights unavailable", message: error, symbol: "chart.xyaxis.line")
+                SettingsAPIFootnote(text: "Counted from real activity on your posts and identity, excluding your own. Modula doesn’t track \(Self.untrackedLabel(insights.notTracked)), so they aren’t shown or estimated.")
+            } else if let error, loadedWindow == nil {
+                ModulaEmptyState(
+                    title: "Insights unavailable",
+                    message: error,
+                    symbol: "chart.xyaxis.line",
+                    primaryTitle: app.auth.isSignedIn ? "Try Again" : nil,
+                    primaryAction: app.auth.isSignedIn ? { Task { await load() } } : nil,
+                    fillsHeight: false
+                )
+                .frame(maxWidth: .infinity, minHeight: 240)
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 240)
+                // The shape of what is coming, at a stable height, so the
+                // period control never moves under the finger.
+                ModulaSkeletonCards(cards: 3, height: 96)
+                    .frame(maxWidth: .infinity, minHeight: 320, alignment: .top)
+                    .accessibilityLabel("Loading insights")
             }
         }
         .navigationTitle("Insights")
@@ -58,11 +95,19 @@ struct CreatorInsightsView: View {
         .refreshable { await load() }
     }
 
+    private var identityLine: String {
+        guard let account = app.auth.account else { return "Sign in to see activity on your identity." }
+        if app.actingActor.actingActorId != nil {
+            return "Your personal identity, @\(account.primaryHandle). Insights do not follow the identity you are acting as."
+        }
+        return "@\(account.primaryHandle), counted from real activity."
+    }
+
     nonisolated static func untrackedLabel(_ keys: [String]) -> String {
         let names = keys.map { key -> String in
             switch key {
             case "impressions": "impressions"
-            case "profileViews": "profile views"
+            case "profileViews": "identity views"
             case "reach": "reach"
             default: key
             }
@@ -70,19 +115,38 @@ struct CreatorInsightsView: View {
         return ListFormatter.localizedString(byJoining: names)
     }
 
-    private func summary(_ insights: CreatorInsightsResponse) -> some View {
-        let columns = ModulaGrid.columns(2, spacing: ModulaSpacing.gutter)
-        return LazyVGrid(columns: columns, spacing: ModulaSpacing.gutter) {
-            SettingsStatChip(label: "Followers", value: insights.totals.followers.formatted(), symbol: "person.2")
-            SettingsStatChip(label: "New followers", value: "+\(insights.totals.newFollowers.formatted())", symbol: "person.badge.plus")
-            SettingsStatChip(label: "Likes & reactions", value: (insights.totals.likes + insights.totals.reactions).formatted(), symbol: "heart")
-            SettingsStatChip(label: "Comments", value: insights.totals.comments.formatted(), symbol: "bubble.left")
-            SettingsStatChip(label: "Shares & saves", value: (insights.totals.shares + insights.totals.saves).formatted(), symbol: "square.and.arrow.up")
-            SettingsStatChip(label: "Posts", value: insights.totals.posts.formatted(), symbol: "square.and.pencil")
-            if insights.viewTrackingSince != nil {
-                SettingsStatChip(label: "Post views", value: insights.totals.postViews.formatted(), symbol: "eye")
-                SettingsStatChip(label: "Profile views", value: insights.totals.profileViews.formatted(), symbol: "person")
-                SettingsStatChip(label: "Reach", value: insights.totals.reach.formatted(), symbol: "person.3")
+    /// The period's totals as rows in one card: label, then the number.
+    /// A number is here only when the server counted it.
+    private func totals(_ insights: CreatorInsightsResponse) -> some View {
+        var rows: [(String, String)] = [
+            ("Followers", insights.totals.followers.formatted()),
+            ("New followers", "+\(insights.totals.newFollowers.formatted())"),
+            ("Likes & reactions", (insights.totals.likes + insights.totals.reactions).formatted()),
+            ("Comments", insights.totals.comments.formatted()),
+            ("Shares & saves", (insights.totals.shares + insights.totals.saves).formatted()),
+            ("Posts", insights.totals.posts.formatted()),
+        ]
+        if insights.viewTrackingSince != nil {
+            rows += [
+                ("Post views", insights.totals.postViews.formatted()),
+                ("Identity views", insights.totals.profileViews.formatted()),
+                ("Reach", insights.totals.reach.formatted()),
+            ]
+        }
+        return SettingsGroup(title: "Totals", subtitle: "Followers is the total today; the rest are this period's.") {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Text(row.0).foregroundStyle(palette.primary)
+                        Spacer(minLength: 8)
+                        Text(row.1)
+                            .font(.body.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(palette.primary)
+                    }
+                    .frame(minHeight: 48)
+                    .accessibilityElement(children: .combine)
+                    if index < rows.count - 1 { Divider() }
+                }
             }
         }
     }
@@ -94,37 +158,82 @@ struct CreatorInsightsView: View {
         Metric.allCases.filter { !$0.requiresViewTracking || insights.viewTrackingSince != nil }
     }
 
+    /// Theme-true chart ink: the live accent eased towards the theme
+    /// canvas for ordinary days, the accent itself only for the busiest.
+    /// Increased contrast gives up the tint entirely and draws in ink.
+    private func barColour(peak: Bool) -> Color {
+        if contrast == .increased { return peak ? palette.primary : palette.secondary }
+        return peak ? palette.accent : palette.accent.mix(with: palette.canvas, by: 0.45)
+    }
+
     private func chart(_ insights: CreatorInsightsResponse) -> some View {
-        let values = insights.series.map(metric.value)
+        // A metric the new period does not offer falls back to engagement
+        // for drawing; the picker below only ever offers real metrics.
+        let shown = availableMetrics(insights).contains(metric) ? metric : .engagement
+        let values = insights.series.map(shown.value)
+        let total = values.reduce(0, +)
+        let peak = values.max() ?? 0
         let trend = CreatorInsightsResponse.trend(values)
-        return SettingsGroup(title: metric.rawValue, subtitle: trend.map { Self.trendLabel($0) } ?? "Daily, \(window) days") {
+        return SettingsGroup(title: shown.rawValue) {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                Picker("Metric", selection: $metric) {
-                    ForEach(availableMetrics(insights)) { Text($0.rawValue).tag($0) }
+                HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.sm) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(total.formatted())
+                            .font(.largeTitle.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(palette.primary)
+                            .contentTransition(.numericText())
+                        Text(trend.map { Self.trendLabel($0) } ?? "Daily, \(window) days")
+                            .font(.caption)
+                            .foregroundStyle(palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Picker("Metric", selection: $metric) {
+                        ForEach(availableMetrics(insights)) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("settings.insights.metric")
                 }
-                .pickerStyle(.menu)
-                if values.allSatisfy({ $0 == 0 }) {
+                .padding(.top, 8)
+
+                if total == 0 {
+                    // Same height as the chart, so an empty metric does not
+                    // collapse the page under the reader.
                     Text("Nothing yet in this period. Activity shows up here as soon as it happens.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 120)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 180)
                 } else {
                     Chart(insights.series) { point in
                         BarMark(
                             x: .value("Day", point.day, unit: .day),
-                            y: .value(metric.rawValue, revealed ? metric.value(point) : 0)
+                            y: .value(shown.rawValue, shown.value(point))
                         )
-                        .foregroundStyle(app.appearance.liveAccent.gradient)
+                        .foregroundStyle(barColour(peak: shown.value(point) == peak && peak > 0))
                         .cornerRadius(3)
                     }
-                    .chartYAxis { AxisMarks(position: .leading) }
-                    .frame(height: 180)
-                    .accessibilityLabel("\(metric.rawValue) per day")
-                    .accessibilityValue("Total \(values.reduce(0, +)) over \(window) days")
-                    .onAppear {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.6)) { revealed = true }
+                    .chartYAxis {
+                        AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) {
+                            AxisGridLine().foregroundStyle(palette.separator)
+                            AxisValueLabel().foregroundStyle(palette.secondary)
+                        }
                     }
+                    .chartXAxis {
+                        AxisMarks(values: .automatic(desiredCount: 4)) {
+                            AxisValueLabel(format: .dateTime.day().month(.abbreviated))
+                                .foregroundStyle(palette.secondary)
+                        }
+                    }
+                    .frame(height: 180)
+                    .accessibilityLabel("\(shown.rawValue) per day")
+                    .accessibilityValue("Total \(total.formatted()) over \(window) days. Busiest day \(peak.formatted()).")
                 }
             }
+            .padding(.bottom, 8)
+            // Metric and period changes settle, they do not replay a
+            // grow-from-zero reveal over numbers already read.
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: shown)
         }
     }
 
@@ -140,6 +249,8 @@ struct CreatorInsightsView: View {
             if insights.topPosts.isEmpty {
                 Text("Posts you share in this period appear here, ranked by interactions.")
                     .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 10)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(insights.topPosts.enumerated()), id: \.element.id) { index, post in
@@ -147,15 +258,20 @@ struct CreatorInsightsView: View {
                             app.navigation.open(.post(post.postId, .root))
                         } label: {
                             HStack(alignment: .top, spacing: ModulaSpacing.sm) {
-                                Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 20)
+                                Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(palette.secondary).frame(width: 20)
                                 VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                                    Text(post.excerpt.isEmpty ? "Media post" : post.excerpt).font(.subheadline).lineLimit(2).foregroundStyle(.primary)
-                                    Text("\(post.interactions) interactions · \(post.likes + post.reactions) likes · \(post.replies) replies")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text(post.excerpt.isEmpty ? "Media post" : post.excerpt).font(.subheadline).lineLimit(2).foregroundStyle(palette.primary)
+                                    Text("\(post.interactions.formatted()) interactions · \((post.likes + post.reactions).formatted()) likes · \(post.replies.formatted()) replies")
+                                        .font(.caption).foregroundStyle(palette.secondary)
                                 }
                                 Spacer(minLength: 0)
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(palette.tertiary)
+                                    .accessibilityHidden(true)
                             }
                             .padding(.vertical, ModulaSpacing.xs)
+                            .frame(minHeight: 52)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -168,12 +284,25 @@ struct CreatorInsightsView: View {
 
     private func load() async {
         guard app.auth.isSignedIn else { error = "Sign in to see insights."; return }
+        let requested = window
         do {
-            let value = try await app.client.authenticatedJSON("GET", path: "/v1/creator/insights?days=\(window)")
-            insights = try GreenfieldValueDecoder.decode(CreatorInsightsResponse.self, from: value)
+            let value = try await app.client.authenticatedJSON("GET", path: "/v1/creator/insights?days=\(requested)")
+            // A slower earlier period must never land over the chosen one.
+            guard requested == window else { return }
+            let decoded = try GreenfieldValueDecoder.decode(CreatorInsightsResponse.self, from: value)
+            insights = decoded
+            if !availableMetrics(decoded).contains(metric) { metric = .engagement }
+            loadedWindow = requested
             error = nil
         } catch {
-            if insights == nil { self.error = "Couldn’t load insights. Pull to try again." }
+            guard requested == window else { return }
+            if loadedWindow != requested {
+                // Nothing honest to show for this period: say so, with a
+                // way back, instead of the last period under a new label.
+                insights = nil
+                loadedWindow = nil
+                self.error = "Couldn’t load insights for this period."
+            }
         }
     }
 }
@@ -188,15 +317,14 @@ struct PayoutsLedgerView: View {
     var body: some View {
         SettingsScrollCanvas {
             SettingsHeroBanner(title: "Payouts", subtitle: "Your earnings ledger. Every amount comes from a recorded entry.", symbol: "banknote")
-            SproutIllustrationView(illustration: .finance, height: 140)
             if let ledger {
                 SettingsGroup(title: "Balance") {
                     if ledger.balances.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(SettingsMoney.format(minor: 0, currency: Locale.current.currency?.identifier ?? "GBP"))
-                                .font(.largeTitle.weight(.semibold).monospacedDigit())
-                            Text("No earnings recorded.").font(.subheadline).foregroundStyle(.secondary)
-                        }
+                        // No balance rows means no earnings — not a
+                        // zero in a currency the server never named.
+                        Text("No earnings recorded.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .padding(.vertical, 10)
                     } else {
                         ForEach(ledger.balances) { balance in
                             LabeledContent(balance.currency, value: SettingsMoney.format(minor: balance.amountMinor, currency: balance.currency))
@@ -233,9 +361,11 @@ struct PayoutsLedgerView: View {
                     }
                 }
             } else if let error {
-                SettingsAPIFootnote(text: error)
+                ModulaNotice(tone: .error, message: error, actionTitle: app.auth.isSignedIn ? "Try Again" : nil, action: app.auth.isSignedIn ? { Task { await load() } } : nil)
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 160)
+                ModulaSkeletonCards(cards: 2, height: 88)
+                    .frame(maxWidth: .infinity, minHeight: 200, alignment: .top)
+                    .accessibilityLabel("Loading payouts")
             }
         }
         .navigationTitle("Payouts")
@@ -251,7 +381,7 @@ struct PayoutsLedgerView: View {
             ledger = try GreenfieldValueDecoder.decode(PayoutsLedgerResponse.self, from: value)
             error = nil
         } catch {
-            self.error = "Couldn’t load your ledger. Pull to try again."
+            self.error = "Couldn’t load your ledger."
         }
     }
 }
@@ -289,14 +419,14 @@ struct InvoicesListView: View {
                                         }
                                     }
                                 } else if let error {
-                                    Text(error).foregroundStyle(.secondary)
+                                    ModulaNotice(tone: .error, message: error, actionTitle: app.auth.isSignedIn ? "Try Again" : nil, action: app.auth.isSignedIn ? { Task { await load() } } : nil)
                                 } else {
-                                    ProgressView().frame(maxWidth: .infinity)
+                                    ModulaSkeletonCards(cards: 2, height: 64)
+                                        .accessibilityLabel("Loading invoices")
                                 }
                 }
             }
         }
-        .modulaSoftScrollEdge()
         .navigationTitle("Invoices")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -310,7 +440,7 @@ struct InvoicesListView: View {
             invoices = try GreenfieldValueDecoder.decode(InvoicesResponse.self, from: value)
             error = nil
         } catch {
-            self.error = "Couldn’t load invoices. Pull to try again."
+            self.error = "Couldn’t load invoices."
         }
     }
 }

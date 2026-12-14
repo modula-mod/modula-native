@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -10,71 +11,69 @@ struct CameraSettingsHost: View {
     @AppStorage("settings.camera.mirrorFront") private var mirrorFront = true
     @AppStorage("settings.camera.saveCapture") private var saveCapture = true
     @AppStorage("settings.camera.format") private var format = "heic"
+    @State private var cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
+    @State private var microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
 
+    // One page: Capture and Permissions were thin pages behind a menu, and
+    // the permission rows drew chevrons that went nowhere while claiming
+    // only "System". The status below is the real iOS answer, re-read when
+    // the page appears.
     var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Camera", subtitle: "Capture framing and save behaviour.", symbol: "camera")
-                SettingsSceneGraphic(style: .filmstrip)
-                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
-                    SettingsStatChip(label: "Grid", value: grid ? "On" : "Off", symbol: "grid")
-                    SettingsStatChip(label: "Format", value: format.uppercased(), symbol: "photo")
+        SettingsScrollCanvas {
+            SettingsHeroBanner(title: "Camera", subtitle: "Capture framing, saving and access.", symbol: "camera", showsTitle: false)
+            SettingsSceneGraphic(style: .filmstrip)
+            SettingsGroup(title: "Capture", subtitle: "Used by the composer camera (Camera in the post tool bar).") {
+                SettingsToggleCard {
+                    Toggle("Show grid", isOn: $grid).settingsAnchor("settings.camera.grid")
+                    Toggle("Mirror front camera", isOn: $mirrorFront).settingsAnchor("settings.camera.mirrorFront")
+                    Toggle("Save to Photos", isOn: $saveCapture).settingsAnchor("settings.camera.saveCapture")
+                    Picker("Format", selection: $format) {
+                        Text("HEIC").tag("heic")
+                        Text("JPEG").tag("jpeg")
+                    }.settingsAnchor("settings.camera.format")
                 }
-                SettingsGroup(title: "Open") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Capture", subtitle: "Grid, mirror, format", symbol: "viewfinder") {
-                            app.navigation.open(.settings(.camera(.capture)))
+            }
+            SettingsGroup(title: "Access", subtitle: "What iOS has actually granted Modula. Change it in iOS Settings.") {
+                VStack(spacing: 0) {
+                    accessRow("Camera", symbol: "camera", status: cameraStatus)
+                    SettingsDivider()
+                    accessRow("Microphone", symbol: "mic", status: microphoneStatus)
+                    SettingsDivider()
+                    SettingsNavigationRow(title: "Open iOS Settings", subtitle: "Modula’s own page, with Camera and Microphone", symbol: "gear") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
                         }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Permissions", subtitle: "Camera & mic access", symbol: "hand.raised.square") {
-                            app.navigation.open(.settings(.camera(.permissions)))
-                        }
-                    }
-                }
-                SettingsAPIFootnote(text: "Used by the composer camera (Camera in the post tool bar). Camera access is managed in iOS Settings.")
-            }
-            .navigationTitle("Camera")
-            .navigationBarTitleDisplayMode(.inline)
-        case .capture:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "") {
-                    SettingsToggleCard {
-                        Toggle("Show grid", isOn: $grid).settingsAnchor("settings.camera.grid")
-                        Toggle("Mirror front camera", isOn: $mirrorFront).settingsAnchor("settings.camera.mirrorFront")
-                        Toggle("Save to Photos", isOn: $saveCapture).settingsAnchor("settings.camera.saveCapture")
-                        Picker("Format", selection: $format) {
-                                            Text("HEIC").tag("heic")
-                                            Text("JPEG").tag("jpeg")
-                                        }.settingsAnchor("settings.camera.format")
                     }
                 }
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Capture")
-            .navigationBarTitleDisplayMode(.inline)
-        case .permissions:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Permissions", subtitle: "Camera and microphone.", symbol: "hand.raised.square")
-                SettingsSceneGraphic(style: .rings)
-                SettingsGroup(title: "System access") {
-                    VStack(spacing: 0) {
-                        SettingsPreviewRow(title: "Camera", subtitle: "Managed in iOS Settings", symbol: "camera", trailing: "System")
-                        SettingsDivider()
-                        SettingsPreviewRow(title: "Microphone", subtitle: "Managed in iOS Settings", symbol: "mic", trailing: "System")
-                    }
-                }
-                Button("Open iOS Settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
-                .buttonStyle(.modulaPrimary)
-                .tint(.primary)
-                SettingsAPIFootnote(text: "Shows the access you’ve given Modula in iOS Settings.")
-            }
-            .navigationTitle("Permissions")
-            .navigationBarTitleDisplayMode(.inline)
+        }
+        .navigationTitle(route == .permissions ? "Permissions" : route == .capture ? "Capture" : "Camera")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.camera")
+        .onAppear {
+            cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
+            microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        }
+    }
+
+    private func accessRow(_ title: String, symbol: String, status: AVAuthorizationStatus) -> some View {
+        HStack(spacing: 12) {
+            SettingsIconTile(symbol: symbol)
+            Text(title)
+            Spacer(minLength: 8)
+            Text(Self.statusLabel(status)).foregroundStyle(.secondary)
+        }
+        .frame(minHeight: 52)
+        .accessibilityElement(children: .combine)
+    }
+
+    static func statusLabel(_ status: AVAuthorizationStatus) -> String {
+        switch status {
+        case .authorized: "Allowed"
+        case .denied: "Not allowed"
+        case .restricted: "Restricted"
+        case .notDetermined: "Not asked yet"
+        @unknown default: "Unknown"
         }
     }
 }
@@ -124,15 +123,17 @@ struct LocationSettingsHost: View {
                 apiNote: "Location access is managed in iOS Settings."
             )
         case .map:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Map posts", subtitle: "Place attachments on posts.", symbol: "map")
-                SettingsSceneGraphic(style: .constellation)
-                ContentUnavailableView("Adding places isn’t available yet", systemImage: "map", description: Text("You’ll be able to add a location to posts in a future update."))
-                    .frame(minHeight: 160)
-                SettingsAPIFootnote(text: "Nearby places will appear here when location features are available.")
-            }
-            .navigationTitle("Map posts")
-            .navigationBarTitleDisplayMode(.inline)
+            SettingsDesignedUnavailableCanvas(
+                title: "Map posts",
+                subtitle: "Place attachments on posts.",
+                symbol: "map",
+                tiles: [],
+                previewRows: [],
+                apiNote: "Adding places to posts isn’t available yet, so Modula does not ask for your location for this.",
+                alternatives: [
+                    ("Privacy", "What Modula can see, and your controls", "hand.raised", .privacy(.root))
+                ]
+            )
         }
     }
 }
@@ -147,14 +148,8 @@ struct WidgetsSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Widgets", subtitle: "Home Screen and Lock Screen surfaces.", symbol: "rectangle.on.rectangle.angled")
+                SettingsHeroBanner(title: "Widgets", subtitle: "Home Screen and Lock Screen surfaces.", symbol: "rectangle.on.rectangle.angled", showsTitle: false)
                 SettingsSceneGraphic(style: .grid)
-                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
-                    widgetPreview("Following", "person.2")
-                    widgetPreview("Activity", "bell")
-                    widgetPreview("Module", "shippingbox")
-                    widgetPreview("Compose", "plus")
-                }
                 // No dead end: Home Screen widgets are not available, but
                 // the Board is the real widget surface today, so this page
                 // leads there instead of ending at previews.
@@ -163,7 +158,7 @@ struct WidgetsSettingsHost: View {
                         app.navigation.push(.board)
                     }
                 }
-                SettingsAPIFootnote(text: "Home Screen and Lock Screen widgets aren't available yet; the tiles above are previews, not widgets you can add. The Board inside Modula is real today.")
+                SettingsAPIFootnote(text: "Home Screen and Lock Screen widgets aren’t available yet, so there is nothing to add from here. The Board inside Modula is real today.")
             }
             .navigationTitle("Widgets")
             .navigationBarTitleDisplayMode(.inline)
@@ -187,21 +182,6 @@ struct WidgetsSettingsHost: View {
         }
     }
 
-    private func widgetPreview(_ title: String, _ symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            Image(systemName: symbol)
-                .font(.title2)
-                .foregroundStyle(.tint)
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
-                .frame(height: 36)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
-    }
 }
 
 // MARK: - Labs
@@ -216,15 +196,25 @@ struct LabsSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Labs", subtitle: "Optional experiments on this device — not the Features registry.", symbol: "flask")
+                SettingsHeroBanner(title: "Labs", subtitle: "Optional experiments on this device — not the Features registry.", symbol: "flask", showsTitle: false)
                 SproutIllustrationView(illustration: .science, height: 148)
-                SettingsToggleCard {
-                    Toggle("Debug overlay", isOn: $debugOverlays)
-                    Toggle("Verbose network logging", isOn: $verboseLogging)
-                    Toggle("Gesture navigation", isOn: $gestureNavigation)
-                        .accessibilityIdentifier("settings.labs.gestureNavigation")
+                SettingsGroup(title: "Try it", subtitle: "Optional, on this iPhone, and reversible. Every gesture also has a button.") {
+                    SettingsToggleCard {
+                        Toggle("Gesture navigation", isOn: $gestureNavigation)
+                            .accessibilityIdentifier("settings.labs.gestureNavigation")
+                    }
+                }
+                #if DEBUG
+                SettingsGroup(title: "Diagnostics", subtitle: "Debug builds only. For understanding a problem. Off is the normal state.") {
+                    SettingsToggleCard {
+                        Toggle("Debug overlay", isOn: $debugOverlays)
+                        Toggle("Verbose network logging", isOn: $verboseLogging)
+                    }
                 }
                 SettingsAPIFootnote(text: "The debug overlay shows route, network, power and motion state. Verbose logging writes request method, path, status and timing (never headers or content) to the device log. Gesture navigation opens your identity as a sheet from the right edge, the sidebar from the left and the Modules Dock by swiping up on the bottom bar; every gesture also has a button.")
+                #else
+                SettingsAPIFootnote(text: "Gesture navigation opens your identity as a sheet from the right edge, the sidebar from the left and the Modules Dock by swiping up on the bottom bar; every gesture also has a button.")
+                #endif
             }
             .navigationTitle("Labs")
             .navigationBarTitleDisplayMode(.inline)

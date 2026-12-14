@@ -19,25 +19,33 @@ struct PremiumMasthead: View {
     var unit: ModulaUnitMark.Style = .glass(ModulaBrandPalette.lavenderDeep)
     @Environment(AppEnvironment.self) private var app
 
+    /// One calm header for every Premium page: same inset, alignment and
+    /// height family as the rest of Settings, so moving through the flow
+    /// does not jump between a wordmark, a stage and a scene. The Unit is
+    /// still; there is no floating ghost to leave behind on navigation.
     var body: some View {
-        VStack(spacing: ModulaSpacing.sm) {
-            ModulaWordmark(height: ModulaLayout.homeWordmarkHeight)
-            Text(eyebrow)
-                .font(.caption2.weight(.semibold))
-                .tracking(2.2)
-                .foregroundStyle(app.appearance.liveAccent)
-            Text(title)
-                .font(.largeTitle.weight(.bold))
-                .multilineTextAlignment(.center)
-            Text(subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            // Hero: the Modula Unit resting on a lavender glass pedestal (never the ribbon logo).
-            PremiumUnitStage(unit: unit)
-                .padding(.top, ModulaSpacing.xxs)
+        HStack(alignment: .center, spacing: ModulaSpacing.md) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(eyebrow)
+                    .font(.caption2.weight(.bold))
+                    .tracking(1.6)
+                    .foregroundStyle(app.appearance.liveAccent)
+                Text(title)
+                    .font(.title2.weight(.bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            ModulaUnitMark(style: unit)
+                .frame(width: 58, height: 58)
+                .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -136,9 +144,9 @@ struct PremiumCompareView: View {
             PremiumMasthead(
                 eyebrow: "PREMIUM",
                 title: "Compare plans",
-                subtitle: "More ways to connect, create and be seen. Find the plan that’s right for you."
+                subtitle: "The planned catalogue, side by side. Core is complete today; no paid plan is on sale."
             )
-            ModulaSegmentedControl("Billing", selection: $store.selectedBilling, segments: [(PremiumBilling.monthly, "Monthly"), (PremiumBilling.annual, yearlyTitle)])
+            ModulaSegmentedControl("Billing", selection: $store.selectedBilling, segments: [(PremiumBilling.monthly, "Monthly"), (PremiumBilling.annual, "Yearly")])
             .accessibilityIdentifier("premium.comparePicker")
 
             // Sticky first column: the feature names stay put while the plan columns scroll
@@ -169,19 +177,19 @@ struct PremiumCompareView: View {
             .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, tint: ModulaBrandPalette.lavender, specular: true)
             .accessibilityIdentifier("premium.compare.table")
 
-            Text("Everything in Core stays free. Premium only adds.")
+            Text("Planned catalogue — not a list of live benefits. Everything in Core stays free, and only the membership mark is live with a confirmed membership today.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
             PremiumPrimaryButton(
                 plan: store.selectedPlan,
                 currentPlan: store.plan,
-                comingSoon: false,
+                comingSoon: app.premiumPurchases.displayPrice(plan: store.selectedPlan, billing: store.selectedBilling) == nil,
                 identifier: "premium.compare.choose"
             ) {
                 app.navigation.open(.settings(.premium(.purchase)))
             }
-            Text(PremiumPricing.placeholderNote)
+            Text(PremiumDisplayPrice.note)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             PremiumDisclaimerText()
@@ -189,16 +197,12 @@ struct PremiumCompareView: View {
         .navigationTitle("Compare plans")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.compare")
-    }
-
-    private var yearlyTitle: String {
-        let save = PremiumPricing.annualSaveUpTo
-        return save > 0 ? "Yearly · \(save)%" : "Yearly"
+        .task { await app.premiumPurchases.prepare() }
     }
 
     private static let areaWidth = ModulaPremiumMetrics.compareAreaWidth
-    private static let columnWidth = ModulaPremiumMetrics.compareColumnWidth
-    private static let headerHeight = ModulaPremiumMetrics.compareHeaderHeight
+    private static let columnWidth = ModulaPremiumMetrics.compareColumnWidth + 18
+    private static let headerHeight = ModulaPremiumMetrics.compareHeaderHeight + 28
     private static let rowHeight = ModulaPremiumMetrics.compareRowHeight
 
     private var header: some View {
@@ -241,14 +245,8 @@ struct PremiumCompareView: View {
     }
 
     private func headerPrice(_ plan: PremiumPlan) -> String {
-        guard plan.isPaid else { return "Free" }
-        switch store.selectedBilling {
-        case .monthly:
-            let from = plan.isPerSeat ? "from " : ""
-            return "\(from)\(PremiumPricing.format(minor: plan.placeholderMonthlyMinor))"
-        case .annual:
-            return PremiumPricing.format(minor: plan.placeholderAnnualMinor)
-        }
+        PremiumDisplayPrice.line(plan: plan, billing: store.selectedBilling,
+                                 applePrice: app.premiumPurchases.displayPrice(plan: plan, billing: store.selectedBilling))
     }
 
     private func rowView(_ row: PremiumComparisonRow) -> some View {
@@ -278,7 +276,7 @@ struct PremiumIntroView: View {
             PremiumMasthead(
                 eyebrow: "HORIZON",
                 title: "More reach. More room. More expression.",
-                subtitle: "Modula Premium makes Modula bigger — more ways to connect, create and be seen, without changing what makes the free experience great."
+                subtitle: "What Horizon is being built to add, with live and planned pieces named separately. Core does not get smaller."
             )
             ModulaGlassGroup(spacing: ModulaSpacing.xs) {
                 VStack(spacing: 0) {
@@ -322,8 +320,8 @@ struct PremiumIntroView: View {
     private static let rows: [(symbol: String, title: String, detail: String)] = [
         ("envelope", "In-Mail to connect with anyone", "\(PremiumPlan.horizon.inMailCreditsPerMonth) credits a month on the Horizon catalogue. A live allowance isn’t available yet."),
         ("chart.bar", "\(PremiumPlan.horizon.visitorHistoryDays)-day activity insights", "Coming soon. Profile visitors aren’t tracked."),
-        ("shippingbox", "Unlimited modules", "Horizon removes the module cap. Modules you already installed stay."),
-        ("person.crop.rectangle", "Premium profile customisation", "Profile plate and QR card styles are part of Horizon."),
+        ("shippingbox", "Unlimited modules", "Planned. Modules you already installed stay, and no Premium cap is enforced today."),
+        ("person.crop.rectangle", "Premium identity customisation", "Planned — the identity plate and QR card styles are not live yet."),
         ("headphones", "Priority support", "Coming soon.")
     ]
 }

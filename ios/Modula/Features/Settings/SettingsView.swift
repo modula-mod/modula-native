@@ -12,7 +12,7 @@ struct SettingsGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !title.isEmpty {
-                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.8))
+                Text(title).font(.footnote.weight(.semibold)).tracking(0.4).foregroundStyle(.secondary)
                     .textCase(.uppercase).padding(.leading, 14)
                     // M05: a real heading, so the VoiceOver Headings rotor can
                     // move group to group on a long Settings page.
@@ -199,10 +199,7 @@ enum SettingsCompanionCard {
 
 struct SettingsView: View {
     @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Namespace private var identityNamespace
     @State private var query = ""
     /// What the results list actually searches for: `query` debounced by
     /// ~150 ms so a fast typist doesn't re-scan the registry per keystroke.
@@ -212,8 +209,6 @@ struct SettingsView: View {
     #if DEBUG
     @State private var debugScroll = ScrollPosition(edge: .top)
     #endif
-    @State private var scrollY: CGFloat = 0
-    @State private var avatarFrame: CGRect = .zero
     @State private var showsQR = false
     @State private var intelligenceStatus = "Checking local providers"
     @State private var showsPrivacyDashboard = false
@@ -227,8 +222,8 @@ struct SettingsView: View {
     /// Round 47: "Changed by you": how many device settings differ from their defaults.
     @State private var changedCount = 0
     @State private var showsChanged = false
-    /// Round 47 speed: grouped results cached per debounced query. The body re-runs on every
-    /// header-collapse scroll step, and each pass used to re-search and re-group the registry.
+    /// Grouped results cached per debounced query, so a body pass never
+    /// re-searches and re-groups the registry.
     @State private var searchGroups: [(category: String, items: [SettingsSearchItem])] = []
     @AppStorage("settings.battery.dataSaver") private var dataSaver = false
     @AppStorage("settings.battery.pauseAutoplayOnLowPower") private var pauseAutoplay = true
@@ -246,59 +241,42 @@ struct SettingsView: View {
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        // One flow (2026-12-14, Andrei's video). This root used to hold
+        // the scroll offset and the avatar's global frame in @State, so
+        // every scroll frame re-ran the whole body; a large in-content
+        // "Settings" snapped off at 55% collapse while the bar's own
+        // "Settings" title and a principal identity name fought for the
+        // same slot; the avatar flew to the Dynamic Island as a second
+        // copy of itself; and the edge blur held full strength over
+        // only 45% of its height, so its ramp was already fading
+        // through the navigation bar and the search capsule — the
+        // double text and the cover ghosting under Search. Now nothing
+        // here reads the scroll at all: one inline title that never
+        // changes, the same bar every leaf page has, a pinned search
+        // capsule the scroll is inset for, and a blur measured to stay
+        // solid behind the whole chrome and fade only below it.
         SettingsScrollCanvas {
             settingsCanvasContent
         }
-        .onScrollGeometryChange(for: CGFloat.self) {
-            // Only -280...150 drives anything (stretch / collapse), and it is
-            // snapped to 4 pt steps in the transform itself: scrollY is root
-            // @State, so every write re-runs the whole Settings body - that
-            // used to happen every 0.5 pt of the first screenful of scroll.
-            ModulaScrollProgress.quantised(offsetY: $0.contentOffset.y + $0.contentInsets.top,
-                                           step: 4, lower: -281, upper: 151)
-        } action: { _, y in
-            if y != scrollY { scrollY = y }
-        }
-        // Shared progressive blur instead of the system's opaque band (as on Profile / Discover):
-        // hidden at rest, fades in once rows start sliding under the search bar.
         .modifier(SettingsTopEdgeEffectHidden())
         .overlay(alignment: .top) {
+            let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
             ModulaEdgeBlur(
                 edge: .top,
                 extendsIntoSafeArea: false,
-                solid: 0.45,
+                solid: SettingsTopBlur.solidFraction(safeTop: safeTop),
                 reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             )
-            .frame(height: ProfileFullBleedMetrics.windowSafeAreaTop + 44 + SettingsTopBlur.searchBarHeight + ModulaEdgeBlur.restingFade)
+            .frame(height: SettingsTopBlur.totalHeight(safeTop: safeTop))
             .ignoresSafeArea(edges: .top)
-            .opacity(Double(min(max(scrollY / 24, 0), 1)))
         }
         .toolbarBackground(.hidden, for: .navigationBar)
-        // Login's Spectral Drape world, dimmed for the glass cards (static under Reduce Motion,
-        // solid under Reduce Transparency, paused off-screen by the drape itself).
-        .overlay {
-            if !isSearching {
-                IslandAvatarMerge(frame: avatarFrame, reduceMotion: reduceMotion) { heroAvatar(size: 100) }
-            }
-        }
-        // Title only once the hero header has collapsed: no cramped title between the buttons.
-        .navigationTitle(collapse > 0.6 ? "Settings" : "")
+        .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // Trailing, not leading: an invisible-but-present leading item sat in the same glass
-            // group as Back and soaked up taps meant for it once the header collapsed.
             ToolbarItem(placement: .topBarTrailing) {
-                if collapse < 0.6 {
-                    Button { showsQR = true } label: { Image(systemName: "qrcode") }
-                        .accessibilityLabel("My QR code")
-                }
-            }
-            ToolbarItem(placement: .principal) {
-                Text(identityDisplayName)
-                    .font(.headline)
-                    .opacity(Double(max(0, (collapse - 0.6) / 0.4)))
-                    .offset(y: reduceMotion ? 0 : (1 - collapse) * 8)
-                    .accessibilityHidden(collapse < 0.6)
+                Button { showsQR = true } label: { Image(systemName: "qrcode") }
+                    .accessibilityLabel("My QR code")
             }
             // No toolbar search icon: the pinned search bar is the one search affordance.
         }
@@ -431,7 +409,7 @@ struct SettingsView: View {
                             .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                             .contentTransition(.numericText())
                             .accessibilityIdentifier("settings.search.count")
-                        ForEach(Array(groups.enumerated()), id: \.element.category) { gi, group in
+                        ForEach(groups, id: \.category) { group in
                             SettingsGroup(title: group.category) {
                                 ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
                                     SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category, values: values), symbol: item.symbol, highlight: query) {
@@ -441,32 +419,19 @@ struct SettingsView: View {
                                     if index < group.items.count - 1 { SettingsDivider() }
                                 }
                             }
-                            .modulaAppear(delay: Double(min(gi, 5)) * 0.04)
                         }
                     }
     }
 
     @ViewBuilder
     private var settingsHomeTop: some View {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Settings")
-                            .font(.largeTitle.bold())
-                            .opacity(collapse > 0.55 ? 0 : 1)
-                            .accessibilityAddTraits(.isHeader)
-                        Text("Personalise your Modula experience.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .opacity(collapse > 0.35 ? 0 : 1)
-                    }
-                    .accessibilityIdentifier("settings.heading")
-
                     settingsHeader
 
                     ModulaTipView(tip: SettingsSearchTip())
 
                     if identityAvatarURL == nil, app.auth.account != nil {
                         SettingsGroup(title: "") {
-                            SettingsTileRow(title: "Set Profile Photo", symbol: "camera.fill") { openProfileEdit() }
+                            SettingsTileRow(title: "Set identity photo", symbol: "camera.fill") { openProfileEdit() }
                         }
                     }
 
@@ -479,7 +444,7 @@ struct SettingsView: View {
                         SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
                         SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
                         SettingsDivider()
-                        SettingsTileRow(title: "Your Stats", symbol: "chart.line.uptrend.xyaxis") {
+                        SettingsTileRow(title: "Insights", subtitle: "How your posts are doing", symbol: "chart.line.uptrend.xyaxis") {
                             app.navigation.open(.settings(.creator(.insights)))
                         }
                         if PremiumFeatureFlags.premiumEnabled() {
@@ -597,7 +562,7 @@ struct SettingsView: View {
                     }
 
                     #if DEBUG
-                    SettingsGroup(title: "Developer", subtitle: "Debug builds only — includes previews of features without a backend.") {
+                    SettingsGroup(title: "Developer", subtitle: "Debug builds only. Tools for building Modula — never in the App Store build.") {
                         row("Developer", "hammer.fill", value: nil, .developer(.root))
                         SettingsDivider()
                         row("Labs", "flask.fill", value: nil, .labs(.root))
@@ -606,14 +571,15 @@ struct SettingsView: View {
                         SettingsDivider()
                         row("Runtime diagnostics", "stethoscope", value: nil, .developer(.runtime))
                             .accessibilityIdentifier("settings.runtime")
+                    }
+                    SettingsGroup(title: "Previews — not real yet", subtitle: "Designed screens without a backend. Nothing here works, saves, or ships.") {
+                        tinted("Glass Privacy", "eye.slash.circle.fill", .teal, .privacy(.glassPrivacy))
                         SettingsDivider()
-                        tinted("Glass Privacy (preview)", "eye.slash.circle.fill", .teal, .privacy(.glassPrivacy))
+                        tinted("Connectors & Integrations", "link.circle.fill", .blue, .connectors(.root))
                         SettingsDivider()
-                        tinted("Connectors & Integrations (preview)", "link.circle.fill", .blue, .connectors(.root))
+                        tinted("Monetisation", "creditcard.fill", .green, .monetisation(.root))
                         SettingsDivider()
-                        tinted("Monetisation (preview)", "creditcard.fill", .green, .monetisation(.root))
-                        SettingsDivider()
-                        tinted("Widgets & Location (preview)", "location.square.fill", .purple, .widgets(.root))
+                        tinted("Widgets & Location", "location.square.fill", .purple, .widgets(.root))
                     }
                     #endif
 
@@ -658,20 +624,16 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.footer.version")
     }
 
-    /// 0 → 1 as the hero name scrolls under the nav bar.
-    private var collapse: CGFloat { min(max(scrollY / 150, 0), 1) }
-
     private func heroAvatar(size: CGFloat) -> some View {
         ModulaAvatar(initials: identityInitials, url: identityAvatarURL, size: size)
     }
 
     /// Centred identity header: cover banner across the top of a glass card, the avatar centred on
     /// its lower edge (fully inside the card, never clipped), name and handle centred below, then
-    /// Edit profile and tidy stats. Counts come from the profile store; signed out shows a hint.
+    /// Edit identity and tidy stats. Counts come from the profile store; signed out shows a hint.
     private var settingsHeader: some View {
         let profile = app.profile.ownProfile
-        let merge = IslandAvatarMerge<EmptyView>.progress(for: avatarFrame)
-        let avatarSize: CGFloat = 92
+        let avatarSize: CGFloat = 88
         let card = RoundedRectangle(cornerRadius: 28, style: .continuous)
         return VStack(spacing: 0) {
             settingsCoverArt
@@ -686,10 +648,8 @@ struct SettingsView: View {
                 heroAvatar(size: avatarSize)
                     .overlay(Circle().strokeBorder(.white.opacity(0.92), lineWidth: 3))
                     .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
-                    .opacity(merge > 0 ? 0 : 1)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { avatarFrame = $0 }
                     .onTapGesture { openProfileEdit() }
-                    .accessibilityLabel("Profile photo")
+                    .accessibilityLabel("Identity photo")
                     .accessibilityAddTraits(.isButton)
                     .padding(.top, -avatarSize / 2)
                     .padding(.bottom, 6)
@@ -706,8 +666,12 @@ struct SettingsView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
+                if let acting = app.actingActor.actingIdentityName {
+                    ActingAsPill(name: acting)
+                        .padding(.top, 4)
+                }
                 Button { openProfileEdit() } label: {
-                    Label("Edit profile", systemImage: "pencil")
+                    Label("Edit identity", systemImage: "pencil")
                         .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.modulaSecondary)
@@ -736,7 +700,7 @@ struct SettingsView: View {
             .padding(.bottom, 16)
         }
         .clipShape(card)
-        .modulaGlass(in: card, interactive: false, specular: true)
+        .settingsThemeSurface(radius: 28)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings.cover")
     }
@@ -1023,7 +987,7 @@ struct SettingsView: View {
             .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .settingsThemeSurface(tint: card.dnaPalette.first?.color ?? app.appearance.liveAccent)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(card.title). \(card.subtitle)")
         .accessibilityHint(card.accessibilityHint)
@@ -1733,11 +1697,12 @@ private struct SettingsSearchBarPlacement: ViewModifier {
     var onSubmit: () -> Void = {}
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.safeAreaBar(edge: .top, spacing: 0) { bar }
-        } else {
-            content.safeAreaInset(edge: .top, spacing: 0) { bar }
-        }
+        // safeAreaInset, not iOS 26 safeAreaBar: the bar adds its own
+        // system scroll-edge treatment, which stacked on the measured
+        // ModulaEdgeBlur behind the chrome and let content read through
+        // the capsule. The inset reserves the space; the one blur the
+        // root draws is the only thing behind it.
+        content.safeAreaInset(edge: .top, spacing: 0) { bar }
     }
 
     private var bar: some View {
@@ -2477,6 +2442,31 @@ private struct SettingsTopEdgeEffectHidden: ViewModifier {
 enum SettingsTopBlur {
     /// Pinned glass search bar: 44pt field + 4pt top + 8pt bottom padding.
     static let searchBarHeight: CGFloat = 56
+    static let navigationBarHeight: CGFloat = 44
+    /// The fade below the chrome, and only below it.
+    static let fade: CGFloat = 28
+
+    /// Everything the blur must stay solid behind: status area,
+    /// navigation bar and the pinned search capsule.
+    static func chromeHeight(safeTop: CGFloat) -> CGFloat {
+        safeTop + navigationBarHeight + searchBarHeight
+    }
+
+    static func totalHeight(safeTop: CGFloat) -> CGFloat {
+        chromeHeight(safeTop: safeTop) + fade
+    }
+
+    /// `ModulaEdgeBlur.solid` is a fraction of the blur's whole height.
+    /// It was a hand-picked 0.45, which on a Dynamic Island phone held
+    /// full strength for about 87 of the 159 pt of chrome — the ramp
+    /// was already half gone through the title and the search field,
+    /// so rows and the cover ghosted through both. Measured, the ramp
+    /// starts exactly where the chrome ends.
+    static func solidFraction(safeTop: CGFloat) -> CGFloat {
+        let total = totalHeight(safeTop: safeTop)
+        guard total > 0 else { return 0 }
+        return chromeHeight(safeTop: safeTop) / total
+    }
 }
 
 

@@ -58,7 +58,7 @@ enum VerificationType: String, CaseIterable, Hashable, Sendable {
     var detail: String {
         switch self {
         case .person:
-            "For an individual account. We check that you are who you say you are."
+            "For an individual identity. We check that you are who you say you are."
         case .notablePerson:
             "For a public figure — someone widely known outside Modula."
         case .organization:
@@ -434,7 +434,7 @@ struct VerificationStatusResponse: Hashable, Sendable {
 struct VerificationPaidTier: Hashable, Sendable {
     static let planned = VerificationPaidTier(
         isAvailable: false,
-        note: "A paid verified tier is planned, with impersonation monitoring. It arrives with creator billing — there is no payment for verification here yet, and applying above is free."
+        note: "Verification is never sold or bundled. There is no payment for verification, and applying is free."
     )
 
     let isAvailable: Bool
