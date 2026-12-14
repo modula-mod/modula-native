@@ -2108,7 +2108,7 @@ extension DraftStore {
         var dropped = 0
         for item in source.media {
             guard !item.filename.hasPrefix("greenfield-"),
-                  let data = try? mediaStore.read(item), let data,
+                  let data = try? mediaStore.read(item),
                   var copy = try? mediaStore.importData(
                     data, accountID: accountID, kind: item.kind,
                     mimeType: item.mimeType ?? "application/octet-stream",
