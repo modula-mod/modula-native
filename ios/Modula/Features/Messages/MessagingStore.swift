@@ -673,8 +673,14 @@ final class MessagingStore {
         inboxConversations(includeArchived: false, includeHidden: false)
     }
 
+    /// The Board's chats: the inbox as it is, never narrowed by whatever
+    /// is typed in the inbox search field, and never archived or hidden.
+    var boardConversations: [Conversation] {
+        inboxConversations(includeArchived: false, includeHidden: false, applyingQuery: false)
+    }
+
     /// Open inbox rows, with pinned chats first. Archived and hidden chats are listed in their own folders.
-    func inboxConversations(includeArchived: Bool, includeHidden: Bool) -> [Conversation] {
+    func inboxConversations(includeArchived: Bool, includeHidden: Bool, applyingQuery: Bool = true) -> [Conversation] {
         let pool = conversations.filter { conversation in
             (includeArchived || !isArchived(conversation.id))
             && (includeHidden || !isHidden(conversation.id))
@@ -691,7 +697,7 @@ final class MessagingStore {
         // Speed: one pass with a lookup table instead of a linear search per pin (O(n·p) → O(n)).
         let ordered = MessagingOrdering.pinnedFirst(newest, pinnedIDs: pinnedIDs)
         let query = conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return ordered }
+        guard applyingQuery, !query.isEmpty else { return ordered }
         return ordered.filter { matchesInboxQuery($0, query: query) }
     }
 
