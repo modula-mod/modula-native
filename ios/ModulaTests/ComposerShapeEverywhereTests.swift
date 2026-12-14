@@ -95,12 +95,27 @@ final class ComposerShapeEverywhereTests: XCTestCase {
         XCTAssertNotNil(plan(.story, photo, storyCreate: false).blockedReason)
     }
 
-    func testChannelCarriesWordsMediaOrTheLivingPoll() {
+    func testChannelCarriesWordsOrTheLivingPollAndRefusesMedia() {
         XCTAssertTrue(plan(.channel, draft()).canSend)
 
+        // The real Channels store (#748) has no media upload: media is
+        // refused honestly, never stripped.
         var photo = draft()
         photo.media = [media(.image)]
-        XCTAssertTrue(plan(.channel, photo).canSend)
+        XCTAssertTrue(plan(.channel, photo).blockedReason?.contains("no channel media upload") == true)
+        var video = draft()
+        video.media = [media(.video)]
+        XCTAssertNotNil(plan(.channel, video).blockedReason)
+
+        // A channel poll's message is its question, so other words
+        // would be dropped: refused, while the question alone (or as
+        // the words) goes.
+        var wordsAndPoll = draft()
+        wordsAndPoll.poll = poll()
+        XCTAssertTrue(plan(.channel, wordsAndPoll).blockedReason?.contains("its question") == true)
+        var questionAsWords = draft(text: "Which one?")
+        questionAsWords.poll = poll()
+        XCTAssertTrue(plan(.channel, questionAsWords).canSend)
 
         var withPoll = draft(text: "")
         withPoll.poll = poll()
@@ -204,35 +219,29 @@ final class ComposerShapeEverywhereTests: XCTestCase {
         }
     }
 
-    func testMediaDescriptionIsNamedBeforeAStoryOrChannelSend() {
+    func testMediaDescriptionIsNamedBeforeAStorySendAndChannelRefusesMedia() {
         var photo = draft()
         photo.media = [media(.image, altText: "The harbour at dawn")]
         // The post carries the description, so it warns about nothing.
         XCTAssertTrue(plan(.post, photo).canSend)
         XCTAssertTrue(plan(.post, photo).warnings.isEmpty)
-        // Story and Channel bodies have no field for it: the send stays
-        // possible, but the loss is named before the explicit tap.
-        for destination in [ComposerDestination.story, .channel] {
-            let shaped = plan(destination, photo)
-            XCTAssertTrue(shaped.canSend, "\(destination) should still be sendable")
-            XCTAssertTrue(shaped.warnings.contains {
-                $0.contains("photo description") && $0.contains("will not include it")
-            }, "\(destination) must not quietly drop the description")
-        }
-
-        var video = draft()
-        video.media = [media(.video, altText: "Waves over the pier")]
-        XCTAssertTrue(plan(.channel, video).warnings.contains { $0.contains("video description") })
+        // The Story body has no field for it: the send stays possible,
+        // but the loss is named before the explicit tap. A channel has
+        // no media upload at all, so it refuses outright.
+        let story = plan(.story, photo)
+        XCTAssertTrue(story.canSend)
+        XCTAssertTrue(story.warnings.contains {
+            $0.contains("photo description") && $0.contains("will not include it")
+        }, "a Story must not quietly drop the description")
+        XCTAssertNotNil(plan(.channel, photo).blockedReason)
 
         // No description, or only whitespace, warns about nothing.
         var bare = draft()
         bare.media = [media(.image)]
         XCTAssertTrue(plan(.story, bare).warnings.isEmpty)
-        XCTAssertTrue(plan(.channel, bare).warnings.isEmpty)
         var blank = draft()
         blank.media = [media(.image, altText: "  \n ")]
         XCTAssertTrue(plan(.story, blank).warnings.isEmpty)
-        XCTAssertTrue(plan(.channel, blank).warnings.isEmpty)
     }
 
     func testPreparingMediaBlocksEverySend() {
@@ -254,7 +263,7 @@ final class ComposerShapeEverywhereTests: XCTestCase {
         }
         // Once preparation finishes the same draft plans as before.
         XCTAssertTrue(plan(.post, photo).canSend)
-        XCTAssertTrue(plan(.channel, photo).canSend)
+        XCTAssertTrue(plan(.channel, draft()).canSend)
         XCTAssertTrue(plan(.inMail, draft()).canSend)
     }
 

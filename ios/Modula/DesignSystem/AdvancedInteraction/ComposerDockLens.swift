@@ -281,46 +281,9 @@ enum ComposerIdentityLens {
 
 // MARK: - Wrong-identity guard
 
-/// A draft records the identity it was composed under, but two real
-/// paths could still publish it under another name (verified in code
-/// 2026-12-14): a primary draft's direct-create fallback sends no
-/// explicit actor, so the client's current acting identity wins; and
-/// the scheduled-posts endpoint resolves no acting identity at all,
-/// so a company draft would schedule as the primary identity. The
-/// guard blocks both instead of letting either happen quietly.
-enum ComposerIdentityGuard {
-    enum Problem: Equatable, Sendable {
-        case identityChanged
-        case scheduledAsNonPrimary
-        case accountChanged
-
-        var message: String {
-            switch self {
-            case .identityChanged:
-                "This draft was written under a different identity than the one you are acting as now. Switch back to that identity to post it — it will not be posted under the wrong name. Your draft is safe."
-            case .scheduledAsNonPrimary:
-                "Scheduling does not carry the identity you are acting as yet, so this would go out under your main identity. Remove the schedule to post it as this identity now. Your draft is safe."
-            case .accountChanged:
-                "This draft belongs to a different account. It will not be posted from this one. Your draft is safe."
-            }
-        }
-    }
-
-    static func problem(
-        draftAccountID: String,
-        currentAccountID: String?,
-        draftActorID: String?,
-        currentActorID: String?,
-        scheduled: Bool
-    ) -> Problem? {
-        guard !draftAccountID.isEmpty, draftAccountID == currentAccountID else { return .accountChanged }
-        let draft = (draftActorID?.isEmpty == false) ? draftActorID : nil
-        let current = (currentActorID?.isEmpty == false) ? currentActorID : nil
-        if draft != current { return .identityChanged }
-        if scheduled, draft != nil { return .scheduledAsNonPrimary }
-        return nil
-    }
-}
+// The one ComposerIdentityGuard lives in CreationModels.swift (#757's
+// superset: same cases, copy and semantics as slice A's, plus the
+// draft/context entry the store re-checks). No second rule here.
 
 // MARK: - Privacy preflight
 

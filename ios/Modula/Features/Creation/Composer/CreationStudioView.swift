@@ -335,7 +335,19 @@ struct CreationStudioView: View {
                 ModulaSheet(sizing: .full) {
                     ComposerShapeEverywhereSheet(
                         store: store,
-                        onPost: { startPublishing(store) },
+                        onPost: {
+                            // The sheet is dismissing; the one publish
+                            // funnel (identity, privacy preflight, then
+                            // the description reminder) runs after it
+                            // has gone, so its dialogs are never dropped
+                            // and Shape Everywhere bypasses nothing.
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(350))
+                                publishTapped(store)
+                            }
+                        },
+                        postIdentityProblem: { identityProblem(store)?.message },
+                        privacyFindings: { privacyFindings(store, for: $0) },
                         onAddPoll: {
                             if store.draft.poll == nil {
                                 store.setPoll(PollDraft.blank(optionLimit: store.capabilities.maxPollOptions ?? 4))
@@ -1415,29 +1427,48 @@ struct CreationStudioView: View {
     }
 
     private func privacyFindings(_ store: CreationStudioStore) -> [ComposerPrivacyPreflight.Finding] {
+        privacyFindings(store, for: .post)
+    }
+
+    /// The same on-device preflight, judged for the place the words are
+    /// really going: a channel is public whatever the post audience is,
+    /// an In-Mail is shared with its one reader, and a Story photo is
+    /// re-encoded with its metadata stripped, so only the screenshot
+    /// and private-text checks can honestly flag it. Channel and
+    /// In-Mail plans already refuse media, so no media finding can
+    /// ride there either.
+    private func privacyFindings(_ store: CreationStudioStore,
+                                 for destination: ComposerDestination) -> [ComposerPrivacyPreflight.Finding] {
+        var judged = store.draft
+        switch destination {
+        case .post, .story: break
+        case .channel: judged.audience = .everyone
+        case .inMail: judged.audience = .followers
+        }
         var metadata: [String: ComposerPrivacyPreflight.ImageMetadata] = [:]
-        for media in store.draft.media where media.kind == .image {
-            metadata[media.id] = ComposerPrivacyPreflight.imageMetadata(at: app.draftMedia.fileURL(media))
+        if destination == .post {
+            for media in store.draft.media where media.kind == .image {
+                metadata[media.id] = ComposerPrivacyPreflight.imageMetadata(at: app.draftMedia.fileURL(media))
+            }
         }
         return ComposerPrivacyPreflight.findings(
-            draft: store.draft,
+            draft: judged,
             imageMetadata: metadata,
-            chosenDefaultAudience: UserDefaults.standard.object(forKey: ModulaPreferences.Key.creatorDefaultAudience) != nil
+            chosenDefaultAudience: destination == .post
+                && UserDefaults.standard.object(forKey: ModulaPreferences.Key.creatorDefaultAudience) != nil
                 ? ModulaPreferences.creatorDefaultAudience : nil,
-            isCompanyIdentity: isCompanyIdentity
+            isCompanyIdentity: destination == .post && isCompanyIdentity
         )
     }
 
     /// One publish gate: wrong identity blocks, privacy findings ask,
-    /// then the existing description reminder and publish path.
+    /// then the existing description reminder and publish path. Every
+    /// post entry -- Post, Schedule, failed-state Retry and Shape
+    /// Everywhere's post -- comes through here, and each later step
+    /// re-guards, so a switch during a dialog can never be ridden.
     private func publishTapped(_ store: CreationStudioStore) {
-        if let problem = ComposerIdentityGuard.problem(
-            draftAccountID: store.draft.accountID,
-            currentAccountID: app.auth.account?.accountId,
-            draftActorID: store.draft.actingActorId,
-            currentActorID: app.actingActor.actingActorId,
-            scheduled: store.draft.scheduledAt != nil
-        ) {
+        guard publishTask == nil, !switchingIdentity else { return }
+        if let problem = identityProblem(store) {
             identityProblemMessage = problem.message
             return
         }
@@ -1450,6 +1481,13 @@ struct CreationStudioView: View {
     }
 
     private func proceedAfterPreflight(_ store: CreationStudioStore) {
+        // Post Anyway re-guards: the identity or account may have
+        // changed while the privacy dialog was up.
+        guard publishTask == nil, !switchingIdentity else { return }
+        if let problem = identityProblem(store) {
+            identityProblemMessage = problem.message
+            return
+        }
         if !altPromptOff, store.draft.media.contains(where: \.needsDescriptionReminder) {
             showsAltPrompt = true
         } else {

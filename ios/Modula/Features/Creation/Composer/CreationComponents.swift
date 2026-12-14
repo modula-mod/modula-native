@@ -281,7 +281,7 @@ struct CreationMoreOptionsSheet: View {
                         if !hasPoll { row(.poll) { onPoll() } }
                     }
                     section("Send") {
-                        tile(.shapeEverywhere, enabled: true) { onShapeEverywhere() }
+                        row(.shapeEverywhere) { onShapeEverywhere() }
                     }
                     section("Writing") {
                         row(.mentions) { onMentionsTip() }
