@@ -44,6 +44,11 @@ final class NavigationCoordinator {
     let spatial = SpatialNavigationCoordinator()
     /// Tests pin this; otherwise follows `SpatialNavigationFeature` (on by default; dev toggle turns it off).
     @ObservationIgnored var spatialEnabledOverride: Bool?
+    /// Who "my identity" is right now, injected by AppEnvironment from
+    /// the acting-as store: the acting identity while acting, the
+    /// primary otherwise. Nil only in tests that never inject it.
+    @ObservationIgnored var currentIdentityTarget: (@MainActor () -> SpatialProfileTarget)?
+    var identityPanelTarget: SpatialProfileTarget { currentIdentityTarget?() ?? .me }
     var spatialEnabled: Bool { spatialEnabledOverride ?? SpatialNavigationFeature.enabled() }
     /// Leading global sidebar. Not a sixth tab and not Edge Picker. Backed by `spatial`, so
     /// opening it closes the profile sheet or dock (one primary sheet at a time).
@@ -108,7 +113,7 @@ final class NavigationCoordinator {
         }
         // Profile is a sheet from the right, not a tab root swap, when spatial navigation is on.
         if tab == .profile, spatialEnabled {
-            spatial.openProfile(.me)
+            spatial.openProfile(identityPanelTarget)
             return
         }
         // Not in the bar (Custom navigation): show its screen on the current tab instead.

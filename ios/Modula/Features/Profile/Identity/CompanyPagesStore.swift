@@ -23,6 +23,10 @@ final class ActingActorStore {
     /// fetched from `GET /v1/profiles/:handle` when the context is set —
     /// the capsule and composer render this, never a local guess.
     private(set) var actingProfile: ModulaProfile?
+    /// The acting identity's handle, committed with the context itself
+    /// so the identity panel can always address the acting identity by
+    /// its own handle -- never by falling back to the main account.
+    private(set) var actingHandle: String?
     /// Pages the caller can act on (`GET /v1/me/pages`): the switcher's
     /// source of truth alongside the identities list.
     private(set) var pages: [MyPage] = []
@@ -59,6 +63,17 @@ final class ActingActorStore {
     }
 
     var actingAvatarURL: URL? { actingProfile?.avatarURL }
+
+    /// The identity panel's target for the person themselves: the
+    /// acting identity while acting (any kind), the primary otherwise,
+    /// and the honest unavailable target if an acting context somehow
+    /// has no handle. The pages list is a second source for the handle,
+    /// never the main account's.
+    var identityPanelTarget: SpatialProfileTarget {
+        .current(actingActorID: actingActorId,
+                 actingHandle: actingHandle ?? actingProfile?.handle
+                     ?? actingActorId.flatMap { pageAccess(actorId: $0)?.handle })
+    }
 
     /// The caller's standing on a page, from the switcher list.
     func pageAccess(actorId: String) -> MyPage? {
@@ -124,6 +139,7 @@ final class ActingActorStore {
         }
         actingActorId = actorId
         actingProfile = resolved
+        actingHandle = resolved.handle.isEmpty ? handle : resolved.handle
         fallbackNotice = nil
         await client.setActingActorId(actorId)
     }
@@ -133,6 +149,7 @@ final class ActingActorStore {
     func setActingAsPrimary() {
         actingActorId = nil
         actingProfile = nil
+        actingHandle = nil
         fallbackNotice = nil
         let client = self.client
         Task { await client.setActingActorId(nil) }
@@ -149,6 +166,7 @@ final class ActingActorStore {
     private func dropToPrimary(notice: String) {
         actingActorId = nil
         actingProfile = nil
+        actingHandle = nil
         fallbackNotice = notice
         let client = self.client
         Task { await client.setActingActorId(nil) }
@@ -164,6 +182,7 @@ final class ActingActorStore {
     func resetForAccountChange() {
         actingActorId = nil
         actingProfile = nil
+        actingHandle = nil
         pages = []
         isLoadingPages = false
         pagesError = nil
