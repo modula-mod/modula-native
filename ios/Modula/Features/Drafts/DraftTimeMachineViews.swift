@@ -361,7 +361,10 @@ struct ScheduleEventStartSection: View {
 
     var body: some View {
         Section {
-            switch state {
+            if !CommunityAPIFeatureFlags.isEnabled {
+                Text("Community events aren’t available in this build.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else { switch state {
             case .idle:
                 Button("Show my community events") { Task { await load() } }
                     .accessibilityIdentifier("compose.schedule.events.load")
@@ -401,7 +404,7 @@ struct ScheduleEventStartSection: View {
                         .accessibilityIdentifier("compose.schedule.event.\(event.id)")
                     }
                 }
-            }
+            } }
         } header: {
             Text("Publish when an event starts")
         } footer: {

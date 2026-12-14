@@ -2139,6 +2139,10 @@ extension DraftStore {
             $0.hasAltText ? ($0.id, $0.altText) : nil
         })
         branch.lastEdited = Date()
+        // A media-only draft whose media only exists on the server has
+        // nothing a branch can hold; refuse rather than record a branch
+        // that was never stored.
+        guard branch.hasContent else { return nil }
         let root = branchMeta(for: draftID)?.rootID ?? draftID
         let label = DraftTimeMachineLogic.branchLabel(
             existingBranchCount: timeArchive.branches.filter { $0.rootID == root }.count
@@ -2432,7 +2436,10 @@ extension DraftStore {
         let identifier = "draft-finish.\(sanitize(accountID)).\(draftID)"
         let content = UNMutableNotificationContent()
         content.title = "Finish your draft"
-        content.body = draft.preview
+        // Never the draft's words: a lock-screen notification is not
+        // where an unpublished post belongs.
+        content.body = "Your draft is waiting in Drafts."
+        _ = draft
         content.sound = .default
         let trigger = UNCalendarNotificationTrigger(
             dateMatching: Calendar.current.dateComponents(
