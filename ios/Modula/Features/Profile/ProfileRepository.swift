@@ -38,6 +38,16 @@ actor GreenfieldProfileRepository: ProfileRepository {
     func cachedFollowing(key: String) -> ProfilePeoplePage? { followingCache[key] }
     func cachedModules(key: String) -> ProfileModulePage? { modulesCache[key] }
 
+    /// Account change: cached profiles carry viewer facts (following,
+    /// follows-you), so no cache outlives the account that fetched it.
+    func clearCaches() {
+        profileCache = [:]
+        postsCache = [:]
+        followersCache = [:]
+        followingCache = [:]
+        modulesCache = [:]
+    }
+
     func profile(_ identity: ProfileIdentity, handleHint: String?) async throws -> ModulaProfile {
         let handle: String
         switch identity {

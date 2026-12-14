@@ -592,4 +592,107 @@ final class MyAffiliationsTests: XCTestCase {
         )
         XCTAssertFalse(other.needsReload, "Only a conflict claims the row is stale")
     }
+
+    // MARK: Identity panel target and standing (2026-12-14 phone video)
+
+    func testIdentityPanelOpensTheActingIdentityNotTheMainAccount() {
+        XCTAssertEqual(SpatialProfileTarget.current(actingActorID: nil, actingHandle: nil), .me)
+        let acting = SpatialProfileTarget.current(actingActorID: "actor-page", actingHandle: "acme-studio")
+        XCTAssertEqual(acting.userID, "acme-studio", "The swipe opens the acting identity by its own handle")
+        XCTAssertNotEqual(acting, .me)
+        // Switching back is clean: no context, the primary again.
+        XCTAssertEqual(SpatialProfileTarget.current(actingActorID: nil, actingHandle: "acme-studio"), .me)
+    }
+
+    func testActingIdentityWithoutAHandleIsUnavailableNeverMain() {
+        for handle in [nil, "", "   "] as [String?] {
+            let target = SpatialProfileTarget.current(actingActorID: "actor-page", actingHandle: handle)
+            XCTAssertTrue(target.actingUnavailable)
+            XCTAssertNotEqual(target, .me, "An unloadable acting identity never silently shows the main account")
+        }
+    }
+
+    func testActingStorePanelTargetStartsAndResetsAsPrimary() {
+        let store = ActingActorStore(client: GreenfieldClient(baseURL: nil))
+        XCTAssertEqual(store.identityPanelTarget, .me)
+        store.resetForAccountChange()
+        XCTAssertEqual(store.identityPanelTarget, .me)
+        XCTAssertNil(store.actingHandle)
+    }
+
+    func testViewerRelationshipFromRealStandingFacts() {
+        let owned = [(actorID: "actor-page", handle: "acme-studio")]
+        let pages = [(actorID: "actor-page", handle: "acme-studio"),
+                     (actorID: "actor-held", handle: "beta")]
+        func resolve(isPrimary: Bool = false, actorID: String?, handle: String,
+                     actingID: String? = nil, actingHandle: String? = nil) -> ProfileViewerRelationship {
+            ProfileViewerRelationship.resolve(
+                isPrimary: isPrimary, actorID: actorID, handle: handle,
+                actingActorID: actingID, actingHandle: actingHandle,
+                owned: owned, pages: pages)
+        }
+        XCTAssertEqual(resolve(isPrimary: true, actorID: "actor-me", handle: "modula.digital"), .primary)
+        XCTAssertEqual(resolve(actorID: "actor-page", handle: "acme-studio",
+                               actingID: "actor-page", actingHandle: "acme-studio"), .acting,
+                       "Acting wins over owned: it is the current voice")
+        XCTAssertEqual(resolve(actorID: "actor-page", handle: "acme-studio"), .owned)
+        XCTAssertEqual(resolve(actorID: "actor-held", handle: "beta"), .pageRole)
+        XCTAssertEqual(resolve(actorID: "actor-other", handle: "someone"), .other)
+        // A DTO without an actor id still matches by handle, case-insensitively.
+        XCTAssertEqual(resolve(actorID: nil, handle: "ACME-Studio"), .owned)
+        // Actor ids are authoritative: a different actor never matches
+        // on a recycled-looking handle alone.
+        XCTAssertEqual(resolve(actorID: "actor-other", handle: "acme-studio"), .other)
+        // The main account viewed while acting stays the primary, and a
+        // stranger stays a stranger while acting.
+        XCTAssertEqual(resolve(isPrimary: true, actorID: "actor-me", handle: "modula.digital",
+                               actingID: "actor-page", actingHandle: "acme-studio"), .primary)
+        XCTAssertEqual(resolve(actorID: "actor-other", handle: "someone",
+                               actingID: "actor-page", actingHandle: "acme-studio"), .other)
+    }
+
+    func testManagedIdentityMenuHasNoStrangerOrPrimaryPrivateActions() {
+        let stranger: Set<String> = ["mute", "block", "report"]
+        let primaryPrivate: Set<String> = ["saved", "drafts", "edit", "settings", "preview-visitor", "profiles"]
+        for relationship in [ProfileViewerRelationship.acting, .owned, .pageRole] {
+            let ids = Set(ProfileContextActions.moreMenu(
+                relationship: relationship, canManageIdentity: true, canActAs: true).map(\.id))
+            XCTAssertTrue(ids.isDisjoint(with: stranger), "\(relationship) offered \(ids.intersection(stranger))")
+            XCTAssertTrue(ids.isDisjoint(with: primaryPrivate),
+                          "\(relationship) leaked the main account's \(ids.intersection(primaryPrivate))")
+            XCTAssertTrue(ids.contains("share"))
+            XCTAssertTrue(ids.contains("copy-link"))
+            XCTAssertFalse(relationship.showsStrangerActions)
+        }
+        let acting = Set(ProfileContextActions.moreMenu(
+            relationship: .acting, canManageIdentity: true, canActAs: true).map(\.id))
+        XCTAssertTrue(acting.contains("manage-identity"))
+        XCTAssertTrue(acting.contains("act-as-yourself"))
+        XCTAssertFalse(acting.contains("act-as"))
+        let owned = Set(ProfileContextActions.moreMenu(
+            relationship: .owned, canManageIdentity: true, canActAs: true).map(\.id))
+        XCTAssertTrue(owned.contains("act-as"))
+        // No management record, no management row: never a dead control.
+        let held = Set(ProfileContextActions.moreMenu(relationship: .pageRole).map(\.id))
+        XCTAssertFalse(held.contains("manage-identity"))
+        XCTAssertFalse(held.contains("act-as"))
+        // The established menus are untouched.
+        XCTAssertTrue(Set(ProfileContextActions.moreMenu(relationship: .other).map(\.id)).isSuperset(of: stranger))
+        let primary = Set(ProfileContextActions.moreMenu(relationship: .primary).map(\.id))
+        XCTAssertTrue(primary.contains("saved") && primary.contains("edit"))
+        XCTAssertTrue(ProfileViewerRelationship.other.showsStrangerActions)
+        XCTAssertTrue(ProfileViewerRelationship.acting.isCurrentVoice)
+        XCTAssertFalse(ProfileViewerRelationship.owned.isCurrentVoice,
+                       "Posting from an owned-but-not-acting page would post as someone else")
+    }
+
+    func testIdentitySessionsAreFencedByIdentity() {
+        let store = ProfileStore(client: GreenfieldClient(baseURL: nil))
+        XCTAssertEqual(store.sessionKey(.me, handleHint: "modula.digital"), "me")
+        XCTAssertEqual(store.sessionKey(.handle("acme-studio"), handleHint: "modula.digital"), "acme-studio",
+                       "A main-account hint can never rekey another identity's session")
+        XCTAssertNotEqual(store.sessionKey(.me, handleHint: nil),
+                          store.sessionKey(.handle("acme-studio"), handleHint: nil))
+        XCTAssertEqual(store.sessionKey(.handle("ACME-Studio"), handleHint: nil), "acme-studio")
+    }
 }

@@ -6,6 +6,30 @@ import SwiftUI
 
 // MARK: - Close button
 
+/// The close button's press and target rules, as pure values so the
+/// 2026-12-14 phone fault stays pinned: interactive Liquid Glass on the
+/// button's label ballooned the sidebar X to well over its resting size
+/// and swallowed taps outright (the same failure ProfileComponents had
+/// already recorded for its QR button), and a quarter-turn spin was
+/// stacked on top of it. The glass stays; its own touch interaction
+/// does not. One subtle shrink is the whole press feedback.
+enum ModulaCloseButtonMetrics {
+    /// Never `Glass.interactive()` on a close button: the system glass
+    /// expansion is the balloon Andrei filmed, and it competes with the
+    /// Button for the tap.
+    static let glassIsInteractive = false
+    static let minimumHitTarget: CGFloat = 44
+    static let pressedScale: CGFloat = 0.94
+
+    static func hitTarget(visualSize: CGFloat) -> CGFloat {
+        max(visualSize, minimumHitTarget)
+    }
+
+    static func scale(isPressed: Bool, reduceMotion: Bool) -> CGFloat {
+        isPressed && !reduceMotion ? pressedScale : 1
+    }
+}
+
 /// THE close / dismiss button. `.glass` is the floating Liquid Glass circle (media viewers,
 /// full-screen chrome), `.toolbar` is the bare glyph for a navigation bar (the system draws the
 /// glass there), `.inline` is the small glyph in banners and cards (still a 44pt target).
@@ -41,8 +65,15 @@ struct ModulaCloseButton: View {
         case .glass:
             glyph(.system(size: max(11, size * 0.38), weight: .semibold))
                 .frame(width: size, height: size)
+                // Non-interactive glass (see ModulaCloseButtonMetrics):
+                // interactive glass ballooned on press and ate the tap.
+                .modulaGlass(in: Circle(), interactive: ModulaCloseButtonMetrics.glassIsInteractive,
+                             tint: tint, specular: true)
+                // The drawn circle may be smaller than a finger; the
+                // target never is.
+                .frame(width: ModulaCloseButtonMetrics.hitTarget(visualSize: size),
+                       height: ModulaCloseButtonMetrics.hitTarget(visualSize: size))
                 .contentShape(Circle())
-                .modulaGlass(in: Circle(), tint: tint, specular: true)
         case .toolbar:
             glyph(.body.weight(.semibold))
                 .frame(minWidth: 32, minHeight: 32)
@@ -61,18 +92,18 @@ struct ModulaCloseButton: View {
     }
 }
 
-/// Press feedback shared by every close button: a small shrink and a quarter turn of the glyph.
-/// Reduce Motion keeps only a dim.
+/// Press feedback shared by every close button: one small shrink, no
+/// spin and no expansion. Reduce Motion keeps only a dim.
 struct ModulaCloseButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         let calm = ModulaEffectGate.reduceMotion(reduceMotion)
         configuration.label
-            .scaleEffect(configuration.isPressed && !calm ? 0.9 : 1)
-            .rotationEffect(.degrees(configuration.isPressed && !calm ? -90 : 0))
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .animation(calm ? nil : .spring(response: 0.28, dampingFraction: 0.7), value: configuration.isPressed)
+            .scaleEffect(ModulaCloseButtonMetrics.scale(isPressed: configuration.isPressed,
+                                                         reduceMotion: calm))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .animation(calm ? nil : .snappy(duration: 0.15), value: configuration.isPressed)
     }
 }
 

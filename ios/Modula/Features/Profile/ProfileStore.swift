@@ -65,8 +65,10 @@ final class ProfileStore {
         catalogue: [CatalogueProduct]
     ) async {
         let key = sessionKey(identity, handleHint: handleHint ?? accountHandle)
+        let epoch = accountEpoch
         var state = sessions[key] ?? ProfileSessionState()
         if let cached = await repository.cachedProfile(key: cacheLookupKey(identity, handleHint: handleHint ?? accountHandle)) {
+            guard epoch == accountEpoch else { return }
             state.profile = cached
             state.loadState = .loaded
             sessions[key] = state
@@ -89,6 +91,11 @@ final class ProfileStore {
         background: Bool = false
     ) async -> Bool {
         let key = sessionKey(identity, handleHint: handleHint ?? accountHandle)
+        // Sessions are keyed by identity, so an acting switch can never
+        // land one identity's load in another's session; the epoch is
+        // the account fence on top of it (the next account recreates
+        // the same keys, so a load still out must not write into them).
+        let epoch = accountEpoch
         var state = sessions[key] ?? ProfileSessionState()
         let hasContent = state.profile != nil
         if !background {
@@ -99,6 +106,7 @@ final class ProfileStore {
         do {
             let resolvedHint = handleHint ?? accountHandle
             let profile = try await repository.profile(identity, handleHint: identity == .me ? accountHandle : resolvedHint)
+            guard epoch == accountEpoch else { return false }
             state.profile = profile
             state.loadState = .loaded
             state.lastError = nil
@@ -117,6 +125,7 @@ final class ProfileStore {
                 let postsStarted = Date()
                 do {
                     let page = try await repository.posts(identity, handle: profile.handle, cursor: nil)
+                    guard epoch == accountEpoch else { return false }
                     let postsElapsedMs = Int(Date().timeIntervalSince(postsStarted) * 1_000)
                     ModulaLog.network.notice(
                         "profile posts \(profile.handle, privacy: .public) → \(page.items.count, privacy: .public) items \(postsElapsedMs, privacy: .public)ms"
@@ -148,7 +157,7 @@ final class ProfileStore {
                     ModulaLog.network.error(
                         "profile posts \(profile.handle, privacy: .public) failed \(cancelled ? "cancelled" : "error", privacy: .public) \(postsElapsedMs, privacy: .public)ms \(detail, privacy: .public)"
                     )
-                    if !cancelled, state.posts.items.isEmpty {
+                    if epoch == accountEpoch, !cancelled, state.posts.items.isEmpty {
                         var posts = state.posts
                         posts.loadState = .failed("Unable to load posts.")
                         posts.lastError = "Unable to load posts."
@@ -158,11 +167,13 @@ final class ProfileStore {
                 }
             }
             let modules = await modulesFetch
+            guard epoch == accountEpoch else { return false }
             state.modules.items = modules.items
             state.modules.loadState = .loaded
             sessions[key] = state
             return postsPageApplied
         } catch ProfileRepositoryError.notFound {
+            guard epoch == accountEpoch else { return false }
             if hasContent {
                 state.loadState = .loaded
                 sessions[key] = state
@@ -173,6 +184,7 @@ final class ProfileStore {
                 sessions[key] = state
             }
         } catch let api as APIError {
+            guard epoch == accountEpoch else { return false }
             if case .rejected(_, let code) = api, code == "NOT_FOUND" || code == "FORBIDDEN" {
                 state.loadState = hasContent ? .loaded : .unavailable
                 if !hasContent { state.profile = nil }
@@ -194,6 +206,7 @@ final class ProfileStore {
             // Pull-to-refresh used to cancel its own request (the refresh task is torn down
             // when the view re-renders), which surfaced as a bogus "Unable to load identity."
             // Cancellation and transient failures over cached content are silent.
+            guard epoch == accountEpoch else { return false }
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
             #if DEBUG
             print("[Profile] refresh failed (\(cancelled ? "cancelled" : "error")): \(error)")
@@ -705,6 +718,8 @@ final class ProfileStore {
         // An unsaved identity draft belongs to the account that wrote it.
         editing = ProfileEditingState()
         editingKey = nil
+        let repository = self.repository
+        Task { await repository.clearCaches() }
     }
 
     func clearActionError() { actionError = nil }
@@ -911,7 +926,9 @@ final class ProfileStore {
         }
     }
 
-    private func sessionKey(_ identity: ProfileIdentity, handleHint: String?) -> String {
+    /// Internal so tests can pin the identity fence: the primary and
+    /// every other identity are different sessions, always.
+    func sessionKey(_ identity: ProfileIdentity, handleHint: String?) -> String {
         switch identity {
         case .me: "me"
         case .handle(let handle): handle.lowercased()
@@ -945,9 +962,15 @@ final class ProfileStore {
     func ingestPublished(_ post: SocialPost) {
         posts?.upsert(post)
         for (key, var state) in sessions {
-            let matchesAuthor = state.profile?.id == post.author?.id
-                || state.profile?.handle.lowercased() == post.author?.handle.lowercased()
-            guard key == "me" || matchesAuthor else { continue }
+            // The author's own session only: this used to insert every
+            // published post into "me" as well, so a post made while
+            // acting as a company identity appeared on the main
+            // account's identity too.
+            guard let profile = state.profile, let author = post.author else { continue }
+            let matchesAuthor = profile.id == author.id
+                || (!profile.handle.isEmpty
+                    && profile.handle.caseInsensitiveCompare(author.handle) == .orderedSame)
+            guard matchesAuthor else { continue }
             if !state.posts.items.contains(where: { $0.id == post.id }) {
                 state.posts.items.insert(post, at: 0)
             }
