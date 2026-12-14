@@ -462,6 +462,21 @@ actor GreenfieldClient {
         return "\(scheme)://\(host)\(baseURL.port.map { ":\($0)" } ?? "")"
     }
 
+    /// A payload media URL made playable: absolute HTTPS as sent, or a
+    /// relative `/v1/…` path resolved against this client's HTTPS origin.
+    /// Anything else (plain HTTP, another host smuggled in a relative URL,
+    /// credentials, traversal) is nil. See `GreenfieldMediaURLResolver`.
+    func resolvedMediaURL(_ url: URL?) -> URL? {
+        GreenfieldMediaURLResolver.resolve(url, baseURL: baseURL)
+    }
+
+    /// The same resolution as a value, so a page of payloads is resolved
+    /// in one pass instead of an actor hop per URL.
+    func mediaURLResolver() -> @Sendable (URL?) -> URL? {
+        let baseURL = baseURL
+        return { GreenfieldMediaURLResolver.resolve($0, baseURL: baseURL) }
+    }
+
     init(baseURL: URL?, transport: URLSession = .shared) {
         self.keychain = KeychainStore(namespace: baseURL?.absoluteString ?? "unconfigured")
         self.offlineAccountKeychain = KeychainStore(namespace: (baseURL?.absoluteString ?? "unconfigured") + "|offline-account")

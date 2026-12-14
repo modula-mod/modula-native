@@ -606,6 +606,17 @@ struct ModulaVideoSurface: View {
     var immersive = false
     /// Optional host-owned controller (Reels drives pause/speed/mute from its own gestures).
     var externalController: ModulaVideoPlaybackController? = nil
+    /// The host is the single owner of activation, chrome, poster and
+    /// gestures (Reels paging). Default false keeps every feed and
+    /// immersive card exactly as it was: coordinator-gated, with the
+    /// surface's own progress and tap. True means `allowsPlayback` alone
+    /// decides, no coordinator visibility is reported, no immersive
+    /// progress or play glyph is drawn here, the player neither taps nor
+    /// posters, and going inactive suspends instead of releasing the
+    /// controller into a black page.
+    var hostManagedPlayback = false
+    /// Layer fit, for a host that knows the video's real ratio.
+    var videoGravity: AVLayerVideoGravity = .resizeAspect
     @State private var ownController = ModulaVideoPlaybackController()
     private var controller: ModulaVideoPlaybackController { externalController ?? ownController }
     @State private var download = AttachmentDownloadModel()
@@ -628,7 +639,7 @@ struct ModulaVideoSurface: View {
     /// "nothing fetched until asked" even though playback now streams.
     private var isVideoActive: Bool {
         allowsPlayback && !waitingForTap
-            && (coordinator?.activeVideoID == attachment.id || coordinator == nil)
+            && (hostManagedPlayback || coordinator?.activeVideoID == attachment.id || coordinator == nil)
     }
 
     var body: some View {
@@ -646,8 +657,11 @@ struct ModulaVideoSurface: View {
                 isActive: isVideoActive,
                 controller: controller,
                 fallbackPoster: decodedPoster,
-                showsChrome: !immersive,
-                releasesOffscreen: externalController == nil
+                showsChrome: !immersive && !hostManagedPlayback,
+                releasesOffscreen: externalController == nil,
+                gravity: videoGravity,
+                handlesTap: !hostManagedPlayback,
+                showsPoster: !hostManagedPlayback
             )
             .frame(maxWidth: .infinity).frame(height: height)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
@@ -693,7 +707,7 @@ struct ModulaVideoSurface: View {
             }
         }
         .overlay {
-            if immersive, controller.player != nil, controller.state == .paused {
+            if immersive, !hostManagedPlayback, controller.player != nil, controller.state == .paused || controller.state == .ready {
                 Image(systemName: "play.fill")
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.white)
@@ -704,7 +718,7 @@ struct ModulaVideoSurface: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if immersive, controller.player != nil {
+            if immersive, !hostManagedPlayback, controller.player != nil {
                 ImmersiveVideoProgress(controller: controller)
             }
         }
@@ -714,7 +728,9 @@ struct ModulaVideoSurface: View {
             // @Sendable transform: the viewport height is captured as a value (UIScreen is main-actor).
             ModulaVideoSurface.visibleBucket(proxy.frame(in: .global), viewportHeight: viewportHeight)
         } action: { bucket in
-            coordinator?.updateVisibility(id: attachment.id, fraction: Double(bucket) / 20)
+            if !hostManagedPlayback {
+                coordinator?.updateVisibility(id: attachment.id, fraction: Double(bucket) / 20)
+            }
         }
         .onDisappear {
             coordinator?.remove(id: attachment.id)
@@ -725,8 +741,11 @@ struct ModulaVideoSurface: View {
             // player back to the pool instead of holding a paused player (and its
             // buffers) for every mounted cell. Re-attaching on return is cheap:
             // the stream starts from the pool's pre-rolled item. PiP is safe —
-            // `release()` recycles a PiP player only once PiP stops.
-            if !active { controller.release() }
+            // `release()` recycles a PiP player only once PiP stops. A
+            // host-managed page (Reels) keeps its suspended player: paging
+            // back must land on the poster and position it left, never on
+            // a released black page.
+            if !active, !hostManagedPlayback { controller.release() }
         }
         .task(id: attachment.id) {
             // Settings → Media → Video quality / Battery & Data → Data saver.
