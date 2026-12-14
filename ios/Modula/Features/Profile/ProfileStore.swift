@@ -2,6 +2,26 @@ import Foundation
 import Observation
 import UIKit
 
+/// When a modules shelf has honestly failed. The repository only
+/// resolves featured ids against the catalogue it was handed, so it
+/// cannot throw: a catalogue that failed to load resolved to an
+/// empty list and rendered the empty state, and the shelf's error
+/// and retry were unreachable (independent review of #762). The
+/// catalogue's own failure is the real source, threaded in by the
+/// caller. No featured ids is a real empty whatever the catalogue
+/// did, and ids a loaded catalogue no longer carries (unpublished,
+/// removed) are an empty shelf, not a retryable failure. Some ids
+/// resolving from an offline catalogue stands as loaded; there is
+/// no partial modules surface to name it on.
+enum ProfileModulesLoadPolicy {
+    static func failure(featuredIDs: [String], resolvedCount: Int,
+                        catalogueError: String?) -> String? {
+        guard !featuredIDs.isEmpty, resolvedCount == 0,
+              let catalogueError, !catalogueError.isEmpty else { return nil }
+        return "Unable to load modules."
+    }
+}
+
 @MainActor @Observable
 final class ProfileStore {
     private let repository: GreenfieldProfileRepository
@@ -62,7 +82,8 @@ final class ProfileStore {
         _ identity: ProfileIdentity,
         handleHint: String?,
         accountHandle: String?,
-        catalogue: [CatalogueProduct]
+        catalogue: [CatalogueProduct],
+        catalogueError: String? = nil
     ) async {
         let key = sessionKey(identity, handleHint: handleHint ?? accountHandle)
         let epoch = accountEpoch
@@ -72,11 +93,11 @@ final class ProfileStore {
             state.profile = cached
             state.loadState = .loaded
             sessions[key] = state
-            await refresh(identity, handleHint: handleHint, accountHandle: accountHandle, catalogue: catalogue, background: true)
+            await refresh(identity, handleHint: handleHint, accountHandle: accountHandle, catalogue: catalogue, catalogueError: catalogueError, background: true)
             return
         }
         guard state.loadState == .idle || state.profile == nil else { return }
-        await refresh(identity, handleHint: handleHint, accountHandle: accountHandle, catalogue: catalogue, background: false)
+        await refresh(identity, handleHint: handleHint, accountHandle: accountHandle, catalogue: catalogue, catalogueError: catalogueError, background: false)
     }
 
     /// Refreshes the profile. Returns true when the first posts page was fetched
@@ -88,6 +109,7 @@ final class ProfileStore {
         handleHint: String?,
         accountHandle: String?,
         catalogue: [CatalogueProduct],
+        catalogueError: String? = nil,
         background: Bool = false
     ) async -> Bool {
         let key = sessionKey(identity, handleHint: handleHint ?? accountHandle)
@@ -168,8 +190,8 @@ final class ProfileStore {
             }
             let modules = await modulesFetch
             guard epoch == accountEpoch else { return false }
-            state.modules.items = modules.items
-            state.modules.loadState = .loaded
+            applyModules(modules.items, featuredIDs: featuredIDs,
+                         catalogueError: catalogueError, to: &state)
             sessions[key] = state
             return postsPageApplied
         } catch ProfileRepositoryError.notFound {
@@ -303,17 +325,38 @@ final class ProfileStore {
         _ identity: ProfileIdentity,
         handle: String,
         featuredIDs: [String],
-        catalogue: [CatalogueProduct]
+        catalogue: [CatalogueProduct],
+        catalogueError: String? = nil
     ) async {
         let key = sessionKey(identity, handleHint: handle)
+        let epoch = accountEpoch
         var state = sessions[key] ?? ProfileSessionState()
+        // A failed shelf has no items, so the retry re-runs here
+        // after the caller has reloaded the catalogue itself.
         guard state.modules.loadState == .idle || state.modules.items.isEmpty else { return }
         state.modules.loadState = .loading
         sessions[key] = state
         let page = await repository.modules(featuredIDs: featuredIDs, catalogue: catalogue)
-        state.modules.items = page.items
-        state.modules.loadState = .loaded
+        guard epoch == accountEpoch else { return }
+        state = sessions[key] ?? state
+        applyModules(page.items, featuredIDs: featuredIDs,
+                     catalogueError: catalogueError, to: &state)
         sessions[key] = state
+    }
+
+    private func applyModules(_ items: [CatalogueProduct], featuredIDs: [String],
+                              catalogueError: String?,
+                              to state: inout ProfileSessionState) {
+        state.modules.items = items
+        if let failure = ProfileModulesLoadPolicy.failure(
+            featuredIDs: featuredIDs, resolvedCount: items.count,
+            catalogueError: catalogueError) {
+            state.modules.loadState = .failed(failure)
+            state.modules.lastError = failure
+        } else {
+            state.modules.loadState = .loaded
+            state.modules.lastError = nil
+        }
     }
 
     func loadFollowersIfNeeded(_ identity: ProfileIdentity, handle: String) async {

@@ -1015,13 +1015,14 @@ struct HomeView: View {
                         HomeLastVisitDivider(since: lastVisitCutoff)
                     }
                     let resolved = app.posts.resolved(post)
+                    let ownership = app.postOwnership(for: resolved)
                     // Speed: the card's body only re-runs when this row's inputs change (post state,
                     // ownership, mode) — not on every unrelated feed body pass (chips, pills).
-                    ModulaEquatableRow(key: HomeFeedRowKey(post: resolved, mode: mode, ownID: app.auth.account?.accountId)) {
+                    ModulaEquatableRow(key: HomeFeedRowKey(post: resolved, mode: mode, ownID: app.auth.account?.accountId, ownership: ownership)) {
                         PostCard(
                             post: resolved,
                             showsActionRail: ModulaPostMapper.map(resolved).isMediaFirst,
-                            isOwnPost: resolved.author?.id == app.auth.account?.accountId,
+                            ownership: ownership,
                             onOpenPost: { openPost(resolved) },
                             onOpenAuthor: { openAuthor(resolved) },
                             onLike: {
@@ -3268,6 +3269,10 @@ struct HomeFeedRowKey: Equatable, Sendable {
     let post: SocialPost
     let mode: HomeMode
     let ownID: String?
+    /// In the key on purpose: when the owned/pages lists land (or
+    /// the acting context moves) a managed row must re-run and lose
+    /// the stranger menu it was first drawn with.
+    let ownership: PostOwnership
 }
 
 

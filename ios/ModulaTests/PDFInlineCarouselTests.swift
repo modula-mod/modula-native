@@ -4,11 +4,12 @@ import XCTest
 @testable import Modula
 
 final class PDFInlineCarouselTests: XCTestCase {
-    func testPageWidthLeavesSidePeek() {
-        XCTAssertEqual(PDFCarouselMath.pageWidth(containerWidth: 390), 302)
-        XCTAssertEqual(PDFCarouselMath.pageWidth(containerWidth: 390, peek: 40), 310)
-        XCTAssertEqual(PDFCarouselMath.pageWidth(containerWidth: 100, peek: 44), 100)
-        XCTAssertGreaterThan(PDFCarouselMath.sidePeek, 18)
+    func testPageIsWholeAtTheCarouselWidth() {
+        // 2026-12-14 video: the peek and the 3D rotation cut the
+        // sides off pages and clipped the file name. One page, whole.
+        XCTAssertEqual(PDFCarouselMath.pageWidth(containerWidth: 390), 390)
+        XCTAssertEqual(PDFCarouselMath.pageWidth(containerWidth: 100), 100)
+        XCTAssertEqual(PDFCarouselMath.pageWidth(containerWidth: 0), 0)
     }
 
     func testSlideMappingIncludesCover() {
