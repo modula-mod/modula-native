@@ -111,7 +111,9 @@ private struct ImmersiveViewerItem: Identifiable {
 /// vertical Liquid Glass action rail; text posts get an elevated glass card in the same language.
 struct ImmersivePostCard: View {
     let post: SocialPost
-    var isOwnPost = false
+    /// Nil resolves from the one real ownership source; a host
+    /// that proved the standing may hand it in.
+    var ownership: PostOwnership? = nil
     var onOpenPost: () -> Void
     var onOpenAuthor: () -> Void
     var onLike: () -> Void
@@ -644,7 +646,7 @@ struct ImmersivePostCard: View {
         let translatable = post.text.flatMap { PostTranslationPolicy.decision(for: $0, explicitRequest: true) } != nil
         return PostMenuRequest(
             post: post,
-            isOwn: isOwnPost,
+            ownership: ownership ?? app.postOwnership(for: post),
             anchor: anchor,
             hooks: PostMenuHooks(
                 onSave: {
@@ -1482,15 +1484,15 @@ struct SmartCropImage: View {
 /// Glass context menu revealed by swiping down on the action rail (or the "…" button).
 struct ImmersivePostContextPanel: View {
     let post: SocialPost
-    var isOwnPost: Bool
+    var ownership: PostOwnership
     var capabilities: PostBackendCapabilities
     var onSelect: (ModulaContextAction) -> Void
     var onClose: () -> Void
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        let actions = PostContextActions.immersivePanel(isOwn: isOwnPost, saved: post.saved, capabilities: capabilities)
-        let author = isOwnPost ? [] : PostContextActions.authorActions(capabilities: capabilities)
+        let actions = PostContextActions.immersivePanel(ownership: ownership, saved: post.saved, capabilities: capabilities)
+        let author = ownership.isOwn ? [] : PostContextActions.authorActions(capabilities: capabilities)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Post")

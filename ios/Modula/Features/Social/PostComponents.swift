@@ -4,7 +4,12 @@ struct PostCard: View {
     let post: SocialPost
     var showsCompactAuthor: Bool = false
     var showsActionRail: Bool = false
-    var isOwnPost: Bool = false
+    /// Resolved by a host that already proved the standing (the
+    /// identity screen). Nil -- every other host -- resolves from
+    /// the one real source instead of defaulting to a stranger:
+    /// the old non-optional `false` killed the rail's fallback for
+    /// any caller that omitted it.
+    var ownership: PostOwnership? = nil
     var onOpenPost: () -> Void
     var onOpenAuthor: () -> Void
     var onLike: () -> Void
@@ -34,11 +39,15 @@ struct PostCard: View {
         app.posts.resolved(post)
     }
 
+    private var resolvedOwnership: PostOwnership {
+        ownership ?? app.postOwnership(for: resolved)
+    }
+
     var body: some View {
         if style == .immersive {
             ImmersivePostCard(
                 post: resolved,
-                isOwnPost: isOwnPost,
+                ownership: resolvedOwnership,
                 onOpenPost: onOpenPost,
                 onOpenAuthor: onOpenAuthor,
                 onLike: onLike,
@@ -118,7 +127,7 @@ struct PostCard: View {
                         onShare: { onShare?() ?? onRepost() },
                         onReactLongPress: onReactLongPress,
                         onContextAction: onContextAction,
-                        isOwnPost: isOwnPost
+                        ownership: resolvedOwnership
                     )
                     .padding(.trailing, 8)
                 }
@@ -192,7 +201,7 @@ struct PostCard: View {
     private func menuRequest(for post: SocialPost, anchor: CGRect) -> PostMenuRequest {
         PostMenuRequest(
             post: post,
-            isOwn: isOwnPost,
+            ownership: resolvedOwnership,
             anchor: anchor,
             hooks: PostMenuHooks(
                 onSave: onSave,
@@ -204,7 +213,7 @@ struct PostCard: View {
 
     private func menuActions(for post: SocialPost) -> [ModulaContextAction] {
         PostContextActions.menu(
-            isOwn: isOwnPost,
+            ownership: resolvedOwnership,
             saved: post.saved,
             capabilities: app.postActions.capabilities
         )
@@ -977,7 +986,8 @@ struct SharedFeedPostCard: View {
         PostCard(
             post: resolved,
             showsActionRail: ModulaPostMapper.map(resolved).isMediaFirst,
-            isOwnPost: resolved.author?.id == app.auth.account?.accountId,
+            // No account-id guess: the card resolves primary,
+            // acting, owned and role-held authors from the lists.
             onOpenPost: { open(resolved, .root) },
             onOpenAuthor: {
                 guard let author = resolved.author else { return }
@@ -1029,7 +1039,7 @@ struct SharedFeedPostCard: View {
         .onAppear {
             CreatorImpressionTracker.shared.recordPost(
                 resolved.id,
-                isOwn: resolved.author?.id == app.auth.account?.accountId,
+                isOwn: app.postOwnership(for: resolved).isOwn,
                 app: app
             )
         }

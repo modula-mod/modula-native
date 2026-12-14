@@ -21,9 +21,12 @@ struct PostDetailView: View {
     @State private var editText = ""
     @State private var moreFrame: CGRect = .zero
 
-    private var isOwn: Bool {
-        guard let handle = post?.author?.handle, let own = app.auth.account?.primaryHandle else { return false }
-        return handle.caseInsensitiveCompare(own) == .orderedSame
+    /// The same resolved ownership as every card: a managed post
+    /// opened from the feed keeps no stranger row and no gift row,
+    /// and only the primary -- the one standing the edit route
+    /// accepts -- reaches the editor.
+    private var ownership: PostOwnership {
+        post.map { app.postOwnership(for: $0) } ?? .other
     }
 
     var body: some View {
@@ -128,7 +131,7 @@ struct PostDetailView: View {
 
     @ViewBuilder
     private var editDestination: some View {
-        if app.postActions.capabilities.editOwnPost, let post, isOwn {
+        if app.postActions.capabilities.editOwnPost, let post, ownership.canEditOrDelete {
             PostEditView(post: post, text: $editText) {
                 Task {
                     if let updated = await app.postActions.editPost(post, text: editText) {
@@ -163,7 +166,7 @@ struct PostDetailView: View {
     private func detailChrome(_ post: SocialPost) -> some View {
         ImmersivePostCard(
             post: post,
-            isOwnPost: isOwn,
+            ownership: ownership,
             onOpenPost: {},
             onOpenAuthor: { openAuthor(post) },
             onLike: {
@@ -314,7 +317,7 @@ struct PostDetailView: View {
     private func menuRequest(for post: SocialPost, anchor: CGRect) -> PostMenuRequest {
         PostMenuRequest(
             post: post,
-            isOwn: isOwn,
+            ownership: ownership,
             anchor: anchor == .zero ? moreFrame : anchor,
             hooks: PostMenuHooks(
                 onSave: { Task { await app.postActions.toggleSave(post) } },
@@ -367,7 +370,7 @@ struct PostDetailView: View {
     /// server when the gift is sent.
     @ViewBuilder
     private func giftRow(_ post: SocialPost) -> some View {
-        if !isOwn, app.auth.isSignedIn, giftsLive, let author = post.author {
+        if ownership == .other, app.auth.isSignedIn, giftsLive, let author = post.author {
             Button {
                 showsGiftSheet = true
                 HapticEngine.shared.play(.selection)

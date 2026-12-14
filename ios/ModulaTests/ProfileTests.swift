@@ -617,25 +617,83 @@ final class VideoFaults1213Tests: XCTestCase {
 
 
 final class IdentityFlow1214Tests: XCTestCase {
-    func testPersonalCountsAlwaysHaveAShelfInPlace() {
-        let tabs = ProfileIdentityFlow.tabs(
-            content: [.posts, .media, .reels, .modules, .saved],
-            isPersonal: true, hasLinks: true)
-        XCTAssertEqual(tabs, [.posts, .media, .reels, .modules, .followers,
-                              .following, .connections, .links, .saved])
-        // A hidden built-in never turns a real count into a dead end.
-        let hidden = ProfileIdentityFlow.tabs(content: [.media], isPersonal: true, hasLinks: false)
-        XCTAssertTrue([.posts, .modules, .followers, .following].allSatisfy(hidden.contains))
-        XCTAssertFalse(hidden.contains(.links), "No links, no links shelf")
-        XCTAssertEqual(hidden.count, Set(hidden).count, "No shelf twice")
+    private func set(_ content: [ProfileShelfTab], personal: Bool = true, links: Bool = false,
+                     owner: Bool = false, modules: Bool = false) -> ProfileShelfSet {
+        ProfileIdentityFlow.shelfSet(content: content, isPersonal: personal, hasLinks: links,
+                                     isOwner: owner, hasRealModules: modules)
+    }
+
+    // MARK: Shelf set and hidden built-ins
+
+    func testChosenBarStandsAndPeopleShelvesJoinBeforeSaved() {
+        let owner = set([.posts, .media, .reels, .modules, .saved],
+                        links: true, owner: true, modules: true)
+        XCTAssertEqual(owner.bar, [.posts, .media, .reels, .modules, .followers,
+                                   .following, .connections, .links, .saved])
+        XCTAssertEqual(owner.bar.count, Set(owner.bar).count, "No shelf twice")
+        // The identity's own order is never rearranged.
+        XCTAssertEqual(set([.modules, .posts], modules: true).bar,
+                       [.modules, .posts, .followers, .following, .connections])
+    }
+
+    func testHiddenBuiltInsNeverReturnForAVisitor() {
+        // The server sent Media alone: Posts and Modules were hidden
+        // and never arrived. Real counts do not un-hide them.
+        let visitor = set([.media], modules: true)
+        XCTAssertEqual(visitor.bar, [.media, .followers, .following, .connections])
+        XCTAssertFalse(visitor.canOpen(.posts), "A hidden built-in is a plain number, not a door")
+        XCTAssertFalse(visitor.canOpen(.modules))
+        XCTAssertFalse(visitor.canOpen(.saved))
+        XCTAssertFalse(visitor.bar.contains(.links), "No links, no links shelf")
+        // Every built-in hidden is a choice, not an empty field.
+        XCTAssertEqual(set([]).bar, [.followers, .following, .connections])
+        // People counts always open in place.
+        XCTAssertTrue(visitor.canOpen(.followers))
+        XCTAssertTrue(visitor.canOpen(.following))
+        XCTAssertTrue(visitor.canOpen(.connections))
+    }
+
+    func testOwnerReachesTheirOwnHiddenBuiltInWithoutItRejoiningTheBar() {
+        let owner = set([.media], owner: true, modules: true)
+        XCTAssertFalse(owner.bar.contains(.posts))
+        XCTAssertFalse(owner.bar.contains(.modules))
+        XCTAssertTrue(owner.canOpen(.posts), "Their own count still works, transiently")
+        XCTAssertTrue(owner.canOpen(.modules))
+        // No real modules, no transient modules door either.
+        XCTAssertFalse(set([.media], owner: true).canOpen(.modules))
+        // Saved is never transient: hidden means hidden.
+        XCTAssertFalse(owner.canOpen(.saved))
+    }
+
+    func testNoEmptyModulesShelfIsInvented() {
+        // A visible Modules built-in with no real modules shows no
+        // empty shelf to a visitor; the owner's chosen bar stands.
+        XCTAssertFalse(set([.posts, .modules]).bar.contains(.modules))
+        XCTAssertTrue(set([.posts, .modules], owner: true).bar.contains(.modules))
+        XCTAssertTrue(set([.posts, .modules], modules: true).bar.contains(.modules))
+        XCTAssertFalse(set([.posts]).bar.contains(.modules))
+    }
+
+    func testSavedIsThePrimarysAlone() {
+        XCTAssertFalse(set([.posts, .saved]).bar.contains(.saved),
+                       "Even if a payload carried it, a visitor gets no Saved")
+        XCTAssertTrue(set([.posts, .saved], owner: true).bar.contains(.saved))
+        XCTAssertFalse(set([.posts, .saved], personal: false).bar.contains(.saved))
     }
 
     func testNonPersonGainsOnlyTheReadItReallyHas() {
-        XCTAssertEqual(ProfileIdentityFlow.tabs(content: [.posts, .media], isPersonal: false, hasLinks: true),
+        XCTAssertEqual(set([.posts, .media], personal: false, links: true, modules: true).bar,
                        [.posts, .media, .followers])
-        XCTAssertEqual(ProfileIdentityFlow.tabs(content: [.posts], isPersonal: false, hasLinks: false),
-                       [.posts, .followers])
+        XCTAssertEqual(set([.posts], personal: false).bar, [.posts, .followers])
+        let page = set([.posts, .media], personal: false, links: true)
+        XCTAssertFalse(page.canOpen(.following))
+        XCTAssertFalse(page.canOpen(.modules))
+        XCTAssertFalse(page.canOpen(.connections))
+        XCTAssertTrue(page.canOpen(.posts))
+        XCTAssertTrue(page.canOpen(.followers))
     }
+
+    // MARK: Routes and the initial landing
 
     func testRoutesSelectAShelfAndEditStaysATask() {
         XCTAssertEqual(ProfileIdentityFlow.shelf(for: .followers), .followers)
@@ -648,19 +706,218 @@ final class IdentityFlow1214Tests: XCTestCase {
         XCTAssertNil(ProfileIdentityFlow.shelf(for: .edit))
     }
 
-    func testManagedIdentityIsNeverAStranger() {
-        for relationship in [ProfileViewerRelationship.primary, .acting, .owned, .pageRole] {
-            XCTAssertTrue(relationship.isManaged)
-            XCTAssertFalse(relationship.showsStrangerActions)
+    func testRoutedOpeningLandsOnItsShelf() {
+        let person = set([.posts, .modules], links: true, modules: true)
+        let routes: [(ProfileSection, ProfileShelfTab)] = [(.posts, .posts),
+                                 (.modules, .modules), (.followers, .followers),
+                                 (.following, .following), (.connections, .connections),
+                                 (.links, .links)]
+        for (section, shelf) in routes {
+            XCTAssertEqual(ProfileIdentityFlow.initialLanding(
+                section: section, set: person, loadState: .loaded, hasProfile: true), shelf,
+                "A route opened as \(section.rawValue) lands there, not at the cover")
         }
-        XCTAssertFalse(ProfileViewerRelationship.other.isManaged)
-        // The rail used to hard-code a stranger's menu.
-        var caps = PostBackendCapabilities.production; caps.reportPost = true
-        let own = PostContextActions.railContextActions(isOwn: true, saved: false, capabilities: caps).map(\.id)
-        XCTAssertFalse(own.contains("report"))
-        XCTAssertFalse(own.contains("spam"))
-        let other = PostContextActions.railContextActions(isOwn: false, saved: false, capabilities: caps).map(\.id)
-        XCTAssertTrue(other.contains("report"))
+        XCTAssertNil(ProfileIdentityFlow.initialLanding(
+            section: .overview, set: person, loadState: .loaded, hasProfile: true))
+        // A kind surface lands on its followers and invents no following.
+        let page = set([.posts, .media], personal: false)
+        XCTAssertEqual(ProfileIdentityFlow.initialLanding(
+            section: .followers, set: page, loadState: .loaded, hasProfile: true), .followers)
+        XCTAssertNil(ProfileIdentityFlow.initialLanding(
+            section: .following, set: page, loadState: .loaded, hasProfile: true))
+        // A hidden built-in's route un-hides nothing for a visitor;
+        // the owner lands on it transiently.
+        XCTAssertNil(ProfileIdentityFlow.initialLanding(
+            section: .posts, set: set([.media]), loadState: .loaded, hasProfile: true))
+        XCTAssertEqual(ProfileIdentityFlow.initialLanding(
+            section: .posts, set: set([.media], owner: true),
+            loadState: .loaded, hasProfile: true), .posts)
+    }
+
+    func testPrivateAndUnavailableIdentitiesHaveNoShelfToLandOn() {
+        let person = set([.posts], links: true)
+        for state in [ProfileLoadState.unavailable, .notFound] {
+            XCTAssertNil(ProfileIdentityFlow.initialLanding(
+                section: .followers, set: person, loadState: state, hasProfile: true))
+            XCTAssertNil(ProfileIdentityFlow.initialLanding(
+                section: .followers, set: person, loadState: state, hasProfile: false))
+        }
+        for state in [ProfileLoadState.idle, .loading, .failed("down")] {
+            XCTAssertNil(ProfileIdentityFlow.initialLanding(
+                section: .followers, set: person, loadState: state, hasProfile: false),
+                "Nothing loaded, nothing to land on")
+        }
+    }
+
+    // MARK: Landing geometry
+
+    func testShelfLandsAtThePinLineWithTheFirstRowBelowTheFloatingBar() {
+        // A person whose custom-tab row made the bar 90, not 54.
+        let landing = ProfileShelfLanding(safeAreaTop: 59, shelfBarHeight: 90)
+        XCTAssertEqual(landing.anchorY, 103, "Safe area plus the navigation bar")
+        XCTAssertEqual(landing.floatingBarBottom, 193)
+        XCTAssertEqual(landing.firstContentY, 201)
+        XCTAssertGreaterThan(landing.firstContentY, landing.floatingBarBottom,
+                             "The first row is fully below the floating shelf")
+        // The nominal bar lands by the same rule.
+        XCTAssertEqual(ProfileShelfLanding(safeAreaTop: 59, shelfBarHeight: 54).firstContentY, 165)
+        // A kind surface has no pinned copy: the bar itself stands at
+        // the pin line, below the header rather than under it.
+        XCTAssertGreaterThan(landing.anchorY, 59)
+    }
+
+    func testLandingFractionIsMeasuredInsideTheInsetScrollRect() {
+        let landing = ProfileShelfLanding(safeAreaTop: 59, shelfBarHeight: 54)
+        // In a tab RootView reserves the chrome as a bottom margin.
+        let tab = ProfileShelfViewport(containerHeight: 800, contentInsetTop: 0, contentInsetBottom: 90)
+        let point = landing.unitPoint(viewport: tab)
+        XCTAssertEqual(point.y, 103.0 / 710.0, accuracy: 0.0001)
+        XCTAssertEqual(tab.contentInsetTop + point.y * 710, 103, accuracy: 0.001,
+                       "Reconstructed, the anchor stands at the pin line")
+        // The panel reserves nothing, and a top inset is honoured.
+        let panel = ProfileShelfViewport(containerHeight: 800, contentInsetTop: 0, contentInsetBottom: 0)
+        XCTAssertEqual(landing.unitPoint(viewport: panel).y, 103.0 / 800.0, accuracy: 0.0001)
+        let inset = ProfileShelfViewport(containerHeight: 800, contentInsetTop: 20, contentInsetBottom: 0)
+        XCTAssertEqual(20 + landing.unitPoint(viewport: inset).y * 780, 103, accuracy: 0.001)
+        // Unmeasured yet: the old top alignment, never a wild fraction.
+        XCTAssertEqual(landing.unitPoint(viewport: ProfileShelfViewport()), .top)
+        XCTAssertLessThanOrEqual(landing.unitPoint(
+            viewport: ProfileShelfViewport(containerHeight: 80)).y, 1)
+    }
+
+    // MARK: Post ownership and the live menu
+
+    private func author(_ handle: String, actorID: String? = nil, id: String = "profile-x") -> SocialAuthor {
+        var author = SocialAuthor(id: id, handle: handle, displayName: handle, avatarURL: nil)
+        author.actorID = actorID
+        return author
+    }
+
+    private func ownership(_ author: SocialAuthor?) -> PostOwnership {
+        PostOwnership.resolve(
+            author: author, accountID: "account-1", primaryHandle: "Andrei",
+            actingActorID: "actor-acting", actingHandle: "acting.page",
+            owned: [(actorID: "actor-owned", handle: "owned.co")],
+            pages: [(actorID: "actor-editor", handle: "editor.page"),
+                    (actorID: "actor-owned", handle: "owned.co")])
+    }
+
+    func testOwnershipResolvesEveryStandingFromTheRealLists() {
+        XCTAssertEqual(ownership(author("andrei")), .primary, "Handles are case-insensitive")
+        XCTAssertEqual(ownership(author("renamed", id: "account-1")), .primary)
+        XCTAssertEqual(ownership(author("acting.page", actorID: "actor-acting")), .acting)
+        XCTAssertEqual(ownership(author("owned.co", actorID: "actor-owned")), .owned,
+                       "Owned wins over the pages list it also appears in")
+        XCTAssertEqual(ownership(author("editor.page", actorID: "actor-editor")), .pageRole)
+        // No actor id on an older payload: the handle still proves it.
+        XCTAssertEqual(ownership(author("Editor.Page")), .pageRole)
+        XCTAssertEqual(ownership(author("owned.co")), .owned)
+        XCTAssertEqual(ownership(author("stranger", actorID: "actor-other")), .other)
+        XCTAssertEqual(ownership(nil), .other, "Nothing proves an authorless post yours")
+    }
+
+    private func post(_ author: SocialAuthor?) -> SocialPost {
+        SocialPost(id: "post-1", author: author, createdAt: Date(), editedAt: nil,
+                   feed: nil, text: "Hello", kind: .text, visibility: .public,
+                   audience: "public", media: [], link: nil, module: nil, glowColour: nil,
+                   engagement: PostEngagement(liked: false, saved: false, reposted: false,
+                                              viewerReaction: nil, likeCount: 0, replyCount: 0,
+                                              repostCount: 0, quoteCount: 0, reactionCount: 0))
+    }
+
+    func testLiveMenuRowsNeverReportAManagedPostAndNeverOfferARefusedEdit() {
+        var caps = PostBackendCapabilities.production
+        caps.reportPost = true
+        caps.deleteOwnPost = true
+        for standing in [PostOwnership.acting, .owned, .pageRole] {
+            // The live request every host opens, and the rail's own.
+            let request = PostMenuRequest(
+                post: post(author("editor.page", actorID: "actor-editor")),
+                ownership: standing, anchor: .zero,
+                hooks: PostMenuHooks(onSave: {}, onShare: {}))
+            let rows = request.ownership.menuRows(capabilities: caps)
+            XCTAssertFalse(rows.report, "\(standing) is never a stranger")
+            XCTAssertFalse(rows.authorActions)
+            XCTAssertFalse(rows.feedback)
+            XCTAssertFalse(rows.edit, "No edit path accepts \(standing) yet")
+            XCTAssertFalse(rows.delete, "Nor delete, whatever the flag does later")
+            XCTAssertTrue(rows.interactions)
+            let ids = PostContextActions.menu(ownership: standing, saved: false, capabilities: caps).map(\.id)
+            XCTAssertFalse(ids.contains("report"))
+            XCTAssertFalse(ids.contains("spam"))
+            XCTAssertFalse(ids.contains("edit-post"))
+            XCTAssertFalse(ids.contains("delete"))
+            XCTAssertFalse(ids.contains("mute-author"))
+        }
+        let primary = PostOwnership.primary.menuRows(capabilities: caps)
+        XCTAssertTrue(primary.edit)
+        XCTAssertTrue(primary.delete)
+        XCTAssertFalse(primary.report)
+        let stranger = PostOwnership.other.menuRows(capabilities: caps)
+        XCTAssertTrue(stranger.report, "A true stranger keeps Report")
+        XCTAssertTrue(stranger.authorActions)
+        XCTAssertFalse(stranger.edit)
+        let strangerIDs = PostContextActions.menu(ownership: .other, saved: false, capabilities: caps).map(\.id)
+        XCTAssertTrue(strangerIDs.contains("report"))
+        XCTAssertTrue(strangerIDs.contains("spam"))
+    }
+
+    @MainActor
+    func testRailLiveRequestCarriesTheResolvedStanding() {
+        var caps = PostBackendCapabilities.production
+        caps.reportPost = true
+        caps.deleteOwnPost = true
+        let rail = PostActionRail(
+            post: post(author("editor.page", actorID: "actor-editor")),
+            onLike: {}, onComment: {}, onSave: {}, onShare: {},
+            glass: true, ownership: .pageRole)
+        let request = rail.menuRequest(anchor: .zero)
+        XCTAssertEqual(request.ownership, .pageRole)
+        XCTAssertTrue(request.isOwn)
+        XCTAssertFalse(request.ownership.menuRows(capabilities: caps).report)
+        XCTAssertFalse(request.ownership.menuRows(capabilities: caps).edit)
+    }
+
+    // MARK: Modules failure
+
+    func testModulesFailureNeedsFeaturedIdsAndACatalogueFailure() {
+        XCTAssertNotNil(ProfileModulesLoadPolicy.failure(
+            featuredIDs: ["a"], resolvedCount: 0, catalogueError: "unavailable"))
+        XCTAssertNil(ProfileModulesLoadPolicy.failure(
+            featuredIDs: [], resolvedCount: 0, catalogueError: "unavailable"),
+            "No featured ids is a real empty")
+        XCTAssertNil(ProfileModulesLoadPolicy.failure(
+            featuredIDs: ["a"], resolvedCount: 0, catalogueError: nil),
+            "Ids a loaded catalogue no longer carries are not a retryable failure")
+        XCTAssertNil(ProfileModulesLoadPolicy.failure(
+            featuredIDs: ["a"], resolvedCount: 1, catalogueError: "unavailable"))
+    }
+
+    @MainActor
+    func testModulesShelfFailsHonestlyThenTheRetryResolves() async {
+        let store = ProfileStore(client: GreenfieldClient(baseURL: nil))
+        await store.loadModulesIfNeeded(
+            .handle("ada"), handle: "ada", featuredIDs: ["digital.modula.vault-notes"],
+            catalogue: [], catalogueError: "Product catalogue is unavailable. Pull to refresh.")
+        let failed = store.session(for: .handle("ada"), handleHint: "ada")
+        XCTAssertEqual(failed.modules.loadState, .failed("Unable to load modules."))
+        XCTAssertEqual(failed.modules.lastError, "Unable to load modules.")
+        XCTAssertTrue(failed.modules.items.isEmpty)
+
+        // The retry reloads the catalogue first, then this resolution.
+        let product = CatalogueProduct(
+            moduleId: "digital.modula.vault-notes", productKind: "module", name: "Vault Notes",
+            description: "Notes", publisherId: "modula", publisherName: "Modula",
+            latestVersion: "1.7.0", status: "published", installable: true, platforms: ["ios"],
+            betaClassification: nil,
+            installability: .init(status: "available", reasonCode: nil, reason: nil))
+        await store.loadModulesIfNeeded(
+            .handle("ada"), handle: "ada", featuredIDs: ["digital.modula.vault-notes"],
+            catalogue: [product], catalogueError: nil)
+        let loaded = store.session(for: .handle("ada"), handleHint: "ada")
+        XCTAssertEqual(loaded.modules.loadState, .loaded)
+        XCTAssertNil(loaded.modules.lastError)
+        XCTAssertEqual(loaded.modules.items.map(\.moduleId), ["digital.modula.vault-notes"])
     }
 
     func testCommentsTitleSaidOnce() {

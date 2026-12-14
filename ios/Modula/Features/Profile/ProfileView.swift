@@ -45,6 +45,22 @@ struct ProfileView: View {
     /// identity screen scrolls that shelf into view instead of changing
     /// content silently far below the header.
     @State private var shelfScrollRequest = 0
+    /// A count tap travels; a routed opening is already there.
+    @State private var shelfScrollAnimated = true
+    /// The owner's own hidden built-in, opened by its count or a
+    /// route without joining the bar they chose. Nil for everyone
+    /// else, and cleared the moment a bar shelf is chosen.
+    @State private var transientShelf: ProfileShelfTab?
+    /// The route key whose initial landing already happened, so a
+    /// re-run of the bootstrap never yanks the person back.
+    @State private var landedRouteKey: String?
+    /// The scroll view's real container and content insets, so the
+    /// shelf landing is measured against the rect `scrollTo`
+    /// actually aligns in, not the window.
+    @State private var shelfViewport = ProfileShelfViewport()
+    /// The shelf bar's measured height (the custom-tab row makes
+    /// the owner's bar taller than the nominal 54).
+    @State private var shelfBarHeight: CGFloat = 54
     @State private var showsTabEditor = false
     /// Custom profile tab selected in the shelf (DESIGN §10.4); nil means a
     /// built-in shelf is showing.
@@ -197,6 +213,15 @@ struct ProfileView: View {
         .task(id: taskKey) {
             await bootstrap()
             await app.stories.loadIfNeeded()
+            // A route opened as followers, following, modules,
+            // connections, links or posts lands ON that shelf, once
+            // the profile, the catalogue, the standing lists, the
+            // routed list and the highlights above the shelf are in
+            // -- it used to select the shelf and open at the cover.
+            if let profile, presentation(profile).isPersonal {
+                await loadMutuals(profile)
+            }
+            landOnRoutedShelfIfNeeded()
         }
         .task(id: profile?.avatarURL) {
             if isOwnProfile, let profile {
@@ -216,6 +241,7 @@ struct ProfileView: View {
         .onChange(of: profile?.id) { _, _ in
             shelfChosenByUser = false
             shelf = .posts
+            transientShelf = nil
             selectedCustomTab = nil
         }
         .overlay(alignment: .bottom) {
@@ -472,6 +498,13 @@ struct ProfileView: View {
                 let clamped = min(max(0, newOffset.rounded()), navBarBandEnd + 1)
                 if abs(clamped - scrollOffset) >= 1 { scrollOffset = clamped }
             }
+            .onScrollGeometryChange(for: ProfileShelfViewport.self) { geometry in
+                ProfileShelfViewport(containerHeight: geometry.containerSize.height,
+                                     contentInsetTop: geometry.contentInsets.top,
+                                     contentInsetBottom: geometry.contentInsets.bottom)
+            } action: { _, viewport in
+                if viewport != shelfViewport { shelfViewport = viewport }
+            }
             // Save the scroll position once scrolling settles rather than on
             // every frame: each write mutated the shared ProfileStore and
             // invalidated every view observing it.
@@ -522,12 +555,29 @@ struct ProfileView: View {
                 }
             }
             #endif
-            .onChange(of: shelfScrollRequest) { _, _ in
-                // The shelf anchor sits just above the tab bar. Scrolling
-                // to it keeps the same header, cover and close button --
-                // no pushed copy of the identity (Andrei, 2026-12-14).
-                withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .snappy(duration: 0.35)) {
-                    identityScroll.scrollTo(ProfileIdentityFlow.shelfAnchorID, anchor: .top)
+            .onChange(of: shelfScrollRequest) { _, request in
+                // The shelf anchor sits just above the tab bar, and it
+                // lands at the pin line -- safe area plus the 44 pt
+                // navigation bar -- never at the scroll view's top,
+                // where the floating shelf and the header blur covered
+                // the first row (and, on a kind surface with no pinned
+                // copy, the bar itself). One frame first, so the shelf
+                // that just swapped height has laid out; the token
+                // coalesces a fast second tap to its own request.
+                let animated = shelfScrollAnimated
+                let landing = ProfileShelfLanding(
+                    safeAreaTop: ProfileFullBleedMetrics.windowSafeAreaTop,
+                    shelfBarHeight: shelfBarHeight)
+                let viewport = shelfViewport
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard shelfScrollRequest == request else { return }
+                    let animation: Animation? = animated && !ModulaEffectGate.reduceMotion(systemReduceMotion)
+                        ? .snappy(duration: 0.35) : nil
+                    withAnimation(animation) {
+                        identityScroll.scrollTo(ProfileIdentityFlow.shelfAnchorID,
+                                                anchor: landing.unitPoint(viewport: viewport))
+                    }
                 }
             }
             }
@@ -657,8 +707,11 @@ struct ProfileView: View {
     /// only the strip below. Reduce Transparency is opaque in both.
     private var headerBlur: some View {
         let header = ProfileFullBleedMetrics.windowSafeAreaTop + 44
-        let protectedHeight = header + (shelfPinned ? 54 : 0)
-        let totalHeight = header + (shelfPinned ? ModulaEdgeBlur.pinnedShelfExtent
+        // The measured bar, not the nominal 54: the owner's
+        // custom-tab row rides under the shelves, and the blur must
+        // hold through all of it.
+        let protectedHeight = header + (shelfPinned ? shelfBarHeight : 0)
+        let totalHeight = header + (shelfPinned ? shelfBarHeight + 30
                                                 : ModulaEdgeBlur.restingFade)
         let solid = ProfileScrollMath.headerSolidFraction(protectedHeight: protectedHeight,
                                                           totalHeight: totalHeight)
@@ -986,6 +1039,7 @@ struct ProfileView: View {
                     ProfileFeaturedModulesRow(
                         products: session.modules.items,
                         installedIDs: app.catalogue.installedIDs,
+                        showsSeeAll: shelfSet.canOpen(.modules),
                         onOpen: openModule,
                         onSeeAll: { openSection(.modules) }
                     )
@@ -1386,7 +1440,7 @@ struct ProfileView: View {
         // built-in shelves follow it (order + hidden); the canonical
         // fallback applies only when the field is absent (older server).
         guard let dtoTabs = profile?.tabs, !dtoTabs.isEmpty else {
-            return ProfileShelfTab.visible(isOwnProfile: isOwnProfile)
+            return ProfileShelfTab.visible(isOwnProfile: isShelfOwner)
         }
         var derived: [ProfileShelfTab] = []
         for tab in profile?.resolvedTabs ?? [] where tab.isBuiltin && !tab.hidden {
@@ -1395,25 +1449,47 @@ struct ProfileView: View {
             case "media": derived.append(.media)
             case "video": derived.append(.reels)
             case "modules": derived.append(.modules)
-            case "saved": if isOwnProfile { derived.append(.saved) }
+            case "saved": if isShelfOwner { derived.append(.saved) }
             default: break
             }
         }
-        return derived.isEmpty ? [.posts] : derived
+        // Every built-in hidden is a real choice, not an empty field:
+        // nothing is invented back into the bar. The people shelves
+        // still stand, and the owner reaches a hidden built-in by
+        // its count.
+        return derived
     }
 
+    /// The primary, seeing their own identity as themselves.
+    /// Visitor preview is what others see, so Saved and a hidden
+    /// built-in's transient door close with it.
+    private var isShelfOwner: Bool { isOwnProfile && !app.profile.visitorPreviewActive }
 
-    /// The shelves on show: the identity's content shelves plus the
-    /// people and modules a count can open, all in place. A hidden or
-    /// absent built-in can never make a count a dead end, and a
-    /// non-person identity gains only the followers read it really has.
-    private var shelfTabs: [ProfileShelfTab] {
-        guard let profile else { return contentShelfTabs }
-        return ProfileIdentityFlow.tabs(
+    /// Real modules, by any fact the client holds: the server count,
+    /// featured ids, or products already resolved.
+    private func hasRealModules(_ profile: ModulaProfile) -> Bool {
+        profile.moduleCount > 0 || !profile.featuredModuleIds.isEmpty
+            || !session.modules.items.isEmpty
+    }
+
+    private var shelfSet: ProfileShelfSet {
+        guard let profile else {
+            return ProfileIdentityFlow.shelfSet(content: contentShelfTabs, isPersonal: true,
+                                                hasLinks: false, isOwner: false, hasRealModules: false)
+        }
+        return ProfileIdentityFlow.shelfSet(
             content: contentShelfTabs,
             isPersonal: presentation(profile).isPersonal,
-            hasLinks: !profile.publicLinks.isEmpty)
+            hasLinks: !profile.publicLinks.isEmpty,
+            isOwner: isShelfOwner,
+            hasRealModules: hasRealModules(profile))
     }
+
+
+    /// The bar itself: the identity's chosen content shelves,
+    /// exactly as the server sent them, plus the people shelves a
+    /// count opens. A hidden built-in never joins it, for anyone.
+    private var shelfTabs: [ProfileShelfTab] { shelfSet.bar }
     /// Custom (non-built-in) tabs from the DTO, in strip order. Empty when
     /// the server sent no tab set — the strip is then exactly the shelves.
     private func customTabs(_ profile: ModulaProfile) -> [ProfileTabDto] {
@@ -1436,19 +1512,38 @@ struct ProfileView: View {
     /// media exists -- the same loaded posts, presented media-first --
     /// and only until the person chooses a shelf themselves.
     private func selectedShelf(_ profile: ModulaProfile) -> ProfileShelfTab {
-        let tabs = shelfTabs
+        let set = shelfSet
+        if let transientShelf, set.canOpen(transientShelf) { return transientShelf }
         if !shelfChosenByUser {
             // A deep link or an older route to followers, modules and
-            // the rest selects that shelf here; it never pushes a copy.
-            if let routed = ProfileIdentityFlow.shelf(for: section), tabs.contains(routed) {
+            // the rest selects that shelf here; it never pushes a
+            // copy, and it never un-hides a built-in for a visitor.
+            if let routed = ProfileIdentityFlow.shelf(for: section), set.canOpen(routed) {
                 return routed
             }
             let items = session.posts.items.isEmpty ? session.overviewPreviewPosts : session.posts.items
             let initial = ProfileShelfTab(rawValue: presentation(profile).initialShelfKey(
                 hasMedia: items.contains(where: \.hasMedia))) ?? .posts
-            if tabs.contains(initial) { return initial }
+            if set.bar.contains(initial) { return initial }
         }
-        return tabs.contains(shelf) ? shelf : .posts
+        return set.bar.contains(shelf) ? shelf : (set.bar.first ?? .followers)
+    }
+
+    /// The routed opening, once per route and only over a real,
+    /// available identity: private, unavailable, not-found and
+    /// failed-with-no-profile states have no shelf to land on, and a
+    /// person who already chose a shelf is never yanked back.
+    private func landOnRoutedShelfIfNeeded() {
+        let key = taskKey
+        guard landedRouteKey != key, profile != nil, !shelfChosenByUser,
+              let target = ProfileIdentityFlow.initialLanding(
+                section: section, set: shelfSet,
+                loadState: session.loadState, hasProfile: profile != nil)
+        else { return }
+        landedRouteKey = key
+        if !shelfSet.bar.contains(target) { transientShelf = target }
+        shelfScrollAnimated = false
+        shelfScrollRequest += 1
     }
 
     private func shelfBar(_ profile: ModulaProfile, floating: Bool = false,
@@ -1461,6 +1556,7 @@ struct ProfileView: View {
             // Shared segmented control: 6–7 shelves scroll and the selection auto-centres.
             ModulaSegmentedControl("Identity shelves", selection: Binding(get: { selected }, set: { tab in
                 selectedCustomTab = nil
+                transientShelf = nil
                 shelfChosenByUser = true
                 withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
             }), options: tabs, compact: shelfControlWidth < 388, symbol: { $0.symbol }, identifier: { "profile.tab.\($0.rawValue)" }) { $0.title }
@@ -1549,6 +1645,11 @@ struct ProfileView: View {
                 }
             }
         }
+        // After the inset, so the custom-tab row is in the number
+        // the blur and the landing read.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if height > 0, abs(height - shelfBarHeight) > 0.5 { shelfBarHeight = height }
+        }
     }
 
     @ViewBuilder
@@ -1557,7 +1658,14 @@ struct ProfileView: View {
             return AnyView(ProfileCustomTabContent(tab: custom).id(custom.id))
         }
         let selected = selectedShelf(profile)
-        return AnyView(Group {
+        return AnyView(VStack(alignment: .leading, spacing: 8) {
+            if !shelfSet.bar.contains(selected) {
+                Label("\(selected.title) is hidden on your identity", systemImage: "eye.slash")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("profile.shelf.transient")
+            }
+            Group {
             switch selected {
             case .posts: postsShelf(profile, mediaOnly: false)
             case .media: postsShelf(profile, mediaOnly: true)
@@ -1573,6 +1681,7 @@ struct ProfileView: View {
             case .links: linksTab(profile)
             case .saved: savedShelf
             case .liked: likedShelf
+            }
             }
         }
         .id(selected)
@@ -1596,7 +1705,7 @@ struct ProfileView: View {
                     identity,
                     handle: profile.handle,
                     featuredIDs: profile.featuredModuleIds,
-                    catalogue: app.catalogue.products
+                    catalogue: app.catalogue.products, catalogueError: app.catalogue.error
                 )
             case .followers:
                 await app.profile.loadFollowersIfNeeded(identity, handle: profile.handle)
@@ -1759,13 +1868,21 @@ struct ProfileView: View {
         let layout = profileTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 16))
+        let set = shelfSet
         return layout {
-            statLink(profile.postCount, "posts") { openSection(.posts) }
+            // Posts, followers and following always open in place
+            // when they may open at all; a built-in this identity
+            // hid is a plain number to a visitor, never a door into
+            // a shelf the server did not send them, and never a dead
+            // button. The owner reaches their own hidden built-in
+            // transiently, without it rejoining the bar.
+            statLink(profile.postCount, "posts", isOpenable: set.canOpen(.posts)) { openSection(.posts) }
             statLink(profile.followerCount, profile.followerCount == 1 ? "follower" : "followers") { openSection(.followers) }
             statLink(profile.followingCount, "following") { openSection(.following) }
             // Richer stats: modules only when the profile actually ships some (real server count).
             if profile.moduleCount > 0 {
-                statLink(profile.moduleCount, profile.moduleCount == 1 ? "module" : "modules") { openSection(.modules) }
+                statLink(profile.moduleCount, profile.moduleCount == 1 ? "module" : "modules",
+                         isOpenable: set.canOpen(.modules)) { openSection(.modules) }
             }
             if !profileTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
         }
@@ -1776,21 +1893,29 @@ struct ProfileView: View {
         .accessibilityIdentifier("profile.stats")
     }
 
-    private func statLink(_ value: Int, _ label: String, action: @escaping () -> Void) -> some View {
-        Button {
-            HapticEngine.shared.play(.selection)
-            action()
-        } label: {
-            HStack(spacing: 0) {
-                Text(ModulaCountFormat.compact(value) ?? "0")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.primary)
-                Text(" \(label)").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary.opacity(0.72))
-            }
-            .monospacedDigit()
-            .contentShape(Rectangle())
+    private func statLink(_ value: Int, _ label: String, isOpenable: Bool = true,
+                          action: @escaping () -> Void) -> some View {
+        let text = HStack(spacing: 0) {
+            Text(ModulaCountFormat.compact(value) ?? "0")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.primary)
+            Text(" \(label)").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary.opacity(0.72))
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+        .monospacedDigit()
+        .contentShape(Rectangle())
+        return Group {
+            if isOpenable {
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    action()
+                } label: { text }
+                .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+            } else {
+                // A hidden built-in's real number, with no door and
+                // no button traits pretending there is one.
+                text
+            }
+        }
         // Long-press: the exact number behind "1.2K", with copy.
         .contextMenu {
             let exact = value.formatted(.number)
@@ -1836,7 +1961,7 @@ struct ProfileView: View {
                 identity,
                 handle: profile.handle,
                 featuredIDs: profile.featuredModuleIds,
-                catalogue: app.catalogue.products
+                catalogue: app.catalogue.products, catalogueError: app.catalogue.error
             )
         }
     }
@@ -1909,10 +2034,13 @@ struct ProfileView: View {
                 } else if case .failed = session.modules.loadState {
                     ModulaErrorState(message: session.modules.lastError ?? "Unable to load modules.") {
                         Task {
+                            // The catalogue is what failed; retrying
+                            // the resolution alone could never succeed.
+                            await app.catalogue.load()
                             await app.profile.loadModulesIfNeeded(
                                 identity, handle: profile.handle,
                                 featuredIDs: profile.featuredModuleIds,
-                                catalogue: app.catalogue.products)
+                                catalogue: app.catalogue.products, catalogueError: app.catalogue.error)
                         }
                     }
                     .padding(.vertical, 8)
@@ -2384,10 +2512,10 @@ struct ProfileView: View {
             post: resolved,
             showsCompactAuthor: compactAuthor,
             showsActionRail: post.hasMedia,
-            // Managed, not only the current voice: an owned or
-            // role-held identity's posts must never offer Report or
-            // Mark as spam as if they were a stranger's.
-            isOwnPost: relationship.isManaged,
+            // The standing itself, not a Bool: a managed post keeps
+            // no stranger row, and only the primary is offered an
+            // edit the editor accepts.
+            ownership: PostOwnership(relationship),
             onOpenPost: {
                 app.navigation.open(.post(resolved.id, .root))
                 HapticEngine.shared.play(.navigation)
@@ -2626,7 +2754,7 @@ struct ProfileView: View {
             identity,
             handleHint: userID,
             accountHandle: accountHandle,
-            catalogue: app.catalogue.products
+            catalogue: app.catalogue.products, catalogueError: app.catalogue.error
         )
         await catalogueLoad.value
         if let resolved = app.profile.session(for: identity, handleHint: accountHandle).profile,
@@ -2635,7 +2763,7 @@ struct ProfileView: View {
                 identity,
                 handle: resolved.handle,
                 featuredIDs: resolved.featuredModuleIds,
-                catalogue: app.catalogue.products
+                catalogue: app.catalogue.products, catalogueError: app.catalogue.error
             )
         }
         await ownershipLoad.value
@@ -2656,7 +2784,7 @@ struct ProfileView: View {
                 identity,
                 handle: handle,
                 featuredIDs: featured,
-                catalogue: app.catalogue.products
+                catalogue: app.catalogue.products, catalogueError: app.catalogue.error
             )
         case .followers:
             await app.profile.loadFollowersIfNeeded(identity, handle: handle)
@@ -2681,7 +2809,7 @@ struct ProfileView: View {
             identity,
             handleHint: userID,
             accountHandle: accountHandle,
-            catalogue: app.catalogue.products
+            catalogue: app.catalogue.products, catalogueError: app.catalogue.error
         )
         // The loaded identity's own handle only (see bootstrap).
         guard let profile else { return }
@@ -2694,11 +2822,12 @@ struct ProfileView: View {
                 await app.profile.refreshPosts(identity, handle: handle)
             }
         case .modules:
+            await app.catalogue.load()
             await app.profile.loadModulesIfNeeded(
                 identity,
                 handle: handle,
                 featuredIDs: profile.featuredModuleIds,
-                catalogue: app.catalogue.products
+                catalogue: app.catalogue.products, catalogueError: app.catalogue.error
             )
         case .followers:
             await app.profile.refreshFollowers(identity, handle: handle)
@@ -2722,12 +2851,18 @@ struct ProfileView: View {
         // shelf of this identity: select it here, under the same
         // header and the same close button, and bring it into view.
         if next != .edit, let target = ProfileIdentityFlow.shelf(for: next) {
-            guard shelfTabs.contains(target) else { return }
+            // A shelf that may not open -- a visitor's hidden
+            // built-in, a kind surface's following, modules that do
+            // not exist -- is no door at all; its count was already
+            // plain text, so nothing here can be a dead tap.
+            guard shelfSet.canOpen(target) else { return }
             selectedCustomTab = nil
             shelfChosenByUser = true
+            transientShelf = shelfSet.bar.contains(target) ? nil : target
             withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
                 shelf = target
             }
+            shelfScrollAnimated = true
             shelfScrollRequest += 1
             HapticEngine.shared.play(.selection)
             return
@@ -3077,34 +3212,113 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
 
 /// One continuous identity (Andrei, 2026-12-14: "when I press on
 /// posts, followers, following... it takes me to other screens...
-/// make it a flow"). Pure policy so the tab set and the route mapping
-/// are testable without a screen.
+/// make it a flow"). Pure policy so the shelf set, the route mapping
+/// and the landing are testable without a screen.
 ///
-/// Content shelves keep the order the identity chose (the server tab
-/// set, or the kind surface's own). The shelves a count opens are
-/// then guaranteed present, before the private Saved shelf: a hidden
-/// built-in must not turn a real count into a dead button, and no
-/// shelf is invented for data that does not exist -- a non-person
-/// identity has no following write path, no identity-to-products
-/// read and no personal links or connections, so it gains followers
-/// alone.
+/// The server tab set is the contract (`ProfileContentTabs`): hidden
+/// tabs never arrive for non-owners, and nothing invents tabs for
+/// another identity. So the bar is the identity's chosen content
+/// shelves exactly, plus the people shelves no built-in governs --
+/// never a hidden built-in forced back in, and never an empty
+/// Modules shelf for an identity with no modules. A count that
+/// points at a shelf which may not open is plain text; the owner
+/// reaches their own hidden built-in transiently, in place, without
+/// it rejoining the bar. A non-person identity has no following
+/// write path, no identity-to-products read and no personal links
+/// or connections, so it gains followers alone.
+struct ProfileShelfSet: Equatable {
+    let bar: [ProfileShelfTab]
+    let isPersonal: Bool
+    /// The primary seeing themselves, never visitor preview.
+    let isOwner: Bool
+    let hasRealModules: Bool
+
+    /// Whether a count, a see-all or a route may open this shelf in
+    /// place. The bar always may. Off the bar, only the owner's own
+    /// hidden Posts, and their hidden Modules when real modules
+    /// exist -- a visitor is never handed a shelf the server did
+    /// not send them, and Saved is never transient.
+    func canOpen(_ shelf: ProfileShelfTab) -> Bool {
+        if bar.contains(shelf) { return true }
+        guard isPersonal, isOwner else { return false }
+        switch shelf {
+        case .posts: return true
+        case .modules: return hasRealModules
+        default: return false
+        }
+    }
+}
+
+/// The scroll view's real container and content insets. RootView
+/// reserves the floating chrome as a bottom scroll margin in a tab
+/// and the panel reserves nothing, so the rect `scrollTo` aligns
+/// in is measured, never assumed from the window.
+struct ProfileShelfViewport: Equatable {
+    var containerHeight: CGFloat = 0
+    var contentInsetTop: CGFloat = 0
+    var contentInsetBottom: CGFloat = 0
+}
+
+/// Where the shelf anchor lands. The anchor is the zero-height line
+/// just above the shelf bar, and it lands at the pin line: the safe
+/// area plus the 44 pt navigation bar. On a person the in-scroll
+/// bar and the floating copy then coincide exactly, as the pin swap
+/// was built to do, and the first row stands the bar's whole
+/// measured height plus the content padding below that line -- fully
+/// under the floating shelf, whatever the custom-tab row made it.
+/// On an organisation, team or page there is no pinned copy, so the
+/// bar itself stands below the navigation header instead of under
+/// it. No top scroll content margin is set for this: the cover still
+/// bleeds to the physical top edge and the pull still changes no
+/// inset. A shelf too short to scroll that far is clamped by the
+/// scroll view to as high as its content allows, still in view.
+struct ProfileShelfLanding: Equatable {
+    var safeAreaTop: CGFloat
+    var navigationBarHeight: CGFloat = 44
+    var shelfBarHeight: CGFloat
+    var contentTopPadding: CGFloat = 8
+
+    var anchorY: CGFloat { safeAreaTop + navigationBarHeight }
+    var floatingBarBottom: CGFloat { anchorY + shelfBarHeight }
+    var firstContentY: CGFloat { floatingBarBottom + contentTopPadding }
+
+    /// `scrollTo` aligns the anchor point of the zero-height line
+    /// with the same fraction of the inset scroll rect, so the
+    /// fraction is the pin line measured inside that rect.
+    func unitPoint(viewport: ProfileShelfViewport) -> UnitPoint {
+        let effective = viewport.containerHeight
+            - viewport.contentInsetTop - viewport.contentInsetBottom
+        guard effective > 0 else { return .top }
+        let y = (anchorY - viewport.contentInsetTop) / effective
+        return UnitPoint(x: 0.5, y: min(max(y, 0), 1))
+    }
+}
+
 enum ProfileIdentityFlow {
     static let shelfAnchorID = "profile.identity.shelf"
 
-    static func tabs(content: [ProfileShelfTab], isPersonal: Bool, hasLinks: Bool) -> [ProfileShelfTab] {
-        var tabs: [ProfileShelfTab] = []
-        for tab in content where !tabs.contains(tab) { tabs.append(tab) }
-        let required: [ProfileShelfTab] = isPersonal
-            ? [.posts, .modules, .followers, .following, .connections] + (hasLinks ? [.links] : [])
-            : [.posts, .followers]
-        for tab in required where !tabs.contains(tab) {
-            if let privateIndex = tabs.firstIndex(where: { $0 == .saved || $0 == .liked }) {
-                tabs.insert(tab, at: privateIndex)
+    static func shelfSet(content: [ProfileShelfTab], isPersonal: Bool, hasLinks: Bool,
+                         isOwner: Bool, hasRealModules: Bool) -> ProfileShelfSet {
+        var bar: [ProfileShelfTab] = []
+        for tab in content where !bar.contains(tab) { bar.append(tab) }
+        // Defence behind the derivation: Saved is the primary's
+        // library, and an identity with no real modules shows no
+        // empty Modules shelf to anyone but its owner, whose chosen
+        // bar stands as they chose it.
+        if !isOwner { bar.removeAll { $0 == .saved } }
+        if !isOwner, !hasRealModules { bar.removeAll { $0 == .modules } }
+        let people: [ProfileShelfTab] = isPersonal
+            ? [.followers, .following, .connections] + (hasLinks ? [.links] : [])
+            : [.followers]
+        for tab in people where !bar.contains(tab) {
+            if let privateIndex = bar.firstIndex(where: { $0 == .saved || $0 == .liked }) {
+                bar.insert(tab, at: privateIndex)
             } else {
-                tabs.append(tab)
+                bar.append(tab)
             }
         }
-        return tabs
+        return ProfileShelfSet(bar: bar, isPersonal: isPersonal,
+                               isOwner: isOwner, hasRealModules: hasRealModules)
     }
 
     /// The shelf a route section selects in place. Overview selects
@@ -3121,8 +3335,23 @@ enum ProfileIdentityFlow {
         case .overview, .edit: nil
         }
     }
-}
 
+    /// The routed opening's landing, or nothing: no profile, a
+    /// private or unavailable identity, a not-found, a failure with
+    /// nothing loaded, and a shelf that may not open all keep the
+    /// honest state the screen already shows.
+    static func initialLanding(section: ProfileSection, set: ProfileShelfSet,
+                               loadState: ProfileLoadState,
+                               hasProfile: Bool) -> ProfileShelfTab? {
+        guard hasProfile else { return nil }
+        switch loadState {
+        case .unavailable, .notFound: return nil
+        case .idle, .loading, .refreshing, .loaded, .failed: break
+        }
+        guard let target = shelf(for: section), set.canOpen(target) else { return nil }
+        return target
+    }
+}
 
 
 

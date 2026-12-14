@@ -1667,12 +1667,16 @@ private struct ProfileHighlightDragReorder: ViewModifier {
 struct ProfileFeaturedModulesRow: View {
     let products: [CatalogueProduct]
     var installedIDs: Set<String>
+    /// False when the Modules shelf may not open (a built-in this
+    /// identity hid, seen by a visitor): the row stands, the dead
+    /// see-all does not.
+    var showsSeeAll: Bool = true
     var onOpen: (String) -> Void
     var onSeeAll: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ProfilePreviewHeader(title: "Featured modules", showsSeeAll: products.count > 3, onSeeAll: onSeeAll)
+            ProfilePreviewHeader(title: "Featured modules", showsSeeAll: showsSeeAll && products.count > 3, onSeeAll: onSeeAll)
             ScrollView(.horizontal) {
                 HStack(spacing: 12) {
                     ForEach(products) { product in
