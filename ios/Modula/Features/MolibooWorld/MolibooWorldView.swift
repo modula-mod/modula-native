@@ -94,6 +94,35 @@ enum MolibooHomeSceneGeometry {
     }
 }
 
+/// What the home's scroll must clear, as pure numbers. An explicit
+/// bottom content margin replaces the safe-area one, so the old fixed
+/// 36pt both erased the shell's chrome reservation (RootView: "a
+/// screen that sets its own bottom margin still wins") and never
+/// counted the composer -- the last cards rested behind the chat
+/// field with nowhere left to scroll (Andrei's video, 2026-12-13).
+/// The margin is the shell's reserved chrome plus the composer's
+/// measured height plus breathing room, so a chat status line or a
+/// larger text size grows it with the field itself.
+enum MolibooHomeInsets {
+    static let breathingRoom: CGFloat = 16
+    /// The resting composer (46pt field, 10 above, 8 below), held
+    /// until the first measurement so the first layout is the layout.
+    static let restingComposerHeight: CGFloat = 64
+
+    static func bottomContentMargin(shellReserved: CGFloat, composerHeight: CGFloat,
+                                    composerShown: Bool) -> CGFloat {
+        shellReserved + (composerShown ? max(composerHeight, 0) : 0) + breathingRoom
+    }
+
+    /// Extra room on the edge notch's side, beyond the sheet's own
+    /// horizontal padding: the notch at its awake depth plus a gap,
+    /// so no card or action ever runs under the flag. Zero when no
+    /// notch is built (off, or accessibility sizes).
+    static func notchClearance(notchBuilt: Bool, sheetPadding: CGFloat) -> CGFloat {
+        notchBuilt ? max(0, ProductHubDistricts.notchAwakeDepth + 8 - sheetPadding) : 0
+    }
+}
+
 /// MOL-03 Living World: the Moliboo home. Sits inside Modula's real navigation (Settings → Moliboo / modula://moliboo);
 /// its own floating nav is a section switcher, not a second tab bar. Character data comes from the shared registry,
 /// selection is the existing mascot kind key, care state is `MolibooCareStore`, Studio/Wardrobe are the Living Studio.
@@ -137,6 +166,8 @@ struct MolibooWorldView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var composerHeight: CGFloat = MolibooHomeInsets.restingComposerHeight
     /// Catalogue preview is LOCAL state only (A0 fix): no AppStorage,
     /// no kind key, nothing a resident surface can read.
     @State private var preview: MolibooCataloguePreview?
@@ -269,6 +300,22 @@ struct MolibooWorldView: View {
     private var resident: MolibooGenesisCompanion? { residentState.companion }
     private var careID: String { resident?.registryID ?? "" }
     private var displayName: String { resident?.displayName ?? "Your Moliboo" }
+    /// Whether the mode notch is part of this visit's layout (the
+    /// stable half of the reel's own conditions: a sheet or route
+    /// opening must never re-pad the home underneath it).
+    private var notchInLayout: Bool {
+        (ProductHubSpineSide(rawValue: modeReelSide) ?? .right) != .off
+            && dynamicTypeSize < .accessibility1 && shows("stage") && residentState.isResident
+    }
+    private var notchClearance: CGFloat {
+        MolibooHomeInsets.notchClearance(notchBuilt: notchInLayout, sheetPadding: ModulaSpacing.lg)
+    }
+    /// The notch is physical (left / right), padding is leading /
+    /// trailing: map, never assume.
+    private var notchEdge: Edge.Set {
+        let right = (ProductHubSpineSide(rawValue: modeReelSide) ?? .right) == .right
+        return right == (layoutDirection == .leftToRight) ? .trailing : .leading
+    }
     private var careState: MolibooCareState { careID.isEmpty ? MolibooCareState() : care.state(for: careID) }
     /// Shelf figurines: other registered characters only.
     private let teal = Color(red: 0.22, green: 0.80, blue: 0.82)
@@ -418,6 +465,9 @@ struct MolibooWorldView: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
                                value: greetingStore?.line)
                     .padding(.horizontal, ModulaSpacing.lg)
+                    // The mode flag owns its edge: cards and actions
+                    // stop clear of it instead of running underneath.
+                    .padding(notchEdge, notchClearance)
                     .frame(maxWidth: 860)
                     .padding(.top, ModulaSpacing.lg)
                     // Extra bottom room so the last cards settle fully
@@ -438,8 +488,14 @@ struct MolibooWorldView: View {
             // dismisses keyboard and bar together, interactively.
             .scrollDismissesKeyboard(.interactively)
             .scrollPosition($scrollPosition)
-            // Clear the floating tab bar so Activities / Choose your Moliboo never clip under it.
-            .contentMargins(.bottom, 36, for: .scrollContent)
+            // The whole truth, measured: shell chrome plus this
+            // home's composer, so the last card always rests clear
+            // of both (see MolibooHomeInsets).
+            .contentMargins(.bottom, MolibooHomeInsets.bottomContentMargin(
+                shellReserved: shellChromeMetrics.reservedBottomHeight,
+                composerHeight: composerHeight,
+                composerShown: shows("composer") && residentState.isResident),
+                for: .scrollContent)
             // Nothing scrolls under the clock: content fades out beneath a scene-coloured status-bar scrim.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in if route == nil, abs(y - scrollY) >= 8 { scrollY = y } }
             // Outside tap dismisses the mode reel's named panel, as in
@@ -455,6 +511,9 @@ struct MolibooWorldView: View {
                 if shows("composer"), residentState.isResident {
                     composer
                         .padding(.horizontal, ModulaSpacing.md).padding(.top, 10).padding(.bottom, ModulaSpacing.xs)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            if abs($0 - composerHeight) > 0.5 { composerHeight = $0 }
+                        }
                 }
             }
             // Header (back · moliboos title · sparkle · more) is pinned
@@ -1348,7 +1407,7 @@ struct MolibooWorldView: View {
                     // The shell's chrome, and room for the sticky
                     // composer riding above it on this home.
                     bottomClearance: shellChromeMetrics.occupiedBottomHeight
-                        + shellChromeMetrics.opticalClearance + 84))
+                        + shellChromeMetrics.opticalClearance + composerHeight + MolibooHomeInsets.breathingRoom))
             }
             .ignoresSafeArea(edges: [.leading, .trailing])
             // Physical sides, not leading/trailing: a left-handed
