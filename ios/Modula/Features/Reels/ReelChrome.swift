@@ -300,7 +300,8 @@ struct ReelQuickMenu: View {
     /// Find 164A: a local, in-memory hide — not feed feedback, so it
     /// is not labelled "Not interested".
     var onHide: () -> Void
-    var onSave: () -> Void
+    /// Nil when the reel has no post to save: no tile, no silent failure.
+    var onSave: (() -> Void)? = nil
     var onToggleCaptions: () -> Void
     var onToggleClear: () -> Void
     var autoScroll = false
@@ -343,9 +344,11 @@ struct ReelQuickMenu: View {
                 .accessibilityLabel("Playback speed")
                 .accessibilityValue(String(format: "%g times", Double(rate)))
                 .accessibilityIdentifier("reels.menu.speed")
-                Button { onSave(); onDismiss() } label: { tile("Save", symbol: "bookmark") }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("reels.menu.save")
+                if let onSave {
+                    Button { onSave(); onDismiss() } label: { tile("Save", symbol: "bookmark") }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("reels.menu.save")
+                }
                 if let onCopyLink {
                     Button { onCopyLink(); onDismiss() } label: { tile("Copy link", symbol: "link") }
                         .buttonStyle(.plain)

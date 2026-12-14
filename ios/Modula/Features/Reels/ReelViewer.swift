@@ -709,7 +709,7 @@ struct ReelPageView: View {
                             app.postActions.unhideLocally(resolved)
                         }
                     },
-                    onSave: { Task { await app.postActions.toggleSave(resolved) } },
+                    onSave: reel.postID == nil ? nil : { Task { await app.postActions.toggleSave(resolved) } },
                     onToggleCaptions: { captionsOn.toggle() },
                     onToggleClear: { clearDisplay.toggle() },
                     autoScroll: autoScroll,
@@ -720,11 +720,11 @@ struct ReelPageView: View {
                     onCopyLink: reel.postID == nil ? nil : {
                         PostSharing.copyLink(resolved, app: app)
                     },
-                    onMiniPlayer: playback.player == nil ? nil : {
+                    onMiniPlayer: (playback.player == nil || playback.state == .failed) ? nil : {
                         ModulaVideoDock.shared.dock(from: playback, title: reel.caption ?? "Reel by \(reel.creator.displayName)",
                                                     aspect: 9.0 / 16.0, route: .reels(.reel(reel.id)))
                     },
-                    onPictureInPicture: (playback.player == nil || !ModulaPiP.isSupported) ? nil : {
+                    onPictureInPicture: (playback.player == nil || playback.state == .failed || !ModulaPiP.isSupported) ? nil : {
                         ModulaPiP.shared.start(playback.player)
                     },
                     // Caption and rendered card are content exports: a
@@ -744,10 +744,10 @@ struct ReelPageView: View {
                             PostSharing.presentSystemSheet(items: [image, server.shareURL])
                         }
                     },
-                    onRemix: {
+                    onRemix: isPlayable ? {
                         HapticEngine.shared.play(.navigation)
                         remixTarget.wrappedValue = ReelRemixTarget(reel: reel, kind: .duet, template: nil)
-                    },
+                    } : nil,
                     onAddToSeries: {
                         HapticEngine.shared.play(.navigation)
                         seriesReel = reel
