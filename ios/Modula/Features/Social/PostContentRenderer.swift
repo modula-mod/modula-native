@@ -402,12 +402,15 @@ struct ModulaPostImageGallery: View {
         // Side-by-side cards at one common height (PostMediaAspect),
         // not full-width pages at a fixed 330 pt: tall images keep
         // their whole picture and the next card peeks in. Top and
-        // bottom clearance hold the gather control, counter and dots
-        // off the pictures. Native horizontal ScrollView only, so
-        // the feed keeps vertical scrolling (#737).
+        // bottom clearance hold the gather control (44 pt in 8 pt
+        // padding), counter and dots off the pictures. Native
+        // horizontal ScrollView only, so the feed keeps vertical
+        // scrolling (#737). Counter and dots count the leading-most
+        // card, as on the immersive card: at the end several narrow
+        // cards show at once and the count is the first of them.
         PostMediaAspectContainer(
             items: visible.map(PostMediaAspectItem.init), context: context,
-            clearance: PostMediaChromeClearance(top: 52, bottom: 28)
+            clearance: PostMediaAspectPolicy.inlineGalleryClearance
         ) { plan in
         ZStack(alignment: .topTrailing) {
             ScrollView(.horizontal) {

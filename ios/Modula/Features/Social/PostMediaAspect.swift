@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Adaptive post media (2026-12-14)
 //
@@ -35,14 +36,18 @@ import SwiftUI
 //    pipeline serves disk before network, so reusing it would keep
 //    the blur forever.
 //
-// Sequencing with PR #758 (post screen overhaul): the policy lives
-// in this file alone. #758 also edits the immersive media stage
-// (detail aspect, scrims, pager identity), so whichever lands second
-// keeps #758's detail chrome/scrims and this plan's geometry -- in
-// particular #758's detail caption sheet can simply pass a smaller
-// bottom clearance to `immersiveClearance`'s call site, and its
-// `PostDetailLayoutPolicy.mediaAspectRatio` clamp is superseded for
-// media this plan sizes.
+// Sequencing with PR #758 (post screen overhaul) -- NOT a simple
+// rebase, and not "a smaller bottom clearance" (independent review
+// 6339124461): #758's `detailSheetOverlap` calls the `stageRatio`
+// this PR deletes, and its detail hero has no in-card header,
+// caption or comment strip, so the immersive clearance below does
+// not describe it at all. Whichever lands second needs a real detail
+// clearance path for that hero -- #758's detail top clearance,
+// counter/dots room and the story-sheet overlap accounted for --
+// its `PostDetailLayoutPolicy.mediaAspectRatio` clamp superseded
+// for media this plan sizes, and a fresh exact-head compile and
+// review. Merge-tree conflicts are only in ImmersivePostCard; the
+// semantic work above is the real cost.
 
 /// One attachment reduced to what layout may know about it. Real
 /// server dimensions only; `nil` stays `nil`.
@@ -81,6 +86,11 @@ struct PostMediaChromeClearance: Equatable, Sendable {
     /// Extra scroll room after the last carousel card, so it can be
     /// scrolled clear of a trailing action rail.
     var trailing: CGFloat = 0
+    /// A very wide (banner) picture must not shrink the stage under
+    /// the overlaid chrome that shares it: header plus the full
+    /// action rail. The picture keeps its fitted size and centres
+    /// in the room this adds.
+    var minimumStageHeight: CGFloat = 0
 
     static let zero = PostMediaChromeClearance()
 }
@@ -112,6 +122,47 @@ struct PostMediaAspectPlan: Equatable, Sendable {
     /// Only the exact-aspect fill may draw aspect-fill; everything
     /// else fits, so nothing is ever destructively cropped.
     var fillsFrame: Bool { mode == .singleFill }
+}
+
+/// What the immersive card's overlaid chrome actually renders for
+/// one post, so clearance is derived from it instead of guessed.
+/// Built in one place (`ImmersivePostCard.mediaClearance`) and shared
+/// by the card and Home prefetch, so the two plan the same card.
+struct PostMediaImmersiveChrome: Equatable {
+    var authorName = "Modula"
+    var hasLocationSubtitle = false
+    /// Verification + profile badge: one stacked row each at
+    /// accessibility sizes, inline otherwise.
+    var stackedBadgeCount = 0
+    var showsMoreButton = true
+    var hasText = false
+    var hasReactionSummary = false
+    /// The audio / location / module chip row.
+    var hasChipRow = false
+    var isCarousel = false
+    var showsCommentStrip = true
+    /// Any page is video: the caption and strip paddings grow.
+    var hasVideo = false
+}
+
+extension DynamicTypeSize {
+    fileprivate var contentSizeCategory: UIContentSizeCategory {
+        switch self {
+        case .xSmall: .extraSmall
+        case .small: .small
+        case .medium: .medium
+        case .large: .large
+        case .xLarge: .extraLarge
+        case .xxLarge: .extraExtraLarge
+        case .xxxLarge: .extraExtraExtraLarge
+        case .accessibility1: .accessibilityMedium
+        case .accessibility2: .accessibilityLarge
+        case .accessibility3: .accessibilityExtraLarge
+        case .accessibility4: .accessibilityExtraExtraLarge
+        case .accessibility5: .accessibilityExtraExtraExtraLarge
+        @unknown default: .large
+        }
+    }
 }
 
 enum PostMediaAspectPolicy {
@@ -154,8 +205,12 @@ enum PostMediaAspectPolicy {
         if items.count == 1 {
             let ratio = first.ratio ?? unknownRatio
             let fitted = fit(ratio: ratio, maxWidth: width, maxHeight: cap)
-            let mediaHeight = max(fitted.height, minimumTarget)
-            let box = CGSize(width: max(fitted.width, minimumTarget), height: mediaHeight)
+            let pictureHeight = max(fitted.height, minimumTarget)
+            // Banner stage: grow the media room (never the picture)
+            // until header + rail fit inside the stage.
+            let mediaHeight = max(pictureHeight,
+                                  clearance.minimumStageHeight - clearance.top - clearance.bottom)
+            let box = CGSize(width: max(fitted.width, minimumTarget), height: pictureHeight)
             return PostMediaAspectPlan(
                 mode: .singlePreserved, containerWidth: width,
                 stageHeight: clearance.top + mediaHeight + clearance.bottom,
@@ -172,10 +227,14 @@ enum PostMediaAspectPolicy {
         // shorter and centres, never cropped.
         let maximumCardWidth = width * maximumCardWidthFraction
         let idealHeights = items.map { maximumCardWidth / ($0.ratio ?? unknownRatio) }
-        let mediaHeight = min(cap, max(idealHeights.max() ?? cap, 72))
+        let pictureHeight = min(cap, max(idealHeights.max() ?? cap, 72))
+        // As for a single banner: room may grow past the pictures so
+        // header + rail fit, the pictures themselves never do.
+        let mediaHeight = max(pictureHeight,
+                              clearance.minimumStageHeight - clearance.top - clearance.bottom)
         let sizes = items.map { item -> CGSize in
             let fitted = fit(ratio: item.ratio ?? unknownRatio,
-                             maxWidth: maximumCardWidth, maxHeight: mediaHeight)
+                             maxWidth: maximumCardWidth, maxHeight: pictureHeight)
             return CGSize(width: max(fitted.width, minimumTarget),
                           height: max(fitted.height, minimumTarget))
         }
@@ -217,25 +276,97 @@ enum PostMediaAspectPolicy {
         return max(180, min(media, stage - clearance.top - clearance.bottom))
     }
 
-    /// Clearance for the immersive card's overlaid header, caption,
-    /// dots and comment strip. Accessibility text sizes get real room
-    /// instead of the caption growing over the picture; an expanded
-    /// caption (the person's own tap) may still overlay.
+    /// Clearance for the immersive card, derived row by row from what
+    /// `mediaHeader`, `captionBlock`, the comment strip and the rail
+    /// actually render (independent review 6339124461: the first
+    /// version counted none of the chip row, the caption's fixed
+    /// bottom padding or the accessibility header, so a detail tall
+    /// carousel's caption sat on the picture). Text rows use the real
+    /// Dynamic Type line heights for the size in effect, so every
+    /// size from xSmall to accessibility5 reserves its own room; an
+    /// expanded caption (the person's own tap) may still overlay.
     static func immersiveClearance(
-        hasText: Bool,
-        hasReactionSummary: Bool,
-        isCarousel: Bool,
-        showsCommentStrip: Bool,
-        isAccessibilitySize: Bool
+        _ chrome: PostMediaImmersiveChrome,
+        typeSize: DynamicTypeSize
     ) -> PostMediaChromeClearance {
-        var bottom: CGFloat = showsCommentStrip ? 54 : 18
-        if isCarousel { bottom += 28 }
-        if hasText { bottom += isAccessibilitySize ? 104 : 54 }
-        if hasReactionSummary { bottom += isAccessibilitySize ? 40 : 30 }
+        let subheadline = lineHeight(.subheadline, typeSize)
+        let caption = lineHeight(.caption1, typeSize)
+        let caption2 = lineHeight(.caption2, typeSize)
+
+        // Header: 12 pt top padding, then the tallest of avatar (38),
+        // the "..." target (44, feed only) and the author meta.
+        var meta: CGFloat
+        if typeSize.isAccessibilitySize {
+            // Stacked: name (up to 3 lines, measured -- a short name
+            // does not reserve three), each badge on its own row,
+            // then the time. 2 pt between stacked rows.
+            var rows = [authorNameLines(chrome.authorName, typeSize: typeSize) * subheadline]
+            rows += Array(repeating: 16, count: max(0, chrome.stackedBadgeCount))
+            rows.append(caption)
+            meta = rows.reduce(0, +) + 2 * CGFloat(rows.count - 1)
+        } else {
+            meta = subheadline
+        }
+        if chrome.hasLocationSubtitle { meta += 2 + caption2 }
+        let top = 12 + max(38, chrome.showsMoreButton ? 44 : 0, meta) + 8
+
+        // Caption block: a VStack (8 pt spacing) of the rows that are
+        // present, over a FIXED bottom padding -- 48 pt, 64 when the
+        // current page is video -- whether or not the comment strip
+        // shows. `hasVideo` reserves the video padding for the whole
+        // set, so the stage never jumps as the carousel scrolls.
+        var rows: [CGFloat] = []
+        if chrome.hasReactionSummary { rows.append(max(28, caption)) }
+        if chrome.hasText { rows.append(2 * subheadline) }
+        if chrome.hasChipRow { rows.append(caption2 + 14) } // 12 padding + icon
+        if chrome.isCarousel { rows.append(18) }
+        let captionBlock: CGFloat = rows.isEmpty
+            ? 0
+            : rows.reduce(0, +) + 8 * CGFloat(rows.count - 1) + (chrome.hasVideo ? 64 : 48)
+        // Comment strip: 30 pt capsule, 10 pt off the bottom (28 for
+        // video). It sits inside the caption padding when both show,
+        // and is the only bottom chrome when the caption is empty.
+        let strip: CGFloat = chrome.showsCommentStrip ? 30 + (chrome.hasVideo ? 28 : 10) : 0
+        let bottom = max(captionBlock, strip) + 8
+
+        // Rail: heart 46, each further button 44 (comment when shown,
+        // save, share, expand when the set has video), 12 pt capsule
+        // padding, 36 pt off the bottom. A banner stage holds the
+        // header AND the rail, so the rail never reaches into it.
+        let railButtons = (chrome.showsCommentStrip ? 1 : 0) + 2 + (chrome.hasVideo ? 1 : 0)
+        let rail = 46 + 44 * CGFloat(railButtons) + 12 + 36
         return PostMediaChromeClearance(
-            top: isAccessibilitySize ? 92 : 62,
+            top: top,
             bottom: bottom,
-            trailing: 68)
+            trailing: 68,
+            minimumStageHeight: top + rail)
+    }
+
+    /// Inline gallery chrome: the gather control is a 44 pt circle in
+    /// 8 pt padding (60, not 52), the dots capsule ends 26 pt off the
+    /// bottom; 8 pt of air each side.
+    static let inlineGalleryClearance = PostMediaChromeClearance(top: 68, bottom: 34)
+
+    private static func lineHeight(_ style: UIFont.TextStyle, _ typeSize: DynamicTypeSize) -> CGFloat {
+        UIFont.preferredFont(
+            forTextStyle: style,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: typeSize.contentSizeCategory)
+        ).lineHeight.rounded(.up)
+    }
+
+    /// Lines the accessibility header's name really takes (its limit
+    /// is 3), measured at a conservative 170 pt -- the meta column
+    /// left between avatar, counter and "..." on a phone card, so the
+    /// estimate can only over-reserve on wider cards.
+    private static func authorNameLines(_ name: String, typeSize: DynamicTypeSize) -> CGFloat {
+        let font = UIFont.preferredFont(
+            forTextStyle: .subheadline,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: typeSize.contentSizeCategory))
+        let height = (name as NSString).boundingRect(
+            with: CGSize(width: 170, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font], context: nil).height
+        return min(3, max(1, (height / font.lineHeight).rounded(.up)))
     }
 }
 
@@ -255,14 +386,26 @@ extension PostMediaAspectPolicy {
     /// Greenfield derivative contract: long edge, never enlarged.
     static let thumbnailLongEdge: CGFloat = 480
     static let previewLongEdge: CGFloat = 1_280
-    /// A derivative within this much of the needed pixels is sharp;
-    /// downloading the original for the last few percent is not.
-    static let sharpTolerance: CGFloat = 0.88
+    /// Deliberate, not a cliff (independent review 6339124461): at
+    /// 0.88 the 1,280 px preview missed a 500 pt feed card at 3x
+    /// (1,500 px, 85 percent) by 3 percent, so EVERY tall feed card
+    /// downloaded its full original. 0.80 keeps the whole feed and
+    /// inline range (media caps 500/470 pt, exact fill under ~530 pt
+    /// at 3x) on the preview -- a 1.25x upscale at the very worst,
+    /// nothing like the 480 px thumbnail blur this fixes -- and
+    /// reserves originals for detail-size media, under the guards
+    /// below. Boundary cases are tested on both sides.
+    static let sharpTolerance: CGFloat = 0.80
+    /// An original is a card download only when its size is known and
+    /// bounded; a bigger (or unknown-size) original waits for the
+    /// full-screen viewer, where the person asked for it.
+    static let originalByteCap: Int64 = 8 * 1_024 * 1_024
 
     static func imageRequest(
         for attachment: ModulaAttachment,
         displaySize: CGSize,
-        scale: CGFloat
+        scale: CGFloat,
+        dataSaver: Bool = ModulaPreferences.dataSaver
     ) -> PostMediaImageRequest {
         let scale = scale > 0 && scale.isFinite ? scale : 3
         let needed = max(displaySize.width, displaySize.height) * scale
@@ -270,18 +413,35 @@ extension PostMediaAspectPolicy {
         // card widths share one decode, never at a flat feed size.
         let decode = min(2_048, max(320, (needed / 64).rounded(.up) * 64))
 
-        var candidates: [(PostMediaImageRequest.Tier, URL, CGFloat)] = []
-        if attachment.localFileURL != nil {
-            // A local file is the original; derivatives do not exist.
-            if let url = attachment.playableURL { candidates.append((.original, url, .infinity)) }
-        } else {
-            if let url = attachment.thumbnailURL { candidates.append((.thumbnail, url, thumbnailLongEdge)) }
-            if let url = attachment.previewURL { candidates.append((.preview, url, previewLongEdge)) }
-            if let url = attachment.playableURL { candidates.append((.original, url, .infinity)) }
+        // Derivatives are never enlarged, so a small original's
+        // preview IS its full size and the original adds no pixels.
+        let originalLongEdge = attachment.dimensions.map { max($0.width, $0.height) }
+        var derivatives: [(PostMediaImageRequest.Tier, URL, CGFloat)] = []
+        if attachment.localFileURL == nil {
+            if let url = attachment.thumbnailURL {
+                derivatives.append((.thumbnail, url, min(thumbnailLongEdge, originalLongEdge ?? thumbnailLongEdge)))
+            }
+            if let url = attachment.previewURL {
+                derivatives.append((.preview, url, min(previewLongEdge, originalLongEdge ?? previewLongEdge)))
+            }
         }
-        // Smallest sharp source; if none is sharp (no original on the
-        // payload), the largest there is -- never the thumbnail first.
-        let chosen = candidates.first { $0.2 >= needed * sharpTolerance } ?? candidates.last
+        let original = attachment.playableURL.map { (PostMediaImageRequest.Tier.original, $0, originalLongEdge ?? .infinity) }
+        let bestDerivative = derivatives.last
+        // The original, on a card, only when: it is local, or there is
+        // no derivative at all, or it really adds pixels AND Data
+        // Saver is off AND its known size is under the cap.
+        let originalAllowed = attachment.localFileURL != nil
+            || derivatives.isEmpty
+            || (!dataSaver
+                && (attachment.byteSize ?? 0) > 0
+                && (attachment.byteSize ?? 0) <= originalByteCap
+                && (originalLongEdge ?? .infinity) > (bestDerivative?.2 ?? 0))
+        // Smallest sharp derivative; then the guarded original; then
+        // the largest derivative there is -- never the thumbnail first.
+        let chosen = derivatives.first { $0.2 >= needed * sharpTolerance }
+            ?? (originalAllowed ? original : nil)
+            ?? bestDerivative
+            ?? original
         let tier = chosen?.0 ?? .original
         return PostMediaImageRequest(
             url: chosen?.1,
@@ -292,19 +452,29 @@ extension PostMediaAspectPolicy {
             tier: tier)
     }
 
-    /// Prefetch estimate before a card is measured: the same plan the
-    /// card will use, at the feed's width, so prefetch and the card
-    /// agree on source and cache key.
+    /// Prefetch is the card's own request or nothing (independent
+    /// review 6339124461: planning each attachment as a lone,
+    /// clearance-free feed item downloaded originals under a key the
+    /// carousel card never asked for -- the most expensive bytes
+    /// wasted and the card still cold). The caller passes the post's
+    /// actual media set and the card's own clearance, so plan, box,
+    /// tier, key and decode are the card's. An original-tier card is
+    /// never prefetched: bounded originals load on screen only.
     static func prefetchImageRequest(
-        for attachment: ModulaAttachment,
+        attachments: [ModulaAttachment],
+        index: Int,
         containerWidth: CGFloat,
-        scale: CGFloat
-    ) -> PostMediaImageRequest {
-        let plan = plan(items: [PostMediaAspectItem(attachment)],
-                        containerWidth: containerWidth, context: .feed)
-        return imageRequest(for: attachment,
-                            displaySize: plan.itemSizes.first ?? CGSize(width: containerWidth, height: containerWidth),
-                            scale: scale)
+        clearance: PostMediaChromeClearance,
+        scale: CGFloat,
+        dataSaver: Bool = ModulaPreferences.dataSaver
+    ) -> PostMediaImageRequest? {
+        guard attachments.indices.contains(index) else { return nil }
+        let plan = plan(items: attachments.map(PostMediaAspectItem.init),
+                        containerWidth: containerWidth, context: .feed, clearance: clearance)
+        guard plan.itemSizes.indices.contains(index) else { return nil }
+        let request = imageRequest(for: attachments[index], displaySize: plan.itemSizes[index],
+                                   scale: scale, dataSaver: dataSaver)
+        return request.tier == .original ? nil : request
     }
 }
 

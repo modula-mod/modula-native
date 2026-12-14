@@ -29,6 +29,7 @@ struct HomeView: View {
     /// back to a feed restores where you left it; a new feed opens at the top.
     @State private var scrollPosition = ScrollPosition()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.modulaHeroScope) private var heroScope
     @Environment(\.colorScheme) private var colorScheme
     /// Ambient colour: the post most on screen tints the page background.
@@ -1588,8 +1589,18 @@ extension HomeView {
             if let url = next.author?.avatarURL {
                 ModulaImagePrefetcher.prefetch(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: 160, client: app.client)
             }
-            for media in next.media.prefix(2) {
-                let attachment = ModulaPostMapper.attachment(media)
+            // The card's actual media set and clearance, through the
+            // card's own seams (review 6339124461): planning a lone
+            // clearance-free item prefetched originals under a key the
+            // carousel never asked for. Original-tier cards are not
+            // prefetched at all; they load on screen.
+            let canonical = ModulaPostMapper.map(next)
+            let pages = ImmersivePostCard.mediaPages(canonical)
+            guard !pages.isEmpty else { continue }
+            let clearance = ImmersivePostCard.mediaClearance(
+                post: next, canonical: canonical, pages: pages,
+                showsCommentAffordances: true, isDetail: false, typeSize: dynamicTypeSize)
+            for (index, attachment) in pages.prefix(2).enumerated() {
                 // Round 12: video posters too, so a video card scrolls in with its
                 // frame instead of a grey placeholder, from the 1,280 px
                 // preview the post player actually asks for.
@@ -1598,13 +1609,12 @@ extension HomeView {
                                                    maximumPixelSize: 1_280, client: app.client)
                     continue
                 }
-                guard attachment.kind == .image else { continue }
-                // The card's own adaptive request: prefetching the old
-                // thumbnail key warmed 480 px bytes the card must not use.
-                let request = PostMediaAspectPolicy.prefetchImageRequest(
-                    for: attachment,
-                    containerWidth: UIScreen.main.bounds.width - 2 * ModulaLayout.postBleedGutter,
-                    scale: UIScreen.main.scale)
+                guard attachment.kind == .image,
+                      let request = PostMediaAspectPolicy.prefetchImageRequest(
+                        attachments: pages, index: index,
+                        containerWidth: UIScreen.main.bounds.width - 2 * ModulaLayout.postBleedGutter,
+                        clearance: clearance, scale: UIScreen.main.scale)
+                else { continue }
                 ModulaImagePrefetcher.prefetch(
                     url: request.url,
                     cacheKey: request.cacheKey,

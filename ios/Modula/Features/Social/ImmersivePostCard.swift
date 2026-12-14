@@ -318,17 +318,43 @@ struct ImmersivePostCard: View {
     /// Adaptive geometry lives in PostMediaAspect (shared with the
     /// inline renderer): exact-aspect fill for conventional single
     /// media, whole tall/wide/unknown media, side-by-side carousel
-    /// cards for several. This seam only says how much room this
-    /// card's overlaid chrome needs, so a tall card's own bottom
-    /// caption is never under the post caption. PR #758's detail
-    /// story sheet shrinks the bottom clearance here when it lands.
-    private func mediaClearance(pages: [ModulaAttachment]) -> PostMediaChromeClearance {
+    /// cards for several. This seam only reports what this card's
+    /// overlaid chrome actually renders -- header, every caption row,
+    /// comment strip, rail -- so clearance is derived from it and a
+    /// tall card's own bottom caption is never under the post
+    /// caption. Static and shared with Home prefetch, so prefetch
+    /// plans the card that will really appear. PR #758 sequencing is
+    /// NOT a smaller bottom clearance here: its detail hero has none
+    /// of this chrome and needs its own detail clearance path (see
+    /// PostMediaAspect's header).
+    @MainActor
+    static func mediaClearance(
+        post: SocialPost, canonical: ModulaPost, pages: [ModulaAttachment],
+        showsCommentAffordances: Bool, isDetail: Bool, typeSize: DynamicTypeSize
+    ) -> PostMediaChromeClearance {
         PostMediaAspectPolicy.immersiveClearance(
-            hasText: post.text?.isEmpty == false,
-            hasReactionSummary: reactionCount > 0 && !topReactionEmojis.isEmpty,
-            isCarousel: pages.count > 1,
-            showsCommentStrip: showsCommentAffordances,
-            isAccessibilitySize: postTypeSize.isAccessibilitySize)
+            PostMediaImmersiveChrome(
+                authorName: post.author?.displayName ?? "Modula",
+                hasLocationSubtitle: canonical.context.location != nil,
+                stackedBadgeCount: (post.author?.effectiveBadge.isVerified == true ? 1 : 0)
+                    + (post.author?.badges.isEmpty == false ? 1 : 0),
+                showsMoreButton: !isDetail,
+                hasText: post.text?.isEmpty == false,
+                hasReactionSummary: max(post.reactionCount, post.likeCount) > 0
+                    && !topReactionEmojis(for: post).isEmpty,
+                hasChipRow: canonical.context.audioTitle != nil
+                    || canonical.context.location != nil
+                    || canonical.context.module != nil,
+                isCarousel: pages.count > 1,
+                showsCommentStrip: showsCommentAffordances,
+                hasVideo: pages.contains { $0.kind == .video }),
+            typeSize: typeSize)
+    }
+
+    private func mediaClearance(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> PostMediaChromeClearance {
+        Self.mediaClearance(post: post, canonical: canonical, pages: pages,
+                            showsCommentAffordances: showsCommentAffordances,
+                            isDetail: isDetail, typeSize: postTypeSize)
     }
 
     private var font: Font.Design { app.appearance.fontDesign }
@@ -360,7 +386,7 @@ struct ImmersivePostCard: View {
         // Rail is a ZStack sibling, not an overlay on the preview `contextMenu`.
         // Long-press on Like must open the reaction picker, never the post preview.
         return ZStack(alignment: .bottomTrailing) {
-            mediaStageBase(pages: pages)
+            mediaStageBase(canonical, pages: pages)
                 .environment(\.colorScheme, .dark)
                 .overlay(alignment: .top) { mediaHeader(canonical, pages: pages, current: current) }
                 .overlay(alignment: .bottomLeading) { captionBlock(canonical, pages: pages, current: current, isVideo: isVideo) }
@@ -399,7 +425,7 @@ struct ImmersivePostCard: View {
     }
 
     @ViewBuilder
-    private func mediaStageBase(pages: [ModulaAttachment]) -> some View {
+    private func mediaStageBase(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> some View {
         if pages.allSatisfy(\.isMissingMedia) {
             // Every page is missing (no URL, failed, expired or rejected): a short, honest stage
             // instead of a tall empty dark slab. Header and caption overlays still sit on top.
@@ -407,15 +433,15 @@ struct ImmersivePostCard: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: ModulaLayout.mediaUnavailableHeight)
         } else {
-            mediaStageBaseLoaded(pages: pages)
+            mediaStageBaseLoaded(canonical, pages: pages)
         }
     }
 
-    private func mediaStageBaseLoaded(pages: [ModulaAttachment]) -> some View {
+    private func mediaStageBaseLoaded(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> some View {
         PostMediaAspectContainer(
             items: pages.map(PostMediaAspectItem.init),
             context: isDetail ? .detail : .feed,
-            clearance: mediaClearance(pages: pages)
+            clearance: mediaClearance(canonical, pages: pages)
         ) { plan in
             Color.black
                 .overlay { mediaPager(pages, plan: plan) }
@@ -464,6 +490,13 @@ struct ImmersivePostCard: View {
             // horizontal drags belong to the carousel, vertical
             // scrolling stays with the feed, and no SwiftUI drag
             // gesture is added anywhere near it.
+            // Counter and dots count the LEADING-MOST card, by design
+            // (review 6339124461): several narrow cards are visible at
+            // once, so at the end the counter reads e.g. 7/9 with 9 on
+            // screen, and tapping dot 9 scrolls it into view without
+            // making it leading. The alternative -- a screen of empty
+            // trailing room so the last card can reach the leading
+            // edge -- is worse than an honest leading count.
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .center, spacing: PostMediaAspectPolicy.spacing) {
                     ForEach(Array(pages.enumerated()), id: \.offset) { index, attachment in
@@ -1040,8 +1073,14 @@ struct ImmersivePostCard: View {
 
     // MARK: Reaction summary
 
-    /// Top three emoji on this post: server breakdown first, then the viewer's own pick.
-    private var topReactionEmojis: [String] {
+    private var topReactionEmojis: [String] { Self.topReactionEmojis(for: post) }
+
+    /// Top three emoji on a post: server breakdown first, then the viewer's own pick.
+    /// Static so media clearance (and Home prefetch) sees the same chip the card renders.
+    @MainActor
+    private static func topReactionEmojis(for post: SocialPost) -> [String] {
+        let reacted = post.liked || post.viewerReaction != nil
+        let reactionCount = max(post.reactionCount, post.likeCount)
         var list: [String] = []
         if let summary = post.engagement.reactionSummary {
             for (kind, count) in summary.breakdown.sorted(by: { $0.value > $1.value }) where count > 0 {
