@@ -234,6 +234,10 @@ enum AccountScopedDefaultsPurge {
         // Board streak + per-day activity
         "board.streak.",
         "board.activity.",
+        // Converter unit choices, one slot per widget id and category
+        // (`BoardConverterFace.unitsKey`). The widget ids are the
+        // departing account's Board, so the family goes with it.
+        "board.converter.",
         // Finance device preferences, one slot per account ID (the key itself
         // carries the previous account id plus its Face ID / hide-amounts
         // choices, so account-keying alone is not a purge)

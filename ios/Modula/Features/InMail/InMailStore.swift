@@ -178,6 +178,11 @@ final class InMailStore {
         // nobody joins its folders task.
         listGeneration += 1
         foldersGeneration += 1
+        boardSnapshot = nil
+        boardLoadError = nil
+        boardIsLoading = false
+        boardLoadedAt = nil
+        boardGeneration += 1
         foldersInFlight?.cancel()
         foldersInFlight = nil
         cachedPageIsCurrentAccount = false
@@ -381,6 +386,120 @@ final class InMailStore {
         guard loadState == .idle || threads.isEmpty else { return }
         await loadFoldersIfNeeded()
         await refresh()
+    }
+
+    // MARK: - Board snapshot
+
+    /// The Board's own inbox read, kept apart from `filter`/`threads`.
+    /// The inbox screen can sit in Sent, a category, Important, Unread
+    /// or Groups, and even its default is Primary only — a tile reading
+    /// that list shows a subset and can claim "Your In-Mail is clear."
+    /// from it. There is no single unfiltered inbox query either: an
+    /// uncategorised inbox request silently means Primary on the
+    /// server, so the snapshot unions the first page of every category
+    /// (concurrently), with `hasMore` when any category has more.
+    /// While the folders flag is off it is the plain unfiltered list,
+    /// narrowed to the inbox locally; `hasMore` still travels, so an
+    /// empty first page with more behind it never claims clear.
+    /// `counts` is the server's inbox count when folders answered.
+    struct BoardSnapshot: Equatable, Sendable {
+        var threads: [InMailThread] = []
+        var hasMore = false
+        var counts: InMailFolderCounts?
+    }
+
+    private(set) var boardSnapshot: BoardSnapshot?
+    private(set) var boardLoadError: String?
+    private var boardIsLoading = false
+    private var boardLoadedAt: Date?
+    /// Moved by account change, so a snapshot fetched for the departing
+    /// account can never land under the next one.
+    private var boardGeneration = 0
+
+    func loadBoardSnapshotIfNeeded(now: Date = Date()) async {
+        if let boardLoadedAt, boardSnapshot != nil, now.timeIntervalSince(boardLoadedAt) < 300 { return }
+        guard !boardIsLoading else { return }
+        boardIsLoading = true
+        let generation = boardGeneration
+        defer { if generation == boardGeneration { boardIsLoading = false } }
+        #if DEBUG
+        if Self.fixtureEnabled {
+            if Self.fixtureLoadFails {
+                boardLoadError = "Couldn't load messages."
+            } else {
+                boardSnapshot = BoardSnapshot(
+                    threads: Self.fixtureThreads.sorted { $0.updatedAt > $1.updatedAt })
+                boardLoadedAt = now
+                boardLoadError = nil
+            }
+            return
+        }
+        #endif
+        guard capabilities.list else {
+            boardSnapshot = BoardSnapshot()
+            boardLoadedAt = now
+            return
+        }
+        await loadFoldersIfNeeded()
+        guard generation == boardGeneration else { return }
+        do {
+            let snapshot: BoardSnapshot
+            if foldersDisabled {
+                snapshot = try await plainBoardSnapshot()
+            } else {
+                do {
+                    snapshot = try await categorisedBoardSnapshot()
+                } catch let api as APIError where api.isFoldersDisabled {
+                    // The flag is off and folders had not said so yet:
+                    // learn it here, as `refresh` does, and serve the
+                    // plain list the server accepts.
+                    guard generation == boardGeneration else { return }
+                    foldersDisabled = true
+                    foldersState = .loaded
+                    snapshot = try await plainBoardSnapshot()
+                }
+            }
+            guard generation == boardGeneration else { return }
+            boardSnapshot = snapshot
+            boardLoadedAt = now
+            boardLoadError = nil
+        } catch {
+            guard generation == boardGeneration else { return }
+            boardLoadError = "Couldn't load messages."
+        }
+    }
+
+    private func categorisedBoardSnapshot() async throws -> BoardSnapshot {
+        let repository = repository
+        let pages = try await withThrowingTaskGroup(of: InMailPage.self) { group in
+            for category in InMailCategory.allCases {
+                group.addTask {
+                    try await repository.threads(
+                        cursor: nil,
+                        filter: InMailListFilter(folder: .system(.inbox), category: category))
+                }
+            }
+            var pages: [InMailPage] = []
+            for try await page in group { pages.append(page) }
+            return pages
+        }
+        var seen = Set<InMailThreadID>()
+        let threads = pages.flatMap(\.items)
+            .filter { seen.insert($0.id).inserted }
+            .sorted { $0.updatedAt > $1.updatedAt }
+        return BoardSnapshot(threads: threads,
+                             hasMore: pages.contains(where: \.hasMore),
+                             counts: systemCounts[.inbox])
+    }
+
+    private func plainBoardSnapshot() async throws -> BoardSnapshot {
+        let page = try await repository.threads(cursor: nil, filter: nil)
+        return BoardSnapshot(
+            threads: page.items
+                .filter { $0.folder == InMailSystemFolder.inbox.rawValue }
+                .sorted { $0.updatedAt > $1.updatedAt },
+            hasMore: page.hasMore,
+            counts: nil)
     }
 
     /// Folder params for a list request: nil while the flag is off, so the
