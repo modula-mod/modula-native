@@ -125,7 +125,10 @@ actor GreenfieldDraftRepository {
         // device, but it is stripped from the wire body — the server rejects
         // it as an unknown field (VALIDATION_FAILED). Scheduling sends
         // `publishAt` on POST /v1/me/scheduled-posts instead
-        // (see PublishingRepository).
+        // (see PublishingRepository). actingActorId, location,
+        // contentWarning and sensitive are local-only for the same
+        // reason: the server draft contract does not carry them, and
+        // this allow-list body must never gain them by accident.
         return result
     }
 
@@ -1769,7 +1772,13 @@ final class DraftStore {
             originPath: existing?.originPath, feed: server.feed, replyPermission: server.replyPermission,
             publishToATProto: server.publishToATProto, serverID: server.id, serverVersion: server.version,
             serverUpdatedAt: server.updatedAt, publishedPostID: server.publishedPostID,
-            scheduledAt: server.scheduledAt, syncState: .synced
+            scheduledAt: server.scheduledAt,
+            // A server copy replacing a known local draft keeps that
+            // draft's local identity binding and place/warning; a
+            // genuinely new server draft was authored as primary.
+            actingActorId: existing?.actingActorId, location: existing?.location,
+            contentWarning: existing?.contentWarning, sensitive: existing?.sensitive ?? false,
+            syncState: .synced
         )
     }
 

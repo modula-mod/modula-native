@@ -1124,6 +1124,22 @@ actor GreenfieldClient {
         }
     }
 
+    /// A write bound to a recorded identity (a draft): nil means the
+    /// primary identity explicitly and NEVER adopts the client's
+    /// current acting page, unlike the overload above whose comment
+    /// callers want the current context. No silent fallback.
+    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, boundActingActorId: String?) async throws -> JSONValue {
+        guard let target = (boundActingActorId?.isEmpty == false) ? boundActingActorId : nil else {
+            return try await authenticated(method, path: path, body: body)
+        }
+        do {
+            return try await authenticated(method, path: path, body: body, headers: ["X-Acting-Actor": target])
+        } catch {
+            if case APIError.rejected(403, _) = error { actingActorRejectionHandler?() }
+            throw error
+        }
+    }
+
     nonisolated static func isSafeIdempotencyKey(_ key: String) -> Bool {
         key.range(of: "^[A-Za-z0-9._:-]{8,200}$", options: .regularExpression) != nil
     }

@@ -34,7 +34,7 @@ struct CreationStudioView: View {
     @AppStorage(ModulaMascotSettings.key(for: .other)) private var mascotShown = ModulaMascotSettings.defaultShown(.other)
     @State private var barScrollWidth: CGFloat = 0
     @State private var localLinkURL = "https://"
-    @State private var appeared = false
+    @State private var pendingFileImporter = false
     @State private var publishTask: Task<Void, Never>?
     @State private var publishMorph = false
     @State private var showsAltPrompt = false
@@ -120,7 +120,6 @@ struct CreationStudioView: View {
         // the composer's black void in dark mode. Keyboard dismissal
         // is likewise NOT scoped to the whole studio — see the writing
         // ScrollView, the only scroll allowed to dismiss it.
-        .onAppear { appeared = true }
         .onKeyPress(.escape) {
             exitTapped(store)
             return .handled
@@ -185,14 +184,18 @@ struct CreationStudioView: View {
         } message: {
             Text(redactionRefusal ?? "")
         }
-        .sheet(isPresented: $showMoreOptions) {
+        .sheet(isPresented: $showMoreOptions, onDismiss: {
+            // Present the importer only after the sheet has gone:
+            // dismiss-then-present in one tap is a SwiftUI race.
+            if pendingFileImporter { pendingFileImporter = false; showFileImporter = true }
+        }) {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .form) {
                     CreationMoreOptionsSheet(
                         capabilities: store.capabilities,
                         accent: app.appearance.liveAccent,
-                        onFiles: { showFileImporter = true },
+                        onFiles: { pendingFileImporter = true },
                         onLink: {
                             localLinkURL = "https://"
                             store.showsLocalLinkEditor = true
@@ -213,7 +216,8 @@ struct CreationStudioView: View {
                         onHashtagsTip: {
                             store.composerTip = "Type # to add a topic."
                             editorFocused = true
-                        }
+                        },
+                        hasPoll: store.draft.poll != nil
                     )
                 }
                 }
@@ -353,7 +357,7 @@ struct CreationStudioView: View {
             }
             .buttonStyle(.plain)
             .fontDesign(.default)
-            .disabled(!store.canPublish)
+            .disabled(!store.canPublish || switchingIdentity || identityProblem(store) != nil)
             .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78), value: store.canPublish)
             .accessibilityHint(store.publishHint ?? (store.draft.scheduledAt != nil ? "Schedules this post" : "Publishes this post"))
             .accessibilitySortPriority(10)
@@ -492,6 +496,7 @@ struct CreationStudioView: View {
                     if store.draft.state == .failed {
                         HStack {
                             Button("Retry") { startPublishing(store) }
+                                .disabled(switchingIdentity || identityProblem(store) != nil)
                             Button("Edit") { store.draft.state = .editing }
                         }
                         .fontDesign(.default)
@@ -756,11 +761,7 @@ struct CreationStudioView: View {
             onVideoBlocked: {
                 app.navigation.flash("Video posts aren’t available yet — pick photos", symbol: "video.slash")
             },
-            onOpenCamera: {
-                editorFocused = false
-                mediaStage = .collapsed
-                showsFullCamera = true
-            }
+            onOpenCamera: { presentCameraUnanimated() }
         )
     }
 
@@ -904,9 +905,8 @@ struct CreationStudioView: View {
             if let actingName = app.actingActor.actingIdentityName {
                 ActingAsPill(name: actingName)
             }
-            if ComposerIdentitySwitchRules.normalised(store.draft.actingActorId)
-                != ComposerIdentitySwitchRules.normalised(app.actingActor.actingActorId) {
-                Label("This draft was written under a different identity. Press the identity picture to choose who it is posted as — it will not go out under the wrong name.",
+            if let problem = identityProblem(store) {
+                Label(problem.message,
                       systemImage: "person.crop.circle.badge.exclamationmark")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.orange)
@@ -927,6 +927,16 @@ struct CreationStudioView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
                      interactive: false, specular: true)
+        // One dark canvas is pure black by design; a quiet edge keeps
+        // the glass card distinct and readable there without
+        // inventing a theme change.
+        .overlay {
+            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .onTapGesture { editorFocused = true }
         .confirmationDialog(
             "Post this draft as a different identity?",
             isPresented: Binding(get: { pendingIdentityChoice != nil },
@@ -971,11 +981,13 @@ struct CreationStudioView: View {
                     Text(app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(app.actingActor.actingIdentityName.map { "Acting as \($0)" } ?? "Your main identity")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2.weight(.bold))
@@ -987,7 +999,7 @@ struct CreationStudioView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(switchingIdentity || store.draft.isPublishing)
+        .disabled(switchingIdentity || store.draft.isPublishing || publishTask != nil)
         .accessibilityLabel("Identity, \(app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? "You")")
         .accessibilityHint(store.draft.isPublishing ? "The identity cannot change while this is posting" : "Opens the list of identities you can post as")
         .accessibilityIdentifier("compose.identity")
@@ -1003,9 +1015,15 @@ struct CreationStudioView: View {
     private var identityChoices: [ComposerIdentityChoice] {
         let identities = app.identities.identities
         guard !identities.isEmpty else {
+            // An identities load failure must not drop role-held (or
+            // owned) pages the pages list did return.
             return [ComposerIdentityChoice(actorId: nil, handle: app.auth.account?.primaryHandle ?? "",
                                            name: app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You",
                                            detail: "Your main identity")]
+                + app.actingActor.pages.map {
+                    ComposerIdentityChoice(actorId: $0.actorId, handle: $0.handle,
+                                           name: $0.displayName, detail: "\($0.accessLabel) page")
+                }
         }
         var choices = identities.map { identity in
             ComposerIdentityChoice(
@@ -1057,9 +1075,10 @@ struct CreationStudioView: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(choice.name)
                                         .font(.body.weight(isCurrent ? .semibold : .regular))
-                                        .lineLimit(1)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
                                     Text(isCurrent && choice.actorId != nil ? "Acting as \(choice.name)" : choice.detail)
-                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                                 }
                                 Spacer(minLength: ModulaSpacing.sm)
                                 if isCurrent {
@@ -1096,8 +1115,8 @@ struct CreationStudioView: View {
             }
         }
         .padding(.bottom, ModulaSpacing.sm)
-        .frame(minWidth: 280, maxWidth: 340)
-        .frame(maxHeight: 420)
+        .frame(minWidth: 280, maxWidth: 380)
+        .frame(maxHeight: 540)
         .accessibilityIdentifier("compose.identity.dropdown")
     }
 
@@ -1106,8 +1125,13 @@ struct CreationStudioView: View {
             draftActorID: store.draft.actingActorId,
             currentActorID: app.actingActor.actingActorId,
             targetActorID: choice.actorId,
-            hasMeaningfulDraft: ComposerIdentitySwitchRules.hasMeaningfulDraft(store.draft),
-            isPublishing: store.draft.isPublishing
+            hasMeaningfulDraft: ComposerIdentitySwitchRules.hasMeaningfulDraft(
+                store.draft,
+                preparingMedia: store.preparingMedia,
+                voiceActive: recorder.isRecording || recorder.review != nil,
+                audienceChanged: store.audienceChangedByUser,
+                localEditorOpen: store.showsLocalLinkEditor || store.showsLocalPollEditor),
+            isPublishing: store.draft.isPublishing || publishTask != nil
         ) {
         case .alreadyCurrent, .blockedWhilePublishing:
             break
@@ -1124,7 +1148,7 @@ struct CreationStudioView: View {
     /// still the same draft on the same account. Text, media, poll,
     /// schedule and audience are never touched.
     private func performIdentitySwitch(_ choice: ComposerIdentityChoice, _ store: CreationStudioStore) async {
-        guard !switchingIdentity, !store.draft.isPublishing else { return }
+        guard !switchingIdentity, !store.draft.isPublishing, publishTask == nil else { return }
         switchingIdentity = true
         defer { switchingIdentity = false }
         let draftID = store.draft.id
@@ -1132,9 +1156,10 @@ struct CreationStudioView: View {
         if let actorId = choice.actorId {
             await app.actingActor.setActingActor(actorId: actorId, handle: choice.handle)
         } else {
-            app.actingActor.setActingAsPrimary()
+            await app.actingActor.setActingAsPrimaryAndWait()
         }
-        guard store.draft.id == draftID, store.draft.accountID == accountID,
+        guard !store.draft.isPublishing, publishTask == nil,
+              store.draft.id == draftID, store.draft.accountID == accountID,
               app.auth.account?.accountId == accountID,
               ComposerIdentitySwitchRules.normalised(app.actingActor.actingActorId)
                 == ComposerIdentitySwitchRules.normalised(choice.actorId)
@@ -1165,12 +1190,7 @@ struct CreationStudioView: View {
                             }
                             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                                 barIcon("camera", "Camera", id: "compose.tool.camera", active: showsFullCamera, accent: accent) {
-                                    editorFocused = false
-                                    // Unanimated: animating the stage away
-                                    // while the cover presents showed both
-                                    // chromes at once.
-                                    mediaStage = .collapsed
-                                    showsFullCamera = true
+                                    presentCameraUnanimated()
                                 }
                             }
                         }
@@ -1438,6 +1458,10 @@ struct CreationStudioView: View {
             created.publishError = "Sign in to compose. Drafts stay with your account."
         }
         created.editorController = rich
+        created.identityContextProvider = { [app] in
+            ComposerIdentityContext(accountID: app.auth.account?.accountId,
+                                    actorID: app.actingActor.actingActorId)
+        }
         created.start()
         // Reels Create does not widen the audience. Reels only lists
         // public posts, but a private or followers default is their
@@ -1494,8 +1518,39 @@ struct CreationStudioView: View {
         }
     }
 
+    /// Genuinely unanimated camera handoff: implicit
+    /// .animation(value: mediaStage) modifiers would otherwise animate
+    /// the collapse under the presenting cover, ghosting both chromes.
+    private func presentCameraUnanimated() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            editorFocused = false
+            mediaStage = .collapsed
+        }
+        showsFullCamera = true
+    }
+
+    private func identityProblem(_ store: CreationStudioStore) -> ComposerIdentityGuard.Problem? {
+        // Signed out is the validator's plainer message, not this one.
+        guard !store.draft.accountID.isEmpty else { return nil }
+        return ComposerIdentityGuard.problem(
+            for: store.draft,
+            context: ComposerIdentityContext(accountID: app.auth.account?.accountId,
+                                             actorID: app.actingActor.actingActorId),
+            scheduled: store.draft.scheduledAt != nil)
+    }
+
+    /// The one funnel for Post, Schedule, failed-state Retry and the
+    /// alt-text prompt's Post Anyway / Don't Ask Again: no entry can
+    /// bypass the switch mutual exclusion or the identity guard, and
+    /// the store re-checks both at its own boundary after awaits.
     private func startPublishing(_ store: CreationStudioStore) {
-        guard publishTask == nil else { return }
+        guard publishTask == nil, !switchingIdentity else { return }
+        if let problem = identityProblem(store) {
+            store.publishError = problem.message
+            return
+        }
         publishTask = Task {
             // P13: a set schedule routes to the schedule flow (same button, same
             // alt-text prompt). The scheduled post is pending — it is not ingested
@@ -1618,13 +1673,30 @@ enum ComposerIdentitySwitchRules {
     /// name they did not choose — wider than hasContent, which does
     /// not count a schedule, a place, or poll choices without a
     /// question yet.
-    static func hasMeaningfulDraft(_ draft: CreationDraft) -> Bool {
-        draft.hasContent
-            || draft.scheduledAt != nil
-            || draft.location != nil
-            || (draft.poll?.options.contains {
-                !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            } ?? false)
+    static func hasMeaningfulDraft(
+        _ draft: CreationDraft,
+        preparingMedia: Bool = false,
+        voiceActive: Bool = false,
+        audienceChanged: Bool = false,
+        localEditorOpen: Bool = false
+    ) -> Bool {
+        // localEditorOpen is deliberately conservative: the local
+        // text-poll editor keeps its text in its own view state, which
+        // is unreachable here, so an open local editor counts.
+        if preparingMedia || voiceActive || audienceChanged || localEditorOpen { return true }
+        if draft.hasContent || !draft.text.isEmpty || draft.scheduledAt != nil
+            || draft.location != nil || !draft.mentions.isEmpty || !draft.topics.isEmpty
+            || draft.accessibility.sensitive
+            || !(draft.accessibility.contentWarning?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || draft.accessibility.altTextByMediaID.values.contains(where: { !$0.isEmpty }) {
+            return true
+        }
+        if let poll = draft.poll {
+            if draft.kind != .poll { return true }
+            if poll.durationHours != 24 || poll.allowsMultiple { return true }
+            if poll.options.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return true }
+        }
+        return false
     }
 }
 

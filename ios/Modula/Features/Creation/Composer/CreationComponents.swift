@@ -252,6 +252,9 @@ struct CreationMoreOptionsSheet: View {
     var onPoll: () -> Void
     var onMentionsTip: () -> Void
     var onHashtagsTip: () -> Void
+    /// A poll already in the post is edited in the post; the row is
+    /// absent rather than a tap that does nothing visible.
+    var hasPoll: Bool = false
 
     @Environment(\.dismiss) private var dismiss
 
@@ -270,7 +273,7 @@ struct CreationMoreOptionsSheet: View {
                             row(.files) { onFiles() }
                         }
                         row(.link) { onLink() }
-                        row(.poll) { onPoll() }
+                        if !hasPoll { row(.poll) { onPoll() } }
                     }
                     section("Writing") {
                         row(.mentions) { onMentionsTip() }
@@ -424,6 +427,7 @@ struct CreationSuggestionRail: View {
             .padding(.horizontal, ModulaSpacing.xxs)
         }
         .modulaHorizontalRail()
+        .scrollDismissesKeyboard(.never)
         .accessibilityIdentifier("compose.suggestions")
     }
 }
@@ -463,6 +467,7 @@ struct MediaAttachmentGrid: View {
                 }
             }
             .modulaHorizontalRail()
+            .scrollDismissesKeyboard(.never)
         }
         .padding(ModulaSpacing.sm)
         .background {

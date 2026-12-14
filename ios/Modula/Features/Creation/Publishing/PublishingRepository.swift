@@ -25,12 +25,10 @@ struct GreenfieldPublishingRepository: PublishingRepository {
         // after the post exists (the server takes polls on a separate endpoint).
         case .post, .photo, .video, .carousel, .audio, .poll:
             let body = CreationPayloadEncoder.postBody(from: draft)
-            // Company Pages §3: post create is one of the two routes
-            // that resolve `X-Acting-Actor` server-side. The draft's
-            // recorded acting actor wins; a nil one falls back to the
-            // client's current acting context (nil again = primary,
-            // no header sent).
-            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body, actingActorId: draft.actingActorId)
+            // Bound to the draft's recorded identity: nil is the
+            // primary identity explicitly, never whatever page the
+            // client happens to be acting as now.
+            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body, boundActingActorId: draft.actingActorId)
             let payload = value["post"] ?? value
             guard let post = SocialPayloadDecoder.post(payload) else {
                 throw APIError.invalidResponse
@@ -63,6 +61,13 @@ struct GreenfieldPublishingRepository: PublishingRepository {
         // for a caller that skipped it. APIError.unavailable carries no
         // copy of its own, which is why the honest sentence must live in
         // validation rather than only here.
+        // The scheduled-posts route sends no acting header and the
+        // server does not resolve one there, so a non-primary draft
+        // would silently schedule as the primary identity. Fail
+        // closed here as well as in the composer guard.
+        guard draft.actingActorId?.isEmpty != false else {
+            throw APIError.unavailable(ComposerIdentityGuard.Problem.scheduledAsNonPrimary.message)
+        }
         guard draft.poll == nil, draft.kind != .poll else {
             throw APIError.unavailable(CreationValidation.pollCannotBeScheduled.accessibilityHint)
         }

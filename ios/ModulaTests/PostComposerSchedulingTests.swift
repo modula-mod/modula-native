@@ -1107,3 +1107,136 @@ final class ComposerIdentitySwitchRulesTests: XCTestCase {
         XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft))
     }
 }
+
+/// PR #757 independent-review blockers: persisted identity, the
+/// fail-closed publish/schedule guard, and switch race guards.
+final class ComposerIdentityBlockerTests: XCTestCase {
+    func testDraftIdentityPlaceAndWarningRoundTrip() throws {
+        var draft = CreationDraft.fresh(kind: .post, accountID: "a1", audience: .everyone)
+        draft.text = "As the page"
+        draft.actingActorId = "page-1"
+        draft.location = LocationAttachment(placeID: "p1", name: "King's Lynn", subtitle: nil)
+        draft.accessibility.contentWarning = "Spoilers"
+        draft.accessibility.sensitive = true
+        let data = try JSONEncoder().encode(PostDraft(draft))
+        let restored = try JSONDecoder().decode(PostDraft.self, from: data).asCreationDraft(fallbackAccount: "a1")
+        XCTAssertEqual(restored.actingActorId, "page-1")
+        XCTAssertEqual(restored.location?.placeID, "p1")
+        XCTAssertEqual(restored.accessibility.contentWarning, "Spoilers")
+        XCTAssertTrue(restored.accessibility.sensitive)
+    }
+
+    func testLegacyDraftFileDecodesAsPrimary() throws {
+        var draft = CreationDraft.fresh(kind: .post, accountID: "a1", audience: .everyone)
+        draft.text = "Old"
+        draft.actingActorId = "page-1"
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(PostDraft(draft))) as? [String: Any])
+        for key in ["actingActorId", "location", "contentWarning", "sensitive"] { object[key] = nil }
+        let restored = try JSONDecoder().decode(
+            PostDraft.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(restored.actingActorId)
+        XCTAssertFalse(restored.sensitive)
+    }
+
+    func testLocalIdentityNeverEntersServerSyncBody() {
+        var draft = CreationDraft.fresh(kind: .post, accountID: "a1", audience: .everyone)
+        draft.text = "Hi"; draft.actingActorId = "page-1"
+        draft.location = LocationAttachment(placeID: "p1", name: "X", subtitle: nil)
+        let body = GreenfieldDraftRepository.bodyObject(PostDraft(draft))
+        for key in ["actingActorId", "location", "contentWarning", "sensitive", "scheduledAt"] {
+            XCTAssertNil(body[key], key)
+        }
+    }
+
+    func testGuardCases() {
+        func problem(draft: String?, current: String?, scheduled: Bool = false, account: String? = "a1") -> ComposerIdentityGuard.Problem? {
+            ComposerIdentityGuard.problem(draftAccountID: "a1", currentAccountID: account,
+                                          draftActorID: draft, currentActorID: current, scheduled: scheduled)
+        }
+        XCTAssertNil(problem(draft: nil, current: nil))
+        XCTAssertNil(problem(draft: "page-1", current: "page-1"))
+        XCTAssertEqual(problem(draft: "page-1", current: nil), .identityChanged)
+        XCTAssertEqual(problem(draft: nil, current: "page-1"), .identityChanged)
+        XCTAssertEqual(problem(draft: "page-1", current: "page-2"), .identityChanged)
+        XCTAssertEqual(problem(draft: "page-1", current: "page-1", scheduled: true), .scheduledAsNonPrimary)
+        XCTAssertNil(problem(draft: nil, current: nil, scheduled: true))
+        XCTAssertEqual(problem(draft: nil, current: nil, account: "a2"), .accountChanged)
+        XCTAssertEqual(problem(draft: nil, current: nil, account: nil), .accountChanged)
+    }
+
+    @MainActor
+    private func store(draft: CreationDraft, counter: ScheduleCallCounter,
+                       context: ComposerIdentityContext) -> CreationStudioStore {
+        let drafts = DraftStore(autosaveMilliseconds: 1)
+        drafts.setAccountID(draft.accountID)
+        let store = CreationStudioStore(
+            kind: draft.kind, accountID: draft.accountID, originPath: nil, drafts: drafts,
+            mediaStore: DraftMediaStore(), publisher: SpyPublishingRepository(counter: counter),
+            uploader: SpyMediaUploader(counter: ScheduleCallCounter()), capabilities: .production)
+        store.draft = draft
+        store.identityContextProvider = { context }
+        return store
+    }
+
+    @MainActor
+    func testStorePublishBlocksMismatchBeforeAnyRequest() async {
+        var draft = CreationDraft.fresh(kind: .post, accountID: "a1", audience: .everyone)
+        draft.text = "Page words"; draft.actingActorId = "page-1"
+        let counter = ScheduleCallCounter()
+        let store = store(draft: draft, counter: counter,
+                          context: ComposerIdentityContext(accountID: "a1", actorID: nil))
+        let result = await store.publish()
+        XCTAssertNil(result)
+        XCTAssertEqual(counter.count, 0)
+        XCTAssertEqual(store.publishError, ComposerIdentityGuard.Problem.identityChanged.message)
+    }
+
+    @MainActor
+    func testStoreScheduleBlocksNonPrimaryBeforeAnyRequest() async {
+        var draft = CreationDraft.fresh(kind: .post, accountID: "a1", audience: .everyone)
+        draft.text = "Later"; draft.actingActorId = "page-1"
+        draft.scheduledAt = Date().addingTimeInterval(3600)
+        let counter = ScheduleCallCounter()
+        let store = store(draft: draft, counter: counter,
+                          context: ComposerIdentityContext(accountID: "a1", actorID: "page-1"))
+        let result = await store.schedulePost()
+        XCTAssertNil(result)
+        XCTAssertEqual(counter.count, 0)
+        XCTAssertEqual(store.publishError, ComposerIdentityGuard.Problem.scheduledAsNonPrimary.message)
+    }
+
+    func testContextGuardRejectsResetAndNewerSwitch() {
+        var guardValue = ActingActorContextGuard()
+        let nilToken = guardValue.token(actorID: nil)
+        XCTAssertTrue(guardValue.accepts(nilToken, currentActorID: nil))
+        guardValue.resetForAccountChange()
+        XCTAssertFalse(guardValue.accepts(nilToken, currentActorID: nil), "nil == nil must not survive an account reset")
+        let token = guardValue.token(actorID: "page-1")
+        guardValue.invalidateContext()
+        XCTAssertFalse(guardValue.accepts(token, currentActorID: "page-1"))
+        XCTAssertTrue(ActingActorContextGuard.resolvedMatches(requested: "page-1", resolvedActorID: nil))
+        XCTAssertTrue(ActingActorContextGuard.resolvedMatches(requested: "page-1", resolvedActorID: "page-1"))
+        XCTAssertFalse(ActingActorContextGuard.resolvedMatches(requested: "page-1", resolvedActorID: "page-2"))
+    }
+
+    func testMeaningfulDraftWiderState() {
+        var draft = CreationDraft.fresh(kind: .post, accountID: "a1", audience: .everyone)
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft, preparingMedia: true))
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft, voiceActive: true))
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft, audienceChanged: true))
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft, localEditorOpen: true))
+        draft.text = "  \n"
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft))
+        draft.text = ""; draft.accessibility.sensitive = true
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft))
+        draft.accessibility = .empty; draft.accessibility.contentWarning = "CW"
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft))
+        var poll = CreationDraft.fresh(kind: .poll, accountID: "a1", audience: .everyone)
+        XCTAssertFalse(ComposerIdentitySwitchRules.hasMeaningfulDraft(poll))
+        poll.poll?.durationHours = 48
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(poll))
+        poll.poll?.durationHours = 24; poll.poll?.allowsMultiple = true
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(poll))
+    }
+}
