@@ -197,7 +197,7 @@ protocol DraftFamilyRemote: Sendable {
     func updateStory(_ draft: StoryDraft) async throws -> GreenfieldStoryDraft
     func deleteStory(id: String, expectedVersion: Int) async throws
     func publishStory(id: String, expectedVersion: Int) async throws -> GreenfieldStoryDraft
-    func uploadAttachment(media: CreationMedia, fileURL: URL) async throws -> String
+    func uploadAttachment(media: CreationMedia, fileURL: URL, expectedAccountID: String) async throws -> String
 }
 
 /// API client for the In-Mail and Story draft families, mirroring
@@ -321,9 +321,17 @@ actor GreenfieldFamilyDraftRepository: DraftFamilyRemote {
     /// Uploads local draft media through the existing attachments service
     /// and returns the server `attachment_id` the draft then binds. The
     /// caller replaces the local ref with the returned id before the
-    /// draft is marked synced — never a half-synced draft.
-    func uploadAttachment(media: CreationMedia, fileURL: URL) async throws -> String {
-        let uploader = GreenfieldMediaUploader(client: client)
+    /// draft is marked synced — never a half-synced draft. Bound to
+    /// `expectedAccountID`, the account the media was queued or
+    /// drafted under: the binding is resolved before any request is
+    /// built, and the uploader threads it through session creation,
+    /// the status reads and the content PUT and its retries, so a
+    /// switch that completes between those awaits refuses the next
+    /// request instead of uploading the previous account's bytes
+    /// under the new session.
+    func uploadAttachment(media: CreationMedia, fileURL: URL, expectedAccountID: String) async throws -> String {
+        let binding = try await client.accountBinding(expectedAccountID: expectedAccountID)
+        let uploader = GreenfieldMediaUploader(client: client, expectedAccount: binding)
         let prepared = PreparedMedia(
             id: media.id, kind: media.kind, fileURL: fileURL,
             mimeType: media.mimeType ?? "application/octet-stream",
@@ -1462,7 +1470,7 @@ final class DraftStore {
     /// surfaced sync error — never a half-synced draft.
     @discardableResult
     private func syncStory(id: String) async -> Bool {
-        guard storySyncEnabled, let familyRemote, accountID != nil else { return true }
+        guard storySyncEnabled, let familyRemote, let boundAccountID = accountID else { return true }
         let key = "story:\(id)"
         guard !syncingIDs.contains(key), let snapshot = stories.first(where: { $0.id == id }),
               snapshot.syncState != .conflict else { return false }
@@ -1471,7 +1479,8 @@ final class DraftStore {
         var current = snapshot
         if let media = current.media, media.remoteAttachmentID == nil {
             do {
-                let attachmentID = try await familyRemote.uploadAttachment(media: media, fileURL: mediaStore.fileURL(media))
+                let attachmentID = try await familyRemote.uploadAttachment(
+                    media: media, fileURL: mediaStore.fileURL(media), expectedAccountID: boundAccountID)
                 guard let index = stories.firstIndex(where: { $0.id == id }) else { return false }
                 var bound = media
                 bound.remoteAttachmentID = attachmentID
@@ -2407,8 +2416,15 @@ extension DraftStore {
             guard !media.filename.hasPrefix("greenfield-"), let familyRemote else {
                 throw MediaUploadError.failed
             }
+            // Rechecked before the upload as well as after it, and the
+            // bound account travels into the uploader: a switch that
+            // completes between session creation, a status read and
+            // the content PUT refuses the next request on the client
+            // actor, so the previous account's queued bytes can never
+            // go out under the next session.
+            try requireAccount(boundAccountID)
             let attachmentID = try await familyRemote.uploadAttachment(
-                media: media, fileURL: mediaStore.fileURL(media)
+                media: media, fileURL: mediaStore.fileURL(media), expectedAccountID: boundAccountID
             )
             try requireAccount(boundAccountID)
             guard let at = posts.firstIndex(where: { $0.id == draftID }),

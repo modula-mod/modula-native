@@ -353,6 +353,56 @@ final class DraftTimeMachineTests: XCTestCase {
         XCTAssertEqual(store.postDraft(id: "q-acct")?.text, "Still mine")
     }
 
+    /// The media leg of the same binding (review 6338755204), on the
+    /// wire: a queued post with local-only media, then the client's
+    /// session switches to another account before the retry uploads
+    /// it. The store is still bound to the account that queued the
+    /// post, so only the account binding threaded into the media
+    /// uploader can refuse — and it must, before any attachment
+    /// request is built, so no upload session and no bytes ever go
+    /// out under the next account. The queue item stays intact.
+    func testQueuedMediaUploadRefusedAfterAccountSwitch() async throws {
+        QueueWireProtocol.captured = []
+        QueueWireProtocol.attachmentRequests = []
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [QueueWireProtocol.self]
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://queue-media-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: configuration)
+        )
+        _ = try await client.signIn(email: "queue@example.com", password: "test-only")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let media = DraftMediaStore(fileStore: PrivateFileStore(domain: .draftMedia, rootURL: root))
+        let store = DraftStore(
+            client: client,
+            capabilities: DraftBackendCapabilities(),
+            fileStore: PrivateFileStore(domain: .drafts, rootURL: root),
+            mediaStore: media, autosaveMilliseconds: 1
+        )
+        store.setAccountID("account")
+        var creation = CreationDraft.fresh(kind: .post, accountID: "account", audience: .onlyMe)
+        creation.id = "q-media"; creation.text = "Photo words"
+        creation.media = [try media.importJPEG(
+            Data([0xff, 0xd8, 0xff, 0xd9]), accountID: "account", width: 1, height: 1)]
+        store.upsertCreation(creation, debounce: false)
+        XCTAssertNil(store.enqueueOfflinePublish(creation, error: URLError(.notConnectedToInternet)))
+
+        // The session switches to the next account; the retry is
+        // still bound to the account that queued the photo.
+        _ = try await client.signIn(email: "next@example.com", password: "test-only")
+        let repository = GreenfieldPublishingRepository(client: client, capabilities: .production)
+        let count = await store.retryOfflineQueue(publisher: repository, force: true)
+        XCTAssertEqual(count, 0)
+        XCTAssertTrue(QueueWireProtocol.attachmentRequests.isEmpty,
+                      "no upload session, status read or bytes under the next account")
+        XCTAssertTrue(QueueWireProtocol.captured.isEmpty, "and no post either")
+        let item = try XCTUnwrap(store.queuedItem(for: "q-media"))
+        XCTAssertNil(item.blockedReason)
+        XCTAssertEqual(item.attempts, 1, "no backoff was recorded for a switch")
+        XCTAssertNil(store.postDraft(id: "q-media")?.media.first?.remoteAttachmentID)
+    }
+
     // MARK: Quiet Hours
 
     func testQuietHoursMovesToWindowEndInSavedZone() throws {
@@ -465,11 +515,14 @@ private extension QueueSpyPublisher {
     }
 }
 
-/// Captures the acting-actor header and body of post creates, so the
-/// offline queue's identity binding is proven on the wire, not just
-/// in the draft handed to a spy.
+/// Captures the acting-actor header and body of post creates, and
+/// every attachment request, so the offline queue's identity and
+/// account bindings are proven on the wire, not just in the draft
+/// handed to a spy. A `next@` sign-in is a second account, so a
+/// session switch can be staged mid-test.
 private final class QueueWireProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var captured: [(actingActor: String?, body: JSONValue?)] = []
+    nonisolated(unsafe) static var attachmentRequests: [(method: String, path: String, authorization: String?)] = []
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -477,13 +530,22 @@ private final class QueueWireProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let method = request.httpMethod ?? ""
         let path = request.url?.path ?? ""
+        if path.hasPrefix("/v1/attachments") {
+            Self.attachmentRequests.append(
+                (method, path, request.value(forHTTPHeaderField: "Authorization")))
+        }
         let responseBody: String
         switch (method, path) {
         case ("POST", "/v1/sessions"):
             let future = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3_600))
-            responseBody = #"{"ok":true,"data":{"accessToken":"access","refreshToken":"refresh","sessionId":"session","accessExpiresAt":"\#(future)","refreshExpiresAt":"\#(future)"}}"#
+            let next = urlProtocolJSONBody(request)?["email"]?.string?.hasPrefix("next") == true
+            let access = next ? "access-next" : "access"
+            let session = next ? "session-next" : "session"
+            responseBody = #"{"ok":true,"data":{"accessToken":"\#(access)","refreshToken":"refresh","sessionId":"\#(session)","accessExpiresAt":"\#(future)","refreshExpiresAt":"\#(future)"}}"#
         case ("GET", "/v1/accounts/me"):
-            responseBody = #"{"ok":true,"data":{"accountId":"account","primaryHandle":"me","status":"active"}}"#
+            responseBody = request.value(forHTTPHeaderField: "Authorization") == "Bearer access-next"
+                ? #"{"ok":true,"data":{"accountId":"next-account","primaryHandle":"next","status":"active"}}"#
+                : #"{"ok":true,"data":{"accountId":"account","primaryHandle":"me","status":"active"}}"#
         case ("POST", "/v1/posts"):
             Self.captured.append((request.value(forHTTPHeaderField: "X-Acting-Actor"),
                                   urlProtocolJSONBody(request)))
