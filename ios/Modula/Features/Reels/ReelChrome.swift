@@ -30,7 +30,7 @@ struct ReelTikTokRail: View {
             ownID: app.profile.ownProfile?.id, ownActorID: app.profile.ownProfile?.actorID,
             ownHandle: app.profile.ownProfile?.handle ?? app.auth.account?.primaryHandle,
             actingActorID: app.actingActor.actingActorId,
-            actingHandle: app.actingActor.actingProfile?.handle
+            actingHandle: app.actingActor.actingHandle ?? app.actingActor.actingProfile?.handle
         )
     }
 
