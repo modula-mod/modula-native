@@ -251,8 +251,8 @@ struct MessagingBackendCapabilities: Sendable, Equatable {
     /// server advertises them; the mime list and byte cap are the
     /// server's own, empty and zero when it sends neither.
     var files = false
-    var fileMimeTypes: [String] = []
-    var fileMaxBytes = 0
+    var attachmentMimeTypes: [String] = []
+    var attachmentMaxBytesByKind: [String: Int] = [:]
     /// Encrypted media: sealed blobs referenced from E2EE envelopes.
     /// Off unless the e2ee capability block says media, so an encrypted
     /// chat never falls back to the plain pipeline.
@@ -586,17 +586,19 @@ enum MessagingPayloadDecoder {
         caps.voiceNoteMaxMs = value["voiceNoteMaxMs"]?.int ?? 0
         caps.voiceNoteMimeTypes = (value["voiceNoteMimeTypes"]?.array ?? []).compactMap(\.string)
         caps.photoVideo = value["photoVideo"]?.bool ?? false
-        // Files: a bare flag with the mime list and cap beside it, or
-        // one block carrying all three. Either documented shape reads
-        // the same; an absent capability stays off.
-        if let block = value["files"], block.bool == nil {
-            caps.files = block["enabled"]?.bool ?? true
-            caps.fileMimeTypes = (block["mimeTypes"]?.array ?? block["mimes"]?.array ?? []).compactMap(\.string).map { $0.lowercased() }
-            caps.fileMaxBytes = block["maxBytes"]?.int ?? block["maxByteSize"]?.int ?? 0
-        } else {
-            caps.files = value["files"]?.bool ?? false
-            caps.fileMimeTypes = (value["fileMimeTypes"]?.array ?? value["filesMimeTypes"]?.array ?? []).compactMap(\.string).map { $0.lowercased() }
-            caps.fileMaxBytes = value["fileMaxBytes"]?.int ?? value["filesMaxBytes"]?.int ?? 0
+        // Server #489, exact shape: files is a boolean, the mime list
+        // covers every kind (no GIF, no octet-stream), and the caps
+        // are per kind. Absent on an older server, where files stay
+        // off and the built-in photo/video policy stands.
+        caps.files = value["files"]?.bool ?? false
+        caps.attachmentMimeTypes = (value["attachmentMimeTypes"]?.array ?? [])
+            .compactMap(\.string).map { $0.lowercased() }
+        if let limits = value["attachmentMaxBytesByKind"] {
+            for kind in ["image", "video", "audio", "pdf", "document"] {
+                if let bytes = limits[kind]?.int, bytes > 0 {
+                    caps.attachmentMaxBytesByKind[kind] = bytes
+                }
+            }
         }
         if let e2ee = value["e2ee"] {
             caps.e2eeMedia = (e2ee["enabled"]?.bool ?? true) && (e2ee["media"]?.bool ?? false)

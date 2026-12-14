@@ -22,15 +22,20 @@ import UniformTypeIdentifiers
 // production yet, so chat video is an authenticated download to a
 // file, never an AVPlayer pointed at a protected URL.
 //
-// The server change in flight adds files to media messages, filename /
-// checksum / durationSeconds on the attachment DTO, a files capability
-// with its mime list and byte cap, and E2EE envelopes carrying optional
-// attachmentIds (max four) plus a clientEnvelopeId UUID for
-// idempotency, recipient-only blob ACL, scrubbed blob filenames and an
-// e2ee capability block. Nothing here enables files or encrypted media
-// against a server that does not advertise them: every door checks the
-// capability first, and the parser below accepts the documented shapes
-// without inventing a flag that was not sent.
+// Server #489 (open, not deployed when this was written) adds files
+// to media messages: capabilities files (boolean), attachmentMimeTypes
+// and attachmentMaxBytesByKind, filename / checksum / durationMs /
+// durationSeconds / thumbnailUrl / previewUrl on the DTO, durationMs
+// only on video and audio (1...900000), waveform on media refused.
+// E2EE envelopes carry optional attachmentIds (max four, ordinary
+// "message" envelopes only — the content type is database-constrained
+// and there is no media type) plus a clientEnvelopeId UUID: the same
+// id with the same payload returns the existing envelope, a different
+// payload is 409. The envelope response never echoes attachmentIds;
+// the ciphertext carries the blob ids, names, types and keys. A
+// recipient may download a blob only through a live, unexpired bound
+// envelope, active and unblocked, else 403. Nothing here enables files
+// or encrypted media against a server that does not advertise them.
 
 /// What the chat media doors may offer for one conversation, resolved
 /// from the server capabilities plus the conversation's encryption
@@ -134,21 +139,21 @@ enum ChatAttachmentPolicy {
             let limit = max(0, blobLimit - sealedOverheadBytes)
             return byteCount <= limit ? nil : .tooLarge(limitBytes: limit)
         }
+        if !capabilities.attachmentMimeTypes.isEmpty,
+           !capabilities.attachmentMimeTypes.contains(mimeType.lowercased()) {
+            return .unsupportedType
+        }
         switch kind {
         case .image, .video:
             guard capabilities.photoVideo else { return .unavailable }
         case .audio, .pdf, .document:
             guard capabilities.files else { return .unavailable }
-            if !capabilities.fileMimeTypes.isEmpty,
-               !capabilities.fileMimeTypes.contains(mimeType.lowercased()) {
-                return .unsupportedType
-            }
         case .unknown:
             return .unsupportedType
         }
         var limit = CreationAttachmentPolicy.maximumBytes(for: mimeType) ?? 0
-        if kind != .image, kind != .video, capabilities.fileMaxBytes > 0 {
-            limit = min(limit, capabilities.fileMaxBytes)
+        if let advertised = capabilities.attachmentMaxBytesByKind[kind.rawValue], advertised > 0 {
+            limit = min(limit, advertised)
         }
         return byteCount <= limit ? nil : .tooLarge(limitBytes: limit)
     }
@@ -248,6 +253,9 @@ struct ChatMediaAttempt: Sendable {
     var uploaded: [String: String] = [:]
     /// Staged id -> sealed blob reference, for encrypted uploads that landed.
     var sealed: [String: E2EEMediaPayload.Item] = [:]
+    /// The exact encrypted envelope body, once prepared. Retries post
+    /// it byte-identical under the same clientEnvelopeId.
+    var preparedEnvelope: [String: JSONValue]? = nil
 
     var totalBytes: Int { max(1, items.reduce(0) { $0 + $1.byteSize }) }
 }
@@ -282,7 +290,28 @@ struct E2EEMediaPayload: Codable, Equatable, Sendable {
     var replyToName: String? = nil
     var replyToBody: String? = nil
 
-    static let marker = "modula-e2ee-media-v1:"
+    // Old-client shim, studied against the pre-media merger: there is
+    // no media content type, so this rides an ordinary "message"
+    // envelope, and a client that has never heard of media would
+    // render the decrypted text — file keys and all — in the
+    // recipient's own bubble. The one decrypted-text shape old
+    // clients already refuse to render is the voice payload: its
+    // marker decodes, the blob fetch is attempted, and a payload with
+    // no url fails that fetch outright, so the envelope is skipped
+    // rather than shown. This payload therefore carries the voice
+    // fields with no url and a zero key, and its real contents beside
+    // them; this build checks media before voice. Residual risk, stated
+    // plainly: a client older than encrypted voice notes, or another
+    // platform's client without this shim, may still render the
+    // descriptor as text to the recipient themselves. The keys never
+    // leave the ciphertext either way.
+    var attachmentID = "modula-e2ee-media-v1"
+    var url: String? = nil
+    var fileKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    var durationMs = 0
+    var waveform: [Int] = []
+
+    static let marker = E2EEVoicePayload.marker
     static let maxItems = 4
 
     func encodedText() -> String {

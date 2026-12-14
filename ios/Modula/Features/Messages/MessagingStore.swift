@@ -890,17 +890,21 @@ final class MessagingStore {
             // Fetch the sealed blob, decrypt it on this device, and
             // hand the player a local file URL — the existing player
             // already plays file URLs without any network fetch.
-            if envelope.contentType == "message", let payload = E2EEVoicePayload.decode(from: envelope.text) {
+            // Encrypted media (2026-12-14), checked BEFORE voice: its
+            // descriptor deliberately wears the voice marker so an old
+            // client skips the envelope instead of rendering file keys
+            // as text (see E2EEMediaPayload). Deliberately NOT fetched
+            // here either. Receive re-delivers every envelope on every
+            // pass, and a 50 MiB sealed video must not download because
+            // a thread was polled. The bubble carries the sealed
+            // reference and decrypts when the person taps it.
+            if envelope.contentType == "message" {
+                input.mediaPayload = E2EEMediaPayload.decode(from: envelope.text)
+            }
+            if input.mediaPayload == nil, envelope.contentType == "message",
+               let payload = E2EEVoicePayload.decode(from: envelope.text) {
                 input.voiceAttachment = await decryptedVoiceAttachment(payload: payload, envelopeID: envelope.envelopeID)
                 if input.voiceAttachment == nil { continue }
-            }
-            // Encrypted media (2026-12-14): deliberately NOT fetched
-            // here. Receive re-delivers every envelope on every pass,
-            // and a 50 MiB sealed video must not download because a
-            // thread was polled. The bubble carries the sealed
-            // reference and decrypts when the person taps it.
-            if envelope.contentType == "message" || envelope.contentType == "media" {
-                input.mediaPayload = E2EEMediaPayload.decode(from: envelope.text)
             }
             inputs.append(input)
         }
@@ -3699,7 +3703,10 @@ extension MessagingStore {
                 kind: .media, clientMessageId: attempt.clientMessageId,
                 attachments: attempt.items.compactMap { item in
                     attempt.uploaded[item.id].map {
-                        MessageDraftAttachment(attachmentId: $0, durationMs: item.durationMs)
+                        MessageDraftAttachment(
+                            attachmentId: $0,
+                            durationMs: (item.kind == .video || item.kind == .audio) ? item.durationMs : nil
+                        )
                     }
                 }
             )
@@ -3772,12 +3779,18 @@ extension MessagingStore {
             replyToName: attempt.replyTo?.senderName,
             replyToBody: attempt.replyTo?.body
         )
-        let envelopeID = try await E2EEService(client: client).sendText(
-            payload.encodedText(), conversationID: id, remoteActorID: remote.id,
-            disappearingSeconds: chat.disappearingTtlSeconds,
-            attachmentIDs: payload.items.map(\.attachmentID),
-            clientEnvelopeId: attempt.clientEnvelopeId
-        )
+        let service = E2EEService(client: client)
+        if attempt.preparedEnvelope == nil {
+            attempt.preparedEnvelope = try await service.prepareText(
+                payload.encodedText(), conversationID: id, remoteActorID: remote.id,
+                disappearingSeconds: chat.disappearingTtlSeconds,
+                attachmentIDs: payload.items.map(\.attachmentID),
+                clientEnvelopeId: attempt.clientEnvelopeId
+            )
+            chatMediaAttempts[localID] = attempt
+        }
+        guard let prepared = attempt.preparedEnvelope else { throw E2EECryptoError.noSession }
+        let envelopeID = try await service.postEnvelope(conversationID: id, body: prepared)
         updateMessage(localID, in: id) { $0.delivery = .sent; $0.localDraft = nil }
         if let envelopeID { renameLocalMessage(localID, in: id, toEnvelopeID: envelopeID) }
         let settledID = envelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? localID
@@ -4180,7 +4193,7 @@ enum E2EEEnvelopeMerger {
                 ))
                 added += 1
                 changed = true
-            case "message", "media":
+            case "message":
                 guard !known else { continue }
                 if let payload = envelope.mediaPayload {
                     items.append(Message(

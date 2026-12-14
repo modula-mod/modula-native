@@ -311,10 +311,16 @@ actor GreenfieldMessagingRepository: MessagingRepository {
                 var object: [String: JSONValue] = [
                     "attachmentId": .string(item.attachmentId),
                 ]
-                if let durationMs = item.durationMs, durationMs > 0 {
+                // Server #489: durationMs on media is 1...900000 and
+                // only for video and audio (the caller knows the kind
+                // and passes nil otherwise); a waveform on media is a
+                // 400, so it is never sent there.
+                if let durationMs = item.durationMs,
+                   message.kind != .media || (1...900_000).contains(durationMs),
+                   durationMs > 0 {
                     object["durationMs"] = .number(Double(durationMs))
                 }
-                if !item.waveform.isEmpty {
+                if message.kind != .media, !item.waveform.isEmpty {
                     object["waveform"] = .array(item.waveform.prefix(128).map { .number(min(1, max(0, $0))) })
                 }
                 return .object(object)

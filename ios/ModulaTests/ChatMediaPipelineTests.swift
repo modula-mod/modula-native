@@ -41,25 +41,23 @@ final class ChatMediaPipelineTests: XCTestCase {
         XCTAssertEqual(encrypted.maxAttachments, 0)
     }
 
-    func testFilesAndE2EEBlocksParseInBothDocumentedShapes() throws {
-        let flat = try caps("""
-        ,"files":true,"fileMimeTypes":["application/pdf","text/plain"],"fileMaxBytes":26214400,
+    func testServer489CapabilitiesParseExactly() throws {
+        let caps = try caps("""
+        ,"files":true,
+         "attachmentMimeTypes":["image/jpeg","image/png","image/webp","image/heic","video/mp4","video/quicktime","audio/mpeg","audio/mp4","audio/wav","application/pdf","text/plain","application/zip"],
+         "attachmentMaxBytesByKind":{"image":20971520,"video":104857600,"audio":52428800,"pdf":52428800,"document":26214400},
          "e2ee":{"enabled":true,"media":true,"maxBlobBytes":52428800,"maxAttachmentsPerMessage":4}
         """)
-        XCTAssertTrue(flat.files)
-        XCTAssertEqual(flat.fileMimeTypes, ["application/pdf", "text/plain"])
-        XCTAssertEqual(flat.fileMaxBytes, 26_214_400)
-        XCTAssertTrue(flat.e2eeMedia)
-        XCTAssertEqual(flat.e2eeMaxBlobBytes, 52_428_800)
+        XCTAssertTrue(caps.files)
+        XCTAssertTrue(caps.attachmentMimeTypes.contains("application/pdf"))
+        XCTAssertFalse(caps.attachmentMimeTypes.contains("image/gif"))
+        XCTAssertEqual(caps.attachmentMaxBytesByKind["document"], 26_214_400)
+        XCTAssertEqual(caps.attachmentMaxBytesByKind["video"], 104_857_600)
+        XCTAssertTrue(caps.e2eeMedia)
+        XCTAssertEqual(caps.e2eeMaxBlobBytes, 52_428_800)
+        XCTAssertEqual(caps.e2eeMaxAttachmentsPerMessage, 4)
 
-        let block = try caps("""
-        ,"files":{"enabled":true,"mimeTypes":["application/pdf"],"maxBytes":1024}
-        """)
-        XCTAssertTrue(block.files)
-        XCTAssertEqual(block.fileMimeTypes, ["application/pdf"])
-        XCTAssertEqual(block.fileMaxBytes, 1_024)
-
-        let disabled = try caps("""
+        let disabled = try self.caps("""
         ,"e2ee":{"enabled":false,"media":true,"maxBlobBytes":52428800}
         """)
         XCTAssertFalse(disabled.e2eeMedia)
@@ -97,7 +95,8 @@ final class ChatMediaPipelineTests: XCTestCase {
 
     func testFilePolicyHonoursServerMimeListAndCap() throws {
         let caps = try caps("""
-        ,"files":true,"fileMimeTypes":["application/pdf"],"fileMaxBytes":2048
+        ,"files":true,"attachmentMimeTypes":["image/jpeg","application/pdf"],
+         "attachmentMaxBytesByKind":{"image":20971520,"pdf":2048}
         """)
         XCTAssertNil(ChatAttachmentPolicy.refusal(
             kind: .pdf, mimeType: "application/pdf", byteCount: 2_048, capabilities: caps, encrypted: false))
@@ -107,7 +106,7 @@ final class ChatMediaPipelineTests: XCTestCase {
         XCTAssertEqual(ChatAttachmentPolicy.refusal(
             kind: .document, mimeType: "text/plain", byteCount: 10, capabilities: caps, encrypted: false),
             .unsupportedType)
-        // The file cap never shrinks a photo the photo policy allows.
+        // The pdf cap never shrinks a photo the image policy allows.
         XCTAssertNil(ChatAttachmentPolicy.refusal(
             kind: .image, mimeType: "image/jpeg", byteCount: 1_000_000, capabilities: caps, encrypted: false))
     }
@@ -148,6 +147,14 @@ final class ChatMediaPipelineTests: XCTestCase {
         XCTAssertEqual(attachments.count, 2)
         XCTAssertNil(attachments[0]["durationMs"], "a photo sends no made-up duration")
         XCTAssertEqual(attachments[1]["durationMs"], .number(4_200))
+        XCTAssertNil(attachments[0]["waveform"], "a waveform on media is a server 400")
+
+        var overlong = mediaOnly
+        overlong.attachments = [MessageDraftAttachment(attachmentId: "a3", durationMs: 900_001, waveform: [0.5])]
+        let overlongBody = GreenfieldMessagingRepository.sendBody(overlong)
+        XCTAssertNil(overlongBody["attachments"]?.array?.first?["durationMs"],
+                     "outside 1...900000 the duration is omitted, not clamped into a lie")
+        XCTAssertNil(overlongBody["attachments"]?.array?.first?["waveform"])
 
         var captioned = mediaOnly
         captioned.text = "the lake"
@@ -344,6 +351,26 @@ final class ChatMediaPipelineTests: XCTestCase {
         XCTAssertNotEqual(a, b)
         XCTAssertFalse(a.path.contains("account-a"))
         XCTAssertEqual(a.pathExtension, "pdf")
+    }
+
+    func testMediaDescriptorIsUnrenderableToOldClients() throws {
+        let (key, _) = try E2EEFileCrypto.encrypt(Data("x".utf8))
+        let payload = E2EEMediaPayload(
+            caption: "cap",
+            items: [.init(
+                attachmentID: "blob-1", url: nil, fileKey: key.base64EncodedString(),
+                kind: "image", mimeType: "image/jpeg", filename: "Photo.jpg",
+                byteSize: 99, width: nil, height: nil, durationMs: nil
+            )]
+        )
+        // A client from before media decodes this as a voice payload,
+        // finds no url to fetch, and skips the envelope — the file key
+        // is never rendered as bubble text.
+        let oldView = try XCTUnwrap(E2EEVoicePayload.decode(from: payload.encodedText()))
+        XCTAssertNil(oldView.url)
+        XCTAssertNotEqual(oldView.fileKey, key.base64EncodedString())
+        // And this build still reads the real contents.
+        XCTAssertEqual(E2EEMediaPayload.decode(from: payload.encodedText())?.items.first?.attachmentID, "blob-1")
     }
 
     func testTrayGates() throws {
