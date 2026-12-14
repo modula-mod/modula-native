@@ -95,15 +95,10 @@ struct ComposeMediaAttachEntry: View {
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .semibold))
                     .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(accent)
+                    .foregroundStyle(emphasized ? accent : Color.primary)
                     .frame(width: 44, height: 44)
-                    .modulaGlass(
-                        in: Circle(),
-                        interactive: true,
-                        tint: accent.opacity(selected ? 0.72 : (emphasized ? 0.48 : 0.28)),
-                        prominent: selected || emphasized,
-                        specular: true
-                    )
+                    .background(Color.primary.opacity(selected ? 0.10 : 0.05), in: Circle())
+                    .modulaGlass(in: Circle(), interactive: true, specular: true)
                 Text(title)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color.primary.opacity(0.82))
@@ -154,29 +149,47 @@ struct ComposeMediaAttachStage: View {
     @State private var gridExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ModulaLivePalette private var palette
 
     var body: some View {
         Group {
             if let mode = stage.mode {
                 VStack(spacing: ModulaSpacing.sm) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.22))
+                        .frame(width: 36, height: 4)
+                        .accessibilityHidden(true)
                     header(mode)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 18).onEnded { value in
+                            if value.translation.height > 50, value.translation.height > abs(value.translation.width) {
+                                withAnimation(motion) { stage = .collapsed }
+                                HapticEngine.shared.play(.selection)
+                            }
+                        })
                     content(mode)
                 }
                 .padding(ModulaSpacing.sm)
                 .frame(maxWidth: .infinity)
+                // Theme-true, never accent-tinted (2026-12-14): tinting
+                // the whole library with the live accent turned a red
+                // accent into a brown slab. The panel is the theme's own
+                // surface under the shared glass; the accent survives
+                // only where a control is really chosen. Reduce
+                // Transparency keeps the same geometry, opaque.
                 .background {
                     RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
-                        .fill(accent.opacity(scheme == .dark ? 0.10 : 0.05))
+                        .fill(reduceTransparency ? palette.surface : palette.surface.opacity(scheme == .dark ? 0.92 : 0.96))
                 }
                 .modulaGlass(
                     in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
                     interactive: false,
-                    tint: accent.opacity(0.18),
                     specular: true
                 )
                 .overlay {
                     RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
-                        .strokeBorder(accent.opacity(0.28), lineWidth: 0.9)
+                        .strokeBorder(palette.separator, lineWidth: 0.8)
                 }
                 .transition(reduceMotion ? .opacity : .asymmetric(
                     insertion: .scale(scale: 0.94, anchor: .bottom).combined(with: .opacity),
@@ -229,15 +242,15 @@ struct ComposeMediaAttachStage: View {
                         Text(item.title)
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(mode == item ? Color.white : Color.primary.opacity(0.78))
+                    .foregroundStyle(mode == item ? Color.modulaOnPrimary : Color.primary.opacity(0.78))
                     .padding(.horizontal, ModulaSpacing.sm)
                     .padding(.vertical, ModulaSpacing.xs)
                     .background {
                         if mode == item {
-                            Capsule().fill(accent)
+                            Capsule().fill(Color.modulaPrimaryFill)
                         }
                     }
-                    .modulaGlass(in: Capsule(), interactive: true, tint: mode == item ? nil : accent.opacity(0.16), specular: true)
+                    .modulaGlass(in: Capsule(), interactive: true, specular: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(mode == item ? .isSelected : [])
@@ -414,10 +427,10 @@ private struct ComposeMediaLibraryPickerLabel: View {
         }
         .foregroundStyle(Color.primary)
         .padding(14)
-        .background(accent.opacity(0.18), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
-                .strokeBorder(accent.opacity(0.35), lineWidth: 0.9)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
         }
     }
 }

@@ -26,6 +26,32 @@ enum ComposerTrayIndicatorMath {
     }
 }
 
+/// Measured tray geometry (2026-12-14). The tray is exactly as tall as
+/// the rows it really holds — three actions no longer sit in a
+/// two-row tray with an empty half under them — and accessibility text
+/// gets taller rows instead of clipped labels.
+enum ComposerTrayLayout {
+    static let columns = 4
+    static let pageSize = 8
+
+    static func rows(optionCount: Int) -> Int {
+        guard optionCount > 0 else { return 0 }
+        return min(2, (min(optionCount, pageSize) + columns - 1) / columns)
+    }
+
+    static func tileHeight(accessibilitySize: Bool) -> CGFloat {
+        accessibilitySize ? 98 : 82
+    }
+
+    static func height(optionCount: Int, accessibilitySize: Bool = false) -> CGFloat {
+        let rows = rows(optionCount: optionCount)
+        guard rows > 0 else { return 0 }
+        // Rows, the gap between them, and the grid's own top/bottom room.
+        return CGFloat(rows) * tileHeight(accessibilitySize: accessibilitySize)
+            + CGFloat(rows - 1) * 10 + 20
+    }
+}
+
 /// Continuous tray scroll progress, kept out of the composer's state so a
 /// scroll frame invalidates only the small indicator, never the field, the
 /// tiles, or the dock (the foundation's tab-bar discipline).
@@ -373,6 +399,7 @@ struct ModulaComposer: View {
     @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(AppEnvironment.self) private var app
     @ModulaLivePalette private var palette
 
@@ -1191,14 +1218,14 @@ struct ModulaComposer: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 0) {
                     ForEach(Array(pages.enumerated()), id: \.offset) { pageIndex, page in
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 14) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: ComposerTrayLayout.columns), spacing: 10) {
                             ForEach(Array(page.enumerated()), id: \.element.id) { index, option in
                                 attachTile(option, order: pageIndex * 8 + index)
                             }
                         }
                         .padding(.horizontal, 14)
                         // Room above the first row so icons (and their shadow) are never clipped.
-                        .padding(.top, 18)
+                        .padding(.top, 12)
                         .padding(.bottom, 8)
                         .frame(maxHeight: .infinity, alignment: .top)
                         .containerRelativeFrame(.horizontal)
@@ -1236,7 +1263,7 @@ struct ModulaComposer: View {
             // Parents' vertical content margins (sheet / chat bottom margins) must not shift the
             // grid inside the tray — that pushed the top row into the tray's clipped edge.
             .contentMargins(.vertical, 0, for: .scrollContent)
-            .frame(height: pages.count > 1 || attachmentOptions.count > 4 ? 214 : 114)
+            .frame(height: ComposerTrayLayout.height(optionCount: attachmentOptions.count, accessibilitySize: dynamicTypeSize.isAccessibilitySize))
             if pages.count > 1 {
                 ComposerTrayPageIndicator(
                     count: pages.count,
@@ -1289,15 +1316,20 @@ struct ModulaComposer: View {
     private func attachTile(_ option: ModulaComposerAttachmentOption, order: Int) -> some View {
         Button { handleOption(option) } label: {
             VStack(spacing: 6) {
+                // Calm glass, not neon (2026-12-14): the action's colour
+                // lives in its symbol and a whisper of its tile, never a
+                // glowing gradient disc. Theme-true in all eight themes.
                 Image(systemName: option.systemImage)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(option.tint.gradient, in: Circle())
+                    .font(.system(size: 19, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(option.tint)
+                    .frame(width: 50, height: 50)
+                    .background(option.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay {
-                        Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
                     }
-                    .shadow(color: option.tint.opacity(0.35), radius: 8, y: 4)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true, specular: true)
                     .overlay(alignment: .topTrailing) {
                         if let badge = ComposerAttachUsage.shared.badge(for: option.id, among: attachmentOptions) {
                             ComposerAttachBadge(badge: badge).offset(x: 4, y: -4)
@@ -1308,9 +1340,9 @@ struct ModulaComposer: View {
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .minimumScaleFactor(0.85)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: ComposerTrayLayout.tileHeight(accessibilitySize: dynamicTypeSize.isAccessibilitySize), alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressScaleStyle())
