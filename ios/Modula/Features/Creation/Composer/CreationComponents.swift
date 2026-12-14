@@ -440,6 +440,9 @@ struct MediaAttachmentGrid: View {
     /// surface, this grid only offers the row for a still image.
     var redactionAvailable: Bool = false
     var onRedact: (String) -> Void = { _ in }
+    /// Slice E: order, cover, descriptions, focal crop, quality and
+    /// metadata, in one sheet over the actual draft files.
+    var onMediaStudio: (() -> Void)? = nil
     var reduceMotion: Bool
 
     var body: some View {
@@ -448,9 +451,16 @@ struct MediaAttachmentGrid: View {
                 Text(media.count == 1 ? "1 attachment" : "\(media.count) attachments")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text("Hold for alt text, reorder, remove")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                if let onMediaStudio {
+                    Button("Media studio", systemImage: "slider.horizontal.3") { onMediaStudio() }
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("compose.mediaStudio.open")
+                        .accessibilityHint("Order, cover, descriptions, crop, quality and metadata")
+                } else {
+                    Text("Hold for alt text, reorder, remove")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: ModulaSpacing.sm) {
