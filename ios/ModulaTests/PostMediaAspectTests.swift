@@ -12,8 +12,8 @@ final class PostMediaAspectTests: XCTestCase {
 
     func testNineVeryTallImagesAreSideBySideCardsWithPeek() {
         // The X evidence: about 0.21:1 cards, three whole plus a peek.
-        let clearance = PostMediaAspectPolicy.immersiveClearance(
-            PostMediaImmersiveChrome(hasText: true, isCarousel: true), typeSize: .large)
+        // The frameless feed overlays no chrome: zero clearance.
+        let clearance = PostMediaChromeClearance.zero
         let plan = PostMediaAspectPolicy.plan(
             items: Array(repeating: item(630, 3_000), count: 9),
             containerWidth: 370, context: .feed, clearance: clearance)
@@ -31,11 +31,13 @@ final class PostMediaAspectTests: XCTestCase {
         let threeWhole = inset + 3 * card.width + 2 * spacing
         XCTAssertLessThan(threeWhole, 370)
         XCTAssertGreaterThan(370 - (threeWhole + spacing), 4)
-        // Chrome never sits on the picture, and one post is not a screen.
-        XCTAssertGreaterThan(plan.topClearance, 0)
-        XCTAssertGreaterThan(plan.bottomClearance, 100)
+        // No header/caption/rail room in the frameless feed, and one
+        // post is not a screen.
+        XCTAssertEqual(plan.topClearance, 0)
+        XCTAssertEqual(plan.bottomClearance, 0)
+        XCTAssertEqual(plan.trailingClearance, 0)
+        XCTAssertEqual(plan.stageHeight, plan.mediaHeight)
         XCTAssertLessThanOrEqual(plan.stageHeight, 700)
-        XCTAssertGreaterThan(plan.trailingClearance, 0)
     }
 
     func testSingleTallImageIsWholeAndCapped() {
@@ -117,81 +119,52 @@ final class PostMediaAspectTests: XCTestCase {
         XCTAssertTrue(PostMediaAspectPolicy.plan(items: [], containerWidth: 370, context: .feed).itemSizes.isEmpty)
     }
 
-    /// Review 6339124461 blocker 2: clearance is the chrome that
-    /// exists. Detail (no comment strip) still pays the caption's
-    /// fixed 48 pt bottom padding, the reaction chip is 28 + 8, the
-    /// chip row counts, and video padding is 64.
-    func testClearanceCoversDetailChipsReactionAndVideo() {
-        func bottom(_ chrome: PostMediaImmersiveChrome) -> CGFloat {
-            PostMediaAspectPolicy.immersiveClearance(chrome, typeSize: .large).bottom
-        }
-        var detail = PostMediaImmersiveChrome(
-            showsMoreButton: false, hasText: true, isCarousel: true, showsCommentStrip: false)
-        // Two caption lines + dots + fixed padding: the review's
-        // ~114 pt of real caption block, plus air. Was 100.
-        XCTAssertGreaterThanOrEqual(bottom(detail), 114)
-        // The strip hiding changes nothing while a caption shows:
-        // the 48 pt padding is unconditional.
-        var feed = detail; feed.showsCommentStrip = true
-        XCTAssertEqual(bottom(feed), bottom(detail))
-        detail.hasReactionSummary = true
-        XCTAssertGreaterThanOrEqual(bottom(detail), 150)
-        XCTAssertEqual(bottom(detail) - bottom(feed), 36) // 28 chip + 8 spacing
-        let withReaction = bottom(detail)
-        detail.hasChipRow = true
-        XCTAssertGreaterThanOrEqual(bottom(detail) - withReaction, 34) // chip row + spacing
-        let withChips = bottom(detail)
-        detail.hasVideo = true
-        XCTAssertEqual(bottom(detail) - withChips, 16) // 64 vs 48 padding
-        // Empty caption: the strip alone (30 + 10, video 30 + 28).
-        XCTAssertEqual(bottom(PostMediaImmersiveChrome()), 48)
-        XCTAssertEqual(bottom(PostMediaImmersiveChrome(hasVideo: true)), 66)
+    /// Combined #758 x #759 x #760: detail has its own clearance,
+    /// the frameless feed has none, and no rail exists anywhere.
+    func testDetailClearanceCoversBarCounterDotsAndSheetLap() {
+        let single = PostMediaAspectPolicy.detailClearance(
+            topClearance: 110, isCarousel: false, sheetOverlap: 28, typeSize: .large)
+        XCTAssertEqual(single.top, 118)
+        XCTAssertEqual(single.bottom, 36) // sheet lap + air: sheet covers clearance
+        XCTAssertEqual(single.trailing, 0)
+        XCTAssertEqual(single.minimumStageHeight, 0)
+        let carousel = PostMediaAspectPolicy.detailClearance(
+            topClearance: 110, isCarousel: true, sheetOverlap: 28, typeSize: .large)
+        XCTAssertGreaterThanOrEqual(carousel.top, 110 + 10 + 28 + 8) // bar + counter
+        XCTAssertEqual(carousel.bottom, 28 + 2 + 44 + 8) // lap + dot targets
+        // Video: the sheet never laps a player, so no lap room.
+        let video = PostMediaAspectPolicy.detailClearance(
+            topClearance: 110, isCarousel: false, sheetOverlap: 0, typeSize: .large)
+        XCTAssertEqual(video.bottom, 8)
+        // Accessibility counter text gets real room.
+        let largest = PostMediaAspectPolicy.detailClearance(
+            topClearance: 110, isCarousel: true, sheetOverlap: 28, typeSize: .accessibility5)
+        XCTAssertGreaterThan(largest.top, carousel.top)
         // Inline gather control is 44 in 8 pt padding, not 52 total.
         XCTAssertGreaterThanOrEqual(PostMediaAspectPolicy.inlineGalleryClearance.top, 60)
         XCTAssertGreaterThanOrEqual(PostMediaAspectPolicy.inlineGalleryClearance.bottom, 26)
-    }
-
-    func testAccessibilityHeaderAndCaptionGetRealRoom() {
-        let chrome = PostMediaImmersiveChrome(
-            authorName: "Alexandra Constantinescu-Modula",
-            hasLocationSubtitle: true, stackedBadgeCount: 2,
-            hasText: true, hasReactionSummary: true, hasChipRow: true, isCarousel: true)
-        let standard = PostMediaAspectPolicy.immersiveClearance(chrome, typeSize: .large)
-        let largest = PostMediaAspectPolicy.immersiveClearance(chrome, typeSize: .accessibility5)
-        // 3-line name + two stacked badges + stacked time + location
-        // + 12 pt top padding cannot live in the old 92 pt.
-        XCTAssertGreaterThan(largest.top, 180)
-        XCTAssertGreaterThan(largest.top, standard.top)
-        XCTAssertGreaterThan(largest.bottom, standard.bottom)
-        // A short name does not reserve three lines.
-        var short = chrome; short.authorName = "Ana"
-        XCTAssertLessThan(
-            PostMediaAspectPolicy.immersiveClearance(short, typeSize: .accessibility5).top,
-            largest.top)
         // Detail may be taller than feed for the same tall set.
         let items = Array(repeating: item(630, 3_000), count: 4)
         XCTAssertGreaterThan(
             PostMediaAspectPolicy.plan(items: items, containerWidth: 390, context: .detail).mediaHeight,
             PostMediaAspectPolicy.plan(items: items, containerWidth: 390, context: .feed).mediaHeight)
+        // A preserved detail carousel's stage is clearance + media,
+        // with every picture whole; a banner grows no rail stage.
+        let detail = PostMediaAspectPolicy.plan(
+            items: items, containerWidth: 390, context: .detail, clearance: carousel)
+        XCTAssertEqual(detail.stageHeight, carousel.top + detail.mediaHeight + carousel.bottom, accuracy: 0.001)
+        XCTAssertEqual(detail.itemSizes[0].width / detail.itemSizes[0].height, 0.21, accuracy: 0.001)
+        let banner = PostMediaAspectPolicy.plan(
+            items: [item(4_000, 200)], containerWidth: 370, context: .feed)
+        XCTAssertEqual(banner.stageHeight, 44) // picture target only, no black rail band
+        let mixed = PostMediaAspectPolicy.plan(
+            items: [item(630, 3_000), item(1_920, 1_080), item(1_080, 1_920, video: true),
+                    PostMediaAspectItem(dimensions: nil)],
+            containerWidth: 390, context: .detail, clearance: carousel)
+        XCTAssertEqual(mixed.mode, .carousel)
+        XCTAssertEqual(mixed.trailingClearance, 0)
     }
 
-    /// Review flag: a banner stage must hold header + the full rail,
-    /// without growing the picture.
-    func testBannerStageHoldsTheRail() {
-        let clearance = PostMediaAspectPolicy.immersiveClearance(
-            PostMediaImmersiveChrome(), typeSize: .large)
-        // Heart 46 + comment/save/share 44 each + 12 + 36 = 226 rail.
-        XCTAssertGreaterThanOrEqual(clearance.minimumStageHeight, clearance.top + 226)
-        let banner = PostMediaAspectPolicy.plan(
-            items: [item(4_000, 200)], containerWidth: 370, context: .feed, clearance: clearance)
-        XCTAssertGreaterThanOrEqual(banner.stageHeight, clearance.minimumStageHeight)
-        XCTAssertEqual(banner.itemSizes[0].height, 44) // picture unchanged
-        let banners = PostMediaAspectPolicy.plan(
-            items: [item(4_000, 200), item(4_000, 200)], containerWidth: 370,
-            context: .feed, clearance: clearance)
-        XCTAssertGreaterThanOrEqual(banners.stageHeight, clearance.minimumStageHeight)
-        XCTAssertLessThanOrEqual(banners.itemSizes[0].height, 44)
-    }
     // MARK: Sharp sources
 
     private func attachment(
@@ -280,15 +253,13 @@ final class PostMediaAspectTests: XCTestCase {
     /// an original-tier card is never prefetched.
     func testPrefetchAgreesWithTheCard() {
         let pages = (0..<9).map { attachment(id: "a\($0)") }
-        let clearance = PostMediaAspectPolicy.immersiveClearance(
-            PostMediaImmersiveChrome(hasText: true, hasReactionSummary: true, isCarousel: true),
-            typeSize: .large)
+        let clearance = PostMediaChromeClearance.zero
         let plan = PostMediaAspectPolicy.plan(
             items: pages.map(PostMediaAspectItem.init),
-            containerWidth: 394, context: .feed, clearance: clearance)
+            containerWidth: FramelessFeedPostPolicy.mediaWidth(rowWidth: 402), context: .feed, clearance: clearance)
         for index in [0, 1, 8] {
             let prefetch = PostMediaAspectPolicy.prefetchImageRequest(
-                attachments: pages, index: index, containerWidth: 394,
+                attachments: pages, index: index, containerWidth: FramelessFeedPostPolicy.mediaWidth(rowWidth: 402),
                 clearance: clearance, scale: 3, dataSaver: false)
             XCTAssertEqual(prefetch, request(pages[index], plan.itemSizes[index]))
             XCTAssertEqual(prefetch?.tier, .preview)
@@ -300,7 +271,7 @@ final class PostMediaAspectTests: XCTestCase {
             attachments: [big], index: 0, containerWidth: 800,
             clearance: clearance, scale: 3, dataSaver: false))
         XCTAssertNil(PostMediaAspectPolicy.prefetchImageRequest(
-            attachments: pages, index: 9, containerWidth: 394,
+            attachments: pages, index: 9, containerWidth: FramelessFeedPostPolicy.mediaWidth(rowWidth: 402),
             clearance: clearance, scale: 3, dataSaver: false))
     }
 }

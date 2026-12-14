@@ -1184,18 +1184,29 @@ final class PostDetailLayoutPolicyTests: XCTestCase {
         XCTAssertEqual(variant(attachments: [.pdf], article: true), .article)
     }
 
-    func testOpenedMediaKeepsFarMoreOfItselfThanAFeedCard() {
-        // 16:9 landscape whole, square whole, 3:4 portrait whole.
-        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 1920, height: 1080)), 1920.0 / 1080.0, accuracy: 0.0001)
-        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 1000, height: 1000)), 1)
-        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 750, height: 1000)), 0.75)
-        // Only the extremes are brought back, and never to the feed crop.
-        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 900, height: 1600)), 0.72)
-        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 2560, height: 1080)), 1.78)
-        // Unknown or corrupt dimensions get a calm stage, not a guess.
-        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: nil), 1.25)
-        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 0, height: 100)), 1.25)
-        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: CGFloat.nan, height: 100)), 1.25)
+    func testOpenedMediaIsSizedByTheSharedPlanWithNoDetailClamp() {
+        // #759 x #758: no mediaAspectRatio clamp re-crops opened media.
+        // Tall, wide and banner keep their real aspect; unknown gets
+        // the honest fit box, never an invented crop.
+        func plan(_ dimensions: CGSize?) -> PostMediaAspectPlan {
+            PostMediaAspectPolicy.plan(
+                items: [PostMediaAspectItem(dimensions: dimensions)],
+                containerWidth: 390, context: .detail,
+                clearance: PostMediaAspectPolicy.detailClearance(
+                    topClearance: 110, isCarousel: false, sheetOverlap: 28, typeSize: .large))
+        }
+        let tall = plan(CGSize(width: 900, height: 1_600))
+        XCTAssertEqual(tall.itemSizes[0].width / tall.itemSizes[0].height, 900.0 / 1_600, accuracy: 0.001)
+        XCTAssertGreaterThan(tall.topClearance, 110)
+        XCTAssertGreaterThanOrEqual(tall.bottomClearance, 28)
+        let wide = plan(CGSize(width: 2_560, height: 1_080))
+        XCTAssertEqual(wide.itemSizes[0].width / wide.itemSizes[0].height, 2_560.0 / 1_080, accuracy: 0.001)
+        XCTAssertEqual(plan(nil).mode, .singlePreserved)
+        XCTAssertNil(PostMediaAspectItem(dimensions: CGSize(width: CGFloat.nan, height: 100)).ratio)
+        // A conventional fill keeps the full-bleed hero.
+        let fill = plan(CGSize(width: 1_000, height: 1_000))
+        XCTAssertEqual(fill.mode, .singleFill)
+        XCTAssertEqual(fill.stageHeight, fill.mediaHeight)
     }
 
     func testSheetLapsAStillPictureNeverAPlayer() {

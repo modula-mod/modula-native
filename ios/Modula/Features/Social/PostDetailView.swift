@@ -66,18 +66,9 @@ enum PostDetailLayoutPolicy {
         return .text
     }
 
-    /// Opened media keeps far more of itself than a feed card: a 16:9
-    /// landscape is shown whole and a tall portrait is only brought back
-    /// to 0.72, so the story sheet and conversation are still reachable
-    /// without the absurd feed crop. Unknown dimensions get a calm 5:4
-    /// stage rather than a tall slab guessed from nothing. No focal point
-    /// is invented here: the payload carries dimensions, not a focal
-    /// point, so the shared smart crop keeps its upper-third rule.
-    static func mediaAspectRatio(dimensions: CGSize?) -> CGFloat {
-        guard let dimensions, dimensions.width > 0, dimensions.height > 0,
-              dimensions.width.isFinite, dimensions.height.isFinite else { return 1.25 }
-        return min(max(dimensions.width / dimensions.height, 0.72), 1.78)
-    }
+    // Opened media is sized by PostMediaAspectPolicy alone: exact
+    // aspect for conventional media, whole tall/wide/unknown media,
+    // side-by-side carousels. No detail clamp re-crops it here.
 
     /// The story sheet laps a still picture, never a player: a video's
     /// progress and controls live at its bottom edge, and an unavailable

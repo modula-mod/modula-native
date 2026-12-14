@@ -14,6 +14,7 @@ struct ArticleCard: View {
     var onOpen: () -> Void
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.modulaFramelessFeedPost) private var frameless
 
     private var article: SocialArticle? { post.article }
 
@@ -88,7 +89,7 @@ struct ArticleCard: View {
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.04))
+            .background(frameless ? Color.clear : Color.primary.opacity(0.04))
             .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)

@@ -36,18 +36,13 @@ import UIKit
 //    pipeline serves disk before network, so reusing it would keep
 //    the blur forever.
 //
-// Sequencing with PR #758 (post screen overhaul) -- NOT a simple
-// rebase, and not "a smaller bottom clearance" (independent review
-// 6339124461): #758's `detailSheetOverlap` calls the `stageRatio`
-// this PR deletes, and its detail hero has no in-card header,
-// caption or comment strip, so the immersive clearance below does
-// not describe it at all. Whichever lands second needs a real detail
-// clearance path for that hero -- #758's detail top clearance,
-// counter/dots room and the story-sheet overlap accounted for --
-// its `PostDetailLayoutPolicy.mediaAspectRatio` clamp superseded
-// for media this plan sizes, and a fresh exact-head compile and
-// review. Merge-tree conflicts are only in ImmersivePostCard; the
-// semantic work above is the real cost.
+// Combined with #758 (post screen) and #760 (frameless feed): the
+// feed overlays no chrome, so its clearance is zero and preserved
+// media sits on the canvas with no bands or fades; the detail hero
+// has its own clearance below (floating bar, counter, dots and the
+// story-sheet lap) for media the plan preserves, while a conventional
+// fill keeps the full-bleed hero. #758's mediaAspectRatio clamp is
+// gone: this plan is the only sizing rule.
 
 /// One attachment reduced to what layout may know about it. Real
 /// server dimensions only; `nil` stays `nil`.
@@ -122,27 +117,6 @@ struct PostMediaAspectPlan: Equatable, Sendable {
     /// Only the exact-aspect fill may draw aspect-fill; everything
     /// else fits, so nothing is ever destructively cropped.
     var fillsFrame: Bool { mode == .singleFill }
-}
-
-/// What the immersive card's overlaid chrome actually renders for
-/// one post, so clearance is derived from it instead of guessed.
-/// Built in one place (`ImmersivePostCard.mediaClearance`) and shared
-/// by the card and Home prefetch, so the two plan the same card.
-struct PostMediaImmersiveChrome: Equatable {
-    var authorName = "Modula"
-    var hasLocationSubtitle = false
-    /// Verification + profile badge: one stacked row each at
-    /// accessibility sizes, inline otherwise.
-    var stackedBadgeCount = 0
-    var showsMoreButton = true
-    var hasText = false
-    var hasReactionSummary = false
-    /// The audio / location / module chip row.
-    var hasChipRow = false
-    var isCarousel = false
-    var showsCommentStrip = true
-    /// Any page is video: the caption and strip paddings grow.
-    var hasVideo = false
 }
 
 extension DynamicTypeSize {
@@ -276,70 +250,30 @@ enum PostMediaAspectPolicy {
         return max(180, min(media, stage - clearance.top - clearance.bottom))
     }
 
-    /// Clearance for the immersive card, derived row by row from what
-    /// `mediaHeader`, `captionBlock`, the comment strip and the rail
-    /// actually render (independent review 6339124461: the first
-    /// version counted none of the chip row, the caption's fixed
-    /// bottom padding or the accessibility header, so a detail tall
-    /// carousel's caption sat on the picture). Text rows use the real
-    /// Dynamic Type line heights for the size in effect, so every
-    /// size from xSmall to accessibility5 reserves its own room; an
-    /// expanded caption (the person's own tap) may still overlay.
-    static func immersiveClearance(
-        _ chrome: PostMediaImmersiveChrome,
+    /// The detail hero's own chrome (#758), for media the plan
+    /// preserves or carousels: the floating bar (`topClearance`), the
+    /// counter capsule under it (10 pt gap, at least 28 pt, real
+    /// Dynamic Type line height at accessibility sizes), the 44 pt
+    /// page-dot targets 2 pt above the sheet lap, and the lap itself,
+    /// so the story sheet covers clearance, never a readable picture
+    /// or its dots. Video keeps its own progress inside the surface
+    /// and the sheet never laps a player (overlap is 0 there); there
+    /// is no action rail, so no trailing room and no minimum stage
+    /// beyond the picture. A conventional single fill ignores this
+    /// clearance in `plan` and keeps the full-bleed hero under the
+    /// bar's top scrim, exactly as #758 designed it.
+    static func detailClearance(
+        topClearance: CGFloat,
+        isCarousel: Bool,
+        sheetOverlap: CGFloat,
         typeSize: DynamicTypeSize
     ) -> PostMediaChromeClearance {
-        let subheadline = lineHeight(.subheadline, typeSize)
-        let caption = lineHeight(.caption1, typeSize)
-        let caption2 = lineHeight(.caption2, typeSize)
-
-        // Header: 12 pt top padding, then the tallest of avatar (38),
-        // the "..." target (44, feed only) and the author meta.
-        var meta: CGFloat
-        if typeSize.isAccessibilitySize {
-            // Stacked: name (up to 3 lines, measured -- a short name
-            // does not reserve three), each badge on its own row,
-            // then the time. 2 pt between stacked rows.
-            var rows = [authorNameLines(chrome.authorName, typeSize: typeSize) * subheadline]
-            rows += Array(repeating: 16, count: max(0, chrome.stackedBadgeCount))
-            rows.append(caption)
-            meta = rows.reduce(0, +) + 2 * CGFloat(rows.count - 1)
-        } else {
-            meta = subheadline
-        }
-        if chrome.hasLocationSubtitle { meta += 2 + caption2 }
-        let top = 12 + max(38, chrome.showsMoreButton ? 44 : 0, meta) + 8
-
-        // Caption block: a VStack (8 pt spacing) of the rows that are
-        // present, over a FIXED bottom padding -- 48 pt, 64 when the
-        // current page is video -- whether or not the comment strip
-        // shows. `hasVideo` reserves the video padding for the whole
-        // set, so the stage never jumps as the carousel scrolls.
-        var rows: [CGFloat] = []
-        if chrome.hasReactionSummary { rows.append(max(28, caption)) }
-        if chrome.hasText { rows.append(2 * subheadline) }
-        if chrome.hasChipRow { rows.append(caption2 + 14) } // 12 padding + icon
-        if chrome.isCarousel { rows.append(18) }
-        let captionBlock: CGFloat = rows.isEmpty
-            ? 0
-            : rows.reduce(0, +) + 8 * CGFloat(rows.count - 1) + (chrome.hasVideo ? 64 : 48)
-        // Comment strip: 30 pt capsule, 10 pt off the bottom (28 for
-        // video). It sits inside the caption padding when both show,
-        // and is the only bottom chrome when the caption is empty.
-        let strip: CGFloat = chrome.showsCommentStrip ? 30 + (chrome.hasVideo ? 28 : 10) : 0
-        let bottom = max(captionBlock, strip) + 8
-
-        // Rail: heart 46, each further button 44 (comment when shown,
-        // save, share, expand when the set has video), 12 pt capsule
-        // padding, 36 pt off the bottom. A banner stage holds the
-        // header AND the rail, so the rail never reaches into it.
-        let railButtons = (chrome.showsCommentStrip ? 1 : 0) + 2 + (chrome.hasVideo ? 1 : 0)
-        let rail = 46 + 44 * CGFloat(railButtons) + 12 + 36
+        let counter = isCarousel ? 10 + max(28, lineHeight(.caption2, typeSize)) : 0
         return PostMediaChromeClearance(
-            top: top,
-            bottom: bottom,
-            trailing: 68,
-            minimumStageHeight: top + rail)
+            top: max(0, topClearance) + counter + 8,
+            bottom: max(0, sheetOverlap) + (isCarousel ? 2 + 44 + 8 : 8),
+            trailing: 0,
+            minimumStageHeight: 0)
     }
 
     /// Inline gallery chrome: the gather control is a 44 pt circle in
@@ -354,20 +288,6 @@ enum PostMediaAspectPolicy {
         ).lineHeight.rounded(.up)
     }
 
-    /// Lines the accessibility header's name really takes (its limit
-    /// is 3), measured at a conservative 170 pt -- the meta column
-    /// left between avatar, counter and "..." on a phone card, so the
-    /// estimate can only over-reserve on wider cards.
-    private static func authorNameLines(_ name: String, typeSize: DynamicTypeSize) -> CGFloat {
-        let font = UIFont.preferredFont(
-            forTextStyle: .subheadline,
-            compatibleWith: UITraitCollection(preferredContentSizeCategory: typeSize.contentSizeCategory))
-        let height = (name as NSString).boundingRect(
-            with: CGSize(width: 170, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font], context: nil).height
-        return min(3, max(1, (height / font.lineHeight).rounded(.up)))
-    }
 }
 
 // MARK: - Sharp source selection

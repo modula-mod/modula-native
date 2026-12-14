@@ -886,6 +886,7 @@ struct DoubleTapHeartBurst: View {
     /// When set, hearts appear at this point in the view (TikTok-style). Nil = centre.
     var point: CGPoint? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.modulaFramelessFeedPost) private var frameless
     @State private var hearts: [Heart] = []
 
     private struct Heart: Identifiable, Equatable {
@@ -912,7 +913,7 @@ struct DoubleTapHeartBurst: View {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 88, weight: .bold))
                             .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.35), radius: 14, y: 4)
+                            .shadow(color: frameless ? .clear : .black.opacity(0.35), radius: 14, y: 4)
                             .rotationEffect(.degrees(heart.rotation))
                             .scaleEffect(heart.alive ? 1 : (calm ? 1 : 0.35))
                             .opacity(heart.alive ? 1 : 0)
@@ -984,6 +985,8 @@ final class ModulaFrameBox {
 /// The one post shell for every list outside Home (Discover, Search, shelves): the Home
 /// immersive card wired to the canonical PostActionController, so reactions, repost,
 /// bookmark, share, double-tap and the "…" menu behave exactly like Home.
+/// The frameless row owns its hairline and its Pinned context line: hosts add
+/// no Divider, no Pinned label and no scroll-reveal fade or scale around it.
 struct SharedFeedPostCard: View {
     let post: SocialPost
     var videoCoordinator: FeedVideoCoordinator? = nil

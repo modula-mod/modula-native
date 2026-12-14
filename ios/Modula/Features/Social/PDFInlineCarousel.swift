@@ -177,6 +177,7 @@ struct ModulaPDFInlineCarousel: View {
     @State private var lastPage = 0
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.modulaFramelessFeedPost) private var frameless
 
     private var knownPages: Int { pageCount > 0 ? pageCount : (attachment.metadata.pageCount ?? 0) }
     private var currentSlide: Int { slide ?? 0 }
@@ -262,18 +263,23 @@ struct ModulaPDFInlineCarousel: View {
 
     private var cover: some View {
         ZStack(alignment: .bottom) {
-            if let coverBackdrop {
+            if frameless {
+                Color(uiColor: .secondarySystemBackground)
+                    .accessibilityHidden(true)
+            } else if let coverBackdrop {
                 Image(uiImage: coverBackdrop).resizable().interpolation(.medium).scaledToFill()
                     .opacity(0.55)
                     .clipped()
                     .accessibilityHidden(true)
             }
-            LinearGradient(
-                colors: [accent.opacity(0.28), .black.opacity(0.18), .black.opacity(0.55)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .accessibilityHidden(true)
+            if !frameless {
+                LinearGradient(
+                    colors: [accent.opacity(0.28), .black.opacity(0.18), .black.opacity(0.55)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .accessibilityHidden(true)
+            }
             VStack(spacing: 10) {
                 Spacer(minLength: 40)
                 coverThumb
@@ -302,9 +308,10 @@ struct ModulaPDFInlineCarousel: View {
         .frame(maxWidth: .infinity, maxHeight: height - 148)
         .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         .background(
-            // Static faux shadow (no offscreen shadow pass while the feed scrolls).
+            // Static faux shadow (no offscreen shadow pass while the feed scrolls);
+            // none at all in the frameless feed.
             RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous)
-                .fill(.black.opacity(0.28))
+                .fill(frameless ? Color.clear : .black.opacity(0.28))
                 .padding(-3)
                 .offset(y: 5)
         )
@@ -321,14 +328,14 @@ struct ModulaPDFInlineCarousel: View {
                     Button("Retry", systemImage: "arrow.clockwise", action: onRetry)
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .modulaGlass(in: Capsule())
+                        .modulaPostMediaControl(in: Capsule(), interactive: true)
                 } else if fileURL == nil {
-                    ProgressView().controlSize(.small).tint(.white)
+                    ProgressView().controlSize(.small).tint(frameless ? Color.secondary : .white)
                 } else {
                     Label("Swipe to read", systemImage: "hand.draw")
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .modulaGlass(in: Capsule(), interactive: false)
+                        .modulaPostMediaControl(in: Capsule())
                 }
             }
             Text(attachment.displayName)
@@ -336,9 +343,9 @@ struct ModulaPDFInlineCarousel: View {
                 .lineLimit(2)
             Text(coverDetail)
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.82))
+                .foregroundStyle(frameless ? Color.secondary : .white.opacity(0.82))
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(frameless ? Color.primary : .white)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -363,7 +370,7 @@ struct ModulaPDFInlineCarousel: View {
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .contentTransition(.numericText())
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .modulaGlass(in: Capsule(), interactive: false)
+                    .modulaPostMediaControl(in: Capsule())
                     .accessibilityIdentifier("pdf.inline.counter")
                 Spacer()
                 if let fileURL {
@@ -381,7 +388,7 @@ struct ModulaPDFInlineCarousel: View {
                                     .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
-                            .modulaGlass(in: Circle(), specular: true)
+                            .modulaPostMediaControl(in: Circle(), interactive: true, specular: true)
                             .accessibilityLabel("Save or share PDF")
                             .accessibilityIdentifier("pdf.inline.save")
                             }
@@ -392,7 +399,7 @@ struct ModulaPDFInlineCarousel: View {
                                     .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
-                            .modulaGlass(in: Circle(), specular: true)
+                            .modulaPostMediaControl(in: Circle(), interactive: true, specular: true)
                             .accessibilityLabel("Open full screen")
                             .accessibilityIdentifier("pdf.inline.expand")
                         }
@@ -440,7 +447,7 @@ struct ModulaPDFInlineCarousel: View {
                 .animation(reduceMotion ? nil : .snappy, value: currentSlide)
             }
         }
-        .modulaGlass(in: Capsule(), interactive: false)
+        .modulaPostMediaControl(in: Capsule())
         .accessibilityElement()
         .accessibilityLabel("Reading progress")
         .accessibilityValue(PDFCarouselMath.counterText(slide: currentSlide, pageCount: knownPages))
@@ -478,7 +485,7 @@ struct ModulaPDFInlineCarousel: View {
                         .padding(.horizontal, 10).padding(.vertical, 6)
                 }
                 .buttonStyle(.plain)
-                .modulaGlass(in: Capsule(), tint: accent)
+                .modulaPostInnerSurface(in: Capsule(), interactive: true, tint: accent)
                 .accessibilityLabel("Continue reading from page \(lastPage + 1)")
                 .accessibilityIdentifier("pdf.inline.continue")
             }
