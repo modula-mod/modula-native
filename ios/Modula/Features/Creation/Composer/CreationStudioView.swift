@@ -42,6 +42,8 @@ struct CreationStudioView: View {
     /// new media id on success cannot pull the editor away mid-apply.
     @State private var redactionItem: CreationMedia?
     @State private var redactionRefusal: String?
+    /// Slice E: the media studio over this draft's actual files.
+    @State private var showsMediaStudio = false
     @AppStorage(MediaDescriptionReminder.offStorageKey) private var altPromptOff = false
     @StateObject private var photoLibrary = ModulaPhotoLibraryModel(includeVideos: true)
     @State private var showsFullCamera = false
@@ -163,6 +165,19 @@ struct CreationStudioView: View {
                         AltTextEditor(text: media.altText) { value in
                             store.setAltText(media.id, text: value)
                         }
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsMediaStudio) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    NavigationStack {
+                        ComposerMediaStudioSheet(
+                            store: store,
+                            mediaStore: app.draftMedia
+                        ) { app.auth.account?.accountId }
                     }
                 }
             }
@@ -411,6 +426,7 @@ struct CreationStudioView: View {
                                     redactionItem = item
                                 }
                             },
+                            onMediaStudio: { showsMediaStudio = true },
                             reduceMotion: reduceMotion
                         )
                         .accessibilitySortPriority(70)
