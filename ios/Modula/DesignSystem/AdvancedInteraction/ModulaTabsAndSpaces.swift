@@ -105,6 +105,14 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     var playsSelectionHaptic = true
     func withoutSelectionHaptic() -> Self { var copy = self; copy.playsSelectionHaptic = false; return copy }
 
+    /// The caller animates what the selection changes, so this control
+    /// must not animate the change as well: two springs on one change was
+    /// the Board gallery's ghost (the thumb's spring interpolating the
+    /// preview's geometry while the preview ran its own). Opt-in -- the
+    /// selection then lands at once and the caller is the sole owner.
+    var animatesSelection = true
+    func withoutSelectionAnimation() -> Self { var copy = self; copy.animatesSelection = false; return copy }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -211,7 +219,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
                     }
                     .onAppear { proxy.scrollTo(selection, anchor: .center) }
                     .onChange(of: selection) { _, value in
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
+                        withAnimation(reduceMotion || !animatesSelection ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
                     }
                 }
     }
@@ -273,7 +281,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         let selected = selection == segment.id
         return Button {
             guard segment.isEnabled, !selected else { return }
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12)) { selection = segment.id }
+            withAnimation(reduceMotion || !animatesSelection ? nil : .spring(duration: 0.32, bounce: 0.12)) { selection = segment.id }
             if playsSelectionHaptic { HapticEngine.shared.play(.selection) }
             onSelection?(segment.id)
         } label: {

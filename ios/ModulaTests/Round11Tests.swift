@@ -269,7 +269,7 @@ final class Round11Tests: XCTestCase {
         XCTAssertTrue(BoardWidgetKind.allCases.contains(.trending))
         XCTAssertEqual(BoardWidgetKind.trending.title, "Trending")
         XCTAssertEqual(BoardWidgetKind.trending.sizes, [.medium, .large])
-        XCTAssertEqual(BoardWidgetKind.trending.category, .people)
+        XCTAssertEqual(BoardWidgetKind.trending.category, .modula)
         XCTAssertEqual(BoardWidgetKind(rawValue: "trending"), .trending)
     }
 

@@ -186,10 +186,14 @@ struct ModulaAnimatedMeshBackground: View {
     /// False draws one still frame (picker tiles, previews in a grid).
     var animated = true
     var speed: Double = 1
+    /// Nine colours (3x3) in place of the palette's own. The Board passes
+    /// its luminous resolver colours; chat and calls keep the quiet
+    /// defaults above. Anything but nine is ignored rather than drawn wrong.
+    var colorsOverride: [Color]? = nil
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let colors = palette.colors(dark: scheme == .dark)
+        let colors = colorsOverride.flatMap { $0.count == 9 ? $0 : nil } ?? palette.colors(dark: scheme == .dark)
         ModulaEffectsBudgetReader { budget in
             let running = animated && budget.animated
             ModulaEffectClock(isActive: running, fps: max(budget.fps, 1), staticTime: running ? nil : 7) { t in
