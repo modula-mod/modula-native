@@ -734,7 +734,7 @@ final class IdentityFlow1214Tests: XCTestCase {
             loadState: .loaded, hasProfile: true), .posts)
     }
 
-    func testPrivateAndUnavailableIdentitiesHaveNoShelfToLandOn() {
+    func testUnavailableAndNotFoundIdentitiesHaveNoShelfToLandOn() {
         let person = set([.posts], links: true)
         for state in [ProfileLoadState.unavailable, .notFound] {
             XCTAssertNil(ProfileIdentityFlow.initialLanding(

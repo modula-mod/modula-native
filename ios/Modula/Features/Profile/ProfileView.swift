@@ -1529,10 +1529,12 @@ struct ProfileView: View {
         return set.bar.contains(shelf) ? shelf : (set.bar.first ?? .followers)
     }
 
-    /// The routed opening, once per route and only over a real,
-    /// available identity: private, unavailable, not-found and
-    /// failed-with-no-profile states have no shelf to land on, and a
-    /// person who already chose a shelf is never yanked back.
+    /// The routed opening, once per route and only over a loaded
+    /// profile: the store's unavailable state (a refused read with
+    /// nothing cached), a not-found and a failure with no profile
+    /// have no shelf to land on, and a person who already chose a
+    /// shelf is never yanked back. A private profile the server did
+    /// return is not separately gated here.
     private func landOnRoutedShelfIfNeeded() {
         let key = taskKey
         guard landedRouteKey != key, profile != nil, !shelfChosenByUser,
@@ -3336,10 +3338,10 @@ enum ProfileIdentityFlow {
         }
     }
 
-    /// The routed opening's landing, or nothing: no profile, a
-    /// private or unavailable identity, a not-found, a failure with
-    /// nothing loaded, and a shelf that may not open all keep the
-    /// honest state the screen already shows.
+    /// The routed opening's landing, or nothing: no profile, the
+    /// store's unavailable state, a not-found, and a shelf that may
+    /// not open all keep the state the screen already shows. This
+    /// policy does not read profile visibility.
     static func initialLanding(section: ProfileSection, set: ProfileShelfSet,
                                loadState: ProfileLoadState,
                                hasProfile: Bool) -> ProfileShelfTab? {
