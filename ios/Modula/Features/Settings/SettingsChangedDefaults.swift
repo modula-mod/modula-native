@@ -321,9 +321,12 @@ struct SettingsChangedDefaultsSheet: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.vertical, 16)
                 .animation(reduceMotion ? nil : .snappy, value: changed)
             }
+            .settingsFlowPage()
+            .modulaSoftScrollEdge()
             .navigationTitle("Changed Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -378,7 +381,7 @@ struct SettingsChangedDefaultsSheet: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 32)
+                    .frame(minHeight: 44)
                     .accessibilityLabel("\(entry.title) is kept. Reset never changes it here; open the setting to change it.")
                     .accessibilityIdentifier("settings.changed.kept.\(entry.key)")
             } else {
@@ -390,7 +393,7 @@ struct SettingsChangedDefaultsSheet: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 32)
+                .frame(minHeight: 44)
                 .modulaGlass(in: Capsule(), interactive: true)
                 .accessibilityLabel("Reset \(entry.title)")
             }

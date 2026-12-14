@@ -95,6 +95,7 @@ struct ContextCatalogPage: View {
             .modulaMaterial(.floating, in: RoundedRectangle(cornerRadius: ModulaRadius.large), depth: .overlay)
         }
         .navigationTitle("Context")
+        .settingsCatalogChrome()
     }
 }
 
@@ -137,6 +138,7 @@ struct ReactionsCatalogPage: View {
             }
         }
         .navigationTitle("Reactions")
+        .settingsCatalogChrome()
     }
 
     private func reactionName(_ reaction: Reaction) -> String {
@@ -174,6 +176,7 @@ struct OverlaysCatalogPage: View {
         .modulaOverlay(isPresented: $bottom, presentation: .bottom) { overlayCard("Bottom", binding: $bottom).padding() }
         .modulaOverlay(isPresented: $floating, presentation: .floating) { overlayCard("Floating", binding: $floating) }
         .navigationTitle("Overlays")
+        .settingsCatalogChrome()
     }
 
     private func overlayCard(_ title: String, binding: Binding<Bool>) -> some View {
@@ -276,6 +279,7 @@ struct SheetsCatalogPage: View {
             .modulaSheetStyle()
         }
         .navigationTitle("Sheets")
+        .settingsCatalogChrome()
     }
 }
 

@@ -135,11 +135,17 @@ struct DigestsSettingsView: View {
     var body: some View {
         SettingsScrollCanvas {
             SettingsHeroBanner(title: "Digests", subtitle: "A short email summary of what happened around you.", symbol: "envelope.open")
-            SettingsSceneGraphic(style: .waves)
+            // No decorative waveform: the toggles are the page, and a
+            // graphic that measures nothing only made it jump.
             // Nothing of a previous account renders before the task
             // below binds this one, exactly like the Push page: a
             // disabled toggle still shows the previous choices.
-            if model.accountID == app.auth.account?.accountId {
+            if !app.auth.isSignedIn {
+                // Signed out, the model holds defaults, not choices:
+                // disabled toggles would still have shown them as yours.
+                ModulaEmptyState(title: "Sign in required", message: "Sign in to choose your email summaries.", symbol: "envelope.open", fillsHeight: false)
+                    .frame(maxWidth: .infinity, minHeight: 220)
+            } else if model.accountID == app.auth.account?.accountId {
                 SettingsToggleCard {
                     Toggle("Weekly recap", isOn: binding(\.weekly, key: "digests.weekly"))
                         .accessibilityHint("Emails a summary every Monday morning")
@@ -258,8 +264,8 @@ enum RelationshipListKind: String, Sendable {
     var symbol: String { self == .muted ? "speaker.slash" : "nosign" }
     var emptyMessage: String {
         self == .muted
-            ? "Mute someone from their profile or a post’s menu. Their posts leave your feeds, and they aren’t told."
-            : "Block someone from their profile or a post’s menu. They can’t see your profile or contact you."
+            ? "Mute someone from their identity or a post’s menu. Their posts leave your feeds, and they aren’t told."
+            : "Block someone from their identity or a post’s menu. They can’t see your identity or contact you."
     }
     func undoPath(profileID: String) -> String {
         let escaped = profileID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? profileID
@@ -280,24 +286,31 @@ struct RelationshipListView: View {
     var body: some View {
         SettingsScrollCanvas {
             if !loaded {
-                ProgressView().frame(maxWidth: .infinity)
-            } else if items.isEmpty {
-                ModulaEmptyState(title: kind == .muted ? "No muted accounts" : "No blocked accounts", message: kind.emptyMessage, symbol: kind.symbol)
-            } else {
-                SettingsGroup(title: "", subtitle: kind == .muted ? "Unmuting brings their posts back to your feeds." : "Unblocking lets them see your profile again. They aren’t notified.") {
-                    SettingsToggleCard {
-                        ForEach(items) { item in
+                ModulaSkeletonCards(cards: 3, height: 60)
+                    .frame(maxWidth: .infinity, minHeight: 220, alignment: .top)
+                    .accessibilityLabel("Loading")
+            } else if !app.auth.isSignedIn {
+                // Signed out is not an empty list, and must never read as one.
+                ModulaEmptyState(title: "Sign in required", message: "Sign in to see who you have \(kind == .muted ? "muted" : "blocked").", symbol: kind.symbol, fillsHeight: false)
+                    .frame(maxWidth: .infinity, minHeight: 240)
+            } else if items.isEmpty && error == nil {
+                ModulaEmptyState(title: kind == .muted ? "No muted accounts" : "No blocked accounts", message: kind.emptyMessage, symbol: kind.symbol, fillsHeight: false)
+                    .frame(maxWidth: .infinity, minHeight: 240)
+            } else if !items.isEmpty {
+                SettingsGroup(title: kind.title, subtitle: kind == .muted ? "Unmuting brings their posts back to your feeds." : "Unblocking lets them see your identity again. They aren’t notified.") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             row(item)
+                            if index < items.count - 1 { SettingsDivider() }
                         }
                     }
                 }
             }
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                ModulaNotice(tone: .error, message: error, actionTitle: "Try Again", action: { Task { await load() } })
             }
         }
         .animation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion), value: items)
-        .modulaSoftScrollEdge()
         .navigationTitle(kind.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -325,6 +338,7 @@ struct RelationshipListView: View {
                     .controlSize(.small)
             }
         }
+        .frame(minHeight: 60)
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: Text(kind.actionTitle)) { pendingUndo = item }
     }
@@ -336,7 +350,7 @@ struct RelationshipListView: View {
             items = try GreenfieldValueDecoder.decode(RelationshipListResponse.self, from: value).items
             error = nil
         } catch {
-            self.error = "Couldn’t load this list. Pull to try again."
+            self.error = "Couldn’t load this list."
         }
         loaded = true
     }
@@ -370,23 +384,19 @@ struct PasswordStepUpSheet: View {
     var body: some View {
         NavigationStack {
             SettingsScrollCanvas {
-                SettingsGroup(title: "Confirm it’s you") {
-                    SettingsToggleCard {
-                        SecureField("Password", text: $password)
-                            .textContentType(.password)
-                            .focused($focused)
-                            .submitLabel(.go)
-                            .onSubmit { Task { await confirm() } }
-                
-                    }
+                SettingsGroup(title: "Confirm it’s you", subtitle: reason) {
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .focused($focused)
+                        .submitLabel(.go)
+                        .onSubmit { Task { await confirm() } }
+                        .frame(minHeight: 52)
+                        .accessibilityIdentifier("settings.stepup.password")
                 }
-                Text(reason)
-                SettingsGroup(title: "") {
-                    SettingsToggleCard {
-                        if let error {
-                                            Text(error).foregroundStyle(.red).font(.footnote)
-                                        }
-                    }
+                // An error group only when there is an error: the empty
+                // card under every step-up was a grey slab saying nothing.
+                if let error {
+                    ModulaNotice(tone: .error, message: error)
                 }
             }
             .navigationTitle("Enter Password")
@@ -433,6 +443,7 @@ struct DeleteAccountView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var status: DeletionStatusResponse?
     @State private var loaded = false
+    @State private var loadFailed = false
     @State private var acknowledged = false
     @State private var confirmText = ""
     @State private var showStepUp = false
@@ -442,16 +453,26 @@ struct DeleteAccountView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            if let request = status?.request {
+            if !app.auth.isSignedIn {
+                ModulaEmptyState(title: "Sign in required", message: "Sign in to manage your account.", symbol: "person.crop.circle.badge.questionmark", fillsHeight: false)
+                    .frame(maxWidth: .infinity, minHeight: 240)
+            } else if let request = status?.request {
                 scheduled(request)
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            } else if loadFailed {
+                // Unknown is not "not scheduled": the deletion form only
+                // appears once the server has really answered.
+                ModulaNotice(tone: .error, message: error ?? "Couldn’t check your account status.", actionTitle: "Try Again", action: { Task { await load() } })
+                    .frame(maxWidth: .infinity, minHeight: 160, alignment: .top)
             } else if loaded {
                 intro
                     .transition(.opacity)
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+                ModulaSkeletonCards(cards: 2, height: 88)
+                    .frame(maxWidth: .infinity, minHeight: 200, alignment: .top)
+                    .accessibilityLabel("Checking your account")
             }
-            if let error { SettingsAPIFootnote(text: error) }
+            if let error, !loadFailed { ModulaNotice(tone: .error, message: error) }
         }
         .animation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion), value: status)
         .navigationTitle("Delete Account")
@@ -477,7 +498,7 @@ struct DeleteAccountView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Label("Your account is scheduled for deletion in 7 days.", systemImage: "calendar.badge.clock")
                     Label("Until then, cancel here to keep everything.", systemImage: "arrow.uturn.backward")
-                    Label("After that, your posts, profile, messages and files are removed. Records we must keep by law are retained only as long as required.", systemImage: "doc.text.magnifyingglass")
+                    Label("After that, your posts, identity, messages and files are removed. Records we must keep by law are retained only as long as required.", systemImage: "doc.text.magnifyingglass")
                     Label("Download your data first from Data & Storage → Export.", systemImage: "square.and.arrow.down")
                 }
                 .font(.subheadline)
@@ -538,8 +559,10 @@ struct DeleteAccountView: View {
             let value = try await app.client.authenticatedJSON("GET", path: "/v1/account/deletion-requests/current")
             status = try GreenfieldValueDecoder.decode(DeletionStatusResponse.self, from: value)
             error = nil
+            loadFailed = false
         } catch {
-            self.error = "Couldn’t check your account status. Pull to try again."
+            self.error = "Couldn’t check your account status."
+            loadFailed = status == nil
         }
         loaded = true
     }
@@ -603,7 +626,7 @@ struct UsernameChangeView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "Username") {
+            SettingsGroup(title: "Username", subtitle: "The handle your personal identity is known by.") {
                 SettingsToggleCard {
                     LabeledContent("Current", value: "@\(app.auth.account?.primaryHandle ?? "—")")
                     TextField("new-username", text: $handle)
@@ -630,25 +653,29 @@ struct UsernameChangeView: View {
                 }
             }
             Text(UsernameRules.problem(handle) ?? "Your old username stops working straight away and links to it won’t redirect.")
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    if let message {
-                                    Text(message).font(.footnote).foregroundStyle(succeeded ? Color.green : Color.red)
-                                }
-                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+            // Said only when there is something to say — no empty card
+            // waiting under the field.
+            if let message {
+                ModulaNotice(tone: succeeded ? .success : .error, message: message)
             }
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    Button {
-                        Task { await save() }
-                    } label: {
-                        HStack { if changeInFlight { ProgressView() }; Text("Change Username") }
-                    }
-                    .disabled(changeInFlight || UsernameRules.problem(handle) != nil || handle == app.auth.account?.primaryHandle || shownAvailability?.isAvailable == false)
+            Button {
+                Task { await save() }
+            } label: {
+                HStack(spacing: 8) {
+                    if changeInFlight { ProgressView() }
+                    Text("Change Username").font(.body.weight(.semibold))
                 }
+                .frame(maxWidth: .infinity, minHeight: 44)
             }
+            .buttonStyle(.plain)
+            .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+            .disabled(changeInFlight || UsernameRules.problem(handle) != nil || handle == app.auth.account?.primaryHandle || shownAvailability?.isAvailable == false)
+            .accessibilityIdentifier("settings.username.save")
         }
-        .modulaSoftScrollEdge()
         .navigationTitle("Username")
         .navigationBarTitleDisplayMode(.inline)
     }

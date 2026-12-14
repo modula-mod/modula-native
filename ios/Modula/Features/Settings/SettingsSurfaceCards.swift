@@ -30,7 +30,7 @@ struct SettingsLiveAppearanceCard: View {
                     .accessibilityHidden(true)
             }
             .padding(10)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
+            .settingsThemeSurface(radius: ModulaRadius.medium)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Preview of the current accent")
 
@@ -113,6 +113,9 @@ struct SettingsPrivacyDashboard: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @ModulaLivePalette private var palette
     @State private var shown = false
+    /// Where a row asked to go, opened only once this sheet is gone:
+    /// dismissing and pushing in the same turn cut the page in half.
+    @State private var pendingRoute: SettingsRoute?
 
     private struct Check: Identifiable {
         let id: String; let title: String; let detail: String; let symbol: String; let on: Bool; let route: SettingsRoute
@@ -148,7 +151,7 @@ struct SettingsPrivacyDashboard: View {
                         .frame(width: 72, height: 72)
                         VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                             Text("Device protections").font(.title3.weight(.semibold))
-                            Text("Switches on this iPhone that keep Modula private. Account visibility and blocks live on Greenfield.")
+                            Text("Switches on this iPhone that keep Modula private. Your identity’s visibility and blocks live with your account.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
@@ -160,13 +163,13 @@ struct SettingsPrivacyDashboard: View {
                         }
                     }
                     group("Who can reach you") {
-                        row("Privacy settings", "Profile visibility, mentions, messages", "hand.raised.fill", on: nil) { open(.privacy(.privacy)) }
+                        row("Privacy settings", "Identity visibility, mentions, messages", "hand.raised.fill", on: nil) { open(.privacy(.privacy)) }
                         row("Blocked accounts", "People who can't see or contact you", "nosign", on: nil) { open(.privacy(.blocked)) }
                         row("Muted accounts", "Hidden from your feeds", "speaker.slash.fill", on: nil) { open(.safety(.muted)) }
                     }
                     group("Your data") {
                         row("Signed-in devices", "Review and sign out sessions", "laptopcomputer.and.iphone", on: nil) { open(.account(.sessions)) }
-                        row("Export your data", "Request a copy from Greenfield", "square.and.arrow.up.on.square.fill", on: nil) { open(.dataStorage(.export)) }
+                        row("Export your data", "Request a copy of your account data", "square.and.arrow.up.on.square.fill", on: nil) { open(.dataStorage(.export)) }
                         row("Privacy Policy", "What Modula keeps", "doc.text.fill", on: nil) { open(.about(.privacy)) }
                     }
                 }
@@ -185,20 +188,22 @@ struct SettingsPrivacyDashboard: View {
             }
             .onAppear { withAnimation(calm ? nil : .spring(response: 0.8, dampingFraction: 0.9)) { shown = true } }
         }
+        .onDisappear {
+            if let pendingRoute {
+                self.pendingRoute = nil
+                app.navigation.open(.settings(pendingRoute))
+            }
+        }
         .accessibilityIdentifier("settings.privacy-dashboard")
     }
 
     private func open(_ route: SettingsRoute) {
+        pendingRoute = route
         dismiss()
-        app.navigation.open(.settings(route))
     }
 
     private func group(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, ModulaSpacing.xxs)
-            VStack(spacing: 0) { content() }
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
-        }
+        SettingsGroup(title: title) { content() }
     }
 
     private func row(_ title: String, _ detail: String, _ symbol: String, on: Bool?, action: @escaping () -> Void) -> some View {
@@ -224,7 +229,7 @@ struct SettingsPrivacyDashboard: View {
                 }
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

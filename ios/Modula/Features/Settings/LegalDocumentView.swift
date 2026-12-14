@@ -11,9 +11,23 @@ struct LegalDocumentView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: document.title, subtitle: document.summary, symbol: document.symbol)
+            SettingsHeroBanner(title: document.title, subtitle: document.summary, symbol: document.symbol, showsTitle: false)
             if document.isDraft { draftNotice }
             metadata
+            if document.sections.count > 2 {
+                // A long document you can navigate, using the same anchor
+                // scrolling Settings search uses — not a second mechanism.
+                SettingsGroup(title: "On this page") {
+                    VStack(spacing: 0) {
+                        ForEach(Array(document.sections.enumerated()), id: \.element.id) { index, section in
+                            SettingsNavigationRow(title: section.title, symbol: section.symbol) {
+                                app.navigation.settingsFocusAnchor = section.id
+                            }
+                            if index < document.sections.count - 1 { SettingsDivider() }
+                        }
+                    }
+                }
+            }
             ForEach(document.sections) { section in
                 sectionView(section)
                     .id(section.id)

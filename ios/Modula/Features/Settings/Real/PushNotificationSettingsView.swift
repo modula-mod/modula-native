@@ -218,10 +218,13 @@ struct PushNotificationSettingsView: View {
             SettingsHeroBanner(
                 title: "Push Notifications",
                 subtitle: "Replies, messages and requests, even when Modula is closed.",
-                symbol: "bell.badge"
-            )
+                symbol: "bell.badge", showsTitle: false)
             permissionCard
+            #if DEBUG
+            // Signing-profile and registration facts are developer
+            // diagnostics; a release build shows permission and choices.
             readinessGroup
+            #endif
             if app.push.flagEnabled {
                 if let prefs = model.accountID == app.auth.account?.accountId ? model.preferences : nil {
                     deliveryGroup(prefs)
@@ -287,7 +290,12 @@ struct PushNotificationSettingsView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("settings.push.status")
-                switch app.push.authorization {
+                if !app.auth.isSignedIn {
+                    ModulaButton(title: "Sign In", symbol: "person.crop.circle") {
+                        app.navigation.open(.auth(.login))
+                    }
+                } else {
+                  switch app.push.authorization {
                 case .notDetermined:
                     ModulaButton(title: "Turn On Notifications", symbol: "bell.badge") {
                         app.push.noteMoment(.settings)
@@ -301,6 +309,7 @@ struct PushNotificationSettingsView: View {
                     }
                 default:
                     EmptyView()
+                  }
                 }
             }
             .padding(.vertical, ModulaSpacing.sm)

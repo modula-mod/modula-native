@@ -36,8 +36,7 @@ struct IntelligenceSettingsRootView: View {
             SettingsHeroBanner(
                 title: "Intelligence",
                 subtitle: providerLine,
-                symbol: "brain"
-            )
+                symbol: "brain", showsTitle: false)
             SproutIllustrationView(illustration: .ai, height: 148)
             NodusModelSettingsCard()
             SettingsGroup(title: "Chat") {
@@ -72,7 +71,7 @@ struct IntelligenceSettingsRootView: View {
                             }
                         }
                     }
-                    TextField("Title", text: $promptTitle)
+                    TextField("Title", text: $promptTitle).frame(minHeight: 44)
                     TextField("Prompt", text: $promptBody, axis: .vertical).lineLimit(2 ... 5)
                     Button("Save prompt") {
                         Task {
@@ -106,7 +105,7 @@ struct IntelligenceSettingsRootView: View {
                     }
                 }
             }
-            SettingsGroup(title: "Open") {
+            SettingsGroup(title: "Models, knowledge and privacy") {
                 VStack(spacing: 0) {
                     SettingsNavigationRow(title: "Models", subtitle: "Registered providers on this device", symbol: "cpu") {
                         app.navigation.open(.settings(.intelligence(.models)))
@@ -177,7 +176,7 @@ struct IntelligenceModelsSettingsView: View {
         SettingsScrollCanvas {
                 SettingsGroup(
                     title: "Providers",
-                    subtitle: "Product list excludes the deterministic test fixture. Diagnostics stay under Developer."
+                    subtitle: "What can actually run on this iPhone. Diagnostics stay under Developer, in internal builds."
                 ) {
                     if !loaded {
                         ProgressView()
@@ -259,15 +258,18 @@ struct IntelligenceModelsSettingsView: View {
 struct IntelligenceKnowledgeSettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var snapshot = NodusKnowledgeSnapshot()
+    @State private var loaded = false
 
     var body: some View {
         SettingsScrollCanvas {
             SettingsHeroBanner(
                 title: "Knowledge",
                 subtitle: "Collections stored on this iPhone. System collections are read-only.",
-                symbol: "books.vertical"
-            )
-            if snapshot.collections.isEmpty {
+                symbol: "books.vertical", showsTitle: false)
+            if !loaded {
+                // Never flash "nothing saved" before the store has answered.
+                ModulaLoadingState(title: "Loading knowledge…")
+            } else if snapshot.collections.isEmpty {
                 ContentUnavailableView(
                     "No local knowledge",
                     systemImage: "books.vertical",
@@ -297,7 +299,7 @@ struct IntelligenceKnowledgeSettingsView: View {
         }
         .navigationTitle("Knowledge")
         .navigationBarTitleDisplayMode(.inline)
-        .task { snapshot = await app.nodusKnowledgeStore.snapshot() }
+        .task { snapshot = await app.nodusKnowledgeStore.snapshot(); loaded = true }
         .accessibilityIdentifier("settings.intelligence.knowledge")
     }
 }
@@ -310,14 +312,16 @@ struct IntelligencePrivacySettingsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "") {
+            SettingsGroup(title: "Where processing happens") {
+                  SettingsToggleCard {
                     LabeledContent("Default policy", value: "Local only")
                     Text("Requests stay on this device. If on-device processing isn’t available, Modula won’t quietly send them elsewhere.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-            
+                  }
             }
             SettingsGroup(title: "Device backups") {
+                  SettingsToggleCard {
                     Toggle("Include Moliboo memory in device backups", isOn: Binding(
                         get: { includeNodusInBackup },
                         set: { setBackupIncluded($0) }
@@ -330,29 +334,32 @@ struct IntelligencePrivacySettingsView: View {
                             .font(.footnote)
                             .foregroundStyle(.red)
                     }
-
+                  }
             }
             SettingsGroup(title: "Off-device processing") {
+                  SettingsToggleCard {
                     LabeledContent("Allowed", value: remotePermitted ? "Yes" : "No")
                     Text("This is set by Modula’s intelligence service. There’s no option here to choose a remote model.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-            
+                  }
             }
-            SettingsGroup(title: "Privacy levels") {
-                    ForEach(IntelligencePrivacy.allCases, id: \.self) { policy in
+            SettingsGroup(title: "Privacy levels", subtitle: "The levels a feature can ask for. Local only is the default above.") {
+                  VStack(spacing: 0) {
+                    ForEach(Array(IntelligencePrivacy.allCases.enumerated()), id: \.element) { index, policy in
                         VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(policyTitle(policy))
                             Text(policyDetail(policy))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
+                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                         .accessibilityElement(children: .combine)
+                        if index < IntelligencePrivacy.allCases.count - 1 { SettingsDivider() }
                     }
-            
+                  }
             }
         }
-        .modulaCanvas()
         .navigationTitle("Privacy")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -412,7 +419,7 @@ struct IntelligenceToolsSettingsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-                SettingsGroup(title: "Registered tools", subtitle: "Descriptors only — tools are not executed from Settings.") {
+                SettingsGroup(title: "Registered tools", subtitle: "What intelligence features may ask to use, and the permission each needs. Nothing runs from this page.") {
                     if !loaded {
                         ProgressView()
                             .frame(maxWidth: .infinity)

@@ -185,9 +185,7 @@ struct PageManagementView: View {
         }
         .navigationTitle(hasPage ? "Page" : "Create Page")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-        }
+        // Pushed from Identities: Back is the way out, no Done beside it.
         .task { await load() }
         .onAppear { store.clearActionError() }
         .identityStepUpSheet($stepUpRetry)
@@ -390,9 +388,7 @@ struct PageTeamView: View {
         }
         .navigationTitle("Team")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-        }
+        // Pushed from Identities: Back is the way out, no Done beside it.
         .task { await store.loadTeam(pageActorId: pageActorId) }
         .onAppear { store.clearActionError() }
         .identityStepUpSheet($stepUpRetry)
@@ -523,9 +519,7 @@ struct PagePeopleView: View {
         }
         .navigationTitle("People")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-        }
+        // Pushed from Identities: Back is the way out, no Done beside it.
         .task { await store.loadTeam(pageActorId: pageActorId) }
         .onAppear { store.clearActionError() }
     }

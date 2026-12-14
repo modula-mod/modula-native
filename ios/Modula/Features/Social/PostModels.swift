@@ -109,6 +109,11 @@ struct SocialAuthor: Identifiable, Hashable, Sendable {
     /// because the author payload is the full profile DTO: a post by a
     /// page is marked as a page only from this block.
     var page: ProfilePageBlock? = nil
+    /// The actor id from the full profile DTO a post author carries,
+    /// a different id space from `id` (see `ModulaProfile.actorID`).
+    /// Ownership resolution matches on it first; nil on older or
+    /// partial payloads, where the handle is the fallback.
+    var actorID: String? = nil
 
     /// The badge to render. The server's `verification` object wins; a legacy
     /// `isVerified: true` author falls back to the standard blue seal.
@@ -684,7 +689,8 @@ enum SocialPayloadDecoder {
             verification: badge,
             badges: ProfileBadge.decodeList(value["badges"]),
             affiliations: AffiliationByline.decodeList(value["affiliations"]),
-            page: ProfilePageBlock.from(value["page"])
+            page: ProfilePageBlock.from(value["page"]),
+            actorID: value["actorId"]?.string ?? value["actor_id"]?.string
         )
     }
 

@@ -8,13 +8,24 @@ struct SettingsCapabilityUnavailableView: View {
     var symbol: String = "slash.circle"
 
     var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: symbol)
-        } description: {
-            Text(reason)
+        // Same canvas and card as every other Settings page: an unavailable
+        // destination should read as part of the flow, not a system error
+        // screen with different insets and a large title.
+        SettingsScrollCanvas {
+            SettingsGroup(title: "Not available in this version") {
+                HStack(alignment: .top, spacing: 14) {
+                    SettingsIconTile(symbol: symbol, size: 36)
+                    Text(reason.isEmpty ? "This is not available yet. Nothing here is switched on behind the scenes." : reason)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, ModulaSpacing.sm)
+                .accessibilityElement(children: .combine)
+            }
         }
-        .modulaSoftScrollEdge()
         .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.unavailable")
     }
 }
@@ -26,6 +37,9 @@ struct SettingsDestinationHost: View {
 
     var body: some View {
         destination
+            // One opaque canvas for every destination, Form/List included;
+            // pages already on SettingsScrollCanvas just get the same colour twice.
+            .settingsFlowPage()
             .modulaSoftScrollEdge()
             // Forms/Lists: the shell metrics once -- dock, tab capsule,
             // acting pill and optical clearance at the live text size.
@@ -153,11 +167,10 @@ struct NotificationSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Notifications",
-                    subtitle: "Push authorization and category delivery.",
-                    symbol: "bell"
-                )
+                    subtitle: "Push permission, what reaches you, and when it stays quiet.",
+                    symbol: "bell", showsTitle: false)
                 NotificationStackGraphic()
-                SettingsGroup(title: "Categories") {
+                SettingsGroup(title: "Delivery") {
                     VStack(spacing: 0) {
                         SettingsNavigationRow(title: "Push", subtitle: "Permission, categories and quiet hours", symbol: "iphone.radiowaves.left.and.right") {
                             app.navigation.open(.settings(.notifications(.push)))
@@ -266,7 +279,7 @@ struct AppLockSettingsView: View {
             
                 }
             }
-            SettingsGroup(title: "Require Lock") {
+            SettingsGroup(title: "Require lock", subtitle: "How soon Modula asks again after you leave it.") {
                 SettingsToggleCard {
                     ForEach(AppLockInterval.allCases, id: \.self) { interval in
                         Button {
@@ -286,9 +299,9 @@ struct AppLockSettingsView: View {
             
                 }
             }
-            SettingsGroup(title: "") {
+            SettingsGroup(title: "Passcode and Face ID") {
                 SettingsToggleCard {
-                    Button("Change Passcode") { showsChange = true }
+                    Button("Change passcode") { showsChange = true }
                     Toggle("Use \(lock.biometricAvailability.kind.title)", isOn: Binding(
                         get: { lock.settings.biometricsEnabled },
                         set: { lock.setBiometricsEnabled($0) }
@@ -313,6 +326,7 @@ struct AppLockSettingsView: View {
         }
         .modulaSoftScrollEdge()
         .navigationTitle("App Lock")
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsSetup) {
             Group {
                 NavigationStack {
@@ -351,7 +365,7 @@ struct BiometricsSettingsView: View {
     var body: some View {
         let availability = app.appLock.biometricAvailability
         SettingsScrollCanvas {
-            SettingsGroup(title: "") {
+            SettingsGroup(title: "On this iPhone") {
                 SettingsToggleCard {
                     LabeledContent("Status", value: availability.explanation)
                     Toggle("Unlock with \(availability.kind.title)", isOn: Binding(
@@ -366,6 +380,7 @@ struct BiometricsSettingsView: View {
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Face ID & Biometrics")
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.privacy-security.biometrics")
     }
 }
@@ -468,8 +483,7 @@ struct ModuleSettingsHost: View {
                     subtitle: ModuleLibraryTaxonomy.countLine(
                         loaded: app.catalogue.loaded, failed: app.catalogue.error != nil,
                         count: installedProducts.count),
-                    symbol: "shippingbox"
-                )
+                    symbol: "shippingbox", showsTitle: false)
                 SettingsGroup(title: "Manage") {
                     VStack(spacing: 0) {
                         SettingsNavigationRow(title: "Library", subtitle: "Yours, and what is included with Modula", symbol: "square.stack") {
@@ -661,6 +675,7 @@ private struct ModuleInstalledList: View {
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Library")
+        .navigationBarTitleDisplayMode(.inline)
         .task { if !app.catalogue.loaded { await app.catalogue.load() } }
     }
 
@@ -701,10 +716,14 @@ private struct ModuleUpdatesList: View {
                     Button("Try again") { Task { await app.catalogue.load() } }
                 }
             } else if offered.isEmpty {
-                Text(app.catalogue.installedIDs.isEmpty
-                     ? "Nothing is installed for this identity, so there is nothing to update."
-                     : "No newer versions are being offered. Your versions stay as they are.")
-                    .foregroundStyle(.secondary)
+                SettingsGroup(title: "Updates offered") {
+                    Text(app.catalogue.installedIDs.isEmpty
+                         ? "Nothing is installed for this identity, so there is nothing to update."
+                         : "No newer versions are being offered. Your versions stay as they are.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, ModulaSpacing.sm)
+                }
             } else {
                 SettingsGroup(title: "Updates offered") {
                     ForEach(offered) { product in
@@ -723,6 +742,7 @@ private struct ModuleUpdatesList: View {
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Updates offered")
+        .navigationBarTitleDisplayMode(.inline)
         .task { if !app.catalogue.loaded { await app.catalogue.load() } }
     }
 }
@@ -784,6 +804,7 @@ private struct ModulePermissionsOverview: View {
         }
         .modulaSoftScrollEdge()
         .navigationTitle("What they can access")
+        .navigationBarTitleDisplayMode(.inline)
         .task { if !app.catalogue.loaded { await app.catalogue.load() } }
     }
 }
@@ -1001,27 +1022,50 @@ private struct InstalledModuleSettings: View {
                 }
                 .font(.subheadline)
             case .permissions:
-                ModulePermissionsDetail(moduleID: moduleID)
+                SettingsGroup(title: "Access") {
+                    ModulePermissionsDetail(moduleID: moduleID)
+                        .padding(.vertical, ModulaSpacing.sm)
+                }
             case .data:
-                Text("Data this product stores in your account is not removed when you clear the cache on this iPhone. Removing the product from its page asks whether to keep or delete its data, where the server offers that choice.")
-                    .foregroundStyle(.secondary)
-                Button("Open the product page") {
-                    app.navigation.open(.productHub(.module(moduleID, .overview)))
+                SettingsGroup(title: "Its data", subtitle: "Clearing the cache on this iPhone never removes data this product stores in your account.") {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                        Text("Removing the product from its page asks whether to keep or delete its data, where the server offers that choice.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SettingsNavigationRow(title: "Product page", subtitle: "Removing it, and the data choice", symbol: "square.grid.2x2") {
+                            app.navigation.open(.productHub(.module(moduleID, .overview)))
+                        }
+                    }
+                    .padding(.vertical, ModulaSpacing.xs)
                 }
             case .updates:
-                LabeledContent("Your version", value: installed ? (yourVersion ?? "Version unknown") : "Not installed")
-                LabeledContent("Latest offered", value: product?.latestVersion ?? "Not published")
-                Text("Staying is a real choice. Versions, including going back, live on the product page.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Button("See versions") {
-                    app.navigation.open(.productHub(.module(moduleID, .versionHistory)))
+                SettingsGroup(title: "Versions", subtitle: "Staying is a real choice. Your version stays yours until you choose another.") {
+                    VStack(spacing: 0) {
+                        SettingsToggleCard {
+                            LabeledContent("Your version", value: installed ? (yourVersion ?? "Version unknown") : "Not installed")
+                            LabeledContent("Latest offered", value: product?.latestVersion ?? "Not published")
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "See versions", subtitle: "What changed, and going back", symbol: "clock.arrow.circlepath") {
+                            app.navigation.open(.productHub(.module(moduleID, .versionHistory)))
+                        }
+                    }
                 }
             case .diagnostics:
-                LabeledContent("Identifier", value: moduleID)
-                LabeledContent("Runtime", value: manifest?.runtime ?? "—")
-                LabeledContent("Bridge", value: ModuleRuntimeController.bridgeVersion)
+                SettingsGroup(title: "Technical details") {
+                    SettingsToggleCard {
+                        LabeledContent("Identifier", value: moduleID)
+                        LabeledContent("Runtime", value: manifest?.runtime ?? "—")
+                        LabeledContent("Bridge", value: ModuleRuntimeController.bridgeVersion)
+                    }
+                }
             case .about:
-                Text(product?.displayDescription ?? manifest?.name ?? "No description was published.")
+                SettingsGroup(title: "About this product") {
+                    Text(product?.displayDescription ?? manifest?.name ?? "No description was published.")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, ModulaSpacing.sm)
+                }
             }
         }
         .modulaSoftScrollEdge()
@@ -1029,6 +1073,7 @@ private struct InstalledModuleSettings: View {
         .navigationTitle(section == .general
                          ? (product?.name ?? manifest?.name ?? "Module")
                          : settingsDisplayTitle(section.rawValue))
+        .navigationBarTitleDisplayMode(.inline)
         .task { if !app.catalogue.loaded { await app.catalogue.load() } }
     }
 }
@@ -1050,8 +1095,7 @@ struct DataStorageHost: View {
                 SettingsHeroBanner(
                     title: "Data & Storage",
                     subtitle: "Measured usage, cache, and your data export.",
-                    symbol: "internaldrive"
-                )
+                    symbol: "internaldrive", showsTitle: false)
                 SettingsGroup(title: "On this device") {
                     VStack(spacing: 0) {
                         SettingsNavigationRow(title: "Storage", subtitle: "Measured local usage", symbol: "externaldrive") {
@@ -1099,7 +1143,7 @@ struct DataStorageHost: View {
             .task { usage = await Task.detached(priority: .utility) { StorageUsageSnapshot.measure() }.value }
         case .cache:
             SettingsScrollCanvas {
-                SettingsGroup(title: "") {
+                SettingsGroup(title: "Rebuildable cache", subtitle: "Images and temporary files download again when they are needed.") {
                     SettingsToggleCard {
                         Text("Clears cached network responses only. Account sessions, drafts and offline module data are kept.")
                         .foregroundStyle(.secondary)
@@ -1132,6 +1176,7 @@ struct DataStorageHost: View {
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Cache")
+            .navigationBarTitleDisplayMode(.inline)
         case .downloads:
             MediaDownloadsView()
         case .export:
@@ -1286,7 +1331,7 @@ private struct PackageStorageDownloadsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Storage & Downloads", subtitle: "Measured optional content on this device.", symbol: "square.stack.3d.up")
+            SettingsHeroBanner(title: "Storage & Downloads", subtitle: "Measured optional content on this device.", symbol: "square.stack.3d.up", showsTitle: false)
             ShellSceneImage(scene: .storageCloud)
                 .scaledToFit()
                 .frame(height: 120)
@@ -1493,24 +1538,33 @@ struct AccessibilitySettingsHost: View {
 }
                 }
             case .contrast:
-                SettingsGroup(title: "", subtitle: "Increase Contrast in iOS Settings is respected. Appearance › Contrast & Transparency can raise contrast further without disabling system settings.") {
+                SettingsGroup(title: "What iOS is set to", subtitle: "Increase Contrast in iOS Settings is respected. Appearance can raise contrast further without disabling system settings.") {
     SettingsToggleCard {
         LabeledContent("System contrast", value: contrast == .increased ? "Increased" : "Standard")
         LabeledContent("Reduce Transparency", value: reduceTransparency ? "On" : "Off")
-                
     }
 }
+                SettingsGroup(title: "In Modula") {
+                    SettingsNavigationRow(title: "Contrast & Transparency", subtitle: "Stronger contrast and calmer glass", symbol: "circle.lefthalf.filled") {
+                        app.navigation.open(.settings(.appearance(.contrastTransparency)))
+                    }
+                }
             case .motion:
-                SettingsGroup(title: "", subtitle: "Modula never overrides Reduce Motion. Motion Personality only applies when the system allows motion; otherwise animations become simple fades.") {
+                SettingsGroup(title: "What iOS is set to", subtitle: "Modula never overrides Reduce Motion. Motion personality only applies when the system allows motion; otherwise animations become simple fades.") {
     SettingsToggleCard {
         LabeledContent("Reduce Motion", value: reduceMotion ? "On" : "Off")
-                
     }
 }
+                SettingsGroup(title: "In Modula") {
+                    SettingsNavigationRow(title: "Motion", subtitle: "Personality and effects, when iOS allows motion", symbol: "figure.walk.motion") {
+                        app.navigation.open(.settings(.appearance(.motion)))
+                    }
+                }
             }
         }
         .modulaSoftScrollEdge()
         .navigationTitle(route == .root ? "Accessibility" : settingsDisplayTitle(route.rawValue))
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.accessibility")
     }
 }
@@ -1525,44 +1579,93 @@ struct FeatureSettingsHost: View {
             case .experimental: FeatureFlagRegistry.experimentalVisible
             }
         }()
-        List(flags) { flag in
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(flag.title).font(.headline)
-                    Spacer()
-                    Text(flag.enabled ? "On" : "Off").foregroundStyle(.secondary)
+        SettingsScrollCanvas {
+            SettingsGroup(
+                title: route == .experimental ? "Experiments in this build" : "On in this build",
+                subtitle: "A read-only list of what this build actually includes. There are no switches here because these are decided when the app is built, not on this iPhone."
+            ) {
+                if flags.isEmpty {
+                    Text("Nothing is listed for this build.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .padding(.vertical, ModulaSpacing.sm)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(flags.enumerated()), id: \.element.id) { index, flag in
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: flag.enabled ? "checkmark.circle.fill" : "circle.dashed")
+                                    .foregroundStyle(flag.enabled ? AnyShapeStyle(Color(uiColor: .systemGreen)) : AnyShapeStyle(.secondary))
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Text(flag.title).font(.body.weight(.medium))
+                                        Spacer(minLength: 8)
+                                        Text(flag.enabled ? "On" : "Off")
+                                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    }
+                                    Text(flag.detail).font(.footnote).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.vertical, ModulaSpacing.xs)
+                            .frame(minHeight: 52)
+                            .accessibilityElement(children: .combine)
+                            if index < flags.count - 1 { SettingsDivider() }
+                        }
+                    }
                 }
-                Text(flag.detail).font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .modulaSoftScrollEdge()
         .navigationTitle(route == .experimental ? "Experimental" : "Features")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.features")
     }
 }
 
 struct UpdateSettingsHost: View {
     let route: UpdateSettingsRoute
+    @Environment(AppEnvironment.self) private var app
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "") {
-
-            switch route {
-            case .root, .channel, .stable:
-                LabeledContent("Distribution", value: channelTitle)
-                Text("Production iOS builds follow the App Store release channel. This client cannot switch or downgrade the installed binary.")
-                    .foregroundStyle(.secondary)
-            case .unstable:
-                Text("Unstable channels are meaningful for internal and TestFlight builds only.")
-                    .foregroundStyle(.secondary)
-            case .versionLock:
-                Text("Version Lock applies to modules, not to the Modula app itself. App updates are managed by the App Store.")
-                    .foregroundStyle(.secondary)
-            }
+            SettingsGroup(title: "The Modula app", subtitle: "App updates are managed by the App Store. Modula cannot switch or downgrade the installed app from here.") {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    SettingsToggleCard {
+                        LabeledContent("Distribution", value: channelTitle)
+                        LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                        LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
                     }
+                    switch route {
+                    case .root, .channel, .stable:
+                        Text("Production builds follow the App Store release channel.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    case .unstable:
+                        Text("Unstable channels are for internal and TestFlight builds only, so there is no channel to join here.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    case .versionLock:
+                        Text("Keeping a version applies to modules, not to the Modula app itself.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, ModulaSpacing.xs)
+            }
+            // The real choice lives with modules: offered, never imposed.
+            SettingsGroup(title: "Your modules", subtitle: "Your version stays yours. Updates are offered, and you can always go back.") {
+                VStack(spacing: 0) {
+                    SettingsNavigationRow(title: "Updates offered", subtitle: "Newer versions, when there are any", symbol: "arrow.triangle.2.circlepath") {
+                        app.navigation.open(.settings(.modules(.updates)))
+                    }
+                    SettingsDivider()
+                    SettingsNavigationRow(title: "Library", subtitle: "Yours, and what is included with Modula", symbol: "square.stack") {
+                        app.navigation.open(.settings(.modules(.installed)))
+                    }
+                }
+            }
         }
-        .modulaSoftScrollEdge()
         .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.updates")
     }
 
     private var title: String {
@@ -1591,29 +1694,51 @@ struct DeveloperSettingsHost: View {
         #if DEBUG
         switch route {
         case .root:
+            // Internal only (#if DEBUG above), and said so on the page:
+            // previews and diagnostics never sit unlabelled among the
+            // settings a person uses every day.
             SettingsScrollCanvas {
-                SettingsGroup(title: "") {
+                SettingsAPIFootnote(text: "Internal build only. Everything below is a developer preview or diagnostic — fixtures here are never your content, and none of it appears in a release build.")
+                SettingsGroup(title: "Experiments in this build") {
                     SettingsToggleCard {
                         CommunityDeveloperEntry()
-                                        CollectionDraftSyncDeveloperEntry()
-                                        Button("Module Studio") { app.navigation.open(.developer(.studio)) }
-                        .accessibilityIdentifier("developer.settings.studio")
-                                        Button("Call Screens") { app.navigation.open(.developer(.callScreens)) }
-                        .accessibilityIdentifier("developer.settings.callScreens")
-                                        Button("Board") { app.navigation.open(.board) }
-                        Button("Runtime") { app.navigation.open(.settings(.developer(.runtime))) }
-                        Button("Modules") { app.navigation.open(.settings(.developer(.modules))) }
-                        Button("Network") { app.navigation.open(.settings(.developer(.network))) }
-                        Button("Feature Flags") { app.navigation.open(.settings(.developer(.featureFlags))) }
-                        Button("Environment") { app.navigation.open(.settings(.developer(.environment))) }
-                        Button("Components") { app.navigation.open(.settings(.developer(.components))) }
-                        Button("Diagnostics") { app.navigation.open(.settings(.developer(.diagnostics))) }
-                        Button("Local Intelligence") { app.navigation.open(.settings(.developer(.intelligence))) }
+                        CollectionDraftSyncDeveloperEntry()
+                    }
+                }
+                SettingsGroup(title: "Previews", subtitle: "Component and screen labs with fixture content.") {
+                    VStack(spacing: 0) {
+                        SettingsNavigationRow(title: "Components", subtitle: "Interaction and content catalogues", symbol: "square.grid.3x3") { app.navigation.open(.settings(.developer(.components))) }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Call Screens", subtitle: "Call screen previews", symbol: "phone") { app.navigation.open(.developer(.callScreens)) }
+                            .accessibilityIdentifier("developer.settings.callScreens")
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Module Studio", subtitle: "Developer module tools", symbol: "hammer") { app.navigation.open(.developer(.studio)) }
+                            .accessibilityIdentifier("developer.settings.studio")
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Board", subtitle: "The real Board", symbol: "square.grid.2x2") { app.navigation.open(.board) }
+                    }
+                }
+                SettingsGroup(title: "Diagnostics") {
+                    VStack(spacing: 0) {
+                        SettingsNavigationRow(title: "Runtime", subtitle: "Runtime diagnostics", symbol: "gauge") { app.navigation.open(.settings(.developer(.runtime))) }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Diagnostics", subtitle: "The same runtime diagnostics", symbol: "stethoscope") { app.navigation.open(.settings(.developer(.diagnostics))) }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Local Intelligence", subtitle: "On-device intelligence diagnostics", symbol: "brain") { app.navigation.open(.settings(.developer(.intelligence))) }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Modules", subtitle: "Bundled manifests", symbol: "shippingbox") { app.navigation.open(.settings(.developer(.modules))) }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Feature Flags", subtitle: "What this build includes", symbol: "flag") { app.navigation.open(.settings(.developer(.featureFlags))) }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Network", subtitle: "API host — tokens are never shown", symbol: "network") { app.navigation.open(.settings(.developer(.network))) }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Environment", subtitle: "Bundle, version and build", symbol: "info.circle") { app.navigation.open(.settings(.developer(.environment))) }
                     }
                 }
             }
-            .modulaSoftScrollEdge()
             .navigationTitle("Developer")
+            .navigationBarTitleDisplayMode(.inline)
+            .accessibilityIdentifier("settings.developer")
         case .runtime, .diagnostics:
             RuntimeDiagnosticsView()
         case .intelligence:
@@ -1633,14 +1758,28 @@ struct DeveloperSettingsHost: View {
         case .nodusSearch:
             NodusSearchSettingsView()
         case .modules:
-            List(app.runtime.manifests, id: \.id) { manifest in
-                LabeledContent(manifest.name, value: manifest.version)
+            SettingsScrollCanvas {
+                SettingsGroup(title: "Bundled manifests", subtitle: "Code that ships inside this build. This is not your library — nothing here is installed by you.") {
+                    if app.runtime.manifests.isEmpty {
+                        Text("No bundled manifests in this build.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .padding(.vertical, ModulaSpacing.sm)
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(Array(app.runtime.manifests.enumerated()), id: \.element.id) { index, manifest in
+                                LabeledContent(manifest.name, value: manifest.version)
+                                    .frame(minHeight: 52)
+                                if index < app.runtime.manifests.count - 1 { SettingsDivider() }
+                            }
+                        }
+                    }
+                }
             }
-            .modulaSoftScrollEdge()
             .navigationTitle("Developer Modules")
+            .navigationBarTitleDisplayMode(.inline)
         case .network:
             SettingsScrollCanvas {
-                SettingsGroup(title: "") {
+                SettingsGroup(title: "This build connects to") {
                     SettingsToggleCard {
                         LabeledContent("API host", value: apiHost)
                         Text("Tokens are never shown here.")
@@ -1650,11 +1789,12 @@ struct DeveloperSettingsHost: View {
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Network")
+            .navigationBarTitleDisplayMode(.inline)
         case .featureFlags:
             FeatureSettingsHost(route: .root)
         case .environment:
             SettingsScrollCanvas {
-                SettingsGroup(title: "") {
+                SettingsGroup(title: "This build") {
                     SettingsToggleCard {
                         LabeledContent("Bundle", value: Bundle.main.bundleIdentifier ?? "—")
                         LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
@@ -1664,6 +1804,7 @@ struct DeveloperSettingsHost: View {
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Environment")
+            .navigationBarTitleDisplayMode(.inline)
         case .components:
             ComponentCatalogView()
         }
@@ -1714,32 +1855,40 @@ struct AboutSettingsHost: View {
                 if route == .root {
                     AboutPerformanceSection()
                     SettingsGroup(title: "Legal", subtitle: "The Privacy Policy explains what Modula stores and why; the Terms explain the rules for using it. Both open inside the app.") {
-    SettingsToggleCard {
-        Button { app.navigation.open(.settings(.about(.privacy))) } label: { Label("Privacy Policy", systemImage: "hand.raised") }
-        Button { app.navigation.open(.settings(.about(.terms))) } label: { Label("Terms of Service", systemImage: "doc.text") }
-        Button { app.navigation.open(.settings(.about(.licenses))) } label: { Label("Open-source licenses", systemImage: "doc.plaintext") }
-                    
+    VStack(spacing: 0) {
+        SettingsNavigationRow(title: "Privacy Policy", subtitle: "What Modula stores, and why", symbol: "hand.raised") { app.navigation.open(.settings(.about(.privacy))) }
+        SettingsDivider()
+        SettingsNavigationRow(title: "Terms of Service", subtitle: "The rules for using Modula", symbol: "doc.text") { app.navigation.open(.settings(.about(.terms))) }
+        SettingsDivider()
+        SettingsNavigationRow(title: "Open-source licences", subtitle: "Components Modula is built with", symbol: "doc.plaintext") { app.navigation.open(.settings(.about(.licenses))) }
     }
 }
                     .foregroundStyle(.primary)
                     SettingsGroup(title: "Service", subtitle: "Status shows live health from Modula’s servers, so you can tell whether a problem is on our side.") {
-    SettingsToggleCard {
-        Button { app.navigation.open(.settings(.help(.status))) } label: { Label("Service Status", systemImage: "waveform.path.ecg") }
-        Button { app.navigation.open(.settings(.whatsNew(.root))) } label: { Label("What’s New", systemImage: "sparkles") }
-        Button { app.navigation.open(.settings(.help(.root))) } label: { Label("Help & Support", systemImage: "questionmark.circle") }
-                    
+    VStack(spacing: 0) {
+        SettingsNavigationRow(title: "Service Status", subtitle: "Live health from Modula’s servers", symbol: "waveform.path.ecg") { app.navigation.open(.settings(.help(.status))) }
+        SettingsDivider()
+        SettingsNavigationRow(title: "What’s New", subtitle: "What changed, honestly", symbol: "sparkles") { app.navigation.open(.settings(.whatsNew(.root))) }
+        SettingsDivider()
+        SettingsNavigationRow(title: "Help & Support", subtitle: "Guides and contact", symbol: "questionmark.circle") { app.navigation.open(.settings(.help(.root))) }
     }
 }
                     .foregroundStyle(.primary)
                 }
             case .licenses:
-                Text("React Native, Hermes and CocoaPods components ship under their upstream licenses in the iOS workspace. Application source is Modula.")
+                SettingsGroup(title: "Open-source licences", subtitle: "Full licence texts ship with the components themselves in the iOS workspace.") {
+                    Text("React Native, Hermes and CocoaPods components are used under their upstream licences. The Modula application itself is Modula’s own source.")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, ModulaSpacing.sm)
+                }
             case .privacy, .terms:
                 EmptyView() // Rendered by LegalDocumentView above.
             }
         }
         .modulaSoftScrollEdge()
-        .navigationTitle(route == .root ? "About" : settingsDisplayTitle(route.rawValue))
+        .navigationTitle(route == .root ? "About" : route == .licenses ? "Licences" : settingsDisplayTitle(route.rawValue))
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.about")
     }
 }
@@ -1788,36 +1937,23 @@ struct ModulaStorageOverview: View {
     private func fmt(_ v: Int64) -> String { ByteCountFormatter.string(fromByteCount: v, countStyle: .file) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-                if let usage {
-                    ringCard(usage)
-                } else {
-                    ProgressView("Measuring storage…")
-                        .frame(maxWidth: .infinity, minHeight: 200)
-                        .modulaGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: false)
-                }
-                premiumCard
-                quickActions
+        // The shared Settings canvas, not a private ScrollView with its own
+        // spacing and a 40 pt bottom that slid under the shell chrome. The
+        // navigation bar already says Storage, so the page starts with the
+        // measured ring instead of saying it again.
+        SettingsScrollCanvas {
+            if let usage {
+                ringCard(usage)
+            } else {
+                ProgressView("Measuring storage…")
+                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: false)
             }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.bottom, 40)
+            if PremiumFeatureFlags.premiumEnabled() { premiumCard }
+            quickActions
         }
-        .modulaCanvas()
-        .modulaSoftScrollEdge()
         .refreshable { await refresh() }
         .onAppear { appeared = true }
-    }
-
-    private var header: some View {
-        ModulaPageTitle(title: "Storage", subtitle: "More room for what matters.", spacing: 4) {
-            Image("SceneStorageCloud")
-                .resizable().scaledToFit()
-                .frame(width: 130, height: 100)
-                .accessibilityHidden(true)
-        }
-        .padding(.top, 8)
     }
 
     private func ringCard(_ u: StorageUsageSnapshot) -> some View {
@@ -1885,8 +2021,8 @@ struct ModulaStorageOverview: View {
                 Image("SceneStorageCloud").resizable().scaledToFit().frame(width: 72).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("MODULA PREMIUM").font(.caption2.weight(.bold)).foregroundStyle(app.appearance.liveAccent)
-                    Text("More room. More freedom.").font(.headline)
-                    Text("Horizon adds unlimited modules and exclusive scenes.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("Premium, honestly labelled.").font(.headline)
+                    Text("What is live today and what is only planned — no storage is added here.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").foregroundStyle(.tertiary)
@@ -1901,7 +2037,7 @@ struct ModulaStorageOverview: View {
 
     private var quickActions: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Manage space").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text("Manage space").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.8)).textCase(.uppercase).padding(.leading, 14).accessibilityAddTraits(.isHeader)
             action("Clear cache", "Free cached images and responses", "sparkles", .green) { app.navigation.open(.settings(.dataStorage(.cache))) }
             action("Downloads", "Media saved for offline", "arrow.down.circle.fill", .blue) { app.navigation.open(.settings(.dataStorage(.downloads))) }
             action("Packages & runtimes", "Optional module content", "square.stack.3d.up.fill", .purple) { app.navigation.open(.settings(.dataStorage(.packages))) }
@@ -1947,7 +2083,10 @@ private struct AboutPerformanceSection: View {
     @AppStorage(ModulaGlassSettings.glassBubblesKey) private var glassBubbles = false
 
     var body: some View {
-        Section {
+        // Was a bare `Section` inside the scroll canvas, so it drew with no
+        // card, no insets and system header styling among glass groups.
+        SettingsGroup(title: "Performance", subtitle: "Timings are measured on this device on the last launch, from process start, and stay on your phone.") {
+          SettingsToggleCard {
             #if DEBUG
             LabeledContent("Build type", value: "Debug (slower)")
             #else
@@ -1998,8 +2137,7 @@ private struct AboutPerformanceSection: View {
             .task {
                 imageCacheBytes = await Task.detached(priority: .utility) { ModulaImageDiskCache.byteCount() }.value
             }
-        } header: { Text("Performance") } footer: {
-            Text("Timings are measured on this device on the last launch, from process start, and stay on your phone.")
+          }
         }
     }
 
@@ -2064,12 +2202,14 @@ struct SettingsRecentsCard: View {
                         Text("Recently opened")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.isHeader)
                         Spacer()
                         Button("Clear") {
                             SettingsRecents.clear()
                             withAnimation(reduceMotion ? nil : .snappy) { recents = [] }
                         }
                         .font(.footnote.weight(.semibold))
+                        .frame(minHeight: 44)
                         .accessibilityIdentifier("settings.recents.clear")
                     }
                     .padding(.horizontal, 4)
@@ -2522,15 +2662,18 @@ private struct DeviceSettingsRestorePreview: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(plan.items) { item in
-                        LabeledContent(item.title, value: item.value.display)
+            SettingsScrollCanvas {
+                SettingsGroup(
+                    title: plan.exportedAt.map { "Exported \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "In this file",
+                    subtitle: "Only these \(plan.items.count) device preferences change. Your account, messages, posts, locks and privacy protections aren’t in the file and aren’t touched."
+                ) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
+                            LabeledContent(item.title, value: item.value.display)
+                                .frame(minHeight: 52)
+                            if index < plan.items.count - 1 { SettingsDivider() }
+                        }
                     }
-                } header: {
-                    Text(plan.exportedAt.map { "Exported \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "In this file")
-                } footer: {
-                    Text("Only these \(plan.items.count) device preferences change. Your account, messages, posts, locks and privacy protections aren’t in the file and aren’t touched.")
                 }
             }
             .navigationTitle("Restore Device Settings")

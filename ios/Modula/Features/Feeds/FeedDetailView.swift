@@ -345,7 +345,7 @@ struct FeedItemRow: View {
         case .post(let post):
             PostCard(
                 post: post,
-                isOwnPost: post.author?.id == app.auth.account?.accountId,
+                ownership: app.postOwnership(for: post),
                 onOpenPost: { openPost(post) },
                 onOpenAuthor: { openAuthor(post) },
                 onLike: {

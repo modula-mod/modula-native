@@ -387,36 +387,18 @@ struct ModulaGlowRing: View {
 
 // MARK: Animated counter
 
-/// Counts up from 0 to `value` on first appearance (digits roll via numericText),
-/// then rolls to new values on change. Shows the final value under Reduce Motion.
+/// A count, exactly. This used to count up from 0 on every
+/// appearance, so a screen filmed 2026-12-14 showed 1 / 1 / 1 on its
+/// way to 18 posts, 1 follower and 13 following -- wrong numbers,
+/// presented as facts, on every tab transition. No count-up, no
+/// rolling digits, no placeholder: the real value, or nothing.
 struct ModulaCountUpText: View {
     var value: Int
     var format: (Int) -> String
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @State private var shown: Int?
 
     var body: some View {
-        let reduce = ModulaEffectGate.reduceMotion(systemReduceMotion)
-        let current = reduce ? value : (shown ?? 0)
-        Text(format(current))
+        Text(format(value))
             .monospacedDigit()
-            .contentTransition(.numericText(value: Double(current)))
-            .task(id: value) {
-                guard !reduce else { return }
-                let start = shown ?? 0
-                guard start != value else { shown = value; return }
-                let steps = min(max(abs(value - start), 1), 18)
-                for step in 1...steps {
-                    let t = Double(step) / Double(steps)
-                    let eased = 1 - pow(1 - t, 3)
-                    withAnimation(.snappy(duration: 0.12)) {
-                        shown = start + Int((Double(value - start) * eased).rounded())
-                    }
-                    try? await Task.sleep(for: .milliseconds(40))
-                    if Task.isCancelled { return }
-                }
-                shown = value
-            }
     }
 }
 

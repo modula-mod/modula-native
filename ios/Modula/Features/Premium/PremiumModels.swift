@@ -298,7 +298,7 @@ enum PremiumPlan: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
 
     /// Why Horizon is recommended — the recommendation always says why (default effect, honestly used).
     var recommendationReason: String? {
-        self == .recommended ? "Recommended: In-Mail, counted activity insights and unlimited modules cover what most people upgrade for." : nil
+        self == .recommended ? "The planned middle plan. Planned benefits are labelled planned; nothing here is on sale." : nil
     }
 
     var isPaid: Bool { self != .core }
@@ -427,6 +427,21 @@ enum PremiumPricing {
     }
 }
 
+/// The only price a Premium page may show. Placeholder catalogue figures
+/// above are development data and must never reach a person: a paid plan
+/// shows Apple's own localised Sandbox price when GreenField has supplied
+/// a confirmed product, and otherwise says plainly that it is not on sale.
+/// There is deliberately no derived saving, "was" price or per-month maths.
+enum PremiumDisplayPrice {
+    static let note = "Premium is in development and not on sale. If an Apple Sandbox product is configured, Apple supplies its price; Sandbox never charges you. Planned benefits are labelled planned until they are live."
+
+    static func line(plan: PremiumPlan, billing: PremiumBilling, applePrice: String?) -> String {
+        guard plan.isPaid else { return "Free" }
+        guard let applePrice, !applePrice.isEmpty else { return "Not on sale yet" }
+        return "\(applePrice) per \(billing == .monthly ? "month" : "year") · Sandbox"
+    }
+}
+
 // MARK: Features and gating
 
 /// New premium capabilities only. Existing free features are deliberately *not* listed: Premium never
@@ -470,6 +485,21 @@ enum PremiumFeature: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .teamSeats: "Team seats"
         }
     }
+
+    /// What is real today, audited against the app rather than the plan
+    /// catalogue. Only the membership mark is gated by a GreenField
+    /// membership in the client; In-Mail and counted activity exist, but
+    /// their Premium allowances and visitor tracking do not.
+    var availability: String {
+        switch self {
+        case .badge: "Live when GreenField confirms a paid membership."
+        case .inMail: "In-Mail is live; a Premium allowance is not yet."
+        case .profileVisitors: "Counted activity is live; identity visitors are not tracked."
+        default: "Planned — not included yet."
+        }
+    }
+
+    var isLiveBenefit: Bool { self == .badge }
 }
 
 enum PremiumGateDecision: Equatable, Sendable {
@@ -641,7 +671,7 @@ struct PremiumFAQItem: Identifiable, Hashable, Sendable {
 }
 
 enum PremiumCatalog {
-    static let positioning = "Your profile, with more power behind it: more reach, more room and more expression."
+    static let positioning = "Benefits first, sale later. Your identity stays complete on Core while Premium is being built."
     /// Shown on every Premium surface. Membership and verification are different things.
     static let membershipDisclaimer = "Modula Premium is a paid membership. It does not verify identity."
 
@@ -661,10 +691,10 @@ enum PremiumCatalog {
         .init(question: "Will anything free get worse?", answer: "No. Everything in Modula Core today stays free. Premium only adds new things."),
         .init(question: "Does the premium mark mean I’m verified?", answer: "No. The mark shows a paid membership. Verification is separate, free, and can never be bought."),
         .init(question: "What happens if I cancel or downgrade?", answer: "You keep your plan until the end of the period. Nothing is deleted: outfits, characters and scenes you claimed stay yours, and data over a limit becomes read-only, never removed."),
-        .init(question: "How do I cancel?", answer: "Two taps: Settings → Modula Premium → Manage → Cancel. No questions you can’t skip."),
-        .init(question: "Will I be reminded before I’m charged?", answer: "Yes — before any trial ends and before every annual renewal."),
+        .init(question: "How would I cancel?", answer: "Apple manages subscriptions. Manage opens Apple’s subscription controls for a confirmed membership; there is no retention maze."),
+        .init(question: "Is Premium on sale?", answer: "No. Benefits are being built first. Anything planned is labelled planned, and a Sandbox test is not a purchase."),
         .init(question: "Can I hide the badge?", answer: "Yes. Hiding the mark never removes any features."),
-        .init(question: "Are these the final prices?", answer: "No. Prices shown are placeholders while plans are being finalised."),
+        .init(question: "What does it cost?", answer: "Premium is not on sale, so there is no price to show. A configured Apple Sandbox product shows Apple’s own price and never charges you."),
     ]
 }
 

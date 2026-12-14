@@ -59,15 +59,16 @@ enum PDFCarouselMath {
         "\(url.standardizedFileURL.path)#\(page)@\(quality.rawValue):\(Int(pixelWidth))"
     }
 
-    /// Trailing/leading peek so the next (and previous) page is actually visible.
-    /// `containerRelativeFrame(.horizontal)` ignores contentMargins, so pages must be
-    /// narrower than the carousel or the side-page strip never paints.
-    static let sidePeek: CGFloat = 44
     static let pageSpacing: CGFloat = 10
 
-    static func pageWidth(containerWidth: CGFloat, peek: CGFloat = sidePeek) -> CGFloat {
-        let available = containerWidth - (peek * 2)
-        return min(max(available, min(containerWidth, 220)), containerWidth)
+    /// One page, whole, at the carousel's width. The old 44 pt peek on
+    /// both sides, with no content margins to centre a page and a 3D
+    /// rotation on anything not at rest, filmed 2026-12-14 as pages
+    /// with their sides cut off ("antee" for Plantee), a duplicate
+    /// strip of the next page, and the file name clipped to
+    /// "tee Innovations.pdf". A document page is read, not peeked at.
+    static func pageWidth(containerWidth: CGFloat) -> CGFloat {
+        max(containerWidth, 0)
     }
 }
 
@@ -226,17 +227,6 @@ struct ModulaPDFInlineCarousel: View {
                             PDFInlinePageView(url: fileURL, page: index)
                                 .frame(width: pageWidth)
                                 .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-                                    content
-                                        .scaleEffect(reduceMotion || phase.isIdentity ? 1 : 0.92)
-                                        .rotation3DEffect(
-                                            .degrees(reduceMotion ? 0 : phase.value * 8),
-                                            axis: (x: 0, y: 1, z: 0),
-                                            perspective: 0.7
-                                        )
-                                        .offset(x: reduceMotion ? 0 : phase.value * -14)
-                                        .opacity(phase.isIdentity ? 1 : 0.82)
-                                }
                                 .contentShape(Rectangle())
                                 .onTapGesture { onOpen(index) }
                                 .accessibilityElement(children: .ignore)
@@ -340,7 +330,12 @@ struct ModulaPDFInlineCarousel: View {
             }
             Text(attachment.displayName)
                 .font(.subheadline.weight(.semibold))
-                .lineLimit(2)
+                // The whole name where it fits, and the start of it
+                // where it does not -- never a clipped tail.
+                .lineLimit(3)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text(coverDetail)
                 .font(.caption)
                 .foregroundStyle(frameless ? Color.secondary : .white.opacity(0.82))
@@ -502,6 +497,7 @@ struct PDFInlinePageView: View {
     let page: Int
     @State private var image: UIImage?
     @State private var isSharp = false
+    @State private var failed = false
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -518,6 +514,19 @@ struct PDFInlinePageView: View {
                         .padding(.vertical, 28)
                         .padding(.horizontal, 6)
                         .transition(.opacity)
+                } else if failed {
+                    // A page that could not be rendered says so, instead
+                    // of a blank white slab or a spinner for ever.
+                    VStack(spacing: 8) {
+                        Image(systemName: "doc.richtext")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text("This page could not be shown.")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding()
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -544,6 +553,8 @@ struct PDFInlinePageView: View {
         guard !Task.isCancelled else { return }
         if let sharp = try? await renderer.render(url: url, page: page, quality: .sharp, pixelWidth: sharpWidth), !Task.isCancelled {
             withAnimation(.easeOut(duration: 0.15)) { image = sharp; isSharp = true }
+        } else if image == nil, !Task.isCancelled {
+            failed = true
         }
     }
 }
