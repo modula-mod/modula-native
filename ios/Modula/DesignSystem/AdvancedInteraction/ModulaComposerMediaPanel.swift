@@ -81,6 +81,9 @@ struct ModulaComposerMediaPanel: View {
     /// Pick handler for extension tabs, wired in chat, comments and creation.
     /// Nil in stories, which has no handler: declarative tabs are not offered
     /// there at all, in the tab row or the + sheet.
+    /// Slice A: a Forge tool tapped in the dock asks for its tab by
+    /// extension id. An id that is not a live tab here changes nothing.
+    var requestedExtensionID: String? = nil
     var onPanelPick: ((PanelExtensionPick) -> Void)? = nil
 
     @State private var tab: PanelTab = .builtIn(.emoji)
@@ -213,7 +216,17 @@ struct ModulaComposerMediaPanel: View {
         .modulaGlass(in: shape, interactive: false)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: selectedTab)
         .transition(reduceMotion ? .opacity : .offset(y: 40).combined(with: .opacity))
-        .onAppear { tab = restoredTab() }
+        .onAppear {
+            tab = restoredTab()
+            if let requestedExtensionID, let wanted = tabs.first(where: { $0.id == "ext." + requestedExtensionID }) {
+                tab = wanted
+            }
+        }
+        .onChange(of: requestedExtensionID) { _, requested in
+            if let requested, let wanted = tabs.first(where: { $0.id == "ext." + requested }) {
+                tab = wanted
+            }
+        }
         .task { await PanelExtensionFeedStore.shared.refreshIfNeeded(client: client) }
         // A refresh that removes the selected tab also cleans the held
         // state (and, through onChange(of: tab), the persisted value), so

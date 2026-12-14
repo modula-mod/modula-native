@@ -49,6 +49,15 @@ struct CreationStudioView: View {
     /// The composer's real height, so the docked library is measured
     /// against the screen that is there, not a fixed slab.
     @State private var composerHeight: CGFloat = 0
+    /// Slice A: identity lens, dock customisation, privacy preflight.
+    @State private var showsLens = false
+    @State private var showsDockCustomise = false
+    @State private var showsPreflight = false
+    @State private var preflightFindings: [ComposerPrivacyPreflight.Finding] = []
+    @State private var identityProblem: String?
+    @State private var requestedExtensionID: String?
+    @State private var dockStore = ComposerDockStore.shared
+    @State private var extensionFeed = PanelExtensionFeedStore.shared
 
     init(route: ComposeRoute) {
         self.route = route
@@ -154,6 +163,40 @@ struct CreationStudioView: View {
             Text(missing == 1
                  ? "1 photo or video has no description. Descriptions help people who use VoiceOver."
                  : "\(missing) photos or videos have no description. Descriptions help people who use VoiceOver.")
+        }
+        .sheet(isPresented: $showsLens) {
+            ComposerLensSheet(
+                audience: store.draft.audience,
+                identityName: lensIdentityName,
+                identityKind: lensIdentityKind,
+                hasMedia: !store.draft.media.isEmpty,
+                scheduled: store.draft.scheduledAt != nil,
+                findings: privacyFindings(store),
+                onCustomise: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showsDockCustomise = true } }
+            )
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsDockCustomise) {
+            ComposerDockCustomiseSheet(
+                scope: dockScope,
+                tools: builtInToolDescriptors(store),
+                forgeTools: forgeToolDescriptors
+            )
+            .modulaSheetStyle()
+        }
+        .alert("Not posted", isPresented: Binding(
+            get: { identityProblem != nil },
+            set: { if !$0 { identityProblem = nil } }
+        )) {
+            Button("OK", role: .cancel) { identityProblem = nil }
+        } message: {
+            Text(identityProblem ?? "")
+        }
+        .confirmationDialog("Privacy check", isPresented: $showsPreflight, titleVisibility: .visible) {
+            Button("Post Anyway") { proceedAfterPreflight(store) }
+            Button("Review Draft", role: .cancel) {}
+        } message: {
+            Text(preflightFindings.map { $0.title + ". " + $0.detail }.joined(separator: "\n\n"))
         }
         .sheet(item: altTextBinding(store)) { media in
             Group {
@@ -315,11 +358,7 @@ struct CreationStudioView: View {
             }
 
             Button {
-                if !altPromptOff, store.draft.media.contains(where: \.needsDescriptionReminder) {
-                    showsAltPrompt = true
-                } else {
-                    startPublishing(store)
-                }
+                publishTapped(store)
             } label: {
                 // P13: when a schedule is set the same button schedules instead of
                 // posting now. The label is the only difference; startPublishing
@@ -487,7 +526,7 @@ struct CreationStudioView: View {
 
                     if store.draft.state == .failed {
                         HStack {
-                            Button("Retry") { startPublishing(store) }
+                            Button("Retry") { publishTapped(store) }
                             Button("Edit") { store.draft.state = .editing }
                         }
                         .fontDesign(.default)
@@ -780,6 +819,7 @@ struct CreationStudioView: View {
                 mediaPanelActive = false
             },
             surface: .creation,
+            requestedExtensionID: requestedExtensionID,
             onPanelPick: { pick in
                 switch pick {
                 case .text(let piece):
@@ -927,6 +967,195 @@ struct CreationStudioView: View {
         .onTapGesture { editorFocused = true }
     }
 
+
+    // MARK: Slice A — dock, lens, guard, preflight
+
+    private var isCompanyIdentity: Bool {
+        guard let acting = app.actingActor.actingProfile else { return false }
+        return acting.page != nil || acting.kind == "organisation" || acting.kind == "team"
+    }
+
+    private var lensIdentityName: String {
+        app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You"
+    }
+
+    private var lensIdentityKind: String {
+        if app.actingActor.actingProfile?.page != nil { return "page identity" }
+        if isCompanyIdentity { return "company identity" }
+        return app.actingActor.actingActorId == nil ? "your main identity" : "saved identity"
+    }
+
+    private var dockScope: ComposerDockScope {
+        ComposerDockScope(
+            accountID: app.auth.account?.accountId ?? "",
+            actingActorID: app.actingActor.actingActorId,
+            context: isCompanyIdentity ? .company : .post
+        )
+    }
+
+    /// Verified installed Forge composer panels for this surface, from
+    /// the same registry the media panel renders. Empty stays empty.
+    private var forgeExtensions: [ModulaMediaPanelExtension] {
+        _ = extensionFeed.contributions
+        return ModulaMediaPanelExtensionRegistry.extensions(for: .creation, canPickDeclarative: true)
+            .filter { $0.moduleID != nil }
+    }
+
+    private var forgeToolDescriptors: [ComposerDockToolDescriptor] {
+        forgeExtensions.map {
+            ComposerDockToolDescriptor(id: "forge." + $0.id, title: $0.title, symbol: $0.systemImage, isForge: true)
+        }
+    }
+
+    private func builtInToolDescriptors(_ store: CreationStudioStore) -> [ComposerDockToolDescriptor] {
+        let all: [String: (String, String)] = [
+            "photo": ("Photo", "photo.on.rectangle.angled"), "camera": ("Camera", "camera"),
+            "video": ("Video", "video"), "file": ("Attach file", "doc.richtext"),
+            "poll": ("Poll", "chart.bar.xaxis"), "media": ("Emoji, stickers and GIFs", "face.smiling"),
+            "voice": ("Voice note", "mic"), "mention": ("Mention", "at"),
+            "schedule": ("Schedule post", "calendar.badge.clock"), "captionHelp": ("Help me write this", "sparkles"),
+        ]
+        return availableToolIDs(store).compactMap { id in
+            all[id].map { ComposerDockToolDescriptor(id: id, title: $0.0, symbol: $0.1) }
+        }
+    }
+
+    /// The shipped v1 order, filtered by the real capabilities, with
+    /// installed Forge panels after the built-ins.
+    private func availableToolIDs(_ store: CreationStudioStore) -> [String] {
+        let caps = store.capabilities
+        var ids: [String] = []
+        if caps.toolEnabled(.photo) {
+            ids.append("photo")
+            if UIImagePickerController.isSourceTypeAvailable(.camera) { ids.append("camera") }
+        }
+        if caps.videoPost { ids.append("video") }
+        ids.append("file")
+        if caps.pollPost { ids.append("poll") }
+        ids += ["media", "voice", "mention"]
+        if caps.scheduledPublish { ids.append("schedule") }
+        // P16 entry-point rule, unchanged from the fixed bar.
+        if assistantCenter.showsEntryPoint, !store.draft.text.isEmpty || !store.draft.media.isEmpty || !assistantCenter.isAvailable {
+            ids.append("captionHelp")
+        }
+        ids += forgeExtensions.map { "forge." + $0.id }
+        return ids
+    }
+
+    @ViewBuilder
+    private func dockTool(_ toolID: String, _ store: CreationStudioStore, accent: Color) -> some View {
+        let caps = store.capabilities
+        switch toolID {
+        case "photo":
+            barIcon("photo.on.rectangle.angled", "Photo", id: "compose.tool.photo", active: mediaStage == .library, accent: accent) { toggleStage(.library) }
+        case "camera":
+            barIcon("camera", "Camera", id: "compose.tool.camera", active: showsFullCamera, accent: accent) {
+                editorFocused = false
+                withAnimation(stageMotion) { mediaStage = .collapsed }
+                showsFullCamera = true
+            }
+        case "video":
+            PhotosPicker(selection: $videoPickerItems, maxSelectionCount: 1, matching: .videos) {
+                ComposerBarIconLabel(symbol: "video", accent: accent, active: false)
+            }
+            .simultaneousGesture(TapGesture().onEnded { HapticEngine.shared.play(.selection) })
+            .accessibilityLabel("Video")
+            .accessibilityIdentifier("compose.tool.video")
+        case "file":
+            barIcon("doc.richtext", "Attach file", id: "compose.tool.file", accent: accent) { showFileImporter = true }
+        case "poll":
+            barIcon("chart.bar.xaxis", "Poll", id: "compose.tool.poll", active: store.draft.poll != nil, accent: accent) {
+                if store.draft.poll == nil {
+                    store.setPoll(PollDraft.blank(optionLimit: caps.maxPollOptions ?? 4))
+                } else {
+                    store.clearPoll()
+                }
+                store.showsLocalLinkEditor = false
+            }
+        case "media":
+            barIcon(mediaPanelActive ? "keyboard" : "face.smiling", mediaPanelActive ? "Show keyboard" : "Emoji, stickers and GIFs", id: "compose.tool.media", active: mediaPanelActive, accent: accent) {
+                let opening = !mediaPanelActive
+                requestedExtensionID = nil
+                if opening {
+                    editorFocused = false
+                    withAnimation(stageMotion) { mediaStage = .collapsed }
+                }
+                mediaPanelActive = opening
+                if !opening { editorFocused = true }
+            }
+        case "voice":
+            barIcon(recorder.isRecording ? "stop.fill" : "mic", recorder.isRecording ? "Stop recording" : "Voice note", id: "compose.tool.voice", active: recorder.isRecording, accent: accent) { toggleVoice(store) }
+        case "mention":
+            barIcon("at", "Mention", id: "compose.tool.mention", accent: accent) {
+                if insertAtCaret("@", store, separated: true) { editorFocused = true }
+            }
+        case "schedule":
+            barIcon("calendar.badge.clock", "Schedule post", id: "compose.tool.schedule", active: store.draft.scheduledAt != nil, accent: accent) {
+                editorFocused = false
+                showsScheduleSheet = true
+            }
+        case "captionHelp":
+            barIcon("sparkles", "Help me write this", id: "compose.tool.captionHelp", accent: accent) {
+                editorFocused = false
+                showsCaptionHelp = true
+            }
+        default:
+            // A Forge panel: opens the real media panel on that tab.
+            // An id the registry no longer holds renders nothing.
+            if let ext = forgeExtensions.first(where: { "forge." + $0.id == toolID }) {
+                barIcon(ext.systemImage, ext.title, id: "compose.tool.forge.\(ext.id)", active: mediaPanelActive && requestedExtensionID == ext.id, accent: accent) {
+                    editorFocused = false
+                    withAnimation(stageMotion) { mediaStage = .collapsed }
+                    requestedExtensionID = ext.id
+                    mediaPanelActive = true
+                }
+            }
+        }
+    }
+
+    private func privacyFindings(_ store: CreationStudioStore) -> [ComposerPrivacyPreflight.Finding] {
+        var metadata: [String: ComposerPrivacyPreflight.ImageMetadata] = [:]
+        for media in store.draft.media where media.kind == .image {
+            metadata[media.id] = ComposerPrivacyPreflight.imageMetadata(at: app.draftMedia.fileURL(media))
+        }
+        return ComposerPrivacyPreflight.findings(
+            draft: store.draft,
+            imageMetadata: metadata,
+            chosenDefaultAudience: UserDefaults.standard.object(forKey: ModulaPreferences.Key.creatorDefaultAudience) != nil
+                ? ModulaPreferences.creatorDefaultAudience : nil,
+            isCompanyIdentity: isCompanyIdentity
+        )
+    }
+
+    /// One publish gate: wrong identity blocks, privacy findings ask,
+    /// then the existing description reminder and publish path.
+    private func publishTapped(_ store: CreationStudioStore) {
+        if let problem = ComposerIdentityGuard.problem(
+            draftAccountID: store.draft.accountID,
+            currentAccountID: app.auth.account?.accountId,
+            draftActorID: store.draft.actingActorId,
+            currentActorID: app.actingActor.actingActorId,
+            scheduled: store.draft.scheduledAt != nil
+        ) {
+            identityProblem = problem.message
+            return
+        }
+        preflightFindings = privacyFindings(store)
+        if preflightFindings.isEmpty {
+            proceedAfterPreflight(store)
+        } else {
+            showsPreflight = true
+        }
+    }
+
+    private func proceedAfterPreflight(_ store: CreationStudioStore) {
+        if !altPromptOff, store.draft.media.contains(where: \.needsDescriptionReminder) {
+            showsAltPrompt = true
+        } else {
+            startPublishing(store)
+        }
+    }
+
     /// Compact Liquid Glass bar pinned above the keyboard.
     private func accessoryBar(_ store: CreationStudioStore) -> some View {
         let accent = app.appearance.liveAccent
@@ -942,80 +1171,16 @@ struct CreationStudioView: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: barSpacing(caps)) {
-                        if caps.toolEnabled(.photo) {
-                            barIcon("photo.on.rectangle.angled", "Photo", id: "compose.tool.photo", active: mediaStage == .library, accent: accent) {
-                                toggleStage(.library)
-                            }
-                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                                barIcon("camera", "Camera", id: "compose.tool.camera", active: showsFullCamera, accent: accent) {
-                                    editorFocused = false
-                                    withAnimation(stageMotion) { mediaStage = .collapsed }
-                                    showsFullCamera = true
-                                }
-                            }
+                        // Slice A dock: v1 fixed order, or v2 favourites
+                        // first with hidden tools out. Lens and More are
+                        // pinned, so customising can never lock a person
+                        // out of who-sees-this or the way back.
+                        ForEach(dockStore.prefs(for: dockScope).ordered(availableToolIDs(store)), id: \.self) { toolID in
+                            dockTool(toolID, store, accent: accent)
                         }
-                        if caps.videoPost {
-                            PhotosPicker(selection: $videoPickerItems, maxSelectionCount: 1, matching: .videos) {
-                                ComposerBarIconLabel(symbol: "video", accent: accent, active: false)
-                            }
-                            .simultaneousGesture(TapGesture().onEnded { HapticEngine.shared.play(.selection) })
-                            .accessibilityLabel("Video")
-                            .accessibilityIdentifier("compose.tool.video")
-                        }
-                        barIcon("doc.richtext", "Attach file", id: "compose.tool.file", accent: accent) {
-                            showFileImporter = true
-                        }
-                        if caps.pollPost {
-                            barIcon("chart.bar.xaxis", "Poll", id: "compose.tool.poll", active: store.draft.poll != nil, accent: accent) {
-                                if store.draft.poll == nil {
-                                    store.setPoll(PollDraft.blank(optionLimit: caps.maxPollOptions ?? 4))
-                                } else {
-                                    store.clearPoll()
-                                }
-                                store.showsLocalLinkEditor = false
-                            }
-                        }
-                        barIcon(mediaPanelActive ? "keyboard" : "face.smiling", mediaPanelActive ? "Show keyboard" : "Emoji, stickers and GIFs", id: "compose.tool.media", active: mediaPanelActive, accent: accent) {
-                            let opening = !mediaPanelActive
-                            if opening {
-                                editorFocused = false
-                                withAnimation(stageMotion) { mediaStage = .collapsed }
-                            }
-                            mediaPanelActive = opening
-                            if !opening { editorFocused = true }
-                        }
-                        barIcon(recorder.isRecording ? "stop.fill" : "mic", recorder.isRecording ? "Stop recording" : "Voice note", id: "compose.tool.voice", active: recorder.isRecording, accent: accent) {
-                            toggleVoice(store)
-                        }
-                        barIcon("at", "Mention", id: "compose.tool.mention", accent: accent) {
-                            // The at-sign lands at the caret and the
-                            // caret stays after it, so the token-at-caret
-                            // query sees the mention being started.
-                            // Appending it left a mid-draft caret where
-                            // it was and the button did nothing useful.
-                            if insertAtCaret("@", store, separated: true) {
-                                editorFocused = true
-                            }
-                        }
-                        // P13: scheduling. The icon stays lit while a date is set.
-                        if caps.scheduledPublish {
-                            barIcon("calendar.badge.clock", "Schedule post", id: "compose.tool.schedule", active: store.draft.scheduledAt != nil, accent: accent) {
-                                editorFocused = false
-                                showsScheduleSheet = true
-                            }
-                        }
-                        // P16: caption help from the user's Moliboo.
-                        // Renders when ready (with a draft or media),
-                        // and also in the cloud-opt-in-required and
-                        // not-born states (§5.3 point 3, §6.3): the
-                        // sheet then explains the state and offers the
-                        // opt-in, instead of the button disappearing
-                        // and opt-in being unreachable.
-                        if assistantCenter.showsEntryPoint, !store.draft.text.isEmpty || !store.draft.media.isEmpty || !assistantCenter.isAvailable {
-                            barIcon("sparkles", "Help me write this", id: "compose.tool.captionHelp", accent: accent) {
-                                editorFocused = false
-                                showsCaptionHelp = true
-                            }
+                        barIcon("eye", "Who sees this", id: "compose.tool.lens", accent: accent) {
+                            editorFocused = false
+                            showsLens = true
                         }
                         barIcon("ellipsis", "More options", id: "compose.tool.more", accent: accent) {
                             editorFocused = false
@@ -1225,6 +1390,8 @@ struct CreationStudioView: View {
         // in Reels.
         store = created
         Task { await created.refreshComposerCapabilities() }
+        ComposerDockStore.shared.activate(accountID: accountID)
+        Task { await PanelExtensionFeedStore.shared.refreshIfNeeded(client: app.client) }
         // Photo / video entries open straight into their media stage. The editor stays
         // unfocused there: focusing it collapses the stage (see onChange of editorFocused),
         // which would undo the entry the user just tapped.

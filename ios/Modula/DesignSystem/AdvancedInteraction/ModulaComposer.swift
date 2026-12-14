@@ -388,6 +388,7 @@ struct ModulaComposer: View {
     /// Non-observed scratch for the debounced mention/hashtag lookups (no re-render per keystroke).
     @State private var queries = ComposerQueryBox()
     @State private var attachAppeared = false
+    @State private var dockStore = ComposerDockStore.shared
     @State private var attachPage: Int? = 0
     @State private var attachScroll = ComposerTrayScrollState()
     @State private var attachSettledPage: Int? = 0
@@ -1187,9 +1188,25 @@ struct ModulaComposer: View {
         }
     }
 
+    /// Slice A: a composer that can name its chat (find 382's
+    /// destination) is the chat composer, and its tray layout is the
+    /// account- and identity-keyed chat dock. Other hosts (comments)
+    /// keep the Round 26 tray untouched rather than sharing chat's.
+    private var chatDockScope: ComposerDockScope? {
+        guard voiceNoteDestination != nil, let accountID = app.auth.account?.accountId else { return nil }
+        return ComposerDockScope(accountID: accountID, actingActorID: app.actingActor.actingActorId, context: .chat)
+    }
+
     /// Round 26: pinned and most-used options first (see `ComposerAttachUsage`).
+    /// Chat: Composer v1 is the fixed order, v2 the identity's favourites first.
     private var attachPages: [[ModulaComposerAttachmentOption]] {
-        let options = ComposerAttachUsage.shared.ordered(attachmentOptions)
+        let options: [ModulaComposerAttachmentOption]
+        if let scope = chatDockScope {
+            let byID = Dictionary(attachmentOptions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            options = dockStore.prefs(for: scope).ordered(attachmentOptions.map(\.id)).compactMap { byID[$0] }
+        } else {
+            options = ComposerAttachUsage.shared.ordered(attachmentOptions)
+        }
         return stride(from: 0, to: options.count, by: 8).map { Array(options[$0..<min($0 + 8, options.count)]) }
     }
 
@@ -1302,6 +1319,7 @@ struct ModulaComposer: View {
         // Slides up from the pill (short, no bounce); crossfade under Reduce Motion.
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         .onAppear {
+            ComposerDockStore.shared.activate(accountID: app.auth.account?.accountId)
             attachPage = 0
             attachSettledPage = 0
             attachUserDriven = false
@@ -1331,7 +1349,9 @@ struct ModulaComposer: View {
                     }
                     .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true, specular: true)
                     .overlay(alignment: .topTrailing) {
-                        if let badge = ComposerAttachUsage.shared.badge(for: option.id, among: attachmentOptions) {
+                        if let scope = chatDockScope, dockStore.prefs(for: scope).favourites.contains(option.id) {
+                            ComposerAttachBadge(badge: .pinned).offset(x: 4, y: -4)
+                        } else if chatDockScope == nil, let badge = ComposerAttachUsage.shared.badge(for: option.id, among: attachmentOptions) {
                             ComposerAttachBadge(badge: badge).offset(x: 4, y: -4)
                         }
                     }
@@ -1348,10 +1368,27 @@ struct ModulaComposer: View {
         .buttonStyle(ModulaPressScaleStyle())
         // Round 26: long-press a tile to pin it to the front of the tray.
         .contextMenu {
-            let pinned = ComposerAttachUsage.shared.isPinned(option.id)
-            Button(pinned ? "Unpin" : "Pin to front", systemImage: pinned ? "pin.slash" : "pin") {
-                withAnimation(reduceMotion ? nil : .snappy) { ComposerAttachUsage.shared.togglePin(option.id) }
-                HapticEngine.shared.play(.selection)
+            if let scope = chatDockScope {
+                let prefs = dockStore.prefs(for: scope)
+                let favourite = prefs.favourites.contains(option.id)
+                Button(favourite ? "Remove favourite" : "Favourite, first in tray", systemImage: favourite ? "star.slash" : "star") {
+                    withAnimation(reduceMotion ? nil : .snappy) {
+                        dockStore.update(scope) { $0.version = .v2; $0.toggleFavourite(option.id) }
+                    }
+                    HapticEngine.shared.play(.selection)
+                }
+                Button(prefs.version == .v1 ? "Use Composer v2" : "Use Composer v1 (original order)", systemImage: "clock.arrow.circlepath") {
+                    withAnimation(reduceMotion ? nil : .snappy) {
+                        dockStore.update(scope) { $0.version = prefs.version == .v1 ? .v2 : .v1 }
+                    }
+                    HapticEngine.shared.play(.selection)
+                }
+            } else {
+                let pinned = ComposerAttachUsage.shared.isPinned(option.id)
+                Button(pinned ? "Unpin" : "Pin to front", systemImage: pinned ? "pin.slash" : "pin") {
+                    withAnimation(reduceMotion ? nil : .snappy) { ComposerAttachUsage.shared.togglePin(option.id) }
+                    HapticEngine.shared.play(.selection)
+                }
             }
         }
         // Crisp, short stagger (no bouncy overshoot that pushed the top row out of the tray).
