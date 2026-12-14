@@ -1,3 +1,4 @@
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -1184,6 +1185,7 @@ struct PostCommentsView: View {
     @State private var showsPhotoPicker = false
     @State private var showsCamera = false
     @State private var mediaStage: ComposeMediaStage = .collapsed
+    @StateObject private var photoLibrary = ModulaPhotoLibraryModel(includeVideos: true)
     @State private var showsScanner = false
     @State private var showsSketch = false
     @State private var showsContactPicker = false
@@ -2365,7 +2367,7 @@ struct PostCommentsView: View {
                         stage: $mediaStage,
                         accent: app.appearance.liveAccent,
                         idPrefix: "comment.media",
-                        height: 300,
+                        height: 340,
                         maxSelectionCount: pickerCapacity,
                         matching: .any(of: [.images, .videos]),
                         cameraModes: [.photo, .video],
@@ -2377,15 +2379,34 @@ struct PostCommentsView: View {
                         },
                         onCameraVideo: { url in
                             Task { await store.addVideoFile(url) }
-                        }
+                        },
+                        // The same real library as the post composer
+                        // (2026-12-14): albums, All/Photos/Videos,
+                        // numbered multi-select and preview, instead of
+                        // a lone system-picker label. Picked assets go
+                        // through the comment store's own doors, in
+                        // pick order, and the permission-free system
+                        // picker stays beside the grid.
+                        photoLibrary: photoLibrary,
+                        onAssetsPicked: { assets in
+                            Task {
+                                for asset in assets {
+                                    if asset.mediaType == .video {
+                                        if let url = await photoLibrary.videoFile(asset) {
+                                            await store.addVideoFile(url)
+                                        }
+                                    } else if let image = await photoLibrary.fullImage(asset) {
+                                        await store.addCameraImage(image)
+                                    }
+                                }
+                            }
+                        },
+                        allowsVideo: true
                     )
                     .padding(.horizontal, ModulaSpacing.sm)
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
-                    .gesture(DragGesture(minimumDistance: 24).onEnded { value in
-                        if value.translation.height > 70 {
-                            withAnimation(.easeOut(duration: 0.2)) { mediaStage = .collapsed }
-                        }
-                    })
+                    // No container drag here: the grid scrolls, and the
+                    // stage's own header drag is the way down.
                 }
                 // Instagram-style quick reactions: one tap drops an emoji into an empty comment.
                 // Leaf view reads the draft, so typing never re-evaluates this whole sheet
