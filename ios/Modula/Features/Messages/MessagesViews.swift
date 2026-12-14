@@ -1917,7 +1917,8 @@ struct ConversationRow: View {
         let raw = MessagePreviewText.plain(conversation.lastMessage?.body ?? "")
         // Round 36: media messages read "Photo or video" (caption after it) instead of a blank line.
         if conversation.lastMessage?.kind == .media {
-            var media = Text(Image(systemName: "photo.on.rectangle")) + Text(" Photo or video")
+            var media = Text(Image(systemName: "photo.on.rectangle"))
+                + Text(" \(conversation.lastMessage?.attachmentSummary ?? "Photo or video")")
             if !raw.isEmpty { media = media + Text(" · ") + Text(raw) }
             if lastIsOwn { return Text("You: ").fontWeight(.medium) + media }
             return media
@@ -3101,6 +3102,39 @@ struct ConversationView: View {
 
     private func sendNow() {
         let text = (app.messaging.drafts[conversationID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Files staged in the strip: media-only is a real message, and
+        // the words beside them are its caption. An edit in progress
+        // keeps the text path and leaves the strip staged — an edit
+        // has no attachment contract, and silently attaching files to
+        // one would be a lie.
+        if editing == nil, !app.messaging.stagedAttachments(for: conversationID).isEmpty {
+            guard let items = app.messaging.takeStagedAttachments(conversation: conversationID) else { return }
+            let target = replyTarget
+            var caption = text
+            if let quote = replyQuote, target == nil {
+                caption = caption.isEmpty ? quote : quote + "\n" + caption
+            }
+            reply = nil
+            replyQuote = nil
+            replyTarget = nil
+            app.messaging.drafts[conversationID] = ""
+            HapticEngine.shared.play(.lightImpact)
+            Task {
+                guard let sent = await app.messaging.sendChatMedia(
+                    items: items, text: caption, conversation: conversationID,
+                    viewer: viewer, replyTo: target
+                ) else { return }
+                if app.messaging.capabilities.deleteOwn, !sent.id.hasPrefix("local-"),
+                   !app.messaging.isTreatedAsEncrypted(conversationID) {
+                    app.navigation.flash("Message sent", symbol: "arrow.uturn.backward", actionTitle: "Undo") {
+                        Task { await app.messaging.unsend(sent) }
+                    }
+                } else {
+                    IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
+                }
+            }
+            return
+        }
         guard !text.isEmpty else { return }
         if let editing {
             self.editing = nil
@@ -3658,7 +3692,11 @@ enum MessageJumboEmoji {
 /// Which message attachments draw as tiles in the bubble.
 enum MessageAttachmentTiles {
     static func visible(_ attachments: [MessageAttachment]) -> [MessageAttachment] {
-        attachments.filter { $0.kind != .audio && $0.url != nil }
+        // Everything the message carried: a sealed blob has no URL yet,
+        // a file is not a tile with a picture, and an unknown type must
+        // say so rather than vanish. Voice notes never come through
+        // here; their player owns the bubble.
+        attachments
     }
 
     static func aspect(_ attachment: MessageAttachment) -> CGFloat? {
@@ -3707,6 +3745,9 @@ struct ConversationComposerDock: View {
     @State private var schedulingText: String?
     @State private var showsScheduled = false
     @State private var showsMoliboo = false
+    @State private var mediaStage: ComposeMediaStage = .collapsed
+    @State private var showsFileImporter = false
+    @StateObject private var photoLibrary = ModulaPhotoLibraryModel(includeVideos: true)
     /// The account generation this field and strip were loaded under.
     /// Nil until the first load, so nothing is ever written unowned.
     @State private var draftGeneration: Int?
@@ -3726,6 +3767,16 @@ struct ConversationComposerDock: View {
                     .transition(.opacity)
             }
             MessagePendingStickersStrip(stickers: pendingStickers, gif: pendingGif, onRemove: removePendingSticker, onRemoveGif: { pendingGif = nil })
+            ChatAttachmentStage(conversationID: conversationID, stage: $mediaStage, photoLibrary: photoLibrary)
+            if !app.messaging.stagedAttachments(for: conversationID).isEmpty {
+                Text("Attachments aren't saved in the draft — send them before closing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.bottom, 2)
+                    .accessibilityIdentifier("messages.attachments-not-saved")
+            }
             composerField
         }
         .onAppear { loadDraftIntoComposer() }
@@ -3791,6 +3842,15 @@ struct ConversationComposerDock: View {
             handleStoredDraftChange(stored)
         }
         .onDisappear { flushDraft() }
+        .fileImporter(
+            isPresented: $showsFileImporter,
+            allowedContentTypes: ChatAttachmentTray.fileTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                Task { await app.messaging.stageChatFiles(urls, conversation: conversationID) }
+            }
+        }
     }
 
     /// Suggested replies only while the field is empty and the keyboard is down.
@@ -3955,17 +4015,23 @@ struct ConversationComposerDock: View {
         }
     }
 
-    /// The chat attach tray: only options with a working chat path. Photos and
-    /// Camera have no photo-send pipeline in chat (no picker, no upload+send);
-    /// Poll, Location and File have no chat capability at all — they are left out
-    /// deliberately, so the tray never shows a dead tile. Everything chat can
-    /// really do is here (2026-12-14): GIF, Sticker and Faces open the shared
-    /// panel on their tab, Link and Code finish inside the field at the caret
-    /// (the composer handles both itself while formatting is on), and Voice
-    /// note records when the capability is real.
+    /// The chat attach tray: only options with a working chat path.
+    /// Photo, Camera and File landed 2026-12-14 and are
+    /// capability-gated per conversation — plain photo/video where the
+    /// server reports it, files only where it advertises them, and in
+    /// an encrypted chat only the sealed pipeline or a shut tile with
+    /// the reason. GIF, Sticker and Faces open the shared panel, Link
+    /// and Code finish inside the field, and Voice note records when
+    /// the capability is real.
     private var chatAttachmentOptions: [ModulaComposerAttachmentOption] {
         typealias O = ModulaComposerAttachmentOption
-        var options = [
+        let access = app.messaging.chatMediaAccess(for: conversationID)
+        var options = ChatAttachmentTray.mediaOptions(
+            access: access,
+            full: app.messaging.stagedAttachments(for: conversationID).count >= access.maxAttachments
+                && access.maxAttachments > 0
+        )
+        options += [
             O(id: "gif", title: "GIF", systemImage: "play.square.stack", tint: .purple),
             O(id: "sticker", title: "Sticker", systemImage: "seal", tint: .orange),
             O(id: "faces", title: "Faces", systemImage: "textformat.abc.dottedunderline", tint: .teal),
@@ -3980,10 +4046,15 @@ struct ConversationComposerDock: View {
         return options
     }
 
-    /// GIF/Sticker open the shared panel on the right tab; Voice note is handled
-    /// inside the composer (recorder via onVoiceNote) and never reaches here.
     private func handleAttachmentOption(_ option: ModulaComposerAttachmentOption) {
         switch option.id {
+        case "chat-photo":
+            focus.wrappedValue = false
+            mediaStage = .library
+        case "chat-camera":
+            focus.wrappedValue = false
+            mediaStage = .camera
+        case "chat-file": showsFileImporter = true
         case "gif": panelTabRequest = .gifs
         case "sticker": panelTabRequest = .stickers
         case "faces": panelTabRequest = .kaomoji
@@ -4016,6 +4087,8 @@ struct ConversationComposerDock: View {
             onSchedule: f4.scheduled && !app.messaging.isTreatedAsEncrypted(conversationID) ? { schedulingText = combinedDraft } : nil,
             attachmentOptions: chatAttachmentOptions,
             onAttachmentOption: handleAttachmentOption,
+            stagedAttachments: app.messaging.stagedAttachments(for: conversationID).map(\.composerAttachment),
+            onRemoveStagedAttachment: { app.messaging.removeStagedAttachment($0.id, conversation: conversationID) },
             showsMascot: app.messaging.messages(for: conversationID).isEmpty,
             onBusyChange: { value in
                 withAnimation(.easeOut(duration: reduceMotion ? 0.1 : 0.2)) { busy.wrappedValue = value }
@@ -4320,16 +4393,8 @@ struct MessageBubble: View {
                 }
                 // Photo and video attachments (voice notes have their own player above): videos get the poster
                 // tile with a duration badge and play full screen; photos use the inline image pipeline.
-                if !message.isDeleted {
-                    ForEach(MessageAttachmentTiles.visible(message.attachments)) { item in
-                        if let url = item.url {
-                            if item.kind == .video {
-                                MessageInlineVideoTile(url: url, durationMs: item.durationMs, aspect: MessageAttachmentTiles.aspect(item))
-                            } else {
-                                MessageInlineContentView(content: .image(url))
-                            }
-                        }
-                    }
+                if !message.isDeleted, message.kind != .voice, !message.attachments.isEmpty {
+                    ChatAttachmentGrid(message: message)
                 }
                 }
                 // Round 60: reactions no longer overlay the bubble (they covered short bubbles' text).
@@ -4778,6 +4843,11 @@ struct MessageComposer: View {
     /// ConversationComposerDock and DirectMessageView.
     var attachmentOptions: [ModulaComposerAttachmentOption] = []
     var onAttachmentOption: ((ModulaComposerAttachmentOption) -> Void)? = nil
+    /// Files staged for this message, in the shared composer strip.
+    /// The composer counts them as content and refuses to send while
+    /// one is still preparing.
+    var stagedAttachments: [ModulaComposerAttachment] = []
+    var onRemoveStagedAttachment: ((ModulaComposerAttachment) -> Void)? = nil
     /// Chats: the mascot only perches on an empty thread so it never covers message bubbles.
     var showsMascot = true
     /// Attach tray, sticker drawer or recording up (host hides suggestion rows and floating buttons).
@@ -4836,6 +4906,7 @@ struct MessageComposer: View {
                 text: $text,
                 prompt: "Message",
                 enabled: canSend,
+                attachments: stagedAttachments,
                 hasSendableStagedContent: hasSendableStagedContent,
                 showsAttachmentButton: showsAttachments,
                 externalFocus: focus,
@@ -4845,6 +4916,7 @@ struct MessageComposer: View {
                 onCancelReply: onCancelReply,
                 attachmentOptions: attachmentOptions,
                 onAttachmentOption: onAttachmentOption,
+                onRemoveAttachment: onRemoveStagedAttachment,
                 mentionSuggestions: mentionSuggestions,
                 onMentionQuery: onMentionQuery,
                 mediaPanelActive: $showStickers,
@@ -5679,6 +5751,9 @@ struct DirectMessageView: View {
     /// written before that load, or for another person.
     @State private var loadedDraftKey: ConversationID?
     @State private var panelTabRequest: ModulaComposerMediaPanel.Tab? = nil
+    @State private var mediaStage: ComposeMediaStage = .collapsed
+    @State private var showsFileImporter = false
+    @StateObject private var photoLibrary = ModulaPhotoLibraryModel(includeVideos: true)
     /// Owned here so a server-pack sticker lands at the caret (I12).
     @State private var editor = ModulaRichEditorController()
 
@@ -5747,6 +5822,14 @@ struct DirectMessageView: View {
         VStack(spacing: 0) {
             MessagePendingStickersStrip(stickers: pendingStickers, gif: pendingGif, onRemove: removePendingSticker,
                                         onRemoveGif: { pendingGif = nil; flushPendingStickers() })
+            ChatAttachmentStage(conversationID: key, stage: $mediaStage, photoLibrary: photoLibrary)
+            if !app.messaging.stagedAttachments(for: key).isEmpty {
+                Text("Attachments aren't saved in the draft — send them before closing.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .accessibilityIdentifier("messages.direct.attachments-not-saved")
+            }
             MessageComposer(
                 text: $draftText,
                 canSend: app.messaging.capabilities.startConversation,
@@ -5757,6 +5840,8 @@ struct DirectMessageView: View {
                 focus: $composerFocused,
                 attachmentOptions: newChatAttachmentOptions,
                 onAttachmentOption: handleNewChatAttachmentOption,
+                stagedAttachments: app.messaging.stagedAttachments(for: key).map(\.composerAttachment),
+                onRemoveStagedAttachment: { app.messaging.removeStagedAttachment($0.id, conversation: key) },
                 onPickSticker: { addSticker($0) },
                 onPickGif: { gif in
                     pendingGif = PendingChatGif(url: gif.url, previewURL: gif.previewURL)
@@ -5776,6 +5861,25 @@ struct DirectMessageView: View {
                 editorController: editor
             ) {
                 flushPendingStickers()
+                // Files first: the conversation is created with nothing,
+                // its encryption state recorded, and only then do the
+                // files route (MessagingStore.startDirectMedia).
+                if !app.messaging.stagedAttachments(for: key).isEmpty {
+                    guard let items = app.messaging.takeStagedAttachments(conversation: key) else { return }
+                    let caption = (app.messaging.drafts[key] ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    pendingStickers = []
+                    pendingGif = nil
+                    draftText = ""
+                    Task {
+                        if let conversation = await app.messaging.startDirectMedia(
+                            handle: handle, items: items, text: caption, viewer: viewer
+                        ) {
+                            open(conversation)
+                        }
+                    }
+                    return
+                }
                 // Audit I02: the draft and its stickers change hands now,
                 // not when the request settles, so a sticker picked or a
                 // word typed while it is away belongs to the next message.
@@ -5800,6 +5904,15 @@ struct DirectMessageView: View {
         .onAppear { restorePendingStickers() }
         .onChange(of: key) { _, _ in restorePendingStickers() }
         .onChange(of: draftText) { _, _ in flushPendingStickers() }
+        .fileImporter(
+            isPresented: $showsFileImporter,
+            allowedContentTypes: ChatAttachmentTray.fileTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                Task { await app.messaging.stageChatFiles(urls, conversation: key) }
+            }
+        }
     }
 
     private func restorePendingStickers() {
@@ -5848,24 +5961,40 @@ struct DirectMessageView: View {
         }
     }
 
-    /// New-chat attach tray: only options with a working path before the
-    /// conversation exists. GIF and Sticker open the shared panel on the right
-    /// tab (a GIF pick stages in the strip, same as an existing
-    /// chat); Voice note has no send path until startDirect creates the
-    /// conversation, so it stays out rather than shipping a dead tile.
+    /// New-chat attach tray: only options with a working path before
+    /// the conversation exists. Photo, Camera and File stage here and
+    /// send through create-then-send, which records the created
+    /// chat's encryption state before any file routes; a chat that
+    /// turns out encrypted on a server without encrypted media refuses
+    /// honestly and keeps the strip. Voice note still has no first-
+    /// message path, so it stays out rather than shipping a dead tile.
     private var newChatAttachmentOptions: [ModulaComposerAttachmentOption] {
         typealias O = ModulaComposerAttachmentOption
-        return [
+        let access = app.messaging.chatMediaAccess(for: key)
+        var options = ChatAttachmentTray.mediaOptions(
+            access: access,
+            full: app.messaging.stagedAttachments(for: key).count >= access.maxAttachments
+                && access.maxAttachments > 0
+        )
+        options += [
             O(id: "gif", title: "GIF", systemImage: "play.square.stack", tint: .purple),
             O(id: "sticker", title: "Sticker", systemImage: "seal", tint: .orange),
             O(id: "faces", title: "Faces", systemImage: "textformat.abc.dottedunderline", tint: .teal),
             O(id: "link", title: "Link", systemImage: "link", tint: .blue),
             O(id: "code", title: "Code", systemImage: "chevron.left.forwardslash.chevron.right", tint: .gray),
         ]
+        return options
     }
 
     private func handleNewChatAttachmentOption(_ option: ModulaComposerAttachmentOption) {
         switch option.id {
+        case "chat-photo":
+            composerFocused = false
+            mediaStage = .library
+        case "chat-camera":
+            composerFocused = false
+            mediaStage = .camera
+        case "chat-file": showsFileImporter = true
         case "gif": panelTabRequest = .gifs
         case "sticker": panelTabRequest = .stickers
         case "faces": panelTabRequest = .kaomoji
@@ -6638,8 +6767,7 @@ struct ChatSharedContentView: View {
                 case .media: mediaGrid
                 case .links: linkList
                 case .voice: voiceList
-                case .files:
-                    empty("No files", "Files can't be sent in chats yet.", symbol: "doc")
+                case .files: fileList
                 }
             }
         }
@@ -6649,11 +6777,45 @@ struct ChatSharedContentView: View {
         .fullScreenCover(item: $viewing) { item in MessageImageViewer(url: item.url, preview: item.image) }
     }
 
-    /// Linked images plus photo attachments, de-duplicated.
+    /// Linked images only. Real attachments render through their own
+    /// tiles below — a protected or sealed attachment has no URL a
+    /// general image view may fetch, and must never be flattened into
+    /// one here.
     private var allImages: [URL] {
         var seen = Set<URL>()
-        let attached = messages.reversed().flatMap { $0.attachments.filter { $0.kind == .image }.compactMap(\.url) }
-        return (images + attached).filter { seen.insert($0).inserted }
+        return images.filter { seen.insert($0).inserted }
+    }
+
+    private var visualAttachments: [(message: Message, attachment: MessageAttachment)] {
+        messages.reversed().flatMap { message in
+            message.kind == .voice ? [] : message.attachments.filter(\.isVisual).map { (message, $0) }
+        }
+    }
+
+    private var fileAttachments: [(message: Message, attachment: MessageAttachment)] {
+        messages.reversed().flatMap { message in
+            message.kind == .voice ? [] : message.attachments.filter { !$0.isVisual }.map { (message, $0) }
+        }
+    }
+
+    @ViewBuilder private var fileList: some View {
+        if fileAttachments.isEmpty {
+            empty("No files yet", "Files sent in this chat appear here.", symbol: "doc")
+        } else {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(fileAttachments, id: \.attachment.id) { item in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(item.message.isOwn ? "You" : item.message.sender.displayName) · \(MessageTimeline.label(for: item.message.sentAt))")
+                            .font(.caption).foregroundStyle(.secondary)
+                        ChatAttachmentTile(
+                            attachment: item.attachment, message: item.message,
+                            pending: app.messaging.isPendingRequest(item.message.conversationID) && !item.message.isOwn
+                        )
+                    }
+                }
+            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+        }
     }
 
     private var voiceNotes: [(message: Message, attachment: MessageAttachment)] {
@@ -6681,9 +6843,22 @@ struct ChatSharedContentView: View {
 
     @ViewBuilder private var mediaGrid: some View {
         let images = allImages
-        if images.isEmpty {
-            empty("No photos yet", "Image links shared in this chat appear here.", symbol: "photo")
+        if images.isEmpty, visualAttachments.isEmpty {
+            empty("No photos yet", "Photos, videos and image links shared in this chat appear here.", symbol: "photo")
         } else {
+            VStack(alignment: .leading, spacing: 12) {
+                if !visualAttachments.isEmpty {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
+                        ForEach(visualAttachments, id: \.attachment.id) { item in
+                            ChatAttachmentTile(
+                                attachment: item.attachment, message: item.message,
+                                pending: app.messaging.isPendingRequest(item.message.conversationID) && !item.message.isOwn,
+                                square: true
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
                 ForEach(images, id: \.self) { url in
                     ModulaRemoteImage(url: url, cacheKey: "message-inline:\(url.absoluteString)", maximumPixelSize: 600) { phase in
@@ -6704,6 +6879,7 @@ struct ChatSharedContentView: View {
                 }
             }
             .padding(.horizontal, 2)
+            }
         }
     }
 
@@ -6735,10 +6911,12 @@ struct ChatSharedContentView: View {
 
     private func tabTitle(_ tab: Tab) -> String {
         switch tab {
-        case .media: return allImages.isEmpty ? "Media" : "Media (\(allImages.count))"
+        case .media:
+            let count = allImages.count + visualAttachments.count
+            return count == 0 ? "Media" : "Media (\(count))"
         case .links: return links.isEmpty ? "Links" : "Links (\(links.count))"
         case .voice: return voiceNotes.isEmpty ? "Voice" : "Voice (\(voiceNotes.count))"
-        case .files: return "Files"
+        case .files: return fileAttachments.isEmpty ? "Files" : "Files (\(fileAttachments.count))"
         }
     }
 

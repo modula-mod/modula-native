@@ -1210,6 +1210,20 @@ actor GreenfieldClient {
         return temporaryURL
     }
 
+    /// The protected attachment routes, built from the configured
+    /// origin rather than trusted from a payload: a chat attachment id
+    /// is all a caller may name, and the variant is one of the three
+    /// the server serves. The bearer rides the media request, never
+    /// the URL.
+    func attachmentURL(id: String, variant: String) -> URL? {
+        guard ["content", "thumbnail", "preview"].contains(variant),
+              id.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil,
+              let baseURL, baseURL.scheme == "https",
+              let url = URL(string: "/v1/attachments/\(id)/\(variant)", relativeTo: baseURL)?.absoluteURL,
+              url.host == baseURL.host else { return nil }
+        return url
+    }
+
     func downloadModuleAttachment(_ assetID: String, expectedAccountID: String) async throws -> URL {
         guard accountID == expectedAccountID, UUID(uuidString: assetID) != nil,
               let baseURL, baseURL.scheme == "https",

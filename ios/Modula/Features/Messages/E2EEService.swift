@@ -326,7 +326,7 @@ final class E2EEService {
     /// so callers can key the local copy by it — the local-id to
     /// envelope-id mapping own-message edit/delete/report rely on.
     @discardableResult
-    func sendText(_ text: String, conversationID: String, remoteActorID: String, contentType: String = "message", targetEnvelopeID: String? = nil, disappearingSeconds: Int? = nil) async throws -> String? {
+    func sendText(_ text: String, conversationID: String, remoteActorID: String, contentType: String = "message", targetEnvelopeID: String? = nil, disappearingSeconds: Int? = nil, attachmentIDs: [String] = [], clientEnvelopeId: String? = nil) async throws -> String? {
         // Audit R13: whether the session was already fully established
         // before this send decides whether the X3DH handshake values
         // ride on the envelope (see shouldAttachHandshake). Captured
@@ -365,6 +365,17 @@ final class E2EEService {
             }
         }
         if let targetEnvelopeID { body["targetEnvelopeId"] = .string(targetEnvelopeID) }
+        // Sealed-media envelopes (2026-12-14): the blob ids ride
+        // outside the ciphertext so the relay can ACL them to the
+        // recipient, and the client envelope id makes a retry the
+        // same logical send. Names, types, keys and the caption stay
+        // inside the ciphertext. Both keys are sent only when the
+        // caller has them, so text envelopes keep their exact shape
+        // against a server that knows neither field.
+        if !attachmentIDs.isEmpty {
+            body["attachmentIds"] = .array(attachmentIDs.prefix(4).map { .string($0) })
+        }
+        if let clientEnvelopeId { body["clientEnvelopeId"] = .string(clientEnvelopeId) }
         if let disappearingSeconds { body["disappearingSeconds"] = .number(Double(disappearingSeconds)) }
         let response = try await client.authenticatedJSON("POST", path: "/v1/conversations/\(conversationID)/e2ee/envelopes", body: .object(body))
         return response["envelopeId"]?.string

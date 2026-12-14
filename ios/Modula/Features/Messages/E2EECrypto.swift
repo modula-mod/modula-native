@@ -111,6 +111,11 @@ enum E2EECryptoError: Error {
     /// explicitly accepted the new key (design section 5.4). Sending is
     /// blocked while this is thrown; it is never cleared implicitly.
     case identityKeyChanged
+    /// A conversation treated as encrypted has no single remote to
+    /// encrypt to (no participant loaded, a group, a conversation this
+    /// device cannot resolve). The send is refused outright: the one
+    /// outcome that must never happen is the words leaving plain.
+    case encryptedRouteUnavailable
     /// The handshake names a signed prekey this device no longer holds
     /// (audit R4): it was rotated away and its retention bound passed.
     /// Failing honestly here is the only correct outcome — substituting

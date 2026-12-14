@@ -136,6 +136,12 @@ enum E2EERoutingRule {
 enum E2EEComposerRoute: Equatable, Sendable {
     case plaintext
     case encrypted
+    /// Treated as encrypted, but there is no single remote to encrypt
+    /// to. A hard stop, never plaintext (2026-12-14 audit: the router
+    /// used to answer plaintext when the remote was nil, so an
+    /// encrypted chat whose participant had not loaded, or a group
+    /// carrying an encryption record, sent in the clear).
+    case blocked
 }
 
 /// The thinnest seam that makes the composer's routing decision
@@ -164,17 +170,21 @@ struct E2EEComposerRouter {
     /// by it (own-message edit/delete depend on that mapping).
     var sendEncrypted: @MainActor (_ text: String, _ conversationID: String, _ remoteActorID: String, _ disappearingSeconds: Int?) async throws -> String?
 
-    /// Encrypted routing needs the treated-as-encrypted rule plus a
-    /// single remote participant: enablement is a direct-chat-only
-    /// signal (the server enable endpoint rejects everything else),
-    /// and callers pass a nil remote for groups.
+    /// The treated-as-encrypted rule is asked FIRST. Enablement is a
+    /// direct-chat-only signal (the server enable endpoint rejects
+    /// everything else) and callers pass a nil remote for groups, but
+    /// a missing remote in a chat either signal calls encrypted is a
+    /// blocked send, not a plain one: which of the two records is
+    /// wrong is not something the composer may guess with the user's
+    /// words.
     func route(conversationID: String, remoteActorID: String?) -> E2EEComposerRoute {
-        guard let remoteActorID, !remoteActorID.isEmpty else { return .plaintext }
         let treated = E2EERoutingRule.isTreatedAsEncrypted(
             serverEncryption: serverEncryption(conversationID),
             localEnabled: isEnabled(conversationID)
         )
-        return treated ? .encrypted : .plaintext
+        guard treated else { return .plaintext }
+        guard let remoteActorID, !remoteActorID.isEmpty else { return .blocked }
+        return .encrypted
     }
 
     @discardableResult
@@ -190,10 +200,11 @@ struct E2EEComposerRouter {
         case .plaintext:
             try await plaintext()
             return (.plaintext, nil)
+        case .blocked:
+            throw E2EECryptoError.encryptedRouteUnavailable
         case .encrypted:
-            guard let remoteActorID else {
-                try await plaintext()
-                return (.plaintext, nil)
+            guard let remoteActorID, !remoteActorID.isEmpty else {
+                throw E2EECryptoError.encryptedRouteUnavailable
             }
             let envelopeID = try await sendEncrypted(text, conversationID, remoteActorID, disappearingSeconds)
             return (.encrypted, envelopeID)

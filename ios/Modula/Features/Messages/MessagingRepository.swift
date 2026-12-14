@@ -291,7 +291,14 @@ actor GreenfieldMessagingRepository: MessagingRepository {
     }
 
     static func sendBody(_ message: MessageDraft) -> [String: JSONValue] {
-        var body: [String: JSONValue] = ["text": .string(message.text)]
+        // A media message's caption is optional on the wire: media-only
+        // sends no text key, rather than an empty caption the server
+        // would have to guess at. Text and voice keep their exact
+        // existing shape.
+        var body: [String: JSONValue] = [:]
+        if message.kind != .media || !message.text.isEmpty {
+            body["text"] = .string(message.text)
+        }
         if let reply = message.replyToID { body["replyToMessageId"] = .string(reply) }
         if let client = message.clientMessageId, (8...64).contains(client.count) {
             body["clientMessageId"] = .string(client)
@@ -303,8 +310,10 @@ actor GreenfieldMessagingRepository: MessagingRepository {
             body["attachments"] = .array(message.attachments.map { item in
                 var object: [String: JSONValue] = [
                     "attachmentId": .string(item.attachmentId),
-                    "durationMs": .number(Double(item.durationMs)),
                 ]
+                if let durationMs = item.durationMs, durationMs > 0 {
+                    object["durationMs"] = .number(Double(durationMs))
+                }
                 if !item.waveform.isEmpty {
                     object["waveform"] = .array(item.waveform.prefix(128).map { .number(min(1, max(0, $0))) })
                 }
