@@ -167,9 +167,13 @@ final class MolibooDistrictsTests: XCTestCase {
     }
 
     /// Record progress from Home (council 2026-12-14, record alone):
-    /// the action exists only for the focus goal of a page that
-    /// really loaded. Loading, a failed read, an empty list and a
-    /// list with nothing active offer nothing to record on.
+    /// the action exists only for the focus goal when the latest
+    /// load succeeded. This drives the same LoadState transitions
+    /// the card makes, including the one review 6341517586 caught:
+    /// a successful load followed by a failed reload keeps the
+    /// stale page for display but must offer no record action.
+    /// Loading, a failed read, an empty list and a list with
+    /// nothing active offer nothing to record on either.
     func testGoalsRecordTargetIsTheFocusGoalAndOnlyFromALoadedPage() {
         func goal(_ id: String, _ title: String, percent: Int, deadline: String? = nil,
                   status: GoalStatus = .active) -> GoalDto {
@@ -186,24 +190,53 @@ final class MolibooDistrictsTests: XCTestCase {
         let loaded = page([goal("a", "Nearly there", percent: 90),
                            goal("b", "Later", percent: 10, deadline: "2027-02-01T00:00:00.000Z"),
                            sooner])
-        // The goal recorded on is the focus goal shown, whole -- not
-        // a neighbour, and not a rebuilt copy with guessed fields.
-        XCTAssertEqual(MolibooGoalsSummary.recordTarget(page: loaded, loadFailed: false), sooner)
-        XCTAssertEqual(MolibooGoalsSummary.recordTarget(page: loaded, loadFailed: false),
-                       MolibooGoalsSummary.focus(loaded.items))
-        // Loading and a failed first read have no page; a failed
-        // read offers no action even if a page is somehow present.
-        XCTAssertNil(MolibooGoalsSummary.recordTarget(page: nil, loadFailed: false))
-        XCTAssertNil(MolibooGoalsSummary.recordTarget(page: nil, loadFailed: true))
-        XCTAssertNil(MolibooGoalsSummary.recordTarget(page: loaded, loadFailed: true))
-        // Empty, and nothing active: a completed goal is never a
-        // record target, so Home cannot re-record or re-celebrate
-        // what the S6 detector owns.
-        XCTAssertNil(MolibooGoalsSummary.recordTarget(page: page([]), loadFailed: false))
-        XCTAssertNil(MolibooGoalsSummary.recordTarget(
-            page: page([goal("a", "Done", percent: 100, status: .completed),
-                        goal("b", "Put away", percent: 40, status: .archived)]),
-            loadFailed: false))
+        var load = MolibooGoalsSummary.LoadState()
+        // Before any load finishes, and after a failed first read:
+        // no page, no action, and only the failure says so.
+        XCTAssertNil(load.recordTarget)
+        XCTAssertFalse(load.showsFailure)
+        load.started()
+        load.failed()
+        XCTAssertNil(load.page)
+        XCTAssertNil(load.recordTarget)
+        XCTAssertTrue(load.showsFailure)
+        // A load that really succeeded. The goal recorded on is the
+        // focus goal shown, whole -- not a neighbour, and not a
+        // rebuilt copy with guessed fields.
+        load.started()
+        load.succeeded(with: loaded)
+        XCTAssertEqual(load.recordTarget, sooner)
+        XCTAssertEqual(load.recordTarget, MolibooGoalsSummary.focus(loaded.items))
+        XCTAssertFalse(load.showsFailure)
+        // The review blocker, reached the way the card reaches it:
+        // recording enough from Home to complete the focus goal,
+        // then the reload on dismiss. While that reload is in
+        // flight the page on screen is no longer known current, and
+        // when it fails the stale page still shows the now-completed
+        // goal as active with its old percent -- display keeps it,
+        // as it always has, but no record action may ride on it.
+        load.started()
+        XCTAssertEqual(load.page, loaded)
+        XCTAssertNil(load.recordTarget)
+        load.failed()
+        XCTAssertEqual(load.page, loaded)
+        XCTAssertFalse(load.showsFailure)
+        XCTAssertNil(load.recordTarget)
+        // A later successful reload is what reopens the gate, and
+        // only onto what that reload actually returned: empty, and
+        // nothing active, still offer nothing, so a completed goal
+        // is never a record target and Home cannot re-record or
+        // re-celebrate what the S6 detector owns.
+        load.started()
+        load.succeeded(with: page([goal("d", "Next", percent: 20)]))
+        XCTAssertEqual(load.recordTarget?.id, "d")
+        load.started()
+        load.succeeded(with: page([]))
+        XCTAssertNil(load.recordTarget)
+        load.started()
+        load.succeeded(with: page([goal("a", "Done", percent: 100, status: .completed),
+                                   goal("b", "Put away", percent: 40, status: .archived)]))
+        XCTAssertNil(load.recordTarget)
     }
 
     /// The idempotency seam Home reuses, at the level a unit test can
