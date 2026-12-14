@@ -512,8 +512,6 @@ struct MolibooStickerSheet: View {
                             sceneActive: scenePhase == .active)
     }
     @State private var selectedID: String?
-    @State private var shareImage: UIImage?
-    @State private var shareDetent: ModulaSheetDetent = .medium
 
     private var isSprite: Bool {
         MolibooResidentWardrobeOffering.spriteFamily(dna: resident.dna) != nil
@@ -574,23 +572,6 @@ struct MolibooStickerSheet: View {
                 .frame(maxWidth: .infinity)
             }
             .navigationTitle("\(resident.displayName) stickers").navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: Binding(get: { shareImage != nil },
-                                        set: { if !$0 { shareImage = nil } })) {
-                if let shareImage {
-                    // Shared sheet, as the system share in RootView: .form
-                    // is the same medium/large pair, owned by ModulaSheet.
-                    // A real detent binding, reset on each share, so
-                    // dragging to large still works and reopening starts
-                    // at medium again.
-                    Group {
-                        ModulaSheet(sizing: .form, selectedDetent: $shareDetent) {
-                            ModulaActivityShareView(items: [shareImage]) { self.shareImage = nil }
-                                .ignoresSafeArea()
-                        }
-                    }
-                    .modulaSheetStyle()
-                }
-            }
         }
         .task(id: app.auth.account?.accountId) {
             await fenceSession.load(client: app.client, accountID: app.auth.account?.accountId)
@@ -616,7 +597,14 @@ struct MolibooStickerSheet: View {
                 }
                 .buttonStyle(.modulaPrimaryWide)
                 .accessibilityIdentifier("stickers.copy")
-                Button { shareDetent = .medium; shareImage = render(selected) } label: {
+                Button {
+                    // A rendered image is an export, so it stays with
+                    // iOS through the one system-sheet door; the dead
+                    // activity-share view this used to wrap is gone.
+                    if let image = render(selected) {
+                        _ = PostSharing.presentSystemSheet(items: [image])
+                    }
+                } label: {
                     Label("Share…", systemImage: "square.and.arrow.up")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
