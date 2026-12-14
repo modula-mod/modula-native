@@ -35,6 +35,62 @@ enum ModulaPhotoLibrarySurface: Equatable, Sendable {
     }
 }
 
+/// Composer + Library overhaul (2026-12-14): the library's own media
+/// filter. PhotoKit has no honest free-text search to offer here, so the
+/// grid offers exactly what it can really fetch — everything, photos
+/// only, or videos only — beside the real albums, never a search field
+/// that would only pretend.
+enum ModulaPhotoMediaFilter: String, CaseIterable, Identifiable, Sendable {
+    case all, photos, videos
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: "All"
+        case .photos: "Photos"
+        case .videos: "Videos"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .all: "photo.on.rectangle.angled"
+        case .photos: "photo"
+        case .videos: "play.rectangle"
+        }
+    }
+    /// A destination that cannot take videos never gets a Videos door.
+    static func available(includeVideos: Bool) -> [ModulaPhotoMediaFilter] {
+        includeVideos ? allCases : [.all]
+    }
+}
+
+/// Pure library geometry, so the grid's size is measured and tested
+/// rather than a fixed four-across slab: readable tiles on a phone,
+/// more of them only when the width really carries them.
+enum ModulaPhotoGridLayout {
+    static let spacing: CGFloat = 6
+    static let cornerRadius: CGFloat = 14
+
+    static func columns(width: CGFloat, explicit: Int? = nil) -> Int {
+        if let explicit { return min(max(explicit, 1), 8) }
+        guard width > 0 else { return 3 }
+        return min(max(Int(width / 112), 3), 6)
+    }
+
+    static func tileSide(width: CGFloat, columns: Int) -> CGFloat {
+        let count = max(columns, 1)
+        return max(0, (width - spacing * CGFloat(count - 1)) / CGFloat(count))
+    }
+
+    /// The docked library replaces the keyboard, so it takes a measured
+    /// share of the composer that is really there — never a short slab
+    /// floating mid-screen with a dead void under it, and never so tall
+    /// that the words being written disappear.
+    static func dockedHeight(available: CGFloat) -> CGFloat {
+        guard available > 0 else { return 380 }
+        return min(max(available * 0.54, 320), 560)
+    }
+}
+
 /// Find 305A: the system-picker door follows the grid's own video rules,
 /// and a Live Photo (image and movie types together) stays a photo.
 enum ModulaPhotoPickerRules {
@@ -53,6 +109,7 @@ final class ModulaPhotoLibraryModel: ObservableObject {
     @Published private(set) var assets: PHFetchResult<PHAsset> = PHFetchResult()
     @Published private(set) var albums: [ModulaPhotoAlbum] = []
     @Published var album: ModulaPhotoAlbum?
+    @Published private(set) var filter: ModulaPhotoMediaFilter = .all
     /// False until the first real fetch, so an unloaded grid can never be
     /// presented as an empty library.
     @Published private(set) var hasLoaded = false
@@ -107,15 +164,56 @@ final class ModulaPhotoLibraryModel: ObservableObject {
         if registered { PHPhotoLibrary.shared().unregisterChangeObserver(observer); registered = false }
     }
 
-    private var options: PHFetchOptions { Self.fetchOptions(includeVideos: includeVideos) }
+    private var options: PHFetchOptions { Self.fetchOptions(includeVideos: includeVideos, filter: filter) }
 
-    nonisolated static func fetchOptions(includeVideos: Bool) -> PHFetchOptions {
+    /// Switching the filter refetches for real; the selection (asset
+    /// identifiers) is the caller's and survives, so a photo picked
+    /// under All is still picked after a look at Videos.
+    func setFilter(_ next: ModulaPhotoMediaFilter) {
+        let next = includeVideos ? next : .all
+        guard next != filter else { return }
+        filter = next
+        if hasAccess { reload() }
+    }
+
+    nonisolated static func fetchOptions(includeVideos: Bool, filter: ModulaPhotoMediaFilter = .all) -> PHFetchOptions {
         let o = PHFetchOptions()
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        o.predicate = includeVideos
-            ? NSPredicate(format: "mediaType == %d || mediaType == %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
-            : NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        o.predicate = predicate(includeVideos: includeVideos, filter: filter)
         return o
+    }
+
+    nonisolated static func predicate(includeVideos: Bool, filter: ModulaPhotoMediaFilter) -> NSPredicate {
+        switch (includeVideos, filter) {
+        case (true, .videos):
+            NSPredicate(format: "mediaType == %d", PHAssetMediaType.video.rawValue)
+        case (true, .all):
+            NSPredicate(format: "mediaType == %d || mediaType == %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
+        default:
+            NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        }
+    }
+
+    /// Warm the caching manager for the tiles about to be seen, at the
+    /// size they will really be drawn. Bounded, and the previous album's
+    /// cache is dropped first, so a big library never means a big cache.
+    func prefetchThumbnails(side: CGFloat, scale: CGFloat, limit: Int = 72) {
+        guard hasAccess, side > 0, assets.count > 0 else { return }
+        imageManager.stopCachingImagesForAllAssets()
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .opportunistic
+        options.isNetworkAccessAllowed = true
+        options.resizeMode = .fast
+        let px = side * max(scale, 1)
+        var batch: [PHAsset] = []
+        batch.reserveCapacity(min(limit, assets.count))
+        for index in 0..<min(limit, assets.count) { batch.append(assets.object(at: index)) }
+        imageManager.startCachingImages(
+            for: batch,
+            targetSize: CGSize(width: px, height: px),
+            contentMode: .aspectFill,
+            options: options
+        )
     }
 
     private var albumGeneration = 0
@@ -138,8 +236,9 @@ final class ModulaPhotoLibraryModel: ObservableObject {
         albumGeneration += 1
         let generation = albumGeneration
         let includeVideos = includeVideos
+        let filter = filter
         Task { [weak self] in
-            let box = await Task.detached(priority: .userInitiated) { Self.buildAlbums(includeVideos: includeVideos) }.value
+            let box = await Task.detached(priority: .userInitiated) { Self.buildAlbums(includeVideos: includeVideos, filter: filter) }.value
             guard let self, generation == self.albumGeneration else { return }
             self.albums = box.list
             if self.album?.id == "recents", let fresh = box.list.first { self.album = fresh }
@@ -149,8 +248,8 @@ final class ModulaPhotoLibraryModel: ObservableObject {
     /// PhotoKit fetches are thread-safe; the box only carries the result back to the main actor.
     private struct AlbumList: @unchecked Sendable { let list: [ModulaPhotoAlbum] }
 
-    nonisolated private static func buildAlbums(includeVideos: Bool) -> AlbumList {
-        let options = fetchOptions(includeVideos: includeVideos)
+    nonisolated private static func buildAlbums(includeVideos: Bool, filter: ModulaPhotoMediaFilter = .all) -> AlbumList {
+        let options = fetchOptions(includeVideos: includeVideos, filter: filter)
         var list: [ModulaPhotoAlbum] = [ModulaPhotoAlbum(id: "recents", title: "Recents", count: PHAsset.fetchAssets(with: options).count, collection: nil)]
         var smart: [PHAssetCollectionSubtype] = [.smartAlbumFavorites, .smartAlbumSelfPortraits, .smartAlbumScreenshots, .smartAlbumPanoramas, .smartAlbumLivePhotos]
         if includeVideos { smart.insert(.smartAlbumVideos, at: 1) }
@@ -223,7 +322,7 @@ struct ModulaPhotoGrid: View {
     @Binding var selection: [String]
     var maxSelection: Int
     var accent: Color
-    var columns: Int = 4
+    var columns: Int? = nil
     var showsCameraTile = true
     var onCamera: (() -> Void)? = nil
     var onExpand: (() -> Void)? = nil
@@ -244,6 +343,7 @@ struct ModulaPhotoGrid: View {
     @State private var systemPickerItems: [PhotosPickerItem] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
 
     private var systemPickerIncludesVideos: Bool {
         ModulaPhotoPickerRules.includesVideos(
@@ -262,6 +362,7 @@ struct ModulaPhotoGrid: View {
             switch ModulaPhotoLibrarySurface.resolve(model.status) {
             case .grid:
                 toolbar
+                if model.includeVideos { filterBar }
                 if model.status == .limited { limitedBanner }
                 if !model.hasLoaded {
                     ProgressView().accessibilityLabel("Loading photos").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -367,6 +468,14 @@ struct ModulaPhotoGrid: View {
     }
 
     private var emptyMessage: String {
+        if model.filter == .videos {
+            return model.album?.collection != nil
+                ? "No videos in \(model.album?.title ?? "this album") right now."
+                : "No videos in your library yet."
+        }
+        if model.filter == .photos, model.album?.collection != nil {
+            return "No photos in \(model.album?.title ?? "this album") right now."
+        }
         if let album = model.album, album.collection != nil {
             return "Nothing in \(album.title) right now."
         }
@@ -468,6 +577,37 @@ struct ModulaPhotoGrid: View {
         }
     }
 
+    /// All / Photos / Videos: one quiet segmented capsule. The chosen
+    /// segment is the theme's own primary fill, never a slab of accent,
+    /// so it stays true in every one of the eight themes.
+    private var filterBar: some View {
+        HStack(spacing: 2) {
+            ForEach(ModulaPhotoMediaFilter.available(includeVideos: model.includeVideos)) { filter in
+                let selected = model.filter == filter
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { model.setFilter(filter) }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: filter.symbol).font(.caption.weight(.semibold))
+                        Text(filter.title).font(.footnote.weight(.semibold))
+                    }
+                    .foregroundStyle(selected ? Color.modulaOnPrimary : Color.primary.opacity(0.75))
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .background { if selected { Capsule().fill(Color.modulaPrimaryFill) } }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("photogrid.filter.\(filter.rawValue)")
+            }
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Show")
+    }
+
     private var limitedBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "photo.badge.exclamationmark").foregroundStyle(accent)
@@ -518,20 +658,30 @@ struct ModulaPhotoGrid: View {
 
     private var grid: some View {
         GeometryReader { geo in
-            let spacing: CGFloat = 2
-            let side = (geo.size.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+            let count = ModulaPhotoGridLayout.columns(width: geo.size.width, explicit: columns)
+            let side = ModulaPhotoGridLayout.tileSide(width: geo.size.width, columns: count)
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: spacing), count: columns), spacing: spacing) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: ModulaPhotoGridLayout.spacing), count: count), spacing: ModulaPhotoGridLayout.spacing) {
                     if showsCameraTile, let onCamera {
                         Button(action: onCamera) {
-                            ZStack {
-                                Rectangle().fill(Color.primary.opacity(0.08))
-                                Image(systemName: "camera.fill").font(.title2).foregroundStyle(accent)
+                            VStack(spacing: 6) {
+                                Image(systemName: "camera.fill")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("Camera")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
                             }
                             .frame(width: side, height: side)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaPhotoGridLayout.cornerRadius, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: ModulaPhotoGridLayout.cornerRadius, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
+                            }
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Take photo")
+                        .accessibilityIdentifier("photogrid.camera")
                     }
                     ForEach(0..<model.assets.count, id: \.self) { index in
                         let asset = model.assets.object(at: index)
@@ -543,10 +693,18 @@ struct ModulaPhotoGrid: View {
                             accent: accent,
                             reduceMotion: reduceMotion
                         ) { toggle(asset) }
+                        // Identity is the asset, not the row: switching album
+                        // or filter can never leave the previous photo
+                        // standing in a tile while the new one loads.
+                        .id(asset.localIdentifier)
                     }
                 }
+                .padding(.bottom, 2)
             }
             .scrollIndicators(.hidden)
+            .task(id: "\(model.album?.id ?? "recents")-\(model.filter.rawValue)-\(model.assets.count)-\(Int(side))") {
+                model.prefetchThumbnails(side: side, scale: displayScale)
+            }
         }
     }
 
@@ -589,63 +747,198 @@ private struct ModulaPhotoGridCell: View {
     var reduceMotion: Bool
     var onTap: () -> Void
     @State private var image: UIImage?
+    /// True only while PhotoKit says the full tile is still in iCloud:
+    /// the badge is a real state, never decoration.
+    @State private var inCloud = false
     @Environment(\.displayScale) private var displayScale
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: ModulaPhotoGridLayout.cornerRadius, style: .continuous)
+    }
 
     var body: some View {
         Button(action: onTap) {
-            ZStack(alignment: .topTrailing) {
+            ZStack {
                 Group {
                     if let image {
                         Image(uiImage: image).resizable().scaledToFill()
                     } else {
-                        Rectangle().fill(Color.primary.opacity(0.06))
+                        ZStack {
+                            Color.primary.opacity(0.06)
+                            ProgressView().controlSize(.small)
+                        }
                     }
                 }
                 .frame(width: side, height: side)
-                .clipped()
-                .overlay { if order != nil { Color.white.opacity(0.22) } }
+                .clipShape(shape)
+                .overlay { if order != nil { shape.fill(Color.white.opacity(0.18)) } }
+                .overlay {
+                    shape.strokeBorder(
+                        order != nil ? Color.modulaPrimaryFill : Color.primary.opacity(0.08),
+                        lineWidth: order != nil ? 2.5 : 0.8
+                    )
+                }
 
+                // Numbered selection, in the theme's own primary fill so
+                // the order reads in all eight themes.
                 ZStack {
-                    Circle().fill(order != nil ? accent : Color.black.opacity(0.25))
+                    Circle().fill(order != nil ? Color.modulaPrimaryFill : Color.black.opacity(0.28))
                     Circle().strokeBorder(.white, lineWidth: 1.5)
                     if let order {
-                        Text("\(order)").font(.caption2.weight(.bold)).foregroundStyle(.white)
+                        Text("\(order)")
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.modulaOnPrimary)
                     }
                 }
-                .frame(width: 22, height: 22)
-                .padding(5)
+                .frame(width: 24, height: 24)
+                .padding(6)
+                .frame(width: side, height: side, alignment: .topTrailing)
                 .scaleEffect(order != nil && !reduceMotion ? 1.08 : 1)
-                .animation(.snappy(duration: 0.18), value: order)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: order)
 
                 if asset.mediaType == .video {
-                    Text(Duration.seconds(asset.duration).formatted(.time(pattern: .minuteSecond)))
-                        .font(.caption2.weight(.semibold).monospacedDigit())
+                    HStack(spacing: 3) {
+                        Image(systemName: "play.fill").font(.system(size: 8, weight: .bold))
+                        Text(Duration.seconds(asset.duration).formatted(.time(pattern: .minuteSecond)))
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .padding(6)
+                    .frame(width: side, height: side, alignment: .bottomLeading)
+                } else if asset.mediaSubtypes.contains(.photoLive) {
+                    Image(systemName: "livephoto")
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.6), radius: 2)
-                        .padding(5)
+                        .padding(4)
+                        .background(Color.black.opacity(0.45), in: Circle())
+                        .padding(6)
+                        .frame(width: side, height: side, alignment: .bottomLeading)
+                        .accessibilityHidden(true)
+                }
+
+                if inCloud {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(4)
+                        .background(Color.black.opacity(0.45), in: Circle())
+                        .padding(6)
                         .frame(width: side, height: side, alignment: .bottomTrailing)
+                        .accessibilityHidden(true)
                 }
             }
+            .frame(width: side, height: side)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(asset.mediaType == .video ? "Video" : "Photo")
-        .accessibilityValue(order.map { "Selected, \($0)" } ?? "")
+        .accessibilityLabel(accessibilityName)
+        .accessibilityValue(order.map { "Selected, \($0)" } ?? (inCloud ? "In iCloud, downloading" : ""))
+        .accessibilityHint("Long press to preview")
         .accessibilityAddTraits(order != nil ? .isSelected : [])
+        .contextMenu {
+            Button(order != nil ? "Deselect" : "Select", systemImage: order != nil ? "checkmark.circle.fill" : "circle") {
+                onTap()
+            }
+        } preview: {
+            ModulaPhotoPreview(asset: asset)
+        }
         .task(id: asset.localIdentifier) {
+            image = nil
+            inCloud = false
             let px = side * displayScale
             let options = PHImageRequestOptions()
             options.deliveryMode = .opportunistic
             options.isNetworkAccessAllowed = true
             options.resizeMode = .fast
-            let stream = AsyncStream<UIImage> { continuation in
+            let stream = AsyncStream<(UIImage?, Bool, Bool)> { continuation in
                 let id = manager.requestImage(for: asset, targetSize: CGSize(width: px, height: px), contentMode: .aspectFill, options: options) { image, info in
-                    if let image { continuation.yield(image) }
                     let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                    let cloud = (info?[PHImageResultIsInCloudKey] as? Bool) ?? false
+                    continuation.yield((image, degraded, cloud))
                     if !degraded { continuation.finish() }
                 }
                 continuation.onTermination = { _ in manager.cancelImageRequest(id) }
             }
-            for await next in stream { image = next }
+            for await (next, degraded, cloud) in stream {
+                if let next { image = next }
+                inCloud = cloud && degraded
+            }
+            inCloud = false
+        }
+    }
+
+    private var accessibilityName: String {
+        let kind = asset.mediaType == .video
+            ? "Video, \(Duration.seconds(asset.duration).formatted(.time(pattern: .minuteSecond)))"
+            : (asset.mediaSubtypes.contains(.photoLive) ? "Live photo" : "Photo")
+        guard let date = asset.creationDate else { return kind }
+        return "\(kind), \(date.formatted(date: .abbreviated, time: .omitted))"
+    }
+}
+
+/// Long-press preview: the real asset at a readable size, loaded with
+/// network access so an iCloud photo previews too. A video previews as
+/// its poster with its duration said plainly — playback belongs to the
+/// composer once it is added, and this never pretends otherwise.
+private struct ModulaPhotoPreview: View {
+    let asset: PHAsset
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else if failed {
+                VStack(spacing: 8) {
+                    Image(systemName: "icloud.slash").font(.title2).foregroundStyle(.secondary)
+                    Text("This one could not be downloaded right now.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(20)
+                .frame(width: 260, height: 200)
+            } else {
+                ProgressView()
+                    .frame(width: 260, height: 200)
+                    .accessibilityLabel("Loading preview")
+            }
+            if asset.mediaType == .video, image != nil {
+                HStack(spacing: 4) {
+                    Image(systemName: "play.fill").font(.caption2.weight(.bold))
+                    Text(Duration.seconds(asset.duration).formatted(.time(pattern: .minuteSecond)))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.black.opacity(0.55), in: Capsule())
+                .padding(10)
+            }
+        }
+        .task(id: asset.localIdentifier) {
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .highQualityFormat
+            options.isNetworkAccessAllowed = true
+            options.resizeMode = .exact
+            let loaded: UIImage? = await withCheckedContinuation { cont in
+                PHImageManager.default().requestImage(
+                    for: asset,
+                    targetSize: CGSize(width: 900, height: 900),
+                    contentMode: .aspectFit,
+                    options: options
+                ) { image, info in
+                    let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                    if !degraded { cont.resume(returning: image) }
+                }
+            }
+            image = loaded
+            failed = loaded == nil
         }
     }
 }
