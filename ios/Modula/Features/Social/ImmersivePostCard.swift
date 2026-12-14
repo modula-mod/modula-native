@@ -7,6 +7,26 @@ enum PostCardStyle: Sendable {
     case immersive
 }
 
+/// The one string post translation judges and renders. The menu used
+/// to decide on the raw markup while the block translated the plain
+/// text, so a post whose length was all markup (a one-letter link, a
+/// long spoiler) could be offered Translate and then render no
+/// control at all. Judging and rendering the same plain string, with
+/// hidden content already redacted by `plainText`, means a menu row
+/// that exists always has a control to show.
+enum PostMenuTranslationPolicy {
+    static func plainText(_ text: String?) -> String? {
+        guard let text, !text.isEmpty else { return nil }
+        let plain = ModulaRichText.plainText(text)
+        return plain.isEmpty ? nil : plain
+    }
+
+    static func isOffered(text: String?, alreadyShowing: Bool) -> Bool {
+        guard !alreadyShowing, let plain = plainText(text) else { return false }
+        return PostTranslationPolicy.decision(for: plain, explicitRequest: true) != nil
+    }
+}
+
 // MARK: - Emoji reactions
 
 /// One emoji in the reaction picker, mapped to the closest semantic value the backend accepts.
@@ -353,8 +373,8 @@ struct ImmersivePostCard: View {
 
     @ViewBuilder
     private var translationBlock: some View {
-        if showsTranslation, let text = post.text, !text.isEmpty {
-            PostTranslationControl(text: ModulaRichText.plainText(text), autoStart: true, explicitRequest: true)
+        if showsTranslation, let text = PostMenuTranslationPolicy.plainText(post.text) {
+            PostTranslationControl(text: text, autoStart: true, explicitRequest: true)
                 .padding(.horizontal, 10)
                 .transition(.opacity.combined(with: .move(edge: .top)))
         }
@@ -468,7 +488,10 @@ struct ImmersivePostCard: View {
             // Horizontal paging owns only horizontal drags; the feed keeps vertical scrolling.
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 8) {
-                    ForEach(Array(pages.enumerated()), id: \.element.id) { index, attachment in
+                    // Identity by page, not attachment id: a payload
+                    // that repeats an id still pages through both
+                    // copies the plan kept (PR 758 re-review).
+                    ForEach(Array(pages.enumerated()), id: \.offset) { index, attachment in
                         mediaPage(attachment, gallery: pages)
                             .containerRelativeFrame([.horizontal, .vertical])
                             .id(index)
@@ -662,8 +685,9 @@ struct ImmersivePostCard: View {
 
     private func menuRequest(anchor: CGRect) -> PostMenuRequest {
         // Find 180: the menu is the explicit escape from inline suppression
-        // (a preferred language, or a reading too unsure to name).
-        let translatable = post.text.flatMap { PostTranslationPolicy.decision(for: $0, explicitRequest: true) } != nil
+        // (a preferred language, or a reading too unsure to name), judged
+        // on the plain string the translation block renders.
+        let translatable = PostMenuTranslationPolicy.isOffered(text: post.text, alreadyShowing: showsTranslation)
         return PostMenuRequest(
             post: post,
             isOwn: isOwnPost,
@@ -674,7 +698,7 @@ struct ImmersivePostCard: View {
                     onSave()
                 },
                 onShare: share,
-                onTranslate: translatable && !showsTranslation ? {
+                onTranslate: translatable ? {
                     withAnimation(calm ? nil : .snappy) { showsTranslation = true }
                 } : nil,
                 onContextAction: onContextAction

@@ -1501,4 +1501,92 @@ final class PostDetailContentPlanTests: XCTestCase {
         XCTAssertEqual(PostDetailLayoutPolicy.pageDotTargetWidth(count: 8), 44)
         XCTAssertEqual(PostDetailLayoutPolicy.pageDotTargetWidth(count: 10), 36)
     }
+
+    func testArticleTranslationSlotSurvivesTheArticleOwningTheWriting() {
+        // PR 758 re-review: showsText is false for an article, and
+        // the translation slot used to follow it, so Translate
+        // flipped state no view rendered. The card still owns the
+        // visible writing; the post text beside it keeps its slot.
+        let article = resolve(post([]), variant: .article, article: true, text: true)
+        XCTAssertEqual(article.slots.map(\.id), ["article", "extras", "translation"])
+        XCTAssertFalse(article.slots.contains(.text))
+
+        // With everything an article can carry, translation is
+        // still exactly one slot and nothing else moved.
+        let loaded = resolve(
+            post([.pdf(.init(attachment: attachment("pdf", .pdf))), link],
+                 location: "King's Lynn", module: module),
+            variant: .article, article: true, text: true)
+        XCTAssertEqual(loaded.slots.filter { $0 == .translation }.count, 1)
+        XCTAssertEqual(attachmentIDs(loaded.sheetBlocks), ["pdf"])
+        XCTAssertTrue(hasLink(loaded))
+        XCTAssertTrue(loaded.slots.contains(.module(module)))
+
+        // An article published the normal way carries no post text:
+        // no slot, and the menu policy below offers no row either.
+        let bare = resolve(post([]), variant: .article, article: true)
+        XCTAssertEqual(bare.slots.map(\.id), ["article", "extras"])
+    }
+
+    func testEveryVariantWithWritingHasOneTranslationSlotAndNoneWithout() {
+        // The menu hook exists whenever the post text is
+        // translatable, in every variant, so every variant with
+        // writing must have the block that hook reveals, and a
+        // text-less post must have neither.
+        let photo = attachment("photo", .image)
+        let other = attachment("other", .image)
+        let video = attachment("video", .video)
+        let song = attachment("song", .audio)
+        let file = attachment("file", .pdf)
+        let shapes: [(ModulaPost, [ModulaAttachment], PostDetailVariant, Bool)] = [
+            (post([.image(.init(attachment: photo))]), [photo], .photo, false),
+            (post([.imageGallery(.init(attachments: [photo, other]))]), [photo, other], .gallery, false),
+            (post([.video(.init(attachment: video))]), [video], .video, false),
+            (post([]), [], .article, true),
+            (post([]), [], .poll, false),
+            (post([]), [], .quote, false),
+            (post([.audio(.init(attachment: song))]), [], .audio, false),
+            (post([.pdf(.init(attachment: file))]), [], .document, false),
+            (post([link]), [], .link, false),
+            (post([], module: module), [], .module, false),
+            (post([]), [], .text, false),
+        ]
+        XCTAssertEqual(shapes.count, 11)
+        for (shape, hero, variant, article) in shapes {
+            let written = resolve(shape, hero: hero, variant: variant, article: article, text: true)
+            XCTAssertEqual(written.slots.filter { $0 == .translation }.count, 1, "\(variant) with writing")
+            XCTAssertEqual(Set(written.slots.map(\.id)).count, written.slots.count, "\(variant) slot identity")
+            let bare = resolve(shape, hero: hero, variant: variant, article: article)
+            XCTAssertFalse(bare.slots.contains(.translation), "\(variant) without writing")
+        }
+    }
+
+    func testTranslateDoorIsJudgedOnTheStringTheBlockRenders() {
+        // No writing, no door, whatever the settings or locale.
+        XCTAssertNil(PostMenuTranslationPolicy.plainText(nil))
+        XCTAssertNil(PostMenuTranslationPolicy.plainText(""))
+        XCTAssertFalse(PostMenuTranslationPolicy.isOffered(text: nil, alreadyShowing: false))
+        XCTAssertFalse(PostMenuTranslationPolicy.isOffered(text: "", alreadyShowing: false))
+
+        // Length that is all markup is not writing: the raw string
+        // clears the translation floor, the rendered one does not,
+        // and judging the raw string was a second dead row.
+        let markup = "[x](https://example.com/a/very/long/path/that/is/not/writing)"
+        XCTAssertEqual(PostMenuTranslationPolicy.plainText(markup), "x")
+        XCTAssertFalse(PostMenuTranslationPolicy.isOffered(text: markup, alreadyShowing: false))
+
+        // Hidden content is redacted before either judging or
+        // rendering, so translation can never carry a spoiler.
+        let spoiler = PostMenuTranslationPolicy.plainText("The ending is ||the lighthouse keeper did it|| honestly")
+        XCTAssertEqual(spoiler, "The ending is Spoiler hidden honestly")
+
+        // Already on screen: the row goes away instead of stacking
+        // a second control. A positive offer is not pinned here,
+        // because it honestly depends on the device locale and the
+        // Translate setting; PostTranslationPolicy's own tests pin
+        // that decision with both injected.
+        XCTAssertFalse(PostMenuTranslationPolicy.isOffered(
+            text: "Bonjour tout le monde, ceci est un long message en francais",
+            alreadyShowing: true))
+    }
 }

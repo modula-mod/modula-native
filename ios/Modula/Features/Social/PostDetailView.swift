@@ -280,7 +280,18 @@ struct PostDetailContentPlan: Equatable, Sendable {
         if hasArticle, variant == .article { slots.append(.article) }
         if showsText { slots.append(.text) }
         slots.append(.extras)
-        if showsText { slots.append(.translation) }
+        // Translation follows the writing the payload carries, not
+        // the text slot: an article card owns the visible writing,
+        // but the post text beside it (the fallback body of an
+        // article with no article object, or a caption) is still
+        // real, translatable writing, and main rendered the block
+        // after the article card. Gating this on showsText left the
+        // menu offering Translate with no view to appear (PR 758
+        // re-review). An article published the normal way carries
+        // no post text, so it gets no slot and no menu row. The
+        // block itself renders nothing until translation is asked
+        // for, so the article is never drawn twice.
+        if hasText { slots.append(.translation) }
         if hasArticle, variant != .article { slots.append(.article) }
         if let featuredAudio { slots.append(.featuredAudio(featuredAudio)) }
         if !blocks.isEmpty || sheetContext.collection != nil || sheetContext.topic != nil {
