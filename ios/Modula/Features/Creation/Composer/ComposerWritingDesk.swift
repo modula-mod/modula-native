@@ -336,6 +336,41 @@ enum ComposerSpellcheck {
     }
 }
 
+// MARK: - Suggestion freshness and control interlock
+
+/// Pure logic for the one rule the desk must never break: a suggestion
+/// built from a snapshot may only replace that exact snapshot, and
+/// dictation (which writes straight into the real draft, reapplies its
+/// starting text plus transcript on every recognition callback, and may
+/// still deliver a finishing final result after listening ends) may
+/// never run at the same time as suggestion work.
+enum ComposerDeskSuggestionPolicy {
+    enum Decision: Equatable { case apply, stale }
+
+    static func decision(
+        isTitle: Bool, original: String, currentText: String, currentTitle: String
+    ) -> Decision {
+        (isTitle ? currentTitle : currentText) == original ? .apply : .stale
+    }
+
+    static func dictationActive(isListening: Bool, isPending: Bool) -> Bool {
+        isListening || isPending
+    }
+
+    /// Model, translation and spellcheck work: never while another
+    /// request is busy or dictation is listening or pending.
+    static func suggestionWorkBlocked(isBusy: Bool, isListening: Bool, isPending: Bool) -> Bool {
+        isBusy || dictationActive(isListening: isListening, isPending: isPending)
+    }
+
+    /// Dictation and new-paragraph mutate the draft directly: never
+    /// while a request is busy or a suggestion card is waiting, or the
+    /// card would go stale under the person.
+    static func textMutationBlocked(isBusy: Bool, hasSuggestion: Bool) -> Bool {
+        isBusy || hasSuggestion
+    }
+}
+
 // MARK: - The desk sheet
 
 struct ComposerWritingDeskView: View {
@@ -355,6 +390,10 @@ struct ComposerWritingDeskView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var text: String
+    /// The title as the desk last knew it: seeded from `currentTitle`
+    /// and updated on accept, so a second title request diffs against
+    /// the accepted title, not the one the sheet opened with.
+    @State private var deskTitle: String
     @State private var availability: AppleFoundationModelAvailability?
     @State private var busyLabel: String?
     @State private var message: String?
@@ -393,10 +432,28 @@ struct ComposerWritingDeskView: View {
         self.contents = contents
         self.onSelectContents = onSelectContents
         _text = State(initialValue: initialText)
+        _deskTitle = State(initialValue: currentTitle)
     }
 
     private var accountStillCurrent: Bool { currentAccountID() == accountID }
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var dictationActive: Bool {
+        ComposerDeskSuggestionPolicy.dictationActive(
+            isListening: dictation.isListening, isPending: dictation.isPending
+        )
+    }
+    private var suggestionWorkBlocked: Bool {
+        ComposerDeskSuggestionPolicy.suggestionWorkBlocked(
+            isBusy: busyLabel != nil,
+            isListening: dictation.isListening,
+            isPending: dictation.isPending
+        )
+    }
+    private var textMutationBlocked: Bool {
+        ComposerDeskSuggestionPolicy.textMutationBlocked(
+            isBusy: busyLabel != nil, hasSuggestion: suggestion != nil
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -449,6 +506,18 @@ struct ComposerWritingDeskView: View {
             do {
                 let response = try await session.translate(translationOriginal)
                 busyLabel = nil
+                guard accountStillCurrent else {
+                    message = ComposerDeskError.accountChanged.message
+                    return
+                }
+                guard !response.targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    message = "Translation returned nothing, so your draft is untouched."
+                    return
+                }
+                guard text == translationOriginal else {
+                    message = "Your draft changed while it was translating, so nothing was applied. Translate again when you are ready."
+                    return
+                }
                 suggestion = Suggestion(
                     title: "Translation",
                     original: translationOriginal,
@@ -506,11 +575,16 @@ struct ComposerWritingDeskView: View {
                 .frame(minHeight: ModulaLayout.minimumTouch)
         }
         .buttonStyle(.bordered)
-        .disabled(!hasText || busyLabel != nil)
+        .disabled(!hasText || suggestionWorkBlocked)
         .accessibilityIdentifier("composer.desk.\(action.rawValue)")
     }
 
     private func run(_ action: ComposerDeskAction) async {
+        guard !suggestionWorkBlocked else { return }
+        // Hard-stop any finishing dictation generation: its final result
+        // reapplies the session starting text plus transcript, and must
+        // not land under (or after) this suggestion.
+        dictation.stop()
         message = nil
         suggestion = nil
         busyLabel = action.label + "…"
@@ -523,7 +597,9 @@ struct ComposerWritingDeskView: View {
                 return
             }
             if action == .title {
-                suggestion = Suggestion(title: action.label, original: currentTitle, proposed: proposed, isTitle: true)
+                suggestion = Suggestion(title: action.label, original: deskTitle, proposed: proposed, isTitle: true)
+            } else if text != original {
+                message = "Your draft changed while the model was working, so nothing was applied. Run it again when you are ready."
             } else if proposed == original.trimmingCharacters(in: .whitespacesAndNewlines) {
                 message = "No changes suggested."
             } else {
@@ -547,7 +623,7 @@ struct ComposerWritingDeskView: View {
                     .frame(minHeight: ModulaLayout.minimumTouch)
             }
             .buttonStyle(.bordered)
-            .disabled(!hasText || busyLabel != nil)
+            .disabled(!hasText || suggestionWorkBlocked)
             .accessibilityIdentifier("composer.desk.translate.ro")
             Button {
                 Task { await translate(from: "ro", to: "en", label: "Romanian to English") }
@@ -557,7 +633,7 @@ struct ComposerWritingDeskView: View {
                     .frame(minHeight: ModulaLayout.minimumTouch)
             }
             .buttonStyle(.bordered)
-            .disabled(!hasText || busyLabel != nil)
+            .disabled(!hasText || suggestionWorkBlocked)
             .accessibilityIdentifier("composer.desk.translate.en")
             Text("Apple Translation on this iPhone. iOS may ask to download a language the first time.")
                 .font(.caption)
@@ -567,12 +643,19 @@ struct ComposerWritingDeskView: View {
     }
 
     private func translate(from source: String, to target: String, label: String) async {
+        guard !suggestionWorkBlocked else { return }
+        dictation.stop()
         message = nil
         suggestion = nil
+        // Busy from the first moment, including the availability check,
+        // so dictation cannot start in the gap and go stale under it.
+        busyLabel = "Translating…"
+        let original = text
         let sourceLanguage = Locale.Language(identifier: source)
         let targetLanguage = Locale.Language(identifier: target)
         switch await PostTranslationPolicy.availability(from: sourceLanguage, to: targetLanguage) {
         case .unsupported:
+            busyLabel = nil
             message = "Apple Translation cannot translate \(label) on this iPhone yet, so nothing was changed."
             return
         case .supported:
@@ -580,8 +663,14 @@ struct ComposerWritingDeskView: View {
         case .installed, .unknown:
             translationNeedsDownload = false
         }
-        translationOriginal = text
-        busyLabel = "Translating…"
+        guard accountStillCurrent, text == original else {
+            busyLabel = nil
+            message = accountStillCurrent
+                ? "Your draft changed, so nothing was translated. Translate again when you are ready."
+                : ComposerDeskError.accountChanged.message
+            return
+        }
+        translationOriginal = original
         let direction = source + ">" + target
         if translationConfiguration != nil, translationDirection == direction {
             translationConfiguration?.invalidate()
@@ -598,6 +687,8 @@ struct ComposerWritingDeskView: View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text("iOS spellcheck").font(.headline)
             Button {
+                guard !suggestionWorkBlocked else { return }
+                dictation.stop()
                 spellFindings = ComposerSpellcheck.findings(in: text)
                 message = nil
             } label: {
@@ -606,7 +697,7 @@ struct ComposerWritingDeskView: View {
                     .frame(minHeight: ModulaLayout.minimumTouch)
             }
             .buttonStyle(.bordered)
-            .disabled(!hasText)
+            .disabled(!hasText || suggestionWorkBlocked)
             .accessibilityIdentifier("composer.desk.spellcheck")
             if let spellFindings {
                 if spellFindings.isEmpty {
@@ -622,6 +713,8 @@ struct ComposerWritingDeskView: View {
                             HStack {
                                 ForEach(finding.guesses, id: \.self) { guess in
                                     Button(guess) {
+                                        guard !suggestionWorkBlocked else { return }
+                                        dictation.stop()
                                         if let proposed = ComposerSpellcheck.replacing(finding, with: guess, in: text) {
                                             suggestion = Suggestion(
                                                 title: "iOS spellcheck",
@@ -636,6 +729,7 @@ struct ComposerWritingDeskView: View {
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
+                                    .disabled(suggestionWorkBlocked)
                                 }
                             }
                         }
@@ -653,10 +747,21 @@ struct ComposerWritingDeskView: View {
                     message = ComposerDeskError.accountChanged.message
                     return
                 }
+                // Stopping is always allowed; starting never is while a
+                // request is busy or a suggestion is waiting.
+                guard dictation.isListening || !textMutationBlocked else { return }
                 dictation.toggle(
                     current: { text },
                     apply: { newText in
                         guard accountStillCurrent else { return }
+                        // Defence in depth: any dictated mutation drops a
+                        // pending suggestion and stale spell findings
+                        // rather than letting either overwrite it later.
+                        if suggestion != nil {
+                            suggestion = nil
+                            message = "Your draft changed, so the waiting suggestion was dropped. Run it again when you are ready."
+                        }
+                        spellFindings = nil
                         text = newText
                         onApply?(newText)
                     }
@@ -670,6 +775,7 @@ struct ComposerWritingDeskView: View {
                 .frame(minHeight: ModulaLayout.minimumTouch)
             }
             .buttonStyle(.bordered)
+            .disabled(textMutationBlocked && !dictation.isListening)
             .accessibilityIdentifier("composer.desk.dictate")
             .accessibilityHint("Speech is recognised on this iPhone and written into your draft")
             Button {
@@ -677,6 +783,9 @@ struct ComposerWritingDeskView: View {
                     message = ComposerDeskError.accountChanged.message
                     return
                 }
+                guard !textMutationBlocked, !dictationActive else { return }
+                dictation.stop()
+                spellFindings = nil
                 text += text.hasSuffix("\n\n") || text.isEmpty ? "" : "\n\n"
                 onApply?(text)
             } label: {
@@ -685,7 +794,7 @@ struct ComposerWritingDeskView: View {
                     .frame(minHeight: ModulaLayout.minimumTouch)
             }
             .buttonStyle(.bordered)
-            .disabled(!hasText)
+            .disabled(!hasText || textMutationBlocked || dictationActive)
             .accessibilityIdentifier("composer.desk.paragraph")
             if let status = dictation.status {
                 Text(status)
@@ -768,6 +877,7 @@ struct ComposerWritingDeskView: View {
                     .accessibilityIdentifier("composer.desk.reject")
                 Button("Accept") { accept(suggestion) }
                     .buttonStyle(.modulaPrimary)
+                    .disabled(dictationActive || busyLabel != nil)
                     .accessibilityIdentifier("composer.desk.accept")
             }
         }
@@ -798,7 +908,26 @@ struct ComposerWritingDeskView: View {
             self.suggestion = nil
             return
         }
+        guard !dictationActive, busyLabel == nil else {
+            message = "Stop dictating before accepting, so neither overwrites the other."
+            return
+        }
+        // Kill any finishing dictation generation first: its final
+        // callback reapplies starting text plus transcript and would
+        // silently revert this accept.
+        dictation.stop()
+        guard ComposerDeskSuggestionPolicy.decision(
+            isTitle: suggestion.isTitle,
+            original: suggestion.original,
+            currentText: text,
+            currentTitle: deskTitle
+        ) == .apply else {
+            self.suggestion = nil
+            message = "Your draft changed after this suggestion was made, so nothing was applied. Run it again when you are ready."
+            return
+        }
         if suggestion.isTitle {
+            deskTitle = suggestion.proposed
             onApplyTitle?(suggestion.proposed)
         } else {
             text = suggestion.proposed

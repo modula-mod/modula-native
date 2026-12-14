@@ -122,6 +122,66 @@ final class ComposerWritingDeskTests: XCTestCase {
         }
     }
 
+    func testStaleNonTitleSuggestionIsRefused() {
+        // Proofread snapshot, then dictated words landed in the draft:
+        // accepting must never replace them with the old snapshot.
+        XCTAssertEqual(
+            ComposerDeskSuggestionPolicy.decision(
+                isTitle: false, original: "helo world",
+                currentText: "helo world and dictated words", currentTitle: ""
+            ),
+            .stale
+        )
+        XCTAssertEqual(
+            ComposerDeskSuggestionPolicy.decision(
+                isTitle: false, original: "helo world",
+                currentText: "helo world\n\n", currentTitle: ""
+            ),
+            .stale
+        )
+        XCTAssertEqual(
+            ComposerDeskSuggestionPolicy.decision(
+                isTitle: false, original: "helo world",
+                currentText: "helo world", currentTitle: "anything"
+            ),
+            .apply
+        )
+    }
+
+    func testTitleSuggestionChecksTitleNotBody() {
+        XCTAssertEqual(
+            ComposerDeskSuggestionPolicy.decision(
+                isTitle: true, original: "Old title",
+                currentText: "body moved on", currentTitle: "Old title"
+            ),
+            .apply
+        )
+        XCTAssertEqual(
+            ComposerDeskSuggestionPolicy.decision(
+                isTitle: true, original: "Old title",
+                currentText: "body", currentTitle: "Accepted newer title"
+            ),
+            .stale
+        )
+    }
+
+    func testDictationAndSuggestionWorkInterlock() {
+        XCTAssertTrue(ComposerDeskSuggestionPolicy.suggestionWorkBlocked(
+            isBusy: false, isListening: true, isPending: false))
+        XCTAssertTrue(ComposerDeskSuggestionPolicy.suggestionWorkBlocked(
+            isBusy: false, isListening: false, isPending: true))
+        XCTAssertTrue(ComposerDeskSuggestionPolicy.suggestionWorkBlocked(
+            isBusy: true, isListening: false, isPending: false))
+        XCTAssertFalse(ComposerDeskSuggestionPolicy.suggestionWorkBlocked(
+            isBusy: false, isListening: false, isPending: false))
+        XCTAssertTrue(ComposerDeskSuggestionPolicy.textMutationBlocked(
+            isBusy: true, hasSuggestion: false))
+        XCTAssertTrue(ComposerDeskSuggestionPolicy.textMutationBlocked(
+            isBusy: false, hasSuggestion: true))
+        XCTAssertFalse(ComposerDeskSuggestionPolicy.textMutationBlocked(
+            isBusy: false, hasSuggestion: false))
+    }
+
     func testInstructionsKeepAuthorLanguageAndReturnOnlyText() {
         for action in ComposerDeskAction.allCases {
             XCTAssertTrue(action.instructions.contains("Return only"), action.rawValue)
