@@ -785,22 +785,7 @@ struct ReelPageView: View {
             playback.pause()
             app.navigation.flash("Sleep timer: reels paused", symbol: "moon.zzz")
         }
-        .onReceive(NotificationCenter.default.publisher(for: .modulaReelKey)) { note in
-            guard isActive, isPlayable else { return }
-            switch note.object as? String {
-            case "m": playback.toggleMute()
-            case "l":
-                guard reel.postID != nil else { return }
-                let post = resolved
-                Task { await app.postActions.toggleLike(post) }
-                HapticEngine.shared.play(.reactionSelect)
-                if !post.liked { heartBurst += 1 }
-            case "s": savedRate = Double(playback.cycleRate())
-            case "back": playback.skip(by: -5)
-            case "forward": playback.skip(by: 5)
-            default: playback.toggle()
-            }
-        }
+        .onReceive(NotificationCenter.default.publisher(for: .modulaReelKey)) { handleReelKey($0) }
         .accessibilityAction(named: playback.wantsPlayback ? "Pause" : "Play") {
             if isPlayable { playback.toggle() }
         }
@@ -808,25 +793,8 @@ struct ReelPageView: View {
         .accessibilityAction(named: "Skip back 10 seconds") { playback.skip(by: -10) }
         // Auto-scroll: end-of-item notification (not `progress`, so this page doesn't
         // re-render four times a second just to watch for the end).
-        .overlay(alignment: .bottom) {
-            // The one progress bar, and only once a real duration is
-            // known — never a 0:00 strip under a loading video.
-            if isPlayable, !clearDisplay, playback.duration > 0, playback.state != .failed {
-                ReelProgressBar(playback: playback)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 8)
-            }
-        }
-        .onChange(of: isActive) { _, active in
-            if !active {
-                reactionAnchor = nil
-                finishWatch()
-            } else {
-                // P7 retention: a view starts when the page becomes active.
-                watchStart = Date()
-                ReelRetentionStore.shared.recordStart(reelID: reel.id)
-            }
-        }
+        .overlay(alignment: .bottom) { progressOverlay }
+        .onChange(of: isActive) { _, active in activeChanged(active) }
         .onDisappear { finishWatch() }
         .sheet(item: $seriesReel) { target in
             ReelAddToSeriesSheet(reel: target)
@@ -839,22 +807,8 @@ struct ReelPageView: View {
                 app.reels.activate(reelID)
             }
         }
-        .onAppear {
-            // P7 retention: the first page is already active on appear, so the
-            // isActive change never fires for it — start its watch session here.
-            if isActive, watchStart == nil {
-                watchStart = Date()
-                ReelRetentionStore.shared.recordStart(reelID: reel.id)
-            }
-            // Speed chosen in the quick menu sticks across reels and launches.
-            if abs(Double(playback.rate) - savedRate) > 0.01 { playback.setRate(Float(savedRate)) }
-            // A reel loops; auto-scroll, when the person turned it on, is
-            // the one thing that moves to the next reel at the end.
-            playback.endBehavior = autoScroll ? .pause : .loop
-        }
-        .onChange(of: autoScroll) { _, enabled in
-            playback.endBehavior = enabled ? .pause : .loop
-        }
+        .onAppear { pageAppeared() }
+        .onChange(of: autoScroll) { _, enabled in applyEndBehavior(enabled) }
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
             guard autoScroll, isActive, !showsQuickMenu,
                   let item = note.object as? AVPlayerItem, item === playback.player?.currentItem else { return }
@@ -863,29 +817,91 @@ struct ReelPageView: View {
         // Hold the LEFT edge for 2× speed. This used to be a page-wide DragGesture(minimumDistance: 0),
         // which claimed every touch-down and left every button in Reels dead. Now it is a thin
         // left strip (mid-height only) so the right-hand rail, top bar and caption stay tappable.
-        .overlay(alignment: .leading) {
-            Color.clear
-                .frame(width: 24)
-                .padding(.vertical, 160)
-                .contentShape(Rectangle())
-                .onLongPressGesture(minimumDuration: 0.25, perform: {}, onPressingChanged: { pressing in
-                    if pressing, !edgeBoost {
-                        edgeBoost = true
-                        playback.setRate(2)
-                        HapticEngine.shared.play(.selection)
-                    } else if !pressing, edgeBoost {
-                        playback.setRate(Float(savedRate))
-                        edgeBoost = false
-                    }
-                })
-                .accessibilityHidden(true)
-        }
+        .overlay(alignment: .leading) { edgeBoostOverlay }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityAction(named: "Open creator") {
             app.navigation.push(.profile(reel.creator.routeID, .overview))
         }
         .accessibilityIdentifier("reels.page.\(reel.id)")
+    }
+
+    // MARK: - Page handlers (kept out of the modifier chain for the type checker)
+
+    private func applyEndBehavior(_ autoScrollEnabled: Bool) {
+        // A reel loops; auto-scroll, when the person turned it on, is
+        // the one thing that moves to the next reel at the end.
+        let behavior: ModulaVideoPlaybackController.EndBehavior = autoScrollEnabled ? .pause : .loop
+        playback.endBehavior = behavior
+    }
+
+    private func pageAppeared() {
+        // P7 retention: the first page is already active on appear, so the
+        // isActive change never fires for it — start its watch session here.
+        if isActive, watchStart == nil {
+            watchStart = Date()
+            ReelRetentionStore.shared.recordStart(reelID: reel.id)
+        }
+        // Speed chosen in the quick menu sticks across reels and launches.
+        if abs(Double(playback.rate) - savedRate) > 0.01 { playback.setRate(Float(savedRate)) }
+        applyEndBehavior(autoScroll)
+    }
+
+    private func activeChanged(_ active: Bool) {
+        if !active {
+            reactionAnchor = nil
+            finishWatch()
+        } else {
+            // P7 retention: a view starts when the page becomes active.
+            watchStart = Date()
+            ReelRetentionStore.shared.recordStart(reelID: reel.id)
+        }
+    }
+
+    private func handleReelKey(_ note: Notification) {
+        guard isActive, isPlayable else { return }
+        switch note.object as? String {
+        case "m": playback.toggleMute()
+        case "l":
+            guard reel.postID != nil else { return }
+            let post = resolved
+            Task { await app.postActions.toggleLike(post) }
+            HapticEngine.shared.play(.reactionSelect)
+            if !post.liked { heartBurst += 1 }
+        case "s": savedRate = Double(playback.cycleRate())
+        case "back": playback.skip(by: -5)
+        case "forward": playback.skip(by: 5)
+        default: playback.toggle()
+        }
+    }
+
+    @ViewBuilder
+    private var progressOverlay: some View {
+        // The one progress bar, and only once a real duration is
+        // known — never a 0:00 strip under a loading video.
+        if isPlayable, !clearDisplay, playback.duration > 0, playback.state != .failed {
+            ReelProgressBar(playback: playback)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+        }
+    }
+
+    private var edgeBoostOverlay: some View {
+        Color.clear
+            .frame(width: 24)
+            .padding(.vertical, 160)
+            .contentShape(Rectangle())
+            .onLongPressGesture(minimumDuration: 0.25, perform: {}, onPressingChanged: { pressing in
+                if pressing, !edgeBoost {
+                    edgeBoost = true
+                    playback.setRate(2)
+                    HapticEngine.shared.play(.selection)
+                } else if !pressing, edgeBoost {
+                    playback.setRate(Float(savedRate))
+                    edgeBoost = false
+                }
+            })
+            .accessibilityHidden(true)
     }
 
     private var resolved: SocialPost {
