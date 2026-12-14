@@ -461,3 +461,46 @@ final class AliveMolibooA0Tests: XCTestCase {
 }
 
 private actor A0Probe { var fetched = false; var recorded = false; func markFetched() { fetched = true }; func markRecorded() { recorded = true } }
+
+/// 2026-12-13 video: named in the reveal flow, Home still said
+/// "Your Moliboo / Not named yet" until re-entry, because World,
+/// reveal, Settings and the studio each own a Genesis store and only
+/// the centre was updated. Every store now reads the centre's
+/// resident for its account, so one adoption lands everywhere.
+final class MolibooNamePropagationTests: XCTestCase {
+    private func companion(name: String?) -> MolibooGenesisCompanion {
+        MolibooGenesisCompanion(registryID: "MLB-GEN-1", instanceId: "i1", characterID: nil,
+            characterNumber: nil, characterKey: nil, characterName: nil,
+            familyID: nil, familyLabel: "Unique lineage", name: name, bornAt: nil,
+            origin: "Modula Genesis", bond: "Original", transferable: false, status: "born",
+            dna: nil, embeddedCertificate: nil, revealIsNew: false)
+    }
+
+    @MainActor func testARenameThroughOneStoreLandsInEveryStoreAtOnce() {
+        let centre = MolibooResidentCenter.shared; centre.resetForAccountChange()
+        defer { centre.resetForAccountChange() }
+        centre.activate(accountID: "a")
+        let token = centre.adoptionToken(accountID: "a")
+        centre.adoptFromStore(.resident(companion(name: nil)), accountID: "a", token: token)
+        let client = GreenfieldClient(baseURL: URL(string: "https://api.modula.digital"))
+        // World, Settings, the reveal flow: three stores, one being.
+        let stores = (0..<3).map { _ in MolibooGenesisStore(client: client, accountID: "a") }
+        XCTAssertTrue(stores.allSatisfy { $0.genesis?.displayName == "Your Moliboo" })
+        XCTAssertTrue(stores.allSatisfy { $0.genesis?.isNamed == false })
+        // The reveal store saves the name and adopts the server answer.
+        centre.adoptFromStore(.resident(companion(name: "Matei")), accountID: "a", token: token)
+        for store in stores {
+            XCTAssertEqual(store.genesis?.displayName, "Matei", "no re-entry, no stale store")
+            XCTAssertEqual(store.genesis?.nameStateLabel, "Matei")
+            XCTAssertEqual(store.residentState.companion?.displayName, "Matei")
+            XCTAssertFalse(store.genesis?.firstNamingAvailable ?? true)
+        }
+        XCTAssertEqual(centre.state.companion?.displayName, "Matei", "floating host and settings read the centre")
+        // A store for somebody else never borrows this resident.
+        let other = MolibooGenesisStore(client: client, accountID: "b")
+        XCTAssertNil(other.genesis)
+        // Sign-out leaves no name standing anywhere.
+        centre.resetForAccountChange()
+        XCTAssertNil(centre.state.companion)
+    }
+}

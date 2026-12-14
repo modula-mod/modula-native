@@ -20,7 +20,27 @@ final class MolibooGenesisStore {
     private let api: MolibooGenesisAPI
     let accountID: String
 
-    private(set) var genesis: MolibooGenesisCompanion?
+    /// This store's own last server answer. Surfaces never read it
+    /// directly: `genesis` below prefers the resident centre, because
+    /// several stores exist at once (World, the reveal flow, Settings,
+    /// the Genesis studio) and a name saved through one of them used
+    /// to leave the others showing "Not named yet" until re-entry
+    /// (Andrei's video, 2026-12-13).
+    private var loadedGenesis: MolibooGenesisCompanion?
+
+    /// The live companion: the centre's resident for this account
+    /// when it has one (every load, rename and reveal adopts there,
+    /// guarded by account and generation), else this store's own
+    /// answer. Reading the centre here is what makes a rename land
+    /// everywhere at once -- Home, composer, stickers, certificate,
+    /// settings and the floating host all read one of the two.
+    var genesis: MolibooGenesisCompanion? {
+        let centre = MolibooResidentCenter.shared
+        if centre.accountID == accountID, let resident = centre.state.companion {
+            return resident
+        }
+        return loadedGenesis
+    }
     private(set) var certificates: [MolibooGenesisCertificate] = []
     private(set) var phase: MolibooGenesisLoadPhase = .idle
     private(set) var errorMessage: String?
@@ -46,6 +66,13 @@ final class MolibooGenesisStore {
         .resolve(accountID: accountID, phase: phase, companion: genesis)
     }
 
+    /// This store's own result, for adoption only. Adopting
+    /// `residentState` would re-adopt the centre's older resident
+    /// over the answer that just arrived, since `genesis` prefers it.
+    private var ownResidentState: MolibooResidentState {
+        .resolve(accountID: accountID, phase: phase, companion: loadedGenesis)
+    }
+
     var persona: MolibooGenesisPersona? {
         genesis.flatMap(MolibooGenesisPersona.init(genesis:))
     }
@@ -56,13 +83,13 @@ final class MolibooGenesisStore {
         phase = .loading
         errorMessage = nil
         do {
-            genesis = try await api.genesis()
-            phase = genesis == nil ? .notBorn : .loaded
+            loadedGenesis = try await api.genesis()
+            phase = loadedGenesis == nil ? .notBorn : .loaded
         } catch {
             phase = .failed
             errorMessage = (error as? APIError)?.userFacingMessage ?? "Couldn’t reach Modula to meet your Moliboo."
         }
-        MolibooResidentCenter.shared.adoptFromStore(residentState, accountID: accountID, token: token)
+        MolibooResidentCenter.shared.adoptFromStore(ownResidentState, accountID: accountID, token: token)
     }
 
     /// Names (or renames) the companion. Returns true on success; on
@@ -82,11 +109,11 @@ final class MolibooGenesisStore {
         busy = true
         defer { busy = false }
         do {
-            genesis = try await api.name(trimmed)
+            loadedGenesis = try await api.name(trimmed)
             errorMessage = nil
             // A0 fix 2: every rename door (reveal, Genesis studio, World)
             // lands in the centre at once, so no surface keeps the old name.
-            MolibooResidentCenter.shared.adoptFromStore(residentState, accountID: accountID, token: token)
+            MolibooResidentCenter.shared.adoptFromStore(ownResidentState, accountID: accountID, token: token)
             return true
         } catch {
             errorMessage = (error as? APIError)?.userFacingMessage ?? "Couldn’t save that name. Try again."
@@ -108,8 +135,8 @@ final class MolibooGenesisStore {
         revealRecorded = true
         do {
             if let updated = try await api.reveal() {
-                genesis = updated
-                MolibooResidentCenter.shared.adoptFromStore(residentState, accountID: accountID, token: token)
+                loadedGenesis = updated
+                MolibooResidentCenter.shared.adoptFromStore(ownResidentState, accountID: accountID, token: token)
             }
         } catch {
             revealRecorded = false

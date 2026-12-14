@@ -1,41 +1,93 @@
+import Observation
 import SwiftUI
 import UIKit
 
 // MARK: - Cover
 
 /// The identity page's scroll maths, pure so the pull and the sticky
-/// header can be held by tests instead of by a phone video alone
-/// (Andrei, 2026-12-13: long pulls ballooned the cover, no spinner was
-/// ever visible, a flat grey band flashed at the refresh threshold, and
-/// the handle ghosted through the sticky name).
+/// header can be held by tests instead of by a phone video alone.
+///
+/// Pull-to-refresh was re-decided from Andrei's 2026-12-13 22:24 video
+/// and words: "When I pull to refresh, I want the cover to stretch up,
+/// also I want somehow to morph, like an animation". The morning's fix
+/// had done the opposite on purpose -- the cover took a rubber-banded
+/// 24 pt of a 120 pt pull so the system spinner's band could show --
+/// and filmed, that is a dark empty band growing over a cover that
+/// mostly just slides down, with the spinner lost in it. Both wants
+/// cannot share the band: a cover that stretches to the top edge
+/// paints over a system refresh control, which is how the spinner
+/// vanished the first time. So the cover wins, and refresh is the
+/// page's own, the way Home's pull already is: the cover stretches
+/// the whole pull and morphs (zoom, colour), the avatar and name
+/// answer a little, and one glass indicator over the cover fills with
+/// the finger, ticks when armed, and spins while the real refresh
+/// runs. No system control, so no duplicate spinner, no revealed band,
+/// and no inset change at the threshold to jump -- release is the
+/// scroll view's own bounce back, and the indicator simply stays
+/// until the data lands.
 enum ProfileScrollMath {
-    /// How much of a pull the cover itself takes as stretch. The panels'
-    /// rubber band, reused: the first points give, then it stiffens, and
-    /// it never reaches `FullBodyPanelMath.rubberBandLimit`, however far
-    /// the finger goes. The cover used to take the whole pull one for one,
-    /// which is why it ballooned and painted over the refresh spinner
-    /// that lived in the band it was covering.
+    /// Pull that arms a refresh. Shorter than Home's 108: there is no
+    /// chooser to read here, only a cover stretching, and the stretch
+    /// itself is the feedback.
+    static let refreshThreshold: CGFloat = 84
+    /// Dragged back under this while the finger is still down, an armed
+    /// pull is honestly cancelled -- letting go does nothing.
+    static let refreshCancelDistance: CGFloat = 42
+
+    /// The cover takes the whole pull, so its top never leaves the top
+    /// edge and no band, grey or otherwise, can appear above it. The
+    /// scroll view's own bounce resistance is the bound: the finger
+    /// cannot haul the content anywhere near as far as it travels.
     static func coverStretch(pull: CGFloat, reduceMotion: Bool) -> CGFloat {
         guard !reduceMotion else { return 0 }
-        return FullBodyPanelMath.rubberBandedOvershoot(max(0, pull))
+        return max(0, pull)
     }
 
     /// Bottom-anchored cover scale for a pull: exactly 1 at rest and
-    /// under Reduce Motion, bounded however hard the pull.
+    /// under Reduce Motion. Uniform, so a photograph zooms rather than
+    /// distorting; the notch mask stays fixed, so the avatar's pocket
+    /// never moves.
     static func coverScale(pull: CGFloat, coverHeight: CGFloat, reduceMotion: Bool) -> CGFloat {
         guard coverHeight > 0 else { return 1 }
         return (coverHeight + coverStretch(pull: pull, reduceMotion: reduceMotion)) / coverHeight
     }
 
-    /// The band a pull reveals above the cover, where the system refresh
-    /// spinner sits. It grows continuously with the finger from nothing
-    /// -- there is no threshold at which a band can suddenly appear,
-    /// which was the filmed grey flash: the old scroll view inset its
-    /// content by the header and pulled it back up by the same amount,
-    /// and the refresh control's own inset change re-anchored the cover
-    /// below the safe area for a few frames.
-    static func refreshBand(pull: CGFloat, reduceMotion: Bool) -> CGFloat {
-        max(0, pull) - coverStretch(pull: pull, reduceMotion: reduceMotion)
+    /// 0 at rest, 1 at the refresh threshold: the indicator's ring.
+    static func pullProgress(pull: CGFloat) -> CGFloat {
+        min(max(pull / refreshThreshold, 0), 1)
+    }
+
+    /// The morph's own clock, a little past the threshold so the cover
+    /// keeps answering a longer pull instead of freezing at armed.
+    static func morphProgress(pull: CGFloat, reduceMotion: Bool) -> CGFloat {
+        guard !reduceMotion else { return 0 }
+        let t = min(max(pull / 140, 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    /// Colour coming up as the cover stretches -- the morph Andrei
+    /// asked for, kept photographic: a breath, never a filter.
+    static func coverSaturation(pull: CGFloat, reduceMotion: Bool) -> Double {
+        1 + 0.14 * Double(morphProgress(pull: pull, reduceMotion: reduceMotion))
+    }
+
+    static func coverBrightness(pull: CGFloat, reduceMotion: Bool) -> Double {
+        0.04 * Double(morphProgress(pull: pull, reduceMotion: reduceMotion))
+    }
+
+    /// Avatar and name answering the pull: two and a half percent,
+    /// anchored where they sit, so the avatar never leaves its notch
+    /// (the old shrink that slid the photo out of the cut-out is why
+    /// this is a scale about their own corner, and this small).
+    static func heroScale(pull: CGFloat, reduceMotion: Bool) -> CGFloat {
+        1 + 0.025 * morphProgress(pull: pull, reduceMotion: reduceMotion)
+    }
+
+    /// Whether a released pull refreshes: armed once past the
+    /// threshold, still armed through a little retreat, cancelled
+    /// only by coming most of the way back under the finger.
+    static func shouldRefresh(armed: Bool, pull: CGFloat) -> Bool {
+        armed && pull >= refreshCancelDistance
     }
 
     /// Fraction of the top blur held at full strength: everything the
@@ -47,6 +99,114 @@ enum ProfileScrollMath {
     static func headerSolidFraction(protectedHeight: CGFloat, totalHeight: CGFloat) -> CGFloat {
         guard totalHeight > 0 else { return 0 }
         return min(max(protectedHeight / totalHeight, 0), 0.95)
+    }
+}
+
+/// The pull, where only the indicator reads it. An observed object, not
+/// page state: a pull writes every frame, and the identity page's body
+/// must never re-run for a ring filling.
+@MainActor @Observable
+final class ProfileRefreshState {
+    var pull: CGFloat = 0
+    var armed = false
+    var refreshing = false
+    var interacting = false
+}
+
+/// One glass coin over the cover: a ring that fills with the finger, an
+/// arrow that turns as it fills, the accent and a tick when armed, and
+/// a real spinner while the refresh runs. It sits below the toolbar
+/// band, over the stretched cover -- never in a revealed band, because
+/// there is no band any more.
+private struct ProfileRefreshIndicator: View {
+    let state: ProfileRefreshState
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let progress = state.refreshing ? 1 : ProfileScrollMath.pullProgress(pull: state.pull)
+        if state.refreshing || state.pull > 6 {
+            ZStack {
+                if state.refreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(app.appearance.liveAccent,
+                                style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(3)
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(state.armed ? app.appearance.liveAccent : Color.secondary)
+                        .rotationEffect(.degrees(reduceMotion ? 0 : Double(progress) * 160))
+                }
+            }
+            .frame(width: 38, height: 38)
+            .background(.regularMaterial, in: Circle())
+            .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1) }
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            .scaleEffect(reduceMotion ? 1 : 0.82 + 0.18 * progress)
+            .opacity(state.refreshing ? 1 : Double(min(state.pull / 28, 1)))
+            .padding(.top, ProfileFullBleedMetrics.windowSafeAreaTop + 52)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Identity's pull-to-refresh (see `ProfileScrollMath` for why it is not
+/// the system control). The scroll view keeps its own bounce and its own
+/// geometry; this only reads the pull, arms and cancels by the shared
+/// maths, and runs the page's real refresh once on release. VoiceOver
+/// gets the same Refresh action the system control would have offered.
+private struct ProfileCoverRefreshModifier: ViewModifier {
+    let action: () async -> Void
+    @State private var state = ProfileRefreshState()
+
+    func body(content: Content) -> some View {
+        content
+            // A short page (loading, a sparse identity) must still pull.
+            .scrollBounceBehavior(.always)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, -(geometry.contentOffset.y + geometry.contentInsets.top))
+            } action: { _, pull in
+                state.pull = pull
+                guard !state.refreshing else { return }
+                if pull >= ProfileScrollMath.refreshThreshold, !state.armed {
+                    state.armed = true
+                    HapticEngine.shared.play(.selection)
+                } else if state.interacting, state.armed,
+                          pull < ProfileScrollMath.refreshCancelDistance {
+                    state.armed = false
+                }
+            }
+            .onScrollPhaseChange { _, phase in
+                let touching = phase == .interacting || phase == .tracking
+                state.interacting = touching
+                guard !touching, !state.refreshing else { return }
+                let refresh = ProfileScrollMath.shouldRefresh(armed: state.armed, pull: state.pull)
+                state.armed = false
+                if refresh { Task { await run() } }
+            }
+            .overlay(alignment: .top) { ProfileRefreshIndicator(state: state) }
+            .accessibilityAction(named: "Refresh") {
+                Task { await run() }
+            }
+    }
+
+    private func run() async {
+        guard !state.refreshing else { return }
+        state.refreshing = true
+        await action()
+        state.refreshing = false
+    }
+}
+
+extension View {
+    func profileCoverRefresh(_ action: @escaping () async -> Void) -> some View {
+        modifier(ProfileCoverRefreshModifier(action: action))
     }
 }
 
@@ -159,17 +319,22 @@ struct ProfileCover: View {
                     .allowsHitTesting(false)
             }
             .frame(width: width, height: coverHeight + stretch, alignment: .top)
-            // Parallax: the hero drifts at ~40% of the scroll speed while the page scrolls up.
-            // Only the image layer moves: on pull-down it stretches a bounded amount up from
-            // its bottom edge and the rest of the pull reveals the refresh band above it, on
-            // scroll-up it drifts at ~40% speed. The notch mask and the avatar sitting in it
-            // are untouched, so the avatar never scales or shifts.
+            // Only the image layer moves. On pull-down it stretches the
+            // whole pull up from its bottom edge -- its top never leaves
+            // the top edge, so no band can open above it -- zooming with
+            // its colour coming up a breath, the morph Andrei asked for
+            // on 2026-12-13. On scroll-up it drifts at ~40% speed
+            // (parallax). The notch mask below is fixed, so the avatar's
+            // pocket is the same pocket at every pull.
             .visualEffect { [reduceMotion, coverHeight, scrollRestOffset] content, proxy in
                 let minY = proxy.frame(in: .scrollView).minY + scrollRestOffset
-                let scale = ProfileScrollMath.coverScale(pull: max(0, minY), coverHeight: coverHeight,
+                let pull = max(0, minY)
+                let scale = ProfileScrollMath.coverScale(pull: pull, coverHeight: coverHeight,
                                                          reduceMotion: reduceMotion)
                 return content
                     .scaleEffect(x: scale, y: scale, anchor: .bottom)
+                    .saturation(ProfileScrollMath.coverSaturation(pull: pull, reduceMotion: reduceMotion))
+                    .brightness(ProfileScrollMath.coverBrightness(pull: pull, reduceMotion: reduceMotion))
                     .offset(y: reduceMotion || minY >= 0 ? 0 : -minY * 0.4)
             }
             .mask {
@@ -196,8 +361,8 @@ struct ProfileCover: View {
             }
         }
         .frame(height: coverHeight)
-        // Stretchy header: on pull-down the cover scales a bounded amount from its bottom
-        // edge, revealing the spinner's band above it rather than painting over it.
+        // Stretchy header: on pull-down the cover scales from its bottom
+        // edge to the top of the screen, the page's own indicator over it.
         // On scroll-up it stays sharp until it slides under the header bar,
         // then blurs progressively.
         .visualEffect { [reduceMotion, coverHeight, safeAreaTop, scrollRestOffset] content, proxy in

@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Modula
 
@@ -165,4 +166,120 @@ final class MolibooDistrictsTests: XCTestCase {
         XCTAssertEqual(MolibooGoalsSummary.countLine(active: 50, hasMore: true), "50+ active goals")
     }
 
+}
+
+/// 2026-12-13 video polish: the server wardrobe's browse rules, the
+/// twelve sticker poses on either body, and the home's insets.
+final class MolibooInventoryStickersPolishTests: XCTestCase {
+    private func item(_ id: String, _ name: String, slot: String, state: String,
+                      family: String? = nil) -> MolibooWardrobeCatalogueItem {
+        MolibooWardrobeCatalogueItem(
+            schema: MolibooWardrobeCatalogue.itemSchemaVersion,
+            catalogueId: "modula:moliboo:wardrobe:\(id)", itemId: id, name: name,
+            slot: slot, family: family, setId: nil, iconKey: "item_\(id)",
+            palette: ["#FFD45C"], access: state == "free" ? "free" : "earnable",
+            state: state, unlockQuestId: state == "earnable" ? "q1" : nil,
+            metadataHash: "abc", metadataHashAlgorithm: "sha256")
+    }
+    private var pieces: [MolibooWardrobeCatalogueItem] {
+        [item("halo_ring", "Halo Ring", slot: "headwear", state: "free", family: "angels"),
+         item("moon_boots", "Moon Boots", slot: "footwear", state: "free", family: "stardust"),
+         item("dream_lantern", "Dream Lantern", slot: "handheld", state: "earnable", family: "dreamers"),
+         item("leaf_cap", "Leaf Cap", slot: "headwear", state: "owned", family: "enchanted")]
+    }
+
+    func testServerWardrobeSearchFiltersAndSort() {
+        let all = pieces
+        func shown(q: String = "", state: String = "All", slot: MolibooWearableSlot? = nil,
+                   sort: MolibooServerWardrobeBrowse.Sort = .catalogue) -> [String] {
+            MolibooServerWardrobeBrowse.shown(all, query: q, state: state, slot: slot, sort: sort).map(\.name)
+        }
+        XCTAssertEqual(shown(), ["Halo Ring", "Moon Boots", "Dream Lantern", "Leaf Cap"])
+        XCTAssertEqual(shown(q: "moon"), ["Moon Boots"])
+        XCTAssertEqual(shown(q: "angels"), ["Halo Ring"], "family is searchable")
+        XCTAssertEqual(shown(q: "hats"), ["Halo Ring", "Leaf Cap"], "kind is searchable")
+        XCTAssertEqual(shown(state: "Earnable"), ["Dream Lantern"])
+        XCTAssertEqual(shown(state: "Owned"), ["Leaf Cap"])
+        XCTAssertEqual(shown(slot: .headwear), ["Halo Ring", "Leaf Cap"])
+        XCTAssertEqual(shown(state: "Free", slot: .headwear), ["Halo Ring"], "filters compose")
+        XCTAssertEqual(shown(q: "nothing"), [])
+        XCTAssertEqual(shown(sort: .name), ["Dream Lantern", "Halo Ring", "Leaf Cap", "Moon Boots"])
+        XCTAssertEqual(shown(sort: .kind), ["Halo Ring", "Leaf Cap", "Moon Boots", "Dream Lantern"])
+        XCTAssertEqual(MolibooServerWardrobeBrowse.slots(all), [.headwear, .footwear, .handheld])
+        XCTAssertEqual(MolibooServerWardrobeBrowse.slots([]), [])
+    }
+
+    func testEveryLiveServerPieceHasItsOwnBundledArt() {
+        // Migration 083's free + earnable rows, the 63 the catalogue
+        // serves: each exact icon key must ship, so no black generic
+        // symbol can stand in for a live piece again.
+        let slugs = ["halo_ring","cloud_curls","pearl_tunic","feather_wings","soft_glow",
+            "sunray_crown","golden_sweep","dawn_cape_top","little_trumpet","sunbeam_aura",
+            "neon_cap","spiky_tuft","glow_hoodie","light_up_kicks","mini_board",
+            "studio_headphones","pixel_fringe","bass_tee","visor_shades","sound_rings",
+            "leaf_cap","leaf_fringe","fern_vest","acorn_pack","twig_wand","bramble_beret",
+            "berry_buns","petal_blouse","reed_flute","petal_drift","star_headband",
+            "star_parting","cadet_jumpsuit","moon_boots","mini_jetpack","explorer_helmet",
+            "nebula_tuft","star_map_poncho","pocket_telescope","star_trail","starry_nightcap",
+            "fluffy_tuft","cloud_pyjamas","bunny_slippers","plush_star","moon_bonnet",
+            "wavy_fringe","quilt_cape","dream_lantern","lullaby_notes","heart_cheeks",
+            "cloud_sandals","spray_can_pack","cargo_shorts","mushroom_boots","leaf_skirt",
+            "star_glasses","orbit_shorts","pillow_backpack","cosy_leggings","party_cone",
+            "knit_beanie","round_glasses"]
+        XCTAssertEqual(slugs.count, 63)
+        for slug in slugs {
+            XCTAssertNotNil(UIImage(named: "item_\(slug)"), slug)
+        }
+        // And none is dressed onto the resident under a neighbour's
+        // art: no server id is a fitted sprite or resident piece.
+        for slug in slugs {
+            XCTAssertNil(MolibooSpriteOutfit.wearable(id: "moliboo.item.\(slug)"), slug)
+            XCTAssertNil(MolibooSpriteOutfit.wearable(id: slug.replacingOccurrences(of: "_", with: "-")), slug)
+        }
+    }
+
+    func testTwelveStickersOnEitherBodyFromRealClipsOnly() {
+        let sprite = MolibooStickerCatalogue.sprite
+        XCTAssertEqual(sprite.count, 12)
+        XCTAssertEqual(Set(sprite.map(\.id)).count, 12)
+        XCTAssertTrue(sprite.allSatisfy { $0.state != nil })
+
+        let rig = MolibooStickerCatalogue.rig(words: .grounded)
+        XCTAssertEqual(rig.count, 12)
+        XCTAssertEqual(Set(rig.map(\.id)).count, 12)
+        XCTAssertEqual(Set(rig.map(\.title)).count, 12)
+        // Only clips every bundled rig carries, in the behaviour
+        // vocabulary the family mapping answers.
+        let real: Set<String> = ["idle","walk","run","jump","smile","grin","laugh","tease","shy","sleepy"]
+        for pose in rig {
+            XCTAssertFalse(pose.clips.isEmpty, pose.id)
+            XCTAssertTrue(pose.clips.allSatisfy { real.contains($0.clip) }, pose.id)
+        }
+        // No two stickers are the same drawing.
+        XCTAssertEqual(Set(rig.map { "\($0.clips)|\($0.gaze.map { "\($0.x),\($0.y)" } ?? "")" }).count, 12)
+        // A wisp glides, never walks.
+        let wisp = MolibooStickerCatalogue.rig(words: .init(
+            slowVerb: "Glide", fastVerb: "Glide fast", hopVerb: "Bounce",
+            slow: "Gliding", fast: "Gliding fast", hop: "Bouncing"))
+        XCTAssertTrue(wisp.contains { $0.title == "Gliding" })
+        XCTAssertFalse(wisp.contains { $0.title == "Walking" || $0.title == "Running" })
+    }
+
+    func testHomeInsetsClearChromeComposerAndNotch() {
+        // The old fixed 36 cleared neither; the margin is the sum.
+        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(
+            shellReserved: 90, composerHeight: 64, composerShown: true), 170)
+        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(
+            shellReserved: 0, composerHeight: 64, composerShown: true), 80)
+        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(
+            shellReserved: 90, composerHeight: 64, composerShown: false), 106)
+        // A chat status line grows the composer and the margin with it.
+        XCTAssertGreaterThan(MolibooHomeInsets.bottomContentMargin(
+            shellReserved: 0, composerHeight: 120, composerShown: true),
+            MolibooHomeInsets.bottomContentMargin(
+                shellReserved: 0, composerHeight: 64, composerShown: true))
+        XCTAssertEqual(MolibooHomeInsets.notchClearance(notchBuilt: false, sheetPadding: 24), 0)
+        let clearance = MolibooHomeInsets.notchClearance(notchBuilt: true, sheetPadding: 24)
+        XCTAssertGreaterThanOrEqual(24 + clearance, ProductHubDistricts.notchAwakeDepth + 8)
+    }
 }

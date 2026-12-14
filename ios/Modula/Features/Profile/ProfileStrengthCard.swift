@@ -83,10 +83,10 @@ struct ProfileStrengthCard: View {
                 .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                    Text(verbatim: "Profile \(strength.percent)% complete")
+                    Text(verbatim: "Identity \(strength.percent)% complete")
                         .font(.headline)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("\(strength.missing.count) to go — profiles with a photo and bio get more follows.")
+                    Text("\(strength.missing.count) to go — identities with a photo and bio get more follows.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -100,7 +100,7 @@ struct ProfileStrengthCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Hide profile checklist")
+                .accessibilityLabel("Hide identity checklist")
                 .accessibilityIdentifier("profile.strength.dismiss")
             }
 
@@ -114,7 +114,7 @@ struct ProfileStrengthCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Profile \(strength.percent) percent complete")
+        .accessibilityLabel("Identity \(strength.percent) percent complete")
         .accessibilityIdentifier("profile.strength")
         .onAppear { animate(to: strength.fraction, delay: 0.2) }
         .onChange(of: strength.fraction) { _, value in animate(to: value, delay: 0) }

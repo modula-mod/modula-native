@@ -761,8 +761,10 @@ final class AudioRoomHonestyTests: XCTestCase {
 }
 
 
-/// Finds 376 / 379 / 387: layered theatre chrome, the keyboard popover
-/// decision, and the graded inbox pull. Policies only; no simulator run.
+/// Finds 376 / 387 and the 2026-12-13 composer dock rule that retired
+/// Find 379's keyboard popover: layered theatre chrome, one panel under
+/// the field at a time, and the graded inbox pull. Policies only; no
+/// simulator run.
 final class Finds376379387Tests: XCTestCase {
     func testTheatreLayersAreIndependent() {
         var layout = LiveTheatreLayout()
@@ -779,15 +781,33 @@ final class Finds376379387Tests: XCTestCase {
         XCTAssertEqual(layout, LiveTheatreLayout())
     }
 
-    func testAttachTrayFloatsOnlyOverALiveKeyboard() {
-        XCTAssertEqual(ComposerAttachPresentation.resolve(keyboardUp: true), .keyboardPopover)
-        XCTAssertEqual(ComposerAttachPresentation.resolve(keyboardUp: false), .docked)
-        // In-field options keep the keyboard; leaving the field resigns it.
-        XCTAssertTrue(ComposerAttachPresentation.optionKeepsKeyboard(id: "link", showsFormatting: true))
-        XCTAssertTrue(ComposerAttachPresentation.optionKeepsKeyboard(id: "code", showsFormatting: true))
-        XCTAssertFalse(ComposerAttachPresentation.optionKeepsKeyboard(id: "link", showsFormatting: false))
-        XCTAssertFalse(ComposerAttachPresentation.optionKeepsKeyboard(id: "camera", showsFormatting: true))
-        XCTAssertFalse(ComposerAttachPresentation.optionKeepsKeyboard(id: "voice", showsFormatting: true))
+    func testAttachTrayTurnsTheKeyboardOffAndDocksInItsPlace() {
+        // Andrei, 2026-12-13: "Better turn off the keyboard." "+" over a
+        // live keyboard, over the emoji panel, and at rest all land in the
+        // one docked tray state — never a tray and a keyboard together.
+        let docked = ComposerDockState(focused: false, attachTrayOpen: true, mediaPanelOpen: false)
+        XCTAssertEqual(ComposerDockState(focused: true).togglingAttachTray(), docked)
+        XCTAssertEqual(ComposerDockState(mediaPanelOpen: true).togglingAttachTray(), docked)
+        XCTAssertEqual(ComposerDockState().togglingAttachTray(), docked)
+        // Closing the tray only closes the tray: the keyboard stays down
+        // until the person taps the text.
+        XCTAssertEqual(docked.togglingAttachTray(), ComposerDockState())
+        // A host-requested panel (chat's GIF chip) gets the emoji button's
+        // rule from every starting state.
+        let panel = ComposerDockState(focused: false, attachTrayOpen: false, mediaPanelOpen: true)
+        XCTAssertEqual(ComposerDockState(focused: true).openingMediaPanel(), panel)
+        XCTAssertEqual(docked.openingMediaPanel(), panel)
+        // The tray counts as composing, or a comments sheet could unlock
+        // its compact detent under it; rest is the only idle state.
+        XCTAssertTrue(docked.isComposing)
+        XCTAssertTrue(panel.isComposing)
+        XCTAssertTrue(ComposerDockState(focused: true).isComposing)
+        XCTAssertFalse(ComposerDockState().isComposing)
+        // Mention and hashtag suggestions belong to typing, never stacked
+        // above a tray or panel.
+        XCTAssertTrue(ComposerDockState(focused: true).showsSuggestions)
+        XCTAssertFalse(docked.showsSuggestions)
+        XCTAssertFalse(panel.showsSuggestions)
     }
 
     func testInboxPullDepthGradesOneStage() {
