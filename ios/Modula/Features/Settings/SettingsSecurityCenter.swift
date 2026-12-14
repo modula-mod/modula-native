@@ -39,7 +39,7 @@ struct SettingsSecurityCenter: View {
     var body: some View {
         let lock = app.appLock.settings
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Security Centre", subtitle: "Sign-in methods, recovery, devices and this iPhone's lock.", symbol: "lock.shield.fill")
+            SettingsHeroBanner(title: "Security Centre", subtitle: "Sign-in methods, recovery, devices and this iPhone's lock.", symbol: "lock.shield.fill", showsTitle: false)
             SettingsGroup(title: "Overview", subtitle: "A green check means that protection is on. Each section below explains what it does and how to change it.") {
                 SettingsToggleCard {
                     statusRow("Passkeys", value: activePasskeys.map { $0.isEmpty ? "None" : "\($0.count)" } ?? "…",
@@ -91,8 +91,7 @@ struct SettingsSecurityCenter: View {
                         .disabled(busy != nil)
                     }
                 }
-                Text(passkeyAddError ?? "Creates a passkey saved in your iCloud Keychain. You'll confirm your password first, then Face ID.")
-                    .foregroundStyle(passkeyAddError == nil ? Color.secondary : Color.red)
+                SettingsAPIFootnote(text: passkeyAddError ?? "Creates a passkey saved in your iCloud Keychain. You’ll confirm your password first, then Face ID.")
             } else {
                 // Same gate and same words as the Passkeys page: no door here
                 // to a creation flow iOS will refuse.
@@ -107,7 +106,7 @@ struct SettingsSecurityCenter: View {
             SettingsGroup(title: "Two-factor authentication") {
                 SettingsToggleCard {
                     Button { showTOTPSetup = true } label: {
-                        Label("Set up authenticator app", systemImage: "lock.rotation")
+                        Label("Set up authenticator app", systemImage: "lock.rotation").frame(minHeight: 44)
                     }
                     .disabled(busy != nil)
                     Button(role: .destructive) { confirmDisableTOTP = true } label: {
@@ -117,7 +116,7 @@ struct SettingsSecurityCenter: View {
             
                 }
             }
-            Text(totpMessage ?? "Adds a 6-digit code from an authenticator app when you sign in somewhere new, so a stolen password alone can't get in.")
+            SettingsAPIFootnote(text: totpMessage ?? "Adds a 6-digit code from an authenticator app when you sign in somewhere new, so a stolen password alone can’t get in.")
             SettingsGroup(title: "Sign in with Apple") {
                 SettingsToggleCard {
                     if appleConfigured == false {
@@ -131,7 +130,7 @@ struct SettingsSecurityCenter: View {
             
                 }
             }
-            Text(appleMessage ?? (appleConfigured == false
+            SettingsAPIFootnote(text: appleMessage ?? (appleConfigured == false
                                  ? "Modula's server hasn't turned on Sign in with Apple yet. When it does, you can link your Apple ID here."
                                  : "Link your Apple ID so you can sign in with one tap. Your password keeps working."))
             SettingsGroup(title: "Recovery codes") {
@@ -157,37 +156,40 @@ struct SettingsSecurityCenter: View {
                     .buttonStyle(.plain)
                     .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                     .disabled(busy != nil)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    // (was a List row inset; this page is a scroll canvas)
             
                 }
             }
-            Text(recoveryError ?? "Recovery codes get you back in if you lose your device. New codes replace the old ones; store them somewhere safe. Codes are shown once.")
+            SettingsAPIFootnote(text: recoveryError ?? "Recovery codes get you back in if you lose your device. New codes replace the old ones; store them somewhere safe. Codes are shown once.")
             SettingsGroup(title: "Where you're signed in", subtitle: "See each signed-in session and when it was last active.") {
-                SettingsToggleCard {
-                    Button { app.navigation.open(.settings(.account(.sessions))) } label: {
-                        Label("Devices and sessions", systemImage: "laptopcomputer.and.iphone")
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    SettingsNavigationRow(title: "Devices and sessions", subtitle: "Each signed-in session, and when it was last active", symbol: "laptopcomputer.and.iphone") {
+                        app.navigation.open(.settings(.account(.sessions)))
                     }
                     Text("Signing out all other devices at once is unavailable until the server can do it without also signing out this iPhone.")
                         .font(.footnote).foregroundStyle(.secondary)
-            
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.vertical, ModulaSpacing.xs)
             }
             SettingsGroup(title: "This iPhone", subtitle: "App Lock protects Modula on this device only. Login alerts for new sign-ins aren't available yet.") {
-                SettingsToggleCard {
-                    Button { app.navigation.open(.settings(.privacy(.appLock))) } label: {
-                        LabeledContent { Text(lock.enabled ? "On" : "Off") } label: { Label("App Lock", systemImage: "lock.fill") }
+                VStack(spacing: 0) {
+                    SettingsNavigationRow(title: "App Lock", subtitle: "Hide Modula behind Face ID or a passcode", value: lock.enabled ? "On" : "Off", symbol: "lock.fill") {
+                        app.navigation.open(.settings(.privacy(.appLock)))
                     }
-                    Button { app.navigation.open(.settings(.privacy(.biometrics))) } label: {
-                        LabeledContent { Text(lock.biometricsEnabled ? "On" : "Off") } label: { Label("Face ID / Touch ID", systemImage: "faceid") }
+                    SettingsDivider()
+                    SettingsNavigationRow(title: "Face ID / Touch ID", subtitle: "Unlock Modula with biometrics", value: lock.biometricsEnabled ? "On" : "Off", symbol: "faceid") {
+                        app.navigation.open(.settings(.privacy(.biometrics)))
                     }
-                    Button { app.navigation.open(.settings(.account(.password))) } label: {
-                        Label("Change password", systemImage: "key.fill")
+                    SettingsDivider()
+                    SettingsNavigationRow(title: "Change password", subtitle: "Your Modula account password", symbol: "key.fill") {
+                        app.navigation.open(.settings(.account(.password)))
                     }
-            
                 }
             }
         }
-        .navigationTitle("Security")
+        .navigationTitle("Security Centre")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
         .confirmationDialog("Remove this passkey?", isPresented: Binding(get: { pendingPasskeyDelete != nil }, set: { if !$0 { pendingPasskeyDelete = nil } }), titleVisibility: .visible) {

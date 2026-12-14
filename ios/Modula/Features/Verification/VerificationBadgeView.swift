@@ -96,7 +96,7 @@ struct VerificationBadgeView: View {
                     case .slateHexagon:
                         ZStack {
                             HexagonBadgeShape()
-                                .fill(Color.gray)
+                                .fill(Color(red: 0.32, green: 0.36, blue: 0.42))
                                 .frame(width: size, height: size)
                             Image(systemName: "checkmark")
                                 .font(.system(size: size * 0.5, weight: .bold))

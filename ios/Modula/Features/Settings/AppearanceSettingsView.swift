@@ -51,16 +51,15 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         @Bindable var store = app.appearance
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+        SettingsScrollCanvas {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("YOUR EXPERIENCE")
+                    Text("APPEARANCE")
                         .font(.caption.weight(.bold))
                         .tracking(1.1)
                         .foregroundStyle(store.liveAccent)
                     Text("Make it yours.")
-                        .font(.largeTitle.bold())
-                    Text("Every change applies straight away — the preview is the real colours, not a picture of them.")
+                        .font(.title2.weight(.bold))
+                    Text("One flow, applied as you go. The preview draws your real canvas, accent, type and tabs — not a picture of them.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -83,16 +82,11 @@ struct AppearanceSettingsView: View {
                 chatsCallsSection
                 moduleSection(store)
 
-                Text("Saved on this iPhone. Account appearance sync isn't available — the server route has no declared preference shape, and its vocabulary has no Paper, Midnight, Forest or Plum yet.")
+                Text("Saved on this iPhone. Appearance does not sync to your account yet, so another device keeps its own canvas.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("appearance.storage-note")
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, 8)
-            .padding(.bottom, 28)
         }
-        .settingsAnchorScrolling()
         .safeAreaInset(edge: .bottom, spacing: 0) {
                 HStack(spacing: 12) {
                     Button("Restore defaults") { confirmsReset = true }
@@ -117,17 +111,12 @@ struct AppearanceSettingsView: View {
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.vertical, 8)
+                // Solid enough that scrolling rows never ghost through
+                // the controls, and matched to the live canvas.
+                .background(ModulaPalette.resolve(store, scheme: scheme).canvas.opacity(0.94))
         }
-        .modulaSoftScrollEdge()
-        .modulaCanvas()
         .navigationTitle(focus == .root ? "Appearance" : display(focus.rawValue))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Reset") { confirmsReset = true }
-                    .accessibilityIdentifier("appearance.reset")
-            }
-        }
         .confirmationDialog("Reset Appearance?", isPresented: $confirmsReset, titleVisibility: .visible) {
             Button("Reset Appearance", role: .destructive) { store.reset(); previewPick = nil }
         } message: {
@@ -196,7 +185,7 @@ struct AppearanceSettingsView: View {
     private func themeSection(_ store: AppearanceStore) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Choose your appearance").font(.headline).settingsAnchor("appearance.theme")
+                Text("Canvas").font(.headline).accessibilityAddTraits(.isHeader).settingsAnchor("appearance.theme")
                 Spacer()
                 Text("Theme").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -316,7 +305,7 @@ struct AppearanceSettingsView: View {
                                     .font(.footnote)
                             }
                             Button("Remove", role: .destructive) { themeAction { try store.removeDownloadedTheme(id: entry.id) } }
-                                .font(.footnote)
+                                .font(.footnote).frame(minHeight: 44)
                         }
                     }
                     .accessibilityIdentifier("appearance.downloaded-theme.\(entry.id)")
@@ -357,7 +346,7 @@ struct AppearanceSettingsView: View {
         let themeApplied = store.appliedDownloadedTheme != nil
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Accent colour").font(.headline).settingsAnchor("appearance.accent")
+                Text("Accent colour").font(.headline).accessibilityAddTraits(.isHeader).settingsAnchor("appearance.accent")
                 Spacer()
                 Text(store.appliedDownloadedTheme.map { "\($0.displayName) accent in use" }
                      ?? "\(store.accentTitle) selected")
@@ -378,8 +367,14 @@ struct AppearanceSettingsView: View {
                             .fill(accent.color)
                             .frame(width: 34, height: 34)
                             .overlay {
+                                Circle().strokeBorder(selected ? Color.primary : Color.primary.opacity(0.12), lineWidth: selected ? 2.5 : 1).padding(selected ? -5 : 0)
+                            }
+                            .overlay {
                                 if selected {
-                                    Circle().strokeBorder(Color.primary, lineWidth: 2).padding(-5)
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(AppearanceChoice<Int>.onColor(accent.color))
+                                        .accessibilityHidden(true)
                                 }
                             }
                     }
@@ -430,7 +425,7 @@ struct AppearanceSettingsView: View {
             }
         }
         .padding(16)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .modulaMaterial(.content, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private func brandingSection(_ store: AppearanceStore) -> some View {
@@ -622,7 +617,7 @@ struct AppearanceSettingsView: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(16)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .modulaMaterial(.content, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityIdentifier("appearance.progress-writing")
     }
 
@@ -702,7 +697,8 @@ struct AppearanceLivePreview: View {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(reduceTransparency ? AnyShapeStyle(Color.primary.opacity(0.06)) : AnyShapeStyle(.background))
         }
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(palette.separator, lineWidth: 1))
+        .shadow(color: palette.accent.opacity(reduceTransparency ? 0 : 0.16), radius: 18, y: 6)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Live preview. \(previewingNote ?? label), \(store.appliedDownloadedTheme.map { "\($0.displayName)" } ?? store.accentTitle) accent, \(store.brandWordmark.title) header.\(installedModuleName.map { " Module: \($0)." } ?? "")")
     }
@@ -836,24 +832,31 @@ private struct AppearanceCanvasCard: View {
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                        Text(character).font(.caption).foregroundStyle(.secondary)
+                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(palette.primary)
+                        Text(character).font(.caption).foregroundStyle(palette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 4)
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.primary)
-                            .accessibilityHidden(true)
-                    }
+                    // Reserved whether selected or not, so choosing a
+                    // canvas never reflows its name or the grid.
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.onAccent)
+                        .frame(width: 24, height: 24)
+                        .background(palette.accent, in: Circle())
+                        .opacity(selected ? 1 : 0)
+                        .accessibilityHidden(true)
                 }
             }
             .padding(8)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(selected ? palette.accent.opacity(0.14) : Color.primary.opacity(0.04),
-                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            // The whole card is that canvas — Paper is warm, OLED is
+            // true black, Forest and Plum keep their colour in either
+            // scheme — rather than a grey card containing a swatch.
+            .background(palette.canvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 2))
+                .strokeBorder(selected ? palette.accent : palette.separator, lineWidth: selected ? 2.5 : 1))
+            .shadow(color: selected ? palette.accent.opacity(0.22) : .clear, radius: 10, y: 4)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -871,7 +874,8 @@ private struct AppearanceMiniature: View {
             HStack(spacing: 4) {
                 RoundedRectangle(cornerRadius: 3, style: .continuous).fill(palette.primary).frame(width: 30, height: 6)
                 Spacer()
-                Circle().fill(palette.accent).frame(width: 8, height: 8)
+                Circle().fill(palette.accent).frame(width: 9, height: 9)
+                    .shadow(color: palette.accent.opacity(0.65), radius: 5)
             }
             VStack(alignment: .leading, spacing: 4) {
                 RoundedRectangle(cornerRadius: 3, style: .continuous).fill(palette.secondary).frame(width: 52, height: 5)
@@ -881,7 +885,12 @@ private struct AppearanceMiniature: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(palette.separator, lineWidth: 1))
-            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(palette.elevated).frame(width: 44, height: 10)
+            HStack(spacing: 5) {
+                Capsule().fill(palette.accent).frame(width: 18, height: 7)
+                Capsule().fill(palette.elevated).frame(width: 34, height: 7)
+                Spacer(minLength: 0)
+                Circle().fill(palette.secondary).frame(width: 6, height: 6)
+            }
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -915,8 +924,8 @@ private struct AppearanceThemeCard: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(selected ? accent.opacity(0.14) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? accent : Color.clear, lineWidth: 2))
+            .background(selected ? accent.opacity(0.14) : accent.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? accent : Color.primary.opacity(0.10), lineWidth: selected ? 2.5 : 1))
             .overlay(alignment: .bottomTrailing) {
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
@@ -966,7 +975,7 @@ private struct AppearanceChoice<Value: Hashable>: View {
             HStack(spacing: 7) {
                 if let symbol { Image(systemName: symbol) }
                 Text(title).lineLimit(1).minimumScaleFactor(0.78)
-                if selection == value { Image(systemName: "checkmark") }
+                Image(systemName: "checkmark").opacity(selection == value ? 1 : 0).accessibilityHidden(true)
             }
             .font(.subheadline.weight(.semibold))
             // Text/checkmark colour picked by the accent's luminance (white on yellow was unreadable).
@@ -998,8 +1007,8 @@ private struct AppearanceMenuRow<Value: Hashable, Options: RandomAccessCollectio
     var body: some View {
         HStack(spacing: ModulaLayout.iconRowSpacing) {
             SettingsIconTile(symbol: symbol)
-            Text(title)
-            Spacer()
+            Text(title).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
             Picker(title, selection: $selection) {
                 ForEach(Array(options), id: \.self) { option in Text(label(option)).tag(option) }
             }

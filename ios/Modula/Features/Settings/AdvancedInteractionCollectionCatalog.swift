@@ -36,6 +36,7 @@ struct TabsCatalogPage: View {
             }
         }
         .navigationTitle("Tabs")
+        .settingsCatalogChrome()
     }
 }
 
@@ -76,6 +77,7 @@ struct SpacesCatalogPage: View {
             }
         }
         .navigationTitle("Spaces")
+        .settingsCatalogChrome()
     }
 
     private func symbol(_ space: CatalogSpace) -> String {
@@ -121,6 +123,7 @@ struct SelectionCatalogPage: View {
             }
         }
         .navigationTitle("Selection")
+        .settingsCatalogChrome()
     }
 }
 
@@ -160,5 +163,6 @@ struct IndicatorsCatalogPage: View {
             }
         }
         .navigationTitle("Indicators")
+        .settingsCatalogChrome()
     }
 }

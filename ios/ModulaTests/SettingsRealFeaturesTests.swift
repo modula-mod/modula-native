@@ -243,7 +243,7 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertEqual(CreatorInsightsResponse.trend([1, 1, 2, 2]) ?? 0, 1.0, accuracy: 0.001)
         XCTAssertNil(CreatorInsightsResponse.trend([0, 0, 3, 4]), "No baseline means no trend, never an invented one")
         XCTAssertEqual(CreatorInsightsView.trendLabel(-0.25), "Down 25% versus the first half of the period")
-        XCTAssertTrue(CreatorInsightsView.untrackedLabel(insights.notTracked).contains("profile views"))
+        XCTAssertTrue(CreatorInsightsView.untrackedLabel(insights.notTracked).contains("identity views"))
     }
 
     func testPayoutsAndInvoicesHaveTrueZeroState() throws {
@@ -1437,5 +1437,28 @@ final class Find134136Tests: XCTestCase {
         center.performAction()
         XCTAssertTrue(fired)
         XCTAssertNil(center.current)
+    }
+}
+
+/// 2026-12-14 Settings flow: the edge blur behind the root chrome is
+/// measured, so its ramp can never fade through the title or the
+/// pinned search capsule again (the hand-picked 0.45 held full
+/// strength for barely half the chrome).
+final class SettingsFlowFoundationTests: XCTestCase {
+    func testBlurStaysSolidBehindTheWholeChrome() {
+        for safeTop: CGFloat in [0, 20, 47, 59, 62] {
+            let solid = SettingsTopBlur.solidFraction(safeTop: safeTop)
+                * SettingsTopBlur.totalHeight(safeTop: safeTop)
+            XCTAssertEqual(solid, SettingsTopBlur.chromeHeight(safeTop: safeTop), accuracy: 0.001,
+                           "safeTop \(safeTop): the ramp starts where the chrome ends")
+            XCTAssertGreaterThan(SettingsTopBlur.solidFraction(safeTop: safeTop), 0.7)
+            XCTAssertLessThan(SettingsTopBlur.solidFraction(safeTop: safeTop), 1)
+        }
+    }
+
+    func testChromeIsStatusBarPlusNavigationPlusSearch() {
+        XCTAssertEqual(SettingsTopBlur.chromeHeight(safeTop: 59), 59 + 44 + 56)
+        XCTAssertEqual(SettingsTopBlur.totalHeight(safeTop: 59),
+                       SettingsTopBlur.chromeHeight(safeTop: 59) + SettingsTopBlur.fade)
     }
 }

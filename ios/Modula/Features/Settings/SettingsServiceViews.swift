@@ -254,7 +254,7 @@ struct HelpContactView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Contact support", subtitle: "Write to the Modula team. Every request gets a reference.", symbol: "envelope.badge")
+            SettingsHeroBanner(title: "Contact support", subtitle: "Write to the Modula team. Every request gets a reference.", symbol: "envelope.badge", showsTitle: false)
             caseGroup
             emailGroup
             privacyGroup
@@ -515,8 +515,11 @@ struct SupportCaseComposer: View {
                 }
             }
             Text("\(draft.trimmedMessage.count) / \(contact?.limits.messageMax ?? SupportCaseDraft.messageRange.upperBound)")
-                                .monospacedDigit()
-            SettingsGroup(title: "", subtitle: "Device facts only: app version, iOS version, device model, network type, and display settings. No messages, contacts, location, or tokens.") {
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityLabel("Message length, \(draft.trimmedMessage.count) of \(contact?.limits.messageMax ?? SupportCaseDraft.messageRange.upperBound) characters")
+            SettingsGroup(title: "Diagnostics", subtitle: "Device facts only: app version, iOS version, device model, network type, and display settings. No messages, contacts, location, or tokens.") {
                 SettingsToggleCard {
                     Toggle("Attach diagnostics", isOn: diagnosticsBinding.animation(motionPolicy.animation(.default)))
                         .disabled(sending)
@@ -757,7 +760,7 @@ struct AccountDataExportView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Export your data", subtitle: "A machine-readable copy of your Modula account.", symbol: "square.and.arrow.up.on.square")
+            SettingsHeroBanner(title: "Export your data", subtitle: "A machine-readable copy of your Modula account.", symbol: "square.and.arrow.up.on.square", showsTitle: false)
             SettingsGroup(title: "What’s included") {
                 VStack(spacing: 0) {
                     includedRow("Account & identity", "Handle, display name, settings", "person.text.rectangle")
@@ -882,7 +885,7 @@ struct HelpGuidesView: View {
 
     private var guides: [Guide] {
         [
-            Guide(id: "modules", title: "Modules", summary: "Modules are apps that run inside Modula. Each one asks for permissions when you install it, and you can review or revoke them at any time.", symbol: "shippingbox", action: "Open Modules", route: .modules(.root)),
+            Guide(id: "modules", title: "Modules", summary: "Modules are apps that run inside Modula. Each one declares what it wants to access, and you can see what was actually granted. Removing a product ends all of its access.", symbol: "shippingbox", action: "Open Modules", route: .modules(.root)),
             Guide(id: "app-lock", title: "App Lock", summary: "App Lock hides Modula behind Face ID, Touch ID, or your passcode when you leave the app, and covers it in the app switcher.", symbol: "lock.shield", action: "Set Up App Lock", route: .privacy(.appLock)),
             Guide(id: "appearance", title: "Make it yours", summary: "Theme, accent colour, density, motion, and haptics change across the whole app. Motion always respects iOS Reduce Motion.", symbol: "paintpalette", action: "Open Appearance", route: .appearance(.root)),
             Guide(id: "notifications", title: "Notifications", summary: "Modula asks for notification permission only when you turn notifications on. You can change it later in iOS Settings.", symbol: "bell.badge", action: "Open Notifications", route: .notifications(.root)),
@@ -892,7 +895,7 @@ struct HelpGuidesView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Guides", subtitle: "Quick explanations, each linked to the setting it covers.", symbol: "book")
+            SettingsHeroBanner(title: "Guides", subtitle: "Quick explanations, each linked to the setting it covers.", symbol: "book", showsTitle: false)
             ForEach(guides) { guide in
                 ModulaCard {
                     VStack(alignment: .leading, spacing: 10) {

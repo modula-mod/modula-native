@@ -3,127 +3,65 @@ import SwiftUI
 
 // MARK: - Shared Settings chrome
 
-/// Gradient icon banner used at the top of Settings leaves.
+/// The intro at the top of a Settings leaf: the page's mark and what
+/// the page is for, on the theme surface. It used to arrive invisible,
+/// offset and bouncing, then animate itself in on appear — during the
+/// push, so every page landed empty and then jumped, with a 30 fps
+/// sparkle clock left running per page. It is now simply there, at
+/// its final size, from the first frame of the transition. Pages
+/// whose navigation title already names them pass `showsTitle: false`
+/// so the name is said once, in the bar, and the intro carries only
+/// what the bar cannot.
 struct SettingsHeroBanner: View {
     var title: String
     var subtitle: String
     var symbol: String
+    var showsTitle: Bool = true
     @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
-    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
-    @State private var appeared = false
 
     var body: some View {
         // M07: an opaque, contrast-checked palette for whatever accent is live,
-        // including any colour from the unrestricted custom wheel. The glass
-        // behind the tile and the colour scheme can no longer change the pair
-        // the glyph is read against.
+        // including any colour from the unrestricted custom wheel.
         let palette = SettingsHeroContrast.palette(
             for: app.appearance.liveAccent,
             increasedContrast: contrast == .increased || app.appearance.contrastTransparency == .higherContrast
         )
-        HStack(alignment: .center, spacing: 16) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [palette.top.color, palette.bottom.color],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 72, height: 72)
-                    .overlay {
-                        // The sheen keeps sweeping the rim, but it no longer
-                        // passes under the glyph: at its peak the shader adds
-                        // about 0.71 to every channel, which would put even a
-                        // white glyph on a black tile near 2.1:1 for that frame.
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [palette.top.color, palette.bottom.color],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 3
-                            )
-                            .modulaHeroSheen(intensity: 0.9)
-                    }
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .strokeBorder(palette.glyph.color.opacity(0.16), lineWidth: 1)
-                    }
-                    .overlay {
-                        Image(systemName: symbol)
-                            .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(palette.glyph.color)
-                            .symbolEffect(.bounce.up.byLayer, value: motionPolicy.trigger(appeared, still: false))
-                    }
-                    .shadow(color: app.appearance.liveAccent.opacity(0.28), radius: 16, y: 8)
-                    .scaleEffect(appeared || motionPolicy.isReduced ? 1 : 0.86)
-                SettingsHeroSparkles(spinning: motionPolicy.isActive(appeared))
-                    .frame(width: 96, height: 96)
-                    .allowsHitTesting(false)
-                    .opacity(appeared || motionPolicy.isReduced ? 1 : 0)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.title3.weight(.semibold))
+        HStack(alignment: .center, spacing: 14) {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(LinearGradient(
+                    colors: [palette.top.color, palette.bottom.color],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 58, height: 58)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(palette.glyph.color.opacity(0.16), lineWidth: 1)
+                }
+                .overlay {
+                    Image(systemName: symbol)
+                        .font(.system(size: 25, weight: .semibold))
+                        .foregroundStyle(palette.glyph.color)
+                }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                if showsTitle {
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(showsTitle ? .subheadline : .body)
+                    .foregroundStyle(showsTitle ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .offset(x: appeared || motionPolicy.isReduced ? 0 : 10)
-            .opacity(appeared || motionPolicy.isReduced ? 1 : 0)
             Spacer(minLength: 0)
         }
-        .padding(ModulaSpacing.md)
-        // Shared glass surface (honours Reduce Transparency + Glass Intensity) instead of a bespoke material.
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous), interactive: false)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsThemeSurface(radius: 26, tint: app.appearance.liveAccent)
         .accessibilityElement(children: .combine)
-        .onAppear {
-            guard !appeared else { return }
-            withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                appeared = true
-            }
-        }
     }
 }
-private struct SettingsHeroSparkles: View {
-    var spinning = false
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
-
-    var body: some View {
-        // Slow orbit on the shared effect clock (M02): still under iOS Reduce
-        // Motion or Extra motion reduction, and no decorative work at all
-        // while scrolled offscreen or the scene is inactive. The clock hands
-        // over wrapped seconds, so the 40-second orbit is unchanged.
-        let running = motionPolicy.isActive(spinning)
-        ModulaEffectClock(isActive: running, fps: 30, staticTime: running ? nil : 0) { time in
-            sparkles.rotationEffect(.degrees(Double(time).truncatingRemainder(dividingBy: 40) / 40 * 360))
-        }
-    }
-
-    private var sparkles: some View {
-        ZStack {
-            Circle()
-                .stroke(app.appearance.liveAccent.opacity(0.18), lineWidth: 1)
-                .frame(width: 88, height: 88)
-            ForEach(0..<6, id: \.self) { index in
-                Circle()
-                    .fill(app.appearance.liveAccent.opacity(0.35))
-                    .frame(width: 4, height: 4)
-                    .offset(y: -44)
-                    .rotationEffect(.degrees(Double(index) * 60))
-            }
-        }
-    }
-}
-
 /// Honest capability footnote shown under designed UI when Greenfield is unverified.
 /// Honest capability footnote ("saved on this device", "not available
 /// yet"). Copy must be plain language — no backend names or internal terms.
@@ -145,7 +83,7 @@ struct SettingsAPIFootnote: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+        .settingsThemeSurface(radius: ModulaRadius.medium)
         .accessibilityIdentifier("settings.api.footnote")
     }
 }
@@ -173,7 +111,7 @@ struct SettingsFeatureTile: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .settingsThemeSurface(radius: 18, tint: tint)
     }
 }
 
@@ -222,9 +160,8 @@ struct SettingsDesignedUnavailableCanvas: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                SettingsHeroBanner(title: title, subtitle: subtitle, symbol: symbol)
+        SettingsScrollCanvas {
+                SettingsHeroBanner(title: title, subtitle: subtitle, symbol: symbol, showsTitle: false)
 
                 // Scope card: says plainly that nothing here is switchable in this version.
                 // Planned capabilities are not rendered as disabled controls.
@@ -258,34 +195,36 @@ struct SettingsDesignedUnavailableCanvas: View {
                         }
                     }
                 }
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, 10)
-            .padding(.bottom, 28)
         }
-        .modulaSoftScrollEdge()
-        .modulaCanvas()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.designed.unavailable")
     }
 }
 
+/// Every Settings page's scroll: one inset, one rhythm, one opaque
+/// canvas. A plain `VStack`, not lazy — Settings pages are bounded,
+/// and a lazy stack's estimated heights are exactly what made pages
+/// jump and the scroll bar change size as groups realised. The
+/// bottom padding is only the page's own air: the destination host
+/// already reserves the floating chrome in the scroll margins, and
+/// the old fixed 120 pt here stacked on top of it as a blank screenful.
 struct SettingsScrollCanvas<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 24) {
                 content
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, 10)
-            .padding(.bottom, SettingsInsets.bottom)
+            .padding(.top, 14)
+            .padding(.bottom, 32)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .settingsAnchorScrolling()
         .modulaSoftScrollEdge()
-        .modulaCanvas()
+        .settingsFlowPage()
     }
 }
 
@@ -540,7 +479,7 @@ struct SettingsStatChip: View {
             Spacer(minLength: 0)
         }
         .padding(12)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .settingsThemeSurface(radius: 16)
     }
 }
 
@@ -741,13 +680,20 @@ struct SettingsTileRow: View {
 /// 52pt toggle row with a tile; standard-size system switch.
 struct SettingsTileToggle: View {
     var title: String
+    var subtitle: String? = nil
     var symbol: String
     @Binding var isOn: Bool
     var body: some View {
         Toggle(isOn: $isOn) {
             HStack(spacing: 12) {
                 SettingsIconTile(symbol: symbol)
-                Text(title).lineLimit(2)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).fixedSize(horizontal: false, vertical: true)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
         .toggleStyle(SettingsHapticToggleStyle())
@@ -755,7 +701,8 @@ struct SettingsTileToggle: View {
     }
 }
 
-/// Liquid Glass grouped card.
+/// The grouped Settings card. The name is history: it is the opaque
+/// theme surface now, not glass (see `SettingsThemeSurfaceModifier`).
 struct SettingsGlassCard<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
@@ -763,7 +710,7 @@ struct SettingsGlassCard<Content: View>: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+            .settingsThemeSurface()
     }
 }
 
@@ -780,14 +727,14 @@ struct SettingsProfileHeaderRow: View {
                 ModulaAvatar(initials: initials, url: avatarURL, size: 56)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(.title3.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
-                    Text(handle.map { "\($0) · Edit profile" } ?? "Sign in").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(handle.map { "\($0) · Edit identity" } ?? "Sign in").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .padding(14)
             .contentShape(Rectangle())
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
+            .settingsThemeSurface()
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("settings.identity.row")
@@ -855,6 +802,12 @@ struct GeneralBehaviourSettingsPage: View {
 
     var body: some View {
         SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Gestures, Typing & Sharing",
+                subtitle: gestureNavigation
+                    ? "Shortcuts for moving around Modula. Gesture Navigation is on."
+                    : "Shortcuts for moving around Modula. Gesture Navigation is off.",
+                symbol: "hand.draw.fill", showsTitle: false)
             SettingsGroup(title: "Gestures", anchor: "behaviour.gestures") {
                 SettingsTileToggle(title: "Gesture Navigation", symbol: "hand.draw.fill", isOn: $gestureNavigation)
                     .accessibilityIdentifier("settings.gestures.spatial")
@@ -1071,6 +1024,11 @@ struct BatteryNetworkSettingsPage: View {
 
     var body: some View {
         SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: SettingsBatteryDataSummary.title,
+                subtitle: SettingsBatteryDataSummary.subtitle(
+                    dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay) + ".",
+                symbol: "battery.100.bolt", showsTitle: false)
             SettingsGroup(title: "Power and data") {
                 SettingsTileToggle(title: "Data saver", symbol: "battery.100.bolt", isOn: $dataSaver).settingsAnchor("battery.dataSaver")
                 SettingsDivider()
@@ -1106,6 +1064,12 @@ struct PrivacySafetySettingsPage: View {
     var body: some View {
         let lock = app.appLock
         SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Privacy & Security",
+                subtitle: lock.enabled
+                    ? "App Lock is on for this iPhone. Who can reach you, and what this device keeps private."
+                    : "App Lock is off. Who can reach you, and what this device keeps private.",
+                symbol: "lock.shield.fill", showsTitle: false)
             SettingsGroup(title: "Privacy", subtitle: "Your email and phone number are never shown on your identity.", anchor: "privacy.privacy") {
                 SettingsTileRow(title: "Blocked Accounts", symbol: "nosign") { app.navigation.open(.settings(.privacy(.blocked))) }
                 SettingsDivider()
@@ -1179,7 +1143,9 @@ struct PrivacySafetySettingsPage: View {
                     }
                 }
                 SettingsDivider()
-                SettingsTileToggle(title: "Unlock with \(lock.biometricAvailability.kind.title)", symbol: "faceid", isOn: Binding(
+                SettingsTileToggle(title: "Unlock with \(lock.biometricAvailability.kind.title)",
+                                   subtitle: lock.biometricAvailability.isUsable ? nil : lock.biometricAvailability.explanation,
+                                   symbol: "faceid", isOn: Binding(
                     get: { lock.settings.biometricsEnabled },
                     set: { lock.setBiometricsEnabled($0) }
                 ))
@@ -1271,7 +1237,7 @@ struct PrivacySafetySettingsPage: View {
         } message: {
             Text("Slide to unlock only is a privacy screen, not security: it hides Modula from glances but anyone with your phone can open it.")
         }
-        .navigationTitle("Privacy & Safety")
+        .navigationTitle("Privacy & Security")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsSetup) {
             Group {
@@ -1403,12 +1369,10 @@ struct IslandAvatarMerge<Avatar: View>: View {
 struct TelegramSettingsCard<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        // Liquid Glass card with a specular rim (opaque material under Reduce
-        // Transparency / Lighter effects, handled by modulaGlass).
         VStack(spacing: 0) { content }
             .padding(.vertical, 3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+            .settingsThemeSurface(radius: 22)
     }
 }
 

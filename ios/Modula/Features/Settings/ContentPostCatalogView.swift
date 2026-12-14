@@ -79,7 +79,7 @@ struct ContentPostCatalogView: View {
     var body: some View {
         List {
             Section {
-                Text("Development-only fixtures for the universal content layer. These screens never inject sample posts into production feeds.")
+                Text("Developer preview — internal build. Fixtures for the universal content layer; these screens never inject sample posts into production feeds, and nothing here is your content.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Content & Posts") {
@@ -94,6 +94,7 @@ struct ContentPostCatalogView: View {
             }
         }
         .navigationTitle("Content & Posts")
+        .settingsCatalogChrome()
         .accessibilityIdentifier("catalog.posts")
     }
 }
@@ -124,9 +125,10 @@ private struct ContentPostCatalogPage: View {
                     }
                 }
             }
-            .padding(ModulaSpacing.md)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.vertical, ModulaSpacing.md)
         }
-        .modulaCanvas()
+        .settingsCatalogChrome()
         .navigationTitle(route.rawValue)
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(item: $selectedAttachment) { attachment in

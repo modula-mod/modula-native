@@ -77,11 +77,13 @@ struct PasskeysSettingsView: View {
                             .accessibilityElement(children: .combine)
                         }
                     } else if let error {
-                        Text(error).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                            Text(error).foregroundStyle(.secondary)
+                            Button("Try again") { Task { await load() } }.frame(minHeight: 44)
+                        }
                     } else {
                         ProgressView()
                     }
-            
                 }
             }
             SettingsGroup(title: "This iPhone") {
@@ -97,6 +99,11 @@ struct PasskeysSettingsView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
             
+                }
+            }
+            SettingsGroup(title: "Related") {
+                SettingsNavigationRow(title: "Security Centre", subtitle: "Recovery codes, sessions and this iPhone’s lock", symbol: "lock.shield.fill") {
+                    app.navigation.open(.settings(.privacy(.security)))
                 }
             }
         }
@@ -159,14 +166,23 @@ struct ConnectorsSettingsView: View {
         SettingsScrollCanvas {
             if !connections.isEmpty {
                 SettingsGroup(title: "Connected") {
-                    ForEach(Array(connections.enumerated()), id: \.offset) { _, connection in
-                        Label(Self.connectionTitle(connection), systemImage: "link")
+                    VStack(spacing: 0) {
+                        ForEach(Array(connections.enumerated()), id: \.offset) { index, connection in
+                            Label(Self.connectionTitle(connection), systemImage: "link")
+                                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                            if index < connections.count - 1 { SettingsDivider() }
+                        }
                     }
                 }
             }
             SettingsGroup(title: "Services", subtitle: "Each service needs its own sign-in credentials registered on Modula’s servers before you can connect it. Nothing is shared with a service until you connect it and choose what it can access.") {
-                    if let providers {
-                        ForEach(providers) { provider in
+                    if let providers, providers.isEmpty {
+                        Text("No services are offered yet.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .padding(.vertical, ModulaSpacing.sm)
+                    } else if let providers {
+                      VStack(spacing: 0) {
+                        ForEach(Array(providers.enumerated()), id: \.element.id) { index, provider in
                             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                 HStack {
                                     Text(provider.displayName).font(.body.weight(.medium))
@@ -179,11 +195,18 @@ struct ConnectorsSettingsView: View {
                                     Text(privacy).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                            .padding(.vertical, ModulaSpacing.hairline)
+                            .padding(.vertical, ModulaSpacing.xs)
+                            .frame(minHeight: 52)
                             .accessibilityElement(children: .combine)
+                            if index < providers.count - 1 { SettingsDivider() }
                         }
+                      }
                     } else if let error {
-                        Text(error).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                            Text(error).foregroundStyle(.secondary)
+                            Button("Try again") { Task { await load() } }.frame(minHeight: 44)
+                        }
+                        .padding(.vertical, ModulaSpacing.xs)
                     } else {
                         ProgressView()
                     }

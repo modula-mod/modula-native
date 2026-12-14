@@ -36,7 +36,7 @@ struct AdvancedInteractionCatalogView: View {
     var body: some View {
         List {
             Section {
-                Text("Production components with interactive state labs. All examples use the live Modula appearance, motion, and haptic systems.")
+                Text("Developer preview — internal build. Production components with interactive state labs and fixture content, using the live Modula appearance, motion, and haptic systems. Nothing here is your content.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -52,6 +52,7 @@ struct AdvancedInteractionCatalogView: View {
             }
         }
         .navigationTitle("Advanced Interaction")
+        .settingsCatalogChrome()
         .accessibilityIdentifier("catalog.advanced")
     }
 
@@ -85,6 +86,20 @@ struct CatalogLabSection<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(ModulaSpacing.md)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
+    }
+}
+
+extension View {
+    /// One chrome for every developer catalogue page: the theme canvas
+    /// instead of the system grey grouped background, the same inline
+    /// title as the rest of Settings, and the shared soft scroll edge.
+    /// The labs themselves still exercise real Lists and Forms.
+    func settingsCatalogChrome() -> some View {
+        self
+            .scrollContentBackground(.hidden)
+            .settingsFlowPage()
+            .modulaSoftScrollEdge()
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
