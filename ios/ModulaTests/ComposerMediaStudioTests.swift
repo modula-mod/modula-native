@@ -11,8 +11,9 @@ import XCTest
 /// The load-bearing claims are the byte ones: a focal crop really
 /// crops around the focal point, quality really changes the encoded
 /// size and never upscales, and metadata is proven gone from a file
-/// that carried GPS, camera and capture time. Order and cover are
-/// plain draft edits, because the wire sends media in order and the
+/// that carried GPS, camera and capture time, an unreadable file is
+/// never read as clean, and animation is refused from the bytes, not
+/// the label. Order and cover are plain draft edits, because the wire sends media in order and the
 /// first item leads. Video export itself needs a real movie and a
 /// phone; what is tested here is the location-identifier check that
 /// gates the swap, and no simulator export result is claimed.
@@ -66,9 +67,23 @@ final class ComposerMediaStudioTests: XCTestCase {
         XCTAssertFalse(ComposerMediaStudio.isEditableStill(video))
         var pdf = item(id: "a"); pdf.kind = .pdf; pdf.mimeType = "application/pdf"
         XCTAssertFalse(ComposerMediaStudio.isEditableStill(pdf))
-        for mime in ["image/jpeg", "image/png", "image/heic", "image/webp"] {
+        for mime in ["image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"] {
             var still = item(id: "a"); still.mimeType = mime
             XCTAssertTrue(ComposerMediaStudio.isEditableStill(still), mime)
+        }
+        var parameterised = item(id: "a"); parameterised.mimeType = "Image/JPEG; charset=binary"
+        XCTAssertTrue(ComposerMediaStudio.isEditableStill(parameterised))
+    }
+
+    func testNoTypeOrAnUnknownTypeIsNotAStill() {
+        // The legacy hole: a draft with no mime type used to be
+        // editable, so an unlabelled GIF could be flattened.
+        var unlabelled = item(id: "a"); unlabelled.mimeType = nil
+        XCTAssertFalse(ComposerMediaStudio.isEditableStill(unlabelled))
+        XCTAssertFalse(ComposerMediaStudio.isGIF(unlabelled))
+        for mime in ["", "   ", "image/avif", "image/tiff", "image/x-unknown", "application/octet-stream"] {
+            var candidate = item(id: "a"); candidate.mimeType = mime
+            XCTAssertFalse(ComposerMediaStudio.isEditableStill(candidate), mime)
         }
     }
 
@@ -169,7 +184,7 @@ final class ComposerMediaStudioTests: XCTestCase {
 
     func testMetadataIsStrippedAndProvenGone() throws {
         let source = try splitJPEG(width: 400, height: 300, withMetadata: true)
-        XCTAssertTrue(ComposerMediaStudio.photoHasSensitiveMetadata(source), "fixture really carries it")
+        XCTAssertEqual(ComposerMediaStudio.photoMetadataState(source), .present, "fixture really carries it")
         let before = try properties(source)
         XCTAssertNotNil(before[kCGImagePropertyGPSDictionary])
 
@@ -182,7 +197,7 @@ final class ComposerMediaStudioTests: XCTestCase {
             let prepared = try ComposerMediaStudio.processPhoto(
                 source, aspect: aspect, focal: CGPoint(x: 0.5, y: 0.5), quality: quality
             )
-            XCTAssertFalse(ComposerMediaStudio.photoHasSensitiveMetadata(prepared.data), "\(aspect) \(quality)")
+            XCTAssertEqual(ComposerMediaStudio.photoMetadataState(prepared.data), .absent, "\(aspect) \(quality)")
             let after = try properties(prepared.data)
             XCTAssertNil(after[kCGImagePropertyGPSDictionary], "\(aspect) \(quality)")
             if let tiff = after[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
@@ -209,7 +224,63 @@ final class ComposerMediaStudioTests: XCTestCase {
         XCTAssertThrowsError(try ComposerMediaStudio.processPhoto(
             Data(), aspect: .original, focal: .zero, quality: .keepSize
         ))
-        XCTAssertFalse(ComposerMediaStudio.photoHasSensitiveMetadata(Data("not an image".utf8)))
+    }
+
+    func testUnreadablePhotoIsUnknownNeverClean() throws {
+        // Unreadable used to read as no metadata, in the sheet and in
+        // the post-encode proof. It is its own state now, and only an
+        // exact .absent satisfies the swap.
+        for data in [Data("not an image".utf8), Data(),
+                     Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])] {
+            XCTAssertEqual(ComposerMediaStudio.photoMetadataState(data), .unreadable)
+            XCTAssertNotEqual(ComposerMediaStudio.photoMetadataState(data), .absent)
+            XCTAssertEqual(ComposerMediaStudio.photoByteState(data), .unreadableOrUnsupported)
+        }
+        let clean = try splitJPEG(width: 64, height: 64)
+        XCTAssertEqual(ComposerMediaStudio.photoMetadataState(clean), .absent)
+        XCTAssertEqual(ComposerMediaStudio.photoByteState(clean), .still)
+        let carrying = try splitJPEG(width: 64, height: 64, withMetadata: true)
+        XCTAssertEqual(ComposerMediaStudio.photoMetadataState(carrying), .present)
+    }
+
+    func testAnimationIsRefusedFromTheBytesWhateverTheLabelSays() throws {
+        // Real two-frame files (16 by 16, red then blue), not headers
+        // invented for the sniff: a GIF, an APNG that a draft would
+        // call image/png, and an animated WebP it would call
+        // image/webp. Every one used to flatten under a still label,
+        // and the GIF under no label at all.
+        let animated: [(String, String)] = [
+            ("GIF", "R0lGODlhEAAQAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAEAAQAAAIHQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFgQEBACH5BAEKAAEALAAAAAAQABAAgQAA/wAAAAAAAAAAAAgdAAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWBAQEAOw=="),
+            ("APNG", "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAAQAAAAEAAAAAAAAAAAAGQD6AAAikecOAAAAB1JREFUeJxj/M/A8J+BAsBEieZRA0YNGDVgMBkAAFhtAh71zM+iAAAAGmZjVEwAAAABAAAAEAAAABAAAAAAAAAAAABkA+gAABE0duwAAAAhZmRBVAAAAAJ4nGNkYPj/n4ECwESJ5lEDRg0YNWAwGQAAVm8CHmvSlJMAAAAASUVORK5CYII="),
+            ("animated WebP", "UklGRoQAAABXRUJQVlA4WAoAAAACAAAADwAADwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAA8AAA8AAGQAAAJWUDhMDwAAAC8PwAMABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAA8AAA8AAGQAAABWUDhMDwAAAC8PwAMABxDR//4HIqL/AQA=")
+        ]
+        for (name, encoded) in animated {
+            let data = try XCTUnwrap(Data(base64Encoded: encoded), name)
+            XCTAssertEqual(ComposerMediaStudio.photoByteState(data), .animatedOrGIF, name)
+            XCTAssertThrowsError(try ComposerMediaStudio.processPhoto(
+                data, aspect: .square, focal: CGPoint(x: 0.5, y: 0.5), quality: .balanced
+            ), name) { error in
+                XCTAssertEqual(error as? ComposerMediaStudioError, .animatedImage, name)
+            }
+        }
+    }
+
+    func testFrameCountAndSniffedTypeRefuseWhatTheContainerDoesNotName() throws {
+        // Two images in one file, in a format with no animation chunk
+        // to sniff: ImageIO's count is what refuses it.
+        let twoFrames = try tiff(frames: 2)
+        XCTAssertThrowsError(try ComposerMediaStudio.requireSingleFrameStill(twoFrames)) { error in
+            XCTAssertEqual(error as? ComposerMediaStudioError, .animatedImage)
+        }
+        // One frame, but not a type the studio re-encodes.
+        let oneFrame = try tiff(frames: 1)
+        XCTAssertThrowsError(try ComposerMediaStudio.requireSingleFrameStill(oneFrame)) { error in
+            XCTAssertEqual(error as? ComposerMediaStudioError, .notEditable)
+        }
+        // A real still PNG walks its chunks and passes.
+        let png = try stillPNG()
+        XCTAssertEqual(ComposerMediaStudio.photoByteState(png), .still)
+        XCTAssertNoThrow(try ComposerMediaStudio.requireSingleFrameStill(png))
     }
 
     // MARK: - Video gate
@@ -221,10 +292,43 @@ final class ComposerMediaStudioTests: XCTestCase {
         XCTAssertTrue(ComposerMediaStudio.containsLocationMetadata(identifiers: ["mdta/com.apple.quicktime.location.ISO6709"]))
         XCTAssertTrue(ComposerMediaStudio.containsLocationMetadata(identifiers: ["udta/GPS"]))
         XCTAssertTrue(ComposerMediaStudio.containsLocationMetadata(identifiers: ["common/location"]))
+        // The QuickTime user-data location atom, in both spellings.
+        // Neither contains "location" or "gps": this is the one that
+        // used to pass.
+        XCTAssertTrue(ComposerMediaStudio.containsLocationMetadata(identifiers: ["udta/©xyz"]))
+        XCTAssertTrue(ComposerMediaStudio.containsLocationMetadata(identifiers: ["udta/%A9xyz"]))
+        XCTAssertTrue(ComposerMediaStudio.containsLocationMetadata(identifiers: ["©xyz"]))
+        XCTAssertTrue(ComposerMediaStudio.containsLocationMetadata(identifiers: ["uiso/loci"]))
+        XCTAssertTrue(ComposerMediaStudio.containsLocationMetadata(identifiers: ["mdta/latitude"]))
+        XCTAssertTrue(ComposerMediaStudio.containsLocationMetadata(identifiers: ["mdta/longitude"]))
         XCTAssertFalse(ComposerMediaStudio.containsLocationMetadata(
             identifiers: ["common/creationDate", "com.apple.quicktime.software"]
         ))
         XCTAssertFalse(ComposerMediaStudio.containsLocationMetadata(identifiers: []))
+    }
+
+    func testVideoGateRefusesUnidentifiedItemsAndLocationOnAnySurface() {
+        // The gate is fed the asset and every track together, mapped
+        // rather than compact-mapped, so these are the lists it sees.
+        XCTAssertTrue(ComposerMediaStudio.videoMetadataGatePasses(identifiers: []))
+        XCTAssertTrue(ComposerMediaStudio.videoMetadataGatePasses(
+            identifiers: ["common/creationDate", "mdta/com.apple.quicktime.software"]
+        ))
+        // An item with no identifier used to be dropped before the
+        // check; what cannot be named cannot be shown clean.
+        XCTAssertFalse(ComposerMediaStudio.videoMetadataGatePasses(
+            identifiers: ["common/creationDate", nil]
+        ))
+        XCTAssertFalse(ComposerMediaStudio.videoMetadataGatePasses(identifiers: [""]))
+        XCTAssertFalse(ComposerMediaStudio.videoMetadataGatePasses(identifiers: ["  "]))
+        // Location arriving from a track fails the same gate as
+        // location on the asset.
+        XCTAssertFalse(ComposerMediaStudio.videoMetadataGatePasses(
+            identifiers: ["common/creationDate", "udta/©xyz"]
+        ))
+        XCTAssertFalse(ComposerMediaStudio.videoMetadataGatePasses(
+            identifiers: ["mdta/com.apple.quicktime.location.ISO6709", "common/title"]
+        ))
     }
 
     func testVideoQualitiesAreRealExportPresets() {
@@ -298,6 +402,35 @@ final class ComposerMediaStudioTests: XCTestCase {
             ] as [CFString: Any]
         }
         CGImageDestinationAddImage(destination, cg, properties as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return output as Data
+    }
+
+    private func stillPNG() throws -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 24), format: format).image { context in
+            UIColor.green.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+        }
+        return try XCTUnwrap(image.pngData())
+    }
+
+    private func tiff(frames: Int) throws -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16), format: format).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        let cg = try XCTUnwrap(image.cgImage)
+        let output = NSMutableData()
+        let destination = try XCTUnwrap(
+            CGImageDestinationCreateWithData(output, UTType.tiff.identifier as CFString, frames, nil)
+        )
+        for _ in 0..<frames {
+            CGImageDestinationAddImage(destination, cg, nil)
+        }
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         return output as Data
     }

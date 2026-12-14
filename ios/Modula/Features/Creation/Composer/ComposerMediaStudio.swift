@@ -4,6 +4,7 @@ import Foundation
 import ImageIO
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Composer slice E: the media studio.
 ///
@@ -22,18 +23,28 @@ import UIKit
 ///   encoded long edge and compression; it never upscales, and a larger
 ///   choice after a smaller one cannot restore detail already gone.
 /// - Removing metadata re-encodes from the bitmap alone and the result
-///   is re-read and proven free of GPS, camera and capture-time data
-///   before it replaces anything. This is the fix the privacy
-///   preflight points at: most photos arrive already re-encoded, but
-///   a kept original or a file added from Files can still carry it.
-/// - Video is re-exported with no metadata written, then re-read: if
-///   location metadata is still there the export is thrown away and
-///   the draft is unchanged. A video carrying subtitle or caption
-///   tracks is refused outright rather than silently losing them.
-/// - GIFs are not byte-edited, because re-encoding would flatten the
-///   animation. Subtitles are not offered: on-device transcription
-///   exists (Stories), but a post attachment has no subtitle track
-///   contract on the server, so there is nowhere honest to put one.
+///   must re-read as an image whose properties carry no GPS, camera or
+///   capture-time data before it replaces anything; unreadable is its
+///   own state, never "clean". This is the fix the privacy preflight
+///   points at: most photos arrive already re-encoded, but a kept
+///   original or a file added from Files can still carry it.
+/// - Video is re-exported with no source metadata passed to the
+///   exporter, then the asset and every track metadata AVFoundation
+///   can read are checked for known location identifiers (the
+///   QuickTime ©xyz atom included), unidentified items and metadata
+///   tracks; any hit throws the export away and the draft is
+///   unchanged. That is the whole claim: a new container can still
+///   carry its own timestamps and encoder details. A video carrying
+///   subtitle or caption tracks is refused outright rather than
+///   silently losing them.
+/// - GIFs and animated images are not byte-edited, because re-encoding
+///   would flatten the animation. The label is not trusted alone: a
+///   known still type is required and the bytes themselves are sniffed
+///   (GIF, APNG and animated WebP containers, ImageIO type and frame
+///   count) before any decode. Subtitles are not offered: on-device
+///   transcription exists (Stories), but a post attachment has no
+///   subtitle track contract on the server, so there is nowhere honest
+///   to put one.
 ///
 /// Byte edits follow the redaction rules (Find 167): an item whose
 /// bytes may already have reached the server is refused, the account
@@ -136,6 +147,8 @@ enum ComposerVideoQuality: String, CaseIterable, Identifiable, Sendable {
 enum ComposerMediaStudioError: Error, Equatable {
     case alreadyUploaded
     case notEditable
+    case animatedImage
+    case unreadablePhoto
     case missingFile
     case accountChanged
     case metadataSurvived
@@ -143,6 +156,22 @@ enum ComposerMediaStudioError: Error, Equatable {
     case tooLarge
     case oldFileNotDeleted
     case exportFailed
+}
+
+/// What a photo's image properties actually say. Unreadable is a state
+/// of its own: a file whose properties cannot be read has not been
+/// shown to be clean, in the sheet or in the post-encode proof.
+enum ComposerPhotoMetadataState: Equatable, Sendable {
+    case present
+    case absent
+    case unreadable
+}
+
+/// What a photo's bytes actually are, whatever the draft calls them.
+enum ComposerPhotoByteState: Equatable, Sendable {
+    case still
+    case animatedOrGIF
+    case unreadableOrUnsupported
 }
 
 // MARK: - Logic and processing
@@ -168,16 +197,33 @@ enum ComposerMediaStudio {
         }
     }
 
-    /// A still the studio can re-encode. GIF is out on purpose: the
-    /// re-encode would flatten the animation.
+    /// The still types the studio can re-encode, by label and by the
+    /// type ImageIO reads from the bytes.
+    nonisolated static let editableStillMIMETypes: Set<String> = [
+        "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"
+    ]
+
+    nonisolated static func normalisedMIMEType(_ raw: String?) -> String? {
+        guard let raw,
+              let first = raw.split(separator: ";", maxSplits: 1).first else { return nil }
+        let mime = first.trimmingCharacters(in: .whitespaces).lowercased()
+        return mime.isEmpty ? nil : mime
+    }
+
+    /// A still the studio can re-encode. A known still type is
+    /// required: no type, an unknown type and GIF are all out, because
+    /// a legacy draft with no label could be holding a GIF and the
+    /// re-encode would flatten it. The bytes are checked again in
+    /// `requireSingleFrameStill`, so a wrong label cannot smuggle an
+    /// animation through either.
     static func isEditableStill(_ media: CreationMedia) -> Bool {
-        guard media.kind == .image else { return false }
-        guard let mime = media.mimeType?.lowercased() else { return true }
-        return ["image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"].contains(mime)
+        guard media.kind == .image,
+              let mime = normalisedMIMEType(media.mimeType) else { return false }
+        return editableStillMIMETypes.contains(mime)
     }
 
     static func isGIF(_ media: CreationMedia) -> Bool {
-        media.kind == .image && media.mimeType?.lowercased() == "image/gif"
+        media.kind == .image && normalisedMIMEType(media.mimeType) == "image/gif"
     }
 
     // MARK: Order and cover
@@ -235,37 +281,183 @@ enum ComposerMediaStudio {
 
     // MARK: Photo metadata
 
+    /// Properties that were really read: an image ImageIO recognises,
+    /// with real dimensions. Anything less is unreadable, not empty.
+    nonisolated private static func readablePhotoProperties(_ source: CGImageSource) -> [CFString: Any]? {
+        guard CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else {
+            return nil
+        }
+        return properties
+    }
+
     /// The same presence checks the privacy preflight makes, read from
     /// the actual bytes: GPS, camera make or model, capture time.
-    nonisolated static func photoHasSensitiveMetadata(_ data: Data) -> Bool {
+    /// Bytes that cannot be read as an image come back unreadable, so
+    /// neither the sheet nor the post-encode proof can call them clean.
+    nonisolated static func photoMetadataState(_ data: Data) -> ComposerPhotoMetadataState {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
-            return false
+              let properties = readablePhotoProperties(source) else {
+            return .unreadable
         }
         if let gps = properties[kCGImagePropertyGPSDictionary] as? [CFString: Any], !gps.isEmpty {
-            return true
+            return .present
         }
         if let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any],
            tiff[kCGImagePropertyTIFFMake] != nil || tiff[kCGImagePropertyTIFFModel] != nil {
-            return true
+            return .present
         }
         if let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
            exif[kCGImagePropertyExifDateTimeOriginal] != nil {
+            return .present
+        }
+        return .absent
+    }
+
+    // MARK: Photo bytes, not labels
+
+    nonisolated static func photoByteState(_ data: Data) -> ComposerPhotoByteState {
+        do {
+            try requireSingleFrameStill(data)
+            return .still
+        } catch ComposerMediaStudioError.animatedImage {
+            return .animatedOrGIF
+        } catch {
+            return .unreadableOrUnsupported
+        }
+    }
+
+    /// The byte gate every photo edit passes before a decode, whatever
+    /// the draft labelled the file. GIF, APNG and animated WebP are
+    /// recognised from their containers (ImageIO does not promise a
+    /// frame count for all of them), then ImageIO must read exactly
+    /// one frame of a known still type with real dimensions. A second
+    /// frame in any format — an animated HEIC sequence included — is
+    /// an animation here, and anything unreadable or of another type
+    /// is refused rather than flattened on a guess.
+    nonisolated static func requireSingleFrameStill(_ data: Data) throws {
+        if try containerDeclaresAnimation(data) {
+            throw ComposerMediaStudioError.animatedImage
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) > 0 else {
+            throw ComposerMediaStudioError.unreadablePhoto
+        }
+        guard CGImageSourceGetCount(source) == 1 else {
+            throw ComposerMediaStudioError.animatedImage
+        }
+        guard let cfType = CGImageSourceGetType(source),
+              let type = UTType(cfType as String) else {
+            throw ComposerMediaStudioError.unreadablePhoto
+        }
+        if type == .gif {
+            throw ComposerMediaStudioError.animatedImage
+        }
+        guard let mime = normalisedMIMEType(type.preferredMIMEType),
+              editableStillMIMETypes.contains(mime) else {
+            throw ComposerMediaStudioError.notEditable
+        }
+        guard readablePhotoProperties(source) != nil else {
+            throw ComposerMediaStudioError.unreadablePhoto
+        }
+    }
+
+    /// GIF outright, and the animation chunks a PNG or WebP container
+    /// declares. The chunks are walked properly — a substring search
+    /// would fire on compressed data that happens to contain the
+    /// letters — and a container that cannot be walked is unreadable,
+    /// not still.
+    nonisolated private static func containerDeclaresAnimation(_ data: Data) throws -> Bool {
+        let bytes = [UInt8](data)
+        if hasPrefix(bytes, Array("GIF87a".utf8)) || hasPrefix(bytes, Array("GIF89a".utf8)) {
             return true
+        }
+        if hasPrefix(bytes, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+            return try pngDeclaresAnimation(bytes)
+        }
+        if bytes.count >= 12, fourCC(bytes, at: 0) == "RIFF", fourCC(bytes, at: 8) == "WEBP" {
+            return try webPDeclaresAnimation(bytes)
         }
         return false
     }
 
+    /// An APNG is a PNG with an acTL chunk. Chunk: big-endian length,
+    /// type, data, CRC.
+    nonisolated private static func pngDeclaresAnimation(_ bytes: [UInt8]) throws -> Bool {
+        var offset = 8
+        while true {
+            guard offset + 8 <= bytes.count else { throw ComposerMediaStudioError.unreadablePhoto }
+            let length = Int(bigEndianUInt32(bytes, at: offset))
+            let type = fourCC(bytes, at: offset + 4)
+            guard offset + 12 + length <= bytes.count else {
+                throw ComposerMediaStudioError.unreadablePhoto
+            }
+            if type == "acTL" { return true }
+            if type == "IEND" { return false }
+            offset += 12 + length
+        }
+    }
+
+    /// Animated WebP declares itself three ways: the VP8X animation
+    /// flag, an ANIM chunk, and ANMF frame chunks. Chunk: type,
+    /// little-endian length, data padded to an even size, all inside
+    /// the RIFF size the file itself declares.
+    nonisolated private static func webPDeclaresAnimation(_ bytes: [UInt8]) throws -> Bool {
+        let riffEnd = 8 + Int(littleEndianUInt32(bytes, at: 4))
+        guard riffEnd >= 12, riffEnd <= bytes.count else {
+            throw ComposerMediaStudioError.unreadablePhoto
+        }
+        var offset = 12
+        while offset < riffEnd {
+            guard offset + 8 <= riffEnd else { throw ComposerMediaStudioError.unreadablePhoto }
+            let type = fourCC(bytes, at: offset)
+            let length = Int(littleEndianUInt32(bytes, at: offset + 4))
+            let dataStart = offset + 8
+            guard dataStart + length <= riffEnd else {
+                throw ComposerMediaStudioError.unreadablePhoto
+            }
+            if type == "ANIM" || type == "ANMF" { return true }
+            if type == "VP8X", length >= 1, bytes[dataStart] & 0x02 != 0 { return true }
+            offset = dataStart + length + (length % 2)
+        }
+        return false
+    }
+
+    nonisolated private static func hasPrefix(_ bytes: [UInt8], _ prefix: [UInt8]) -> Bool {
+        bytes.count >= prefix.count && Array(bytes.prefix(prefix.count)) == prefix
+    }
+
+    nonisolated private static func fourCC(_ bytes: [UInt8], at offset: Int) -> String {
+        String(decoding: bytes[offset..<(offset + 4)], as: UTF8.self)
+    }
+
+    nonisolated private static func bigEndianUInt32(_ bytes: [UInt8], at offset: Int) -> UInt32 {
+        (UInt32(bytes[offset]) << 24) | (UInt32(bytes[offset + 1]) << 16)
+            | (UInt32(bytes[offset + 2]) << 8) | UInt32(bytes[offset + 3])
+    }
+
+    nonisolated private static func littleEndianUInt32(_ bytes: [UInt8], at offset: Int) -> UInt32 {
+        UInt32(bytes[offset]) | (UInt32(bytes[offset + 1]) << 8)
+            | (UInt32(bytes[offset + 2]) << 16) | (UInt32(bytes[offset + 3]) << 24)
+    }
+
     /// Crop, size and re-encode one still from the bitmap alone.
-    /// Synchronous and heavy: call it off the main actor. The encoded
-    /// result is re-read before it is returned — metadata surviving is
-    /// a failure, never something the caller is left to discover.
+    /// Synchronous and heavy: call it off the main actor. The bytes
+    /// must first prove they are a single still frame, and the encoded
+    /// result must re-read with the sensitive keys absent before it is
+    /// returned — metadata surviving, or a result that cannot be
+    /// re-read at all, is a failure, never something the caller is
+    /// left to discover.
     nonisolated static func processPhoto(
         _ data: Data,
         aspect: ComposerMediaCropAspect,
         focal: CGPoint,
         quality: ComposerPhotoQuality
     ) throws -> PreparedImage {
+        try requireSingleFrameStill(data)
         let bitmap = try MediaPreparation.uprightBitmap(data, maxPixel: photoDecodeCap)
         let normalised = focalCropRect(
             imageWidth: CGFloat(bitmap.width),
@@ -285,7 +477,8 @@ enum ComposerMediaStudio {
         }
         let rendered = try render(cropped, maxPixel: quality.maxPixel)
         let prepared = try MediaPreparation.preparedJPEG(rendered, quality: quality.compression)
-        guard !photoHasSensitiveMetadata(prepared.data) else {
+        // Absent, exactly: present and unreadable both refuse the swap.
+        guard photoMetadataState(prepared.data) == .absent else {
             throw ComposerMediaStudioError.metadataSurvived
         }
         guard CreationAttachmentPolicy.accepts(mimeType: prepared.mimeType, byteCount: prepared.data.count) else {
@@ -335,19 +528,46 @@ enum ComposerMediaStudio {
         var byteCount: Int
     }
 
-    /// Location in any of the spellings QuickTime and MP4 use.
-    static func containsLocationMetadata(identifiers: [String]) -> Bool {
-        identifiers.contains { identifier in
-            let lowered = identifier.lowercased()
-            return lowered.contains("location") || lowered.contains("gps")
-        }
+    /// Location in the spellings QuickTime and MP4 actually use. The
+    /// user-data atom is ©xyz — AVFoundation can spell its identifier
+    /// with the copyright sign percent-encoded, "udta/%A9xyz" — and
+    /// neither form contains "location" or "gps", so both are named.
+    /// The mdta ISO 6709 key, the ISO loci box and plain latitude or
+    /// longitude keys are named too, rather than hoped for.
+    static func isLocationIdentifier(_ identifier: String) -> Bool {
+        let lowered = identifier.lowercased()
+        return ["location", "gps", "©xyz", "%a9xyz", "iso6709",
+                "latitude", "longitude", "coordinate", "/loci"]
+            .contains { lowered.contains($0) }
+            || lowered == "loci"
     }
 
-    /// Re-export at the chosen quality with no metadata written, then
-    /// prove the result: a video track, a size the server accepts, and
-    /// no location metadata. Subtitle, text or caption tracks refuse
-    /// the export rather than being dropped by it. The caller owns
-    /// the returned temporary file.
+    static func containsLocationMetadata(identifiers: [String]) -> Bool {
+        identifiers.contains(where: isLocationIdentifier)
+    }
+
+    /// The export gate over every metadata item that was read. An item
+    /// with no identifier fails it: what cannot be named cannot be
+    /// shown not to be location, so it is refused, not dropped.
+    static func videoMetadataGatePasses(identifiers: [String?]) -> Bool {
+        for identifier in identifiers {
+            guard let identifier,
+                  !identifier.trimmingCharacters(in: .whitespaces).isEmpty,
+                  !isLocationIdentifier(identifier) else {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Re-export at the chosen quality with no source metadata passed
+    /// to the exporter, then check the result: a video track, a size
+    /// the server accepts, no metadata track, and no known location
+    /// identifier or unidentified item in the asset or track metadata
+    /// AVFoundation can read. The new container's own timestamps and
+    /// encoder details are not read and not claimed away. Subtitle,
+    /// text or caption tracks refuse the export rather than being
+    /// dropped by it. The caller owns the returned temporary file.
     static func exportVideo(at url: URL, quality: ComposerVideoQuality) async throws -> ExportedVideo {
         let asset = AVURLAsset(url: url)
         for mediaType in [AVMediaType.subtitle, .text, .closedCaption] {
@@ -363,7 +583,9 @@ enum ComposerMediaStudio {
         guard let session = AVAssetExportSession(asset: asset, presetName: quality.presetName) else {
             throw ComposerMediaStudioError.exportFailed
         }
-        // Nothing is written: not the source metadata, not a copy of it.
+        // No source metadata is passed to the exporter. The new
+        // container still gets its own timestamps and encoder details,
+        // which is why the check below claims only what it reads.
         session.metadata = []
         session.shouldOptimizeForNetworkUse = true
         let output = FileManager.default.temporaryDirectory
@@ -371,12 +593,26 @@ enum ComposerMediaStudio {
         do {
             try await session.export(to: output, as: .mp4)
             let exported = AVURLAsset(url: output)
-            let identifiers = try await (exported.load(.metadata) + exported.load(.commonMetadata))
-                .compactMap { $0.identifier?.rawValue }
-            guard !containsLocationMetadata(identifiers: identifiers) else {
+            // Every surface AVFoundation reads, not just the asset:
+            // location can sit on a track, and a timed metadata track
+            // can carry a whole trail of it, so a metadata track in
+            // the result refuses the export on its own. Identifiers
+            // are mapped, never compact-mapped — an unidentified item
+            // reaches the gate and fails it.
+            let tracks = try await exported.load(.tracks)
+            guard !tracks.contains(where: { $0.mediaType == .metadata }) else {
                 throw ComposerMediaStudioError.metadataSurvived
             }
-            guard let track = try await exported.loadTracks(withMediaType: .video).first else {
+            var items = try await exported.load(.metadata)
+            items += try await exported.load(.commonMetadata)
+            for track in tracks {
+                items += try await track.load(.metadata)
+                items += try await track.load(.commonMetadata)
+            }
+            guard videoMetadataGatePasses(identifiers: items.map { $0.identifier?.rawValue }) else {
+                throw ComposerMediaStudioError.metadataSurvived
+            }
+            guard let track = tracks.first(where: { $0.mediaType == .video }) else {
                 throw ComposerMediaStudioError.exportFailed
             }
             let natural = try await track.load(.naturalSize)
@@ -420,7 +656,8 @@ struct ComposerMediaStudioSheet: View {
     @State private var photoQuality: ComposerPhotoQuality = .keepSize
     @State private var videoQuality: ComposerVideoQuality = .highest
     @State private var preview: UIImage?
-    @State private var photoCarriesMetadata: Bool?
+    @State private var photoMetadata: ComposerPhotoMetadataState?
+    @State private var photoBytes: ComposerPhotoByteState?
     @State private var working = false
     @State private var message: String?
     @State private var errorMessage: String?
@@ -494,19 +731,23 @@ struct ComposerMediaStudioSheet: View {
 
     private func loadSelected() async {
         preview = nil
-        photoCarriesMetadata = nil
+        photoMetadata = nil
+        photoBytes = nil
         guard let item = selected, item.kind == .image else { return }
         let url = mediaStore.fileURL(item)
-        let loaded = await Task.detached(priority: .userInitiated) { () -> (UIImage?, Bool)? in
+        let loaded = await Task.detached(priority: .userInitiated) {
+            () -> (UIImage?, ComposerPhotoMetadataState, ComposerPhotoByteState)? in
             guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
             return (
                 ModulaRemoteImageDecoder.downsample(data: data, maximumPixelSize: 900),
-                ComposerMediaStudio.photoHasSensitiveMetadata(data)
+                ComposerMediaStudio.photoMetadataState(data),
+                ComposerMediaStudio.photoByteState(data)
             )
         }.value
         guard selected?.filename == item.filename else { return }
         preview = loaded?.0
-        photoCarriesMetadata = loaded?.1
+        photoMetadata = loaded?.1
+        photoBytes = loaded?.2
     }
 
     // MARK: Order and cover
@@ -599,8 +840,23 @@ struct ComposerMediaStudioSheet: View {
                 Text("A GIF is left as it is here: cropping or re-encoding it would flatten the animation. Order and description still apply.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
+        } else if ComposerMediaStudio.isEditableStill(item), photoBytes == .animatedOrGIF {
+            Section("Editing the file") {
+                Text("The file itself is a GIF or an animated image, whatever the draft calls it, so it is left as it is here: cropping or re-encoding it would flatten the animation. Order and description still apply.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        } else if ComposerMediaStudio.isEditableStill(item), photoBytes == .unreadableOrUnsupported {
+            Section("Editing the file") {
+                Text("This file could not be read as a still photo, so nothing here can crop it or say what metadata it carries. It is not treated as clean. Order and description still apply; remove it and add the photo again to edit it.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
         } else if ComposerMediaStudio.isEditableStill(item) {
             photoSection(item)
+        } else if item.kind == .image {
+            Section("Editing the file") {
+                Text("This image has no known still-photo type, so it is not re-encoded here — it could be an animation, and flattening it on a guess would lose it. Order and description still apply; remove it and add it again to edit it.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
         } else if item.kind == .video {
             videoSection(item)
         } else {
@@ -650,18 +906,19 @@ struct ComposerMediaStudioSheet: View {
                 Text("Choose a crop or a quality first — or use the metadata button below when the file carries any.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let photoCarriesMetadata {
-                if photoCarriesMetadata {
-                    Button("Remove location and camera metadata", systemImage: "location.slash") {
-                        Task { await applyPhoto(item, stripOnly: true) }
-                    }
-                    .disabled(working)
-                    Text("This file still carries location, camera or capture-time data. Removing it re-encodes the photo as a JPEG from the picture alone (long edge at most 4096) and checks the result before it replaces the draft copy. Your original in Photos or Files is untouched.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Label("No location or camera metadata in this file.", systemImage: "checkmark.shield")
-                        .font(.subheadline)
+            if photoMetadata == .present {
+                Button("Remove location and camera metadata", systemImage: "location.slash") {
+                    Task { await applyPhoto(item, stripOnly: true) }
                 }
+                .disabled(working)
+                Text("This file still carries location, camera or capture-time data. Removing it re-encodes the photo as a JPEG from the picture alone (long edge at most 4096) and re-reads the result before it replaces the draft copy. Your original in Photos or Files is untouched.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if photoMetadata == .absent {
+                Label("No location, camera or capture-time metadata in this file's image properties.", systemImage: "checkmark.shield")
+                    .font(.subheadline)
+            } else if photoMetadata == .unreadable {
+                Label("This file's metadata could not be read, so it is not treated as clean.", systemImage: "questionmark.circle")
+                    .font(.subheadline)
             }
         } header: {
             Text("Photo")
@@ -725,7 +982,7 @@ struct ComposerMediaStudioSheet: View {
                 Task { await applyVideo(item) }
             }
             .disabled(working)
-            Text("Videos are otherwise uploaded as they are, so metadata inside the file may travel with it. Re-exporting writes a new MP4 at the chosen quality with no metadata, then checks that no location data survived before it replaces the draft copy. It can take a while and the file size may change. A video with subtitle or caption tracks is refused rather than losing them.")
+            Text("Videos are otherwise uploaded as they are, so metadata inside the file may travel with it. Re-exporting writes a new MP4 at the chosen quality without passing the original's metadata to the exporter, then checks the new file's asset and track metadata for known location tags before it replaces the draft copy; if one is found, or a metadata item cannot be identified, the export is thrown away. The new file can still carry its own creation time and encoder details. It can take a while and the file size may change. A video with subtitle or caption tracks is refused rather than losing them.")
                 .font(.caption).foregroundStyle(.secondary)
         } header: {
             Text("Video")
@@ -813,7 +1070,7 @@ struct ComposerMediaStudioSheet: View {
             select(replacement.id, keepMessage: true)
             message = stripOnly
                 ? "Metadata removed. \(prepared.width) by \(prepared.height) pixels, \(size(prepared.data.count))."
-                : "Photo updated. \(prepared.width) by \(prepared.height) pixels, \(size(prepared.data.count)), no location or camera metadata."
+                : "Photo updated. \(prepared.width) by \(prepared.height) pixels, \(size(prepared.data.count)), no location, camera or capture-time metadata in its image properties."
         } catch {
             errorMessage = describe(error)
         }
@@ -842,7 +1099,7 @@ struct ComposerMediaStudioSheet: View {
             replacement.sensitive = live.sensitive
             try swap(at: index, with: replacement)
             select(replacement.id, keepMessage: true)
-            message = "Video re-exported. \(exported.width) by \(exported.height) pixels, \(size(exported.byteCount)), no location metadata."
+            message = "Video re-exported. \(exported.width) by \(exported.height) pixels, \(size(exported.byteCount)), no known location tags in its asset or track metadata."
         } catch {
             errorMessage = describe(error)
         }
@@ -855,11 +1112,15 @@ struct ComposerMediaStudioSheet: View {
         case .accountChanged:
             "The account or acting identity changed while you were editing, so nothing was applied."
         case .metadataSurvived:
-            "The new file still carried metadata, so it was thrown away and your draft is unchanged."
+            "The new file still carried metadata, or could not be checked, so it was thrown away and your draft is unchanged."
         case .subtitleTracksPresent:
             "This video carries subtitle or caption tracks, and re-exporting would drop them, so it was left as it is."
         case .tooLarge:
             "The new file would be too large to post, so your draft is unchanged. A smaller quality may fit."
+        case .animatedImage:
+            "That file is a GIF or an animated image, and re-encoding it would flatten the animation, so it was left as it is."
+        case .unreadablePhoto, .notEditable:
+            "That file could not be read as a still photo, so your draft is unchanged and nothing was uploaded."
         case .missingFile:
             "That item is no longer in this draft."
         default:
