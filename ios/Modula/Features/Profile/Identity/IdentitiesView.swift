@@ -50,7 +50,7 @@ struct IdentitiesView: View {
     /// One pushed route for the whole page. A single item destination,
     /// because incoming and outgoing transfers are the same type and two
     /// type-keyed destinations would fight over which one a tap meant.
-    private enum Route: Identifiable {
+    private enum Route: Identifiable, Hashable {
         case detail(OwnedIdentity)
         case incoming(IdentityTransfer)
         case outgoing(IdentityTransfer)
@@ -64,6 +64,11 @@ struct IdentitiesView: View {
             case .create: "create"
             }
         }
+
+        // Identity is the route id: the payloads are server records,
+        // not hashable values, and a refreshed record is the same route.
+        static func == (lhs: Route, rhs: Route) -> Bool { lhs.id == rhs.id }
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 
     @State private var route: Route?
