@@ -4405,6 +4405,12 @@ struct ModulaNumberSheet: View {
 
     static let margin: CGFloat = 20
     private var isPreview: Bool { !app.calls.capabilities.callIDs }
+
+    /// A preview number is generated on this device and reaches
+    /// nobody, so nothing hands it out: no Copy, no Share, no QR, and
+    /// no temporary-number copy either. One decision, every door.
+    static func canExport(isPreview: Bool) -> Bool { !isPreview }
+    private var canExport: Bool { Self.canExport(isPreview: isPreview) }
     private var store: ModulaNumberStore { .shared }
 
     var body: some View {
@@ -4543,6 +4549,7 @@ struct ModulaNumberSheet: View {
     private var actionRow: some View {
         HStack(spacing: 10) {
             actionButton(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc", bounce: 0) {
+                guard canExport else { return }
                 UIPasteboard.general.string = store.number
                 app.navigation.flash("Number copied", symbol: "doc.on.doc")
                 withAnimation(reduceMotion ? nil : .snappy) { copied = true }
@@ -4551,7 +4558,10 @@ struct ModulaNumberSheet: View {
                     withAnimation(reduceMotion ? nil : .snappy) { copied = false }
                 }
             }
+            .disabled(!canExport)
+            .opacity(canExport ? 1 : 0.45)
             Button {
+                guard canExport else { return }
                 shareBounce += 1
                 shareItem = ShareSheetItem(.content(.init(
                     kind: .link, title: "My Modula Number",
@@ -4561,14 +4571,16 @@ struct ModulaNumberSheet: View {
                 actionLabel("Share", "square.and.arrow.up", bounce: shareBounce)
             }
             .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: .selection))
-            // A preview number is generated on this device and reaches
-            // nobody; it never becomes a shared link.
-            .disabled(isPreview)
+            .disabled(!canExport)
+            .opacity(canExport ? 1 : 0.45)
             .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
             actionButton("QR", "qrcode", bounce: qrBounce) {
+                guard canExport else { return }
                 qrBounce += 1
                 showsQR = true
             }
+            .disabled(!canExport)
+            .opacity(canExport ? 1 : 0.45)
             actionButton("Refresh", "arrow.clockwise", bounce: 0) { refreshing = true }
         }
         .disabled(!store.enabled)
@@ -4709,7 +4721,8 @@ struct ModulaNumberSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             ModulaSectionHeader(title: "Temporary numbers", style: .caption).padding(.leading, 16)
             ForEach(store.temporaries) { temp in
-                ModulaTemporaryNumberCard(temp: temp) {
+                ModulaTemporaryNumberCard(temp: temp, canCopy: canExport) {
+                    guard canExport else { return }
                     UIPasteboard.general.string = temp.number
                     app.navigation.flash("Temporary number copied", symbol: "doc.on.doc")
                 } onDelete: {
@@ -4788,7 +4801,10 @@ struct ModulaNumberSheet: View {
     private var qrSheet: some View {
         NavigationStack {
             VStack(spacing: 18) {
-                if let matrix = ModulaQRMatrix.make(store.shareLink.absoluteString) {
+                if !canExport {
+                    ContentUnavailableView("Preview number", systemImage: "qrcode",
+                                           description: Text("This number was generated on this iPhone and reaches nobody yet, so there is no code to share."))
+                } else if let matrix = ModulaQRMatrix.make(store.shareLink.absoluteString) {
                     ModulaBrandedQRCode(matrix: matrix, style: .mono, accent: .black) {
                         Image(systemName: "circle.grid.3x3.fill").font(.title2.weight(.bold)).foregroundStyle(.black)
                     }
@@ -4797,7 +4813,9 @@ struct ModulaNumberSheet: View {
                     .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.white))
                     .transition(.scale.combined(with: .opacity))
                 }
-                Text(ModulaNumberStore.grouped(store.number)).font(.system(.title, design: .monospaced).weight(.semibold))
+                if canExport {
+                    Text(ModulaNumberStore.grouped(store.number)).font(.system(.title, design: .monospaced).weight(.semibold))
+                }
             }
             .padding(.top, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -4926,6 +4944,7 @@ enum ModulaNumberSecretStrength {
 struct ModulaTemporaryNumberCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let temp: ModulaNumberStore.Temporary
+    var canCopy = true
     let onCopy: () -> Void
     let onDelete: () -> Void
     @State private var copied = false
@@ -4953,7 +4972,7 @@ struct ModulaTemporaryNumberCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                if temp.isActive {
+                if temp.isActive, canCopy {
                     Button {
                         onCopy()
                         withAnimation(reduceMotion ? nil : .snappy) { copied = true }

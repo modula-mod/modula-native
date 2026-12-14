@@ -2082,7 +2082,7 @@ struct PostCommentsView: View {
                     }
                 }
                 if !comment.media.isEmpty {
-                    CommentMediaContent(media: comment.media) { option in
+                    CommentMediaContent(media: comment.media, postID: postID) { option in
                         Task { await store.vote(comment, option: option) }
                     }
                 }

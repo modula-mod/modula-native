@@ -130,11 +130,17 @@ struct ShareContent: Hashable, Sendable {
 }
 
 /// What must be established before a file, image or link may leave a
-/// viewer. Post attachments re-read the server post; an established gate
-/// is only for the person's own files and public identity art; blocked
-/// is the default wherever no audience travelled with the content.
+/// viewer. Post attachments re-read the server post; blocked is the
+/// default wherever no audience travelled with the content.
 enum ShareGate: Hashable, Sendable {
+    /// Safe to share from this screen, now — an everyone story, public
+    /// identity art, a web page already open. It is never recorded
+    /// with a download: a story expires and an audience can change, so
+    /// "now" must not become "for ever" in Downloads.
     case established
+    /// The person's own file (their mail). The one established source
+    /// a download may record and re-use later.
+    case ownFile
     case post(String)
     case blocked
 }
@@ -170,6 +176,10 @@ enum SharePayload: Hashable, Sendable {
             // local-development and placeholder products share nothing.
             .content(.init(kind: .module, title: "Product", url: ModulaShareLink.module(id),
                            access: .unavailable("Products are shared from the product itself, once Modula has the published record.")))
+        // Feeds are public by design: the native model has no private
+        // or followers-only feed, so there is no audience to check. If
+        // one ever exists, this door and the feed detail share gain a
+        // gate together.
         case .feeds(.feed(let id)): .content(.init(kind: .feed, title: "Feed", url: ModulaShareLink.feed(id), access: .link))
         case .messages:
             .content(.init(kind: .link, title: "Conversation", url: ModulaShareLink.base,

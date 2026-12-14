@@ -58,10 +58,13 @@ enum PostSharing {
         }
     }
 
-    /// Re-reads the post from the server. A locally cached visibility is
-    /// never trusted for a copy, a message, the system sheet or an export.
+    /// Re-reads the post from the server and decides on that raw copy
+    /// alone. A locally cached visibility is never trusted for a copy,
+    /// a message, the system sheet or an export — and neither is the
+    /// merged store copy, which keeps a cached audience when the fresh
+    /// payload omits one.
     static func checked(postID: String, app: AppEnvironment) async -> (post: SocialPost?, access: ShareAccess) {
-        let post = try? await app.postActions.loadPost(id: postID)
+        let post = try? await app.postActions.loadServerPost(id: postID)
         return (post, access(serverPost: post))
     }
 
@@ -106,7 +109,7 @@ enum PostSharing {
                     otherwise: (@MainActor (ShareAccess) -> Void)? = nil,
                     perform: @escaping @MainActor () -> Void) {
         switch gate {
-        case .established: perform()
+        case .established, .ownFile: perform()
         case .post(let id): ifPublic(postID: id, app: app, otherwise: otherwise) { _ in perform() }
         case .blocked: break
         }

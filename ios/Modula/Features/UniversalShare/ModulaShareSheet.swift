@@ -68,6 +68,9 @@ enum ShareSheetLayout {
         var postPillCount = 0
         var linkActionCount = 4
         var showsSendBar = false
+        var showsSendError = false
+        /// The note field grows to three lines; the estimate follows it.
+        var noteLineCount = 1
         var showsPrivacy = false
         var showsChecking = false
     }
@@ -116,8 +119,24 @@ enum ShareSheetLayout {
                     + 4 * CGFloat(max(0, content.linkActionCount - 1))
                 : 88 * max(1, scale * 0.9))
         }
-        if content.showsSendBar { height += 14 + 58 * scale }
+        if content.showsSendBar {
+            height += 14 + 58 * scale
+                + 24 * scale * CGFloat(max(0, min(3, content.noteLineCount) - 1))
+            // A failed send explains itself above the field, and that
+            // caption wraps at accessibility sizes.
+            if content.showsSendError { height += 8 + 44 * scale }
+        }
         return height
+    }
+
+    /// Lines the note field will show, from its own text: explicit
+    /// breaks plus wrapping, with fewer characters per line as text
+    /// grows. The field itself stops at three.
+    static func noteLines(_ note: String, _ size: DynamicTypeSize) -> Int {
+        let perLine = max(10, Int(34 / textScale(size)))
+        let lines = note.split(separator: "\n", omittingEmptySubsequences: false)
+            .reduce(0) { $0 + max(1, ($1.count + perLine - 1) / perLine) }
+        return max(1, min(3, lines))
     }
 
     /// The tallest a measured sheet may be on this screen, leaving the
@@ -249,6 +268,8 @@ struct ModulaShareSheet: View {
             linkActionCount: access.allowsLink && selectedKeys.isEmpty
                 ? 2 + (has(.qr) ? 1 : 0) + (has(.inMail) ? 1 : 0) : 0,
             showsSendBar: access.allowsLink && !selectedKeys.isEmpty,
+            showsSendError: sendError != nil,
+            noteLineCount: ShareSheetLayout.noteLines(note, dynamicTypeSize),
             showsPrivacy: access.reason != nil,
             showsChecking: access == .checking)
     }

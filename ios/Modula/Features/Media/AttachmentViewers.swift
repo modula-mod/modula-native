@@ -1,8 +1,8 @@
 import AVKit
 import Observation
 import PDFKit
-import QuickLook
 import SwiftUI
+import WebKit
 
 enum AttachmentViewerRoute: Equatable, Sendable {
     case image
@@ -55,7 +55,7 @@ struct AttachmentViewerRouter: View {
         case .document:
             ModulaDocumentPreview(attachment: attachment, shareGate: shareGate, onDismiss: onDismiss)
         case .audio:
-            ModulaAudioViewer(attachment: attachment, onDismiss: onDismiss)
+            ModulaAudioViewer(attachment: attachment, shareGate: shareGate, onDismiss: onDismiss)
                 .modulaPullDownToDismiss(onDismiss)
         case .unsupported:
             NavigationStack {
@@ -230,7 +230,7 @@ struct ModulaVideoViewer: View {
         .task(id: attachment.id) {
             // Speed (#3): playback streams, so never start a full download here —
             // only pick up a file that is already on disk.
-            download.prepare(attachment, downloadsRemote: false, manager: app.attachmentDownloads)
+            download.prepare(attachment, downloadsRemote: false, shareGate: shareGate, manager: app.attachmentDownloads)
         }
         .onDisappear { download.cancel(attachment.id) }
     }
@@ -258,7 +258,7 @@ struct ModulaPDFViewer: View {
                     } description: {
                         Text(message)
                     } actions: {
-                        Button("Retry", systemImage: "arrow.clockwise") { download.retry(attachment, manager: app.attachmentDownloads) }
+                        Button("Retry", systemImage: "arrow.clockwise") { download.retry(attachment, shareGate: shareGate, manager: app.attachmentDownloads) }
                             .buttonStyle(.modulaPrimary)
                     }
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: onDismiss) } }
@@ -268,7 +268,7 @@ struct ModulaPDFViewer: View {
         .task(id: attachment.id) {
             let page = PDFReaderStartPage.take(for: attachment.id)
             startPage = page > 0 ? page : nil
-            download.prepare(attachment, downloadsRemote: true, manager: app.attachmentDownloads)
+            download.prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: app.attachmentDownloads)
         }
         .onDisappear { download.cancel(attachment.id) }
     }
@@ -352,7 +352,7 @@ struct ModulaDocumentPreview: View {
             Group {
                 switch download.state {
                 case .downloaded(let url):
-                    QuickLookController(url: url)
+                    ModulaLocalFilePreview(url: url)
                 case .downloading, .notDownloaded:
                     ProgressView("Preparing document…")
                 case .failed(let message):
@@ -362,7 +362,7 @@ struct ModulaDocumentPreview: View {
                         Text(message)
                     } actions: {
                         Button("Retry", systemImage: "arrow.clockwise") {
-                            download.retry(attachment, manager: app.attachmentDownloads)
+                            download.retry(attachment, shareGate: shareGate, manager: app.attachmentDownloads)
                         }
                         .buttonStyle(.modulaPrimary)
                     }
@@ -387,30 +387,176 @@ struct ModulaDocumentPreview: View {
             }
         }
         .modulaShareSheet(item: $shareItem)
-        .task(id: attachment.id) { download.prepare(attachment, downloadsRemote: true, manager: app.attachmentDownloads) }
+        .task(id: attachment.id) { download.prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: app.attachmentDownloads) }
         .onDisappear { download.cancel(attachment.id) }
     }
 }
 
-private struct QuickLookController: UIViewControllerRepresentable {
+/// What Modula's own preview can show, by the file itself. Pure so the
+/// tests can pin that an archive or an unknown file is an honest
+/// "no preview", never a system preview borrowed for its share door.
+enum ModulaLocalFilePreviewKind: Equatable, Sendable {
+    case image, video, audio, pdf, document, unsupported
+
+    static func resolve(_ url: URL) -> Self {
+        switch url.pathExtension.lowercased() {
+        case "jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "tiff", "bmp": .image
+        case "mov", "mp4", "m4v": .video
+        case "m4a", "mp3", "wav", "aac", "aiff", "caf", "flac": .audio
+        case "pdf": .pdf
+        case "doc", "docx", "ppt", "pptx", "xls", "xlsx", "rtf", "txt", "md",
+             "markdown", "json", "csv", "tsv", "log", "pages", "numbers", "key": .document
+        default: .unsupported
+        }
+    }
+}
+
+/// A local file, viewed inside Modula with no share door of its own.
+/// QuickLook is deliberately not used anywhere a file's audience
+/// matters: the system preview carries its own share button, and no
+/// supported API removes it, so a followers-only or private file
+/// would reach the iOS sheet unchecked. Sharing exists only where a
+/// host adds it through `PostSharing.run`.
+struct ModulaLocalFilePreview: View {
     let url: URL
+    @State private var page = 0
+    @State private var pageCount = 0
+    @State private var player: AVPlayer?
+    @State private var image: UIImage?
+    @State private var failed = false
 
-    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
-    func makeUIViewController(context: Context) -> QLPreviewController {
-        let controller = QLPreviewController()
-        controller.dataSource = context.coordinator
-        return controller
+    var body: some View {
+        Group {
+            if failed {
+                ContentUnavailableView("Preview unavailable", systemImage: "doc.questionmark",
+                                       description: Text("Modula could not show this file. It is still on this iPhone, and you can delete it."))
+            } else {
+                switch ModulaLocalFilePreviewKind.resolve(url) {
+                case .pdf:
+                    PDFKitView(url: url, currentPage: $page, pageCount: $pageCount)
+                case .image:
+                    if let image {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ProgressView()
+                    }
+                case .video, .audio:
+                    VideoPlayer(player: player)
+                case .document:
+                    ModulaLocalDocumentWebView(url: url) { failed = true }
+                case .unsupported:
+                    ContentUnavailableView("No preview for this file", systemImage: "doc",
+                                           description: Text("Modula has no in-app preview for this kind of file yet. It is still on this iPhone, and you can delete it."))
+                }
+            }
+        }
+        .task(id: url) {
+            failed = false
+            switch ModulaLocalFilePreviewKind.resolve(url) {
+            case .image:
+                let url = url
+                image = await Task.detached(priority: .userInitiated) {
+                    (try? Data(contentsOf: url)).flatMap {
+                        ModulaRemoteImageDecoder.downsample(data: $0, maximumPixelSize: 2_400)
+                    }
+                }.value
+                failed = image == nil
+            case .video, .audio:
+                if player == nil { player = AVPlayer(url: url) }
+            case .pdf, .document, .unsupported:
+                break
+            }
+        }
+        .onDisappear { player?.pause() }
     }
-    func updateUIViewController(_ controller: QLPreviewController, context: Context) {
+}
+
+/// The preview in a sheet, with Share only when a source can be
+/// checked — the same gate, and the same plain-words refusal, as
+/// every other viewer.
+struct ModulaLocalFilePreviewSheet: View {
+    let url: URL
+    let title: String
+    var shareGate: ShareGate = .blocked
+    var onDismiss: () -> Void
+    @Environment(AppEnvironment.self) private var app
+    @State private var shareItem: ShareSheetItem?
+
+    var body: some View {
+        NavigationStack {
+            ModulaLocalFilePreview(url: url)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done", action: onDismiss) }
+                    if shareGate != .blocked {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                PostSharing.run(shareGate, app: app, otherwise: { _ in
+                                    shareItem = PostSharing.explanation(for: shareGate).map(ShareSheetItem.init)
+                                }) { _ = PostSharing.presentSystemSheet(items: [url]) }
+                            } label: { Image(systemName: "square.and.arrow.up") }
+                            .accessibilityLabel("Share file")
+                        }
+                    }
+                }
+        }
+        .modulaShareSheet(item: $shareItem)
+    }
+}
+
+/// An office or text document through WebKit's own rendering, locked
+/// to the one file: no JavaScript, no stored website data, read access
+/// to that file alone, and no navigation off the device.
+private struct ModulaLocalDocumentWebView: UIViewRepresentable {
+    let url: URL
+    var onFailure: @MainActor () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, onFailure: onFailure) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        view.allowsBackForwardNavigationGestures = false
+        view.loadFileURL(url, allowingReadAccessTo: url)
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        guard context.coordinator.url != url else { return }
         context.coordinator.url = url
-        controller.reloadData()
+        view.loadFileURL(url, allowingReadAccessTo: url)
     }
 
-    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate {
         var url: URL
-        init(url: URL) { self.url = url }
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
+        let onFailure: @MainActor () -> Void
+        init(url: URL, onFailure: @escaping @MainActor () -> Void) {
+            self.url = url
+            self.onFailure = onFailure
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            // Read access was granted to this file alone; a link in the
+            // document never becomes a web navigation.
+            decisionHandler(navigationAction.request.url?.isFileURL == true ? .allow : .cancel)
+        }
+
+        nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            guard (error as NSError).code != NSURLErrorCancelled else { return }
+            Task { @MainActor in self.onFailure() }
+        }
+
+        nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            guard (error as NSError).code != NSURLErrorCancelled else { return }
+            Task { @MainActor in self.onFailure() }
+        }
     }
 }
 
@@ -467,6 +613,8 @@ final class ModulaAudioPlayerState {
 struct ModulaAudioViewer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let attachment: ModulaAttachment
+    /// No share door here, but the download still records its source.
+    var shareGate: ShareGate = .blocked
     var onDismiss: () -> Void
     @State private var audio = ModulaAudioPlayerState()
     @State private var download = AttachmentDownloadModel()
@@ -484,7 +632,7 @@ struct ModulaAudioViewer: View {
                     .animation(reduceMotion ? nil : .linear(duration: 0.25), value: audio.progress)
                 if case .failed(let message) = download.state {
                     ContentUnavailableView("Audio unavailable", systemImage: "waveform.badge.exclamationmark", description: Text(message))
-                    Button("Retry", systemImage: "arrow.clockwise") { download.retry(attachment, manager: app.attachmentDownloads) }
+                    Button("Retry", systemImage: "arrow.clockwise") { download.retry(attachment, shareGate: shareGate, manager: app.attachmentDownloads) }
                         .buttonStyle(.modulaSecondary)
                 } else {
                     Button(audio.isPlaying ? "Pause" : "Play", systemImage: audio.isPlaying ? "pause.fill" : "play.fill") { audio.toggle() }
@@ -497,7 +645,7 @@ struct ModulaAudioViewer: View {
             .navigationTitle("Audio")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: onDismiss) } }
         }
-        .task(id: attachment.id) { download.prepare(attachment, downloadsRemote: true, manager: app.attachmentDownloads) }
+        .task(id: attachment.id) { download.prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: app.attachmentDownloads) }
         .onChange(of: download.state) { _, state in
             if case .downloaded(let url) = state {
                 audio.attach(url: url)

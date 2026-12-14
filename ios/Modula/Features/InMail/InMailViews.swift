@@ -775,7 +775,7 @@ struct InMailThreadView: View {
             .modulaSheetStyle()
         }
         .sheet(item: $viewingAttachment) { viewable in
-            AttachmentViewerRouter(attachment: viewable.attachment, shareGate: .established) {
+            AttachmentViewerRouter(attachment: viewable.attachment, shareGate: .ownFile) {
                 viewingAttachment = nil
             }
         }

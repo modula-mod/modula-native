@@ -190,6 +190,8 @@ struct FeedDetailView: View {
             // The universal share sheet: copy link, system share, QR code
             // and a preview — the shared link opens this feed, and
             // following it from the link is the P3 done-looks-like step.
+            // Feeds are public by design (no private-feed model), so
+            // there is no audience to check here.
             app.navigation.presented = .universalShare(.content(.init(
                 kind: .feed, title: feed.title,
                 subtitle: feed.description.isEmpty ? nil : feed.description,

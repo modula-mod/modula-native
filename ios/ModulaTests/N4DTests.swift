@@ -785,6 +785,41 @@ final class CollectionsDraftsShareTests: XCTestCase {
         XCTAssertFalse(PostSharing.access(serverPost: nil).allowsLink)
     }
 
+    /// The merged-cache trap: the store keeps an earlier public when a
+    /// fresh payload omits the audience, so the gate must decide on
+    /// the raw server copy (`loadServerPost`), never the merged one.
+    func testShareGateNeverTrustsCachedVisibility() {
+        func post(_ visibility: PostVisibility, audience: String?) -> SocialPost {
+            SocialPost(id: "p1", author: nil, createdAt: Date(), editedAt: nil, feed: nil,
+                       text: "Hi", kind: .text, visibility: visibility, audience: audience,
+                       media: [], link: nil, module: nil, glowColour: nil,
+                       engagement: PostEngagement(liked: false, saved: false, reposted: false,
+                           viewerReaction: nil, likeCount: 0, replyCount: 0, repostCount: 0,
+                           quoteCount: 0, reactionCount: 0))
+        }
+        let store = PostStateStore()
+        store.upsert(post(.public, audience: "public"))
+        // A fresh server payload with no audience at all.
+        let raw = post(PostVisibility(parsing: nil), audience: nil)
+        store.upsert(raw)
+        XCTAssertEqual(store.post(id: "p1")?.visibility, .public,
+                       "display merge keeps what an earlier payload proved")
+        XCTAssertFalse(PostSharing.access(serverPost: raw).allowsLink,
+                       "but the raw copy the gate decides on establishes nothing")
+        XCTAssertFalse(PostSharing.access(serverPost: raw).isKnownRestriction)
+        // A present private audience wins over the cached public too.
+        let nowPrivate = post(.private, audience: "private")
+        store.upsert(nowPrivate)
+        XCTAssertTrue(PostSharing.access(serverPost: nowPrivate).isKnownRestriction)
+        XCTAssertEqual(store.post(id: "p1")?.visibility, .private)
+    }
+
+    func testPreviewModulaNumberExportsNothing() {
+        XCTAssertFalse(ModulaNumberSheet.canExport(isPreview: true),
+                       "no Copy, no Share, no QR, no temporary copy")
+        XCTAssertTrue(ModulaNumberSheet.canExport(isPreview: false))
+    }
+
     func testMyIdentityIsRealOrNothing() {
         XCTAssertFalse(SharePayload.route(.me(.overview)).access.allowsLink)
         XCTAssertFalse(SharePayload.from(.profile("me")).access.allowsLink)
@@ -865,6 +900,19 @@ final class CollectionsDraftsShareTests: XCTestCase {
                      .accessibility4, .accessibility5].map(ShareSheetLayout.peopleHeight)
         XCTAssertEqual(rails, rails.sorted())
         XCTAssertLessThan(rails.first ?? 0, rails.last ?? 0)
+        // The send bar estimate follows the note and the error line.
+        let one = ShareSheetLayout.Content(linkActionCount: 0, showsSendBar: true)
+        var three = one; three.noteLineCount = 3
+        var failed = three; failed.showsSendError = true
+        XCTAssertLessThan(ShareSheetLayout.estimatedHeight(.accessibility5, one),
+                          ShareSheetLayout.estimatedHeight(.accessibility5, three))
+        XCTAssertLessThan(ShareSheetLayout.estimatedHeight(.accessibility5, three),
+                          ShareSheetLayout.estimatedHeight(.accessibility5, failed))
+        XCTAssertEqual(ShareSheetLayout.noteLines("", .large), 1)
+        XCTAssertEqual(ShareSheetLayout.noteLines("a\nb\nc\nd", .large), 3)
+        XCTAssertEqual(ShareSheetLayout.noteLines(String(repeating: "x", count: 200), .accessibility5), 3)
+        XCTAssertEqual(ShareSheetLayout.noteLines(String(repeating: "x", count: 40), .large), 2)
+        XCTAssertEqual(ShareSheetLayout.noteLines(String(repeating: "x", count: 40), .accessibility5), 3)
     }
 
     func testPeoplePickerSelectionSemantics() {
