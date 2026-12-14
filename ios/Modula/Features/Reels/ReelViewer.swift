@@ -776,24 +776,32 @@ struct ReelPageView: View {
         }
     }
 
-    var body: some View {
+    // The modifier chain is split into three computed views, in the
+    // original order, so the type checker never has to solve the whole
+    // page (animations + receivers + sheets + accessibility) as one
+    // expression — that timed out at the end-of-item receiver.
+    private var holdAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.18)
+    }
+
+    private var quickMenuAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.82)
+    }
+
+    private var pageAnimated: some View {
         pageContent
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: holdPaused)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.82), value: showsQuickMenu)
-        .onReceive(NotificationCenter.default.publisher(for: .modulaReelSleep)) { _ in
-            guard isActive else { return }
-            playback.pause()
-            app.navigation.flash("Sleep timer: reels paused", symbol: "moon.zzz")
-        }
+        .animation(holdAnimation, value: holdPaused)
+        .animation(quickMenuAnimation, value: showsQuickMenu)
+        .onReceive(NotificationCenter.default.publisher(for: .modulaReelSleep)) { _ in handleReelSleep() }
         .onReceive(NotificationCenter.default.publisher(for: .modulaReelKey)) { handleReelKey($0) }
-        .accessibilityAction(named: playback.wantsPlayback ? "Pause" : "Play") {
-            if isPlayable { playback.toggle() }
-        }
+        .accessibilityAction(named: playback.wantsPlayback ? "Pause" : "Play") { togglePlaybackIfPlayable() }
         .accessibilityAction(named: "Skip forward 10 seconds") { playback.skip(by: 10) }
         .accessibilityAction(named: "Skip back 10 seconds") { playback.skip(by: -10) }
-        // Auto-scroll: end-of-item notification (not `progress`, so this page doesn't
-        // re-render four times a second just to watch for the end).
         .overlay(alignment: .bottom) { progressOverlay }
+    }
+
+    private var pagePresented: some View {
+        pageAnimated
         .onChange(of: isActive) { _, active in activeChanged(active) }
         .onDisappear { finishWatch() }
         .sheet(item: $seriesReel) { target in
@@ -809,21 +817,41 @@ struct ReelPageView: View {
         }
         .onAppear { pageAppeared() }
         .onChange(of: autoScroll) { _, enabled in applyEndBehavior(enabled) }
-        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
-            guard autoScroll, isActive, !showsQuickMenu,
-                  let item = note.object as? AVPlayerItem, item === playback.player?.currentItem else { return }
-            onFinished()
-        }
+    }
+
+    var body: some View {
+        pagePresented
+        // Auto-scroll: end-of-item notification (not `progress`, so this page doesn't
+        // re-render four times a second just to watch for the end).
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { handlePlayToEnd($0) }
         // Hold the LEFT edge for 2× speed. This used to be a page-wide DragGesture(minimumDistance: 0),
         // which claimed every touch-down and left every button in Reels dead. Now it is a thin
         // left strip (mid-height only) so the right-hand rail, top bar and caption stay tappable.
         .overlay(alignment: .leading) { edgeBoostOverlay }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityAction(named: "Open creator") {
-            app.navigation.push(.profile(reel.creator.routeID, .overview))
-        }
+        .accessibilityAction(named: "Open creator") { openCreator() }
         .accessibilityIdentifier("reels.page.\(reel.id)")
+    }
+
+    private func handleReelSleep() {
+        guard isActive else { return }
+        playback.pause()
+        app.navigation.flash("Sleep timer: reels paused", symbol: "moon.zzz")
+    }
+
+    private func togglePlaybackIfPlayable() {
+        if isPlayable { playback.toggle() }
+    }
+
+    private func handlePlayToEnd(_ note: Notification) {
+        guard autoScroll, isActive, !showsQuickMenu,
+              let item = note.object as? AVPlayerItem, item === playback.player?.currentItem else { return }
+        onFinished()
+    }
+
+    private func openCreator() {
+        app.navigation.push(.profile(reel.creator.routeID, .overview))
     }
 
     // MARK: - Page handlers (kept out of the modifier chain for the type checker)
