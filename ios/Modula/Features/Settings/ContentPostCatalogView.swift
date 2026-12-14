@@ -367,7 +367,7 @@ private struct ContentPostCatalogPage: View {
         return HomeMode.allCases
             .flatMap { app.home.visiblePosts(for: $0) }
             .filter { seen.insert($0.id).inserted }
-            .map(ModulaPostMapper.map)
+            .map { ModulaPostMapper.map($0) }
     }
 
     private var stressPosts: [ModulaPost] {

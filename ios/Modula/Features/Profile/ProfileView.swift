@@ -1635,21 +1635,12 @@ struct ProfileView: View {
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(items) { post in
-                        if post.isPinned {
-                            Label("Pinned", systemImage: "pin.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.top, 10)
-                                .accessibilityIdentifier("profile.post.pinned")
-                        }
                         postCard(post, compactAuthor: true)
-                            .modulaScrollReveal()
                             .onAppear {
                                 if post.id == items.last?.id {
                                     Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
                                 }
                             }
-                        Divider().opacity(0.35)
                     }
                 }
                 .transition(gridListTransition)
@@ -1844,21 +1835,12 @@ struct ProfileView: View {
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(items) { post in
-                        if post.isPinned {
-                            Label("Pinned", systemImage: "pin.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.top, 10)
-                                .accessibilityIdentifier("profile.post.pinned")
-                        }
                         postCard(post, compactAuthor: true)
-                            .modulaScrollReveal()
                             .onAppear {
                                 if post.id == items.last?.id {
                                     Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
                                 }
                             }
-                        Divider().opacity(0.35)
                     }
                 }
                 .transition(gridListTransition)
@@ -1908,7 +1890,6 @@ struct ProfileView: View {
             } else {
                 ForEach(posts) { post in
                     postCard(post, compactAuthor: true)
-                    Divider().opacity(0.35)
                 }
             }
         }
@@ -1977,21 +1958,12 @@ struct ProfileView: View {
                         .padding(.top, 20)
                 default:
                     ForEach(items) { post in
-                        if post.isPinned {
-                            Label("Pinned", systemImage: "pin.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.top, 10)
-                                .accessibilityIdentifier("profile.post.pinned")
-                        }
                         postCard(post, compactAuthor: true)
-                            .modulaScrollReveal()
                             .onAppear {
                                 if post.id == items.suffix(3).first?.id || post.id == items.last?.id {
                                     Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
                                 }
                             }
-                        Divider().opacity(0.35)
                     }
                 }
             }

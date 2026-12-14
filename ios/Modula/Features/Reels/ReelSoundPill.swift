@@ -8,8 +8,11 @@ import SwiftUI
 //   alive (and paused reels) used to tick a 30 fps TimelineView each.
 
 enum ReelSoundPillText {
-    static func title(audio: ReelAudio?, creator: String) -> String {
-        guard let audio else { return "Original audio · \(creator)" }
+    /// Nil when the server sent no audio: the pill and the rail disc are
+    /// then not drawn at all. A synthesised "Original audio · <creator>"
+    /// claimed an attribution nobody had made.
+    static func title(audio: ReelAudio?) -> String? {
+        guard let audio else { return nil }
         return audio.artist.map { "\($0) · \(audio.title)" } ?? audio.title
     }
 
@@ -64,8 +67,11 @@ struct ReelTagChip: View {
             .foregroundStyle(.white.opacity(0.95))
             .fixedSize()
             .padding(.horizontal, 9)
-            .frame(height: 26)
+            .frame(height: 28)
             .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.18))
             .environment(\.colorScheme, .dark)
+            // A 28pt chip inside a 44pt target.
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 }

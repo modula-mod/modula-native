@@ -462,6 +462,21 @@ actor GreenfieldClient {
         return "\(scheme)://\(host)\(baseURL.port.map { ":\($0)" } ?? "")"
     }
 
+    /// A payload media URL made playable: absolute HTTPS as sent, or a
+    /// relative `/v1/…` path resolved against this client's HTTPS origin.
+    /// Anything else (plain HTTP, another host smuggled in a relative URL,
+    /// credentials, traversal) is nil. See `GreenfieldMediaURLResolver`.
+    func resolvedMediaURL(_ url: URL?) -> URL? {
+        GreenfieldMediaURLResolver.resolve(url, baseURL: baseURL)
+    }
+
+    /// The same resolution as a value, so a page of payloads is resolved
+    /// in one pass instead of an actor hop per URL.
+    func mediaURLResolver() -> @Sendable (URL?) -> URL? {
+        let baseURL = baseURL
+        return { GreenfieldMediaURLResolver.resolve($0, baseURL: baseURL) }
+    }
+
     init(baseURL: URL?, transport: URLSession = .shared) {
         self.keychain = KeychainStore(namespace: baseURL?.absoluteString ?? "unconfigured")
         self.offlineAccountKeychain = KeychainStore(namespace: (baseURL?.absoluteString ?? "unconfigured") + "|offline-account")
@@ -525,6 +540,17 @@ actor GreenfieldClient {
 
     private func requireCurrent(_ binding: AccountBinding?) throws {
         if let binding, !isCurrent(binding) { throw APIError.accountChanged }
+    }
+
+    /// The binding for work prepared under `expectedAccountID`, or nil
+    /// when the work names no account. Throws, before any request is
+    /// built, when a different account (or none) is signed in now, so
+    /// work queued under one account can never adopt the next session
+    /// just because it reached the network after a switch.
+    func accountBinding(expectedAccountID: String?) throws -> AccountBinding? {
+        guard let expectedAccountID, !expectedAccountID.isEmpty else { return nil }
+        guard accountID == expectedAccountID else { throw APIError.accountChanged }
+        return AccountBinding(accountID: expectedAccountID, epoch: epoch)
     }
 
     /// Background check after `cachedRestore()`, and the network-only refresh
@@ -1107,13 +1133,30 @@ actor GreenfieldClient {
     /// error still throws — the write is never silently re-issued
     /// under the primary's name.
     func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, actingActorId explicitActorId: String?) async throws -> JSONValue {
-        let target = explicitActorId ?? actingActorId
+        try await authenticatedJSON(
+            method, path: path, body: body,
+            boundActingActorId: explicitActorId ?? actingActorId
+        )
+    }
+
+    /// Acting-as write whose identity is already decided: a non-nil
+    /// `boundActorId` is the `X-Acting-Actor`, and nil means the
+    /// account's primary actor explicitly — never the client's current
+    /// acting actor. The overload above cannot express that (its nil
+    /// falls back to the current context), which is how a primary post
+    /// queued offline could go out under a company or page the person
+    /// switched to before the retry. `expectedAccountID`, when named,
+    /// binds the write to that account and session epoch as well.
+    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, boundActingActorId boundActorId: String?, expectedAccountID: String? = nil) async throws -> JSONValue {
+        let binding = try accountBinding(expectedAccountID: expectedAccountID)
+        let target = (boundActorId?.isEmpty == false) ? boundActorId : nil
         guard let target else {
-            return try await authenticated(method, path: path, body: body)
+            return try await authenticated(method, path: path, body: body, expectedAccount: binding)
         }
         do {
             let value: JSONValue = try await authenticated(
-                method, path: path, body: body, headers: ["X-Acting-Actor": target]
+                method, path: path, body: body, headers: ["X-Acting-Actor": target],
+                expectedAccount: binding
             )
             return value
         } catch {

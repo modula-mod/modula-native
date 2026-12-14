@@ -97,6 +97,7 @@ struct ComposerIdeaStarters: View {
                     .padding(.vertical, ModulaSpacing.hairline)
                 }
                 .scrollClipDisabled()
+                .scrollDismissesKeyboard(.never)
             }
             .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
             .accessibilityIdentifier("compose.ideaStarters")

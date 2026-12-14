@@ -47,7 +47,7 @@ struct CommunityNoteCard: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(ModulaSpacing.sm)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
+        .modulaPostInnerSurface(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .onChange(of: post.communityNote) { _, fresh in if let fresh, !ratingInFlight { note = fresh } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("post.community-note.\(post.id)")

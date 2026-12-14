@@ -120,6 +120,14 @@ struct PostOptionsMenuContent: View {
     let post: SocialPost
     var isOwn: Bool
     var capabilities: PostBackendCapabilities = .production
+    /// True only when the card that opened this menu supplied a
+    /// translate hook, which it does only when a translation block
+    /// really renders on that card or screen. The standard card, the
+    /// action rail and the detail toolbar supply none, so they never
+    /// offer a row that would do nothing. Until now the hook reached
+    /// only the retired custom overlay, so no live menu offered
+    /// Translate at all (PR 758 re-review audit).
+    var canTranslate: Bool = false
     var onSelect: (String) -> Void
 
     private var handle: String? { post.author?.handle }
@@ -137,6 +145,10 @@ struct PostOptionsMenuContent: View {
             }
         } label: {
             Label("Share", systemImage: "square.and.arrow.up")
+        }
+
+        if canTranslate {
+            Button("Translate post", systemImage: "translate") { onSelect("translate") }
         }
 
         if !isOwn || capabilities.save {
@@ -186,12 +198,17 @@ struct PostOptionsMenuContent: View {
             if capabilities.communityNotesCreate {
                 Button("Add a Community Note", systemImage: "megaphone") { onSelect("community-note") }
             }
-            Section {
-                Menu {
-                    Button("Report post", systemImage: "flag", role: .destructive) { onSelect("report") }
-                    Button("Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive) { onSelect("spam") }
-                } label: {
-                    Label("Report", systemImage: "flag")
+            // Reports ride the author endpoint, so a payload with no
+            // author gets no row the executor would silently drop
+            // (PR 758 re-review menu audit).
+            if post.author != nil {
+                Section {
+                    Menu {
+                        Button("Report post", systemImage: "flag", role: .destructive) { onSelect("report") }
+                        Button("Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive) { onSelect("spam") }
+                    } label: {
+                        Label("Report", systemImage: "flag")
+                    }
                 }
             }
         }
@@ -203,6 +220,7 @@ struct PostOptionsMenuButton<Label: View>: View {
     let post: SocialPost
     var isOwn: Bool
     var capabilities: PostBackendCapabilities = .production
+    var canTranslate: Bool = false
     var onSelect: (String) -> Void
     @ViewBuilder var label: () -> Label
     @Environment(AppEnvironment.self) private var app
@@ -213,6 +231,7 @@ struct PostOptionsMenuButton<Label: View>: View {
                 post: post,
                 isOwn: isOwn,
                 capabilities: capabilities,
+                canTranslate: canTranslate,
                 onSelect: { id in
                     // Nested Menu dismiss can race; hop to next turn like other shell Menus.
                     DispatchQueue.main.async { onSelect(id) }
@@ -1016,6 +1035,7 @@ struct PostMenuButton<Label: View>: View {
             post: request.post,
             isOwn: request.isOwn,
             capabilities: app.postActions.capabilities,
+            canTranslate: request.hooks.onTranslate != nil,
             onSelect: { id in
                 // Anchor from the latest frame at selection time.
                 let anchor = frameBox.frame == .zero ? CGRect(x: 0, y: 0, width: 44, height: 44) : frameBox.frame
@@ -1065,6 +1085,7 @@ struct PostMenuLongPress: ViewModifier {
                     post: sample.post,
                     isOwn: sample.isOwn,
                     capabilities: caps,
+                    canTranslate: sample.hooks.onTranslate != nil,
                     onSelect: run
                 )
             } preview: {

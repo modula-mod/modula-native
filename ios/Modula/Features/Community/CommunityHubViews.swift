@@ -452,7 +452,6 @@ struct CommunityBuildersView: View {
             } else {
                 ForEach(app.communities.posts) { item in
                     SharedFeedPostCard(post: item.post, identifierPrefix: "community")
-                    Divider()
                     if item.id == app.communities.posts.last?.id, app.communities.postsNextCursor != nil {
                         ProgressView().task { await app.communities.loadMorePosts() }
                     }

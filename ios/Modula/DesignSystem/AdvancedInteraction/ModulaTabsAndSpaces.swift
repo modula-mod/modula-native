@@ -88,6 +88,20 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     var showsTrack = true
     func trackless() -> Self { var copy = self; copy.showsTrack = false; return copy }
 
+    /// Icon segments share the whole width evenly, however many there are,
+    /// with larger symbols and a 44 pt target height. Opt-in for the emoji
+    /// panel's category bar (Andrei, 2026-12-14: the bottom icons were too
+    /// small): eight categories passed the five-segment fixed limit, so the
+    /// row scrolled at intrinsic compact size and clustered at the leading
+    /// edge, leaving half the panel empty. The segment count no longer
+    /// decides the layout here; only a row that genuinely cannot fit (the
+    /// largest accessibility text sizes) still falls back to scrolling,
+    /// through the same ViewThatFits every fixed row uses. Icon-only
+    /// (compact) rows are the intended caller; the titles stay as the
+    /// VoiceOver labels either way.
+    var fillsWidth = false
+    func fullWidthIconBar() -> Self { var copy = self; copy.fillsWidth = true; return copy }
+
     /// Segments stacked full width instead of a row: the Accessories
     /// header at accessibility text sizes, where a horizontal row would
     /// scroll under that header's own paging drag and hide a context.
@@ -128,8 +142,8 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     /// asks for. At accessibility text sizes the labels are already large
     /// and the row scrolls rather than truncating, so the target grows to
     /// 44 instead of staying a small strip under big text (find 56).
-    static func minimumHeight(compact: Bool, accessibilitySize: Bool) -> CGFloat {
-        accessibilitySize ? 44 : (compact ? 32 : 36)
+    static func minimumHeight(compact: Bool, accessibilitySize: Bool, fillsWidth: Bool = false) -> CGFloat {
+        accessibilitySize || fillsWidth ? 44 : (compact ? 32 : 36)
     }
 
     init(segments: [Segment], selection: Binding<ID>, forceScroll: Bool = false, compact: Bool = false,
@@ -158,7 +172,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
                   compact: compact, accessibilityLabel: accessibilityLabel, identifier: identifier, onSelection: onSelection)
     }
 
-    private var scrolls: Bool { forceScroll || segments.count > Self.maxFixedSegments }
+    private var scrolls: Bool { !fillsWidth && (forceScroll || segments.count > Self.maxFixedSegments) }
 
     var body: some View {
         Group {
@@ -289,7 +303,10 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
                 if let image = segment.systemImage {
                     Image(systemName: image)
                         .symbolVariant(selected ? .fill : .none)
-                        .font(.footnote.weight(.semibold))
+                        // A full-width icon bar is the panel's main navigation,
+                        // not chrome beside a label: title3 symbols, still
+                        // Dynamic Type, so they grow with the text size.
+                        .font(fillsWidth ? Font.title3.weight(.semibold) : Font.footnote.weight(.semibold))
                         .accessibilityHidden(true)
                 }
                 if !compact || segment.systemImage == nil {
@@ -303,9 +320,9 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             // five icons inside the ~199 pt slot beside the Posts toggle on a
             // 375 pt phone (measured SE: 202 pt of content at 10 pt, Saved cut
             // off past the slot edge; ~152 pt at 5 pt). Wider tabs keep 14 pt.
-            .padding(.horizontal, compact ? 5 : 14)
+            .padding(.horizontal, fillsWidth ? 0 : (compact ? 5 : 14))
             .frame(maxWidth: scrolling ? nil : .infinity,
-                   minHeight: Self.minimumHeight(compact: compact, accessibilitySize: dynamicTypeSize.isAccessibilitySize),
+                   minHeight: Self.minimumHeight(compact: compact, accessibilitySize: dynamicTypeSize.isAccessibilitySize, fillsWidth: fillsWidth),
                    alignment: isStacked ? .leading : .center)
             .background {
                 if selected {

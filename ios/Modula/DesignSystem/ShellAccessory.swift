@@ -2550,7 +2550,7 @@ struct InstalledModulesPanel: View {
             // One plain surface, now an icon launcher (2026-12-11 icon
             // ask): a fixed quiet header the dismiss drag can always take
             // hold of, search on top, icon grids on the same frost, and
-            // the identity fixed at the bottom. No hero, no card, no
+            // nothing fixed at the bottom. No hero, no card, no
             // second bar — the panel, its blur and its drag are unchanged;
             // only what is drawn inside it changed.
             VStack(spacing: 0) {
@@ -2581,18 +2581,27 @@ struct InstalledModulesPanel: View {
                         } else {
                             content
                             if showsLauncherExtras {
-                                QuickAccessModulaGrid(closePanel: closePanel,
-                                                      showsSettings: dockState == nil)
+                                QuickAccessModulaGrid(closePanel: closePanel)
                                 QuickAccessRecentChats(closePanel: closePanel)
+                                updatesSection
+                                // One Discover group for the real doors
+                                // that used to float loose under the grid:
+                                // downloadable modules when the registry
+                                // has any, the labelled add path when it
+                                // does not, and Connect. Nothing here is
+                                // filler -- with one installed module and
+                                // nothing downloadable, the panel is
+                                // honestly short rather than padded with
+                                // invented tiles (2026-12-14 phone QA).
+                                PanelSectionTitle(title: "Discover",
+                                                  identifier: "accessory.modules.discover.title")
                                 exploreSection
+                                if exploreProducts.isEmpty {
+                                    exploreRowLink
+                                }
                                 ConnectDockTile {
                                     closePanel()
                                     app.navigation.open(.module(ConnectPreview.moduleID, localPath: nil))
-                                }
-                                // The labelled add path, when Explore is
-                                // empty (no discoverable art to show).
-                                if exploreProducts.isEmpty {
-                                    exploreRowLink
                                 }
                             }
                         }
@@ -2604,16 +2613,14 @@ struct InstalledModulesPanel: View {
                 .scrollDismissesKeyboard(.immediately)
                 // The panel family's little edge fades, dock-hosted
                 // only: the launcher dissolves under the fixed header
-                // and the identity footer instead of hard-clipping.
+                // and at the bottom edge instead of hard-clipping.
                 // The central sheet keeps its own presentation.
+                // No identity or Settings footer (Andrei, 2026-12-14:
+                // "what's the point in having them, while we already
+                // have it in settings"): the scroll owns the full body,
+                // and identity and Settings stay where they already
+                // live -- the tab bar's identity circle and Settings.
                 .fullBodyPanelEdgeFades(enabled: dockState != nil)
-                // Fixed below the scroll, dock-hosted only: who you are and
-                // Settings, hairline only, the frost continuing through.
-                // The central sheet keeps its toolbar and no footer; signed
-                // out, the empty state owns the panel.
-                if dockState != nil && app.auth.isSignedIn {
-                    ModulesDockIdentityFooter(closePanel: closePanel)
-                }
             }
             // Dock-hosted, the navigation container must paint nothing:
             // its default opaque background would cover the frosted
@@ -2986,24 +2993,49 @@ struct InstalledModulesPanel: View {
         }
     }
 
+    /// Installed modules with a real, downloadable newer release, in
+    /// the open instead of only a dot on a tile. The one update
+    /// definition the Hub uses; no updates, no section. A row opens the
+    /// module's Product Hub page, where updating actually happens.
+    @ViewBuilder
+    private var updatesSection: some View {
+        let updates = installed.filter { hasUpdate($0) }
+        if !updates.isEmpty {
+            PanelSectionTitle(title: "Updates", identifier: "accessory.modules.updates.title")
+            ForEach(updates) { product in
+                Button { openModulePage(product) } label: {
+                    moduleRowLabel(product, hint: product.latestVersion.map { "Version \($0) available" }
+                                   ?? "Update available")
+                }
+                .buttonStyle(.panelRow)
+                .accessibilityLabel("\(product.name), update available")
+                .accessibilityHint("Opens \(product.name) in Product Hub")
+                .accessibilityIdentifier("accessory.modules.update.\(product.moduleId)")
+            }
+        }
+    }
+
     @ViewBuilder
     private var exploreSection: some View {
         let products = exploreProducts
         if !products.isEmpty {
-            PanelSectionTitle(title: "Explore", identifier: "accessory.modules.explore.title")
             ForEach(products) { product in exploreRow(product) }
             browseAllRow
         }
     }
 
-    /// Discoverable modules with real registry art, for Explore. Modules
-    /// without art are never shown here - the section must not lead with a
-    /// placeholder tile. Registry order, honestly labelled: there is no
-    /// recommendation signal, so nothing here says Recommended.
+    /// Discoverable modules for Discover: real registry art first, then
+    /// the rest of what is genuinely downloadable. Artless modules used
+    /// to be hidden outright, so a downloadable module could exist and
+    /// this panel still say nothing was there; ProductArtwork's neutral
+    /// initial is honest, absence was not. Registry order within each
+    /// half, honestly labelled: there is no recommendation signal, so
+    /// nothing here says Recommended.
     private var exploreProducts: [CatalogueProduct] {
         let discoverable = ProductHubCatalogue.discoverable(app.catalogue.products, installed: app.catalogue.installedIDs)
-        let withArt = discoverable.filter { app.moduleArtwork($0.moduleId, product: $0).icon != nil }
-        return Array(withArt.prefix(3))
+        return ModulesDockSections.explore(discoverable) {
+            app.moduleArtwork($0.moduleId, product: $0).icon != nil
+        }
     }
 
     /// One line of purpose for lists: the registry description, trimmed to a

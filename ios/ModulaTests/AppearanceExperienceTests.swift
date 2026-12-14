@@ -264,6 +264,23 @@ final class ModulaGlassAccessibilityTests: XCTestCase {
         XCTAssertEqual(ModulaGlassAccessibility.increasedContrastBorderOpacity, 0.4)
         XCTAssertEqual(ModulaGlassAccessibility.increasedContrastBorderWidth, 1)
     }
+
+    /// Spaces (2026-12-14): a text panel is regular Liquid Glass, never
+    /// clear glass over the feed and never material under glass. Controls
+    /// keep the user's Clear choice exactly as before.
+    func testClearGlassNeverCarriesReadableText() {
+        XCTAssertTrue(ModulaGlassAccessibility.usesClearGlass(
+            intensity: .clear, increasedContrast: false, neverClear: false))
+        XCTAssertFalse(ModulaGlassAccessibility.usesClearGlass(
+            intensity: .clear, increasedContrast: false, neverClear: true),
+            "Readable rows got clear glass")
+        XCTAssertFalse(ModulaGlassAccessibility.usesClearGlass(
+            intensity: .clear, increasedContrast: true, neverClear: false))
+        for intensity in [ModulaGlassIntensity.standard, .frosted] {
+            XCTAssertFalse(ModulaGlassAccessibility.usesClearGlass(
+                intensity: intensity, increasedContrast: false, neverClear: false))
+        }
+    }
 }
 
 /// 2026-12-12 blur + themes overhaul. Ratios were computed independently

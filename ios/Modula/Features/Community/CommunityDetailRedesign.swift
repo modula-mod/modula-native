@@ -340,11 +340,18 @@ struct CommunityDetailRedesignView: View {
     }
 
     private func pinnedPostCard(_ item: CommunityPost) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Pinned", systemImage: "pin.fill")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(accent)
-                .accessibilityLabel("Pinned post")
+        // Featured here is community state (featuredAt); the frameless row
+        // prints its own Pinned line for an author-profile pin. Show this
+        // label only when the row will not, so Pinned never appears twice.
+        // The cached post is the one SharedFeedPostCard renders.
+        let rowShowsPinned = (app.posts.post(id: item.post.id) ?? item.post).isPinned
+        return VStack(alignment: .leading, spacing: 10) {
+            if !rowShowsPinned {
+                Label("Pinned", systemImage: "pin.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(accent)
+                    .accessibilityLabel("Pinned post")
+            }
             SharedFeedPostCard(post: item.post, identifierPrefix: "community")
         }
     }
@@ -504,7 +511,6 @@ struct CommunityDetailRedesignView: View {
                     } else {
                         SharedFeedPostCard(post: item.post, identifierPrefix: "community")
                     }
-                    Divider()
                     if item.id == orderedFeedPosts.last?.id, app.communities.postsNextCursor != nil {
                         ProgressView().task { await app.communities.loadMorePosts() }
                     }

@@ -1217,6 +1217,11 @@ struct ModulaRichFormattingBar: View {
                 .padding(.horizontal, embedded ? 10 : 6)
             }
             .frame(maxWidth: .infinity)
+            // Horizontal only, and never a keyboard gesture: holding
+            // this bar and swiping down, even by accident, must not
+            // dismiss the keyboard (2026-12-14). The bar states it
+            // itself so no host's scroll policy can reintroduce it.
+            .scrollDismissesKeyboard(.never)
             .clipped()
             .scrollClipDisabled(false)
             // System soft edges (no per-frame gradient mask / offscreen pass while scrolling).

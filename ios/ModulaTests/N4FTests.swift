@@ -121,7 +121,10 @@ final class CreationDraftTests: XCTestCase {
         store.draft = draft
         let published = await store.publish()
         XCTAssertNil(published)
-        XCTAssertEqual(store.publishError, "Couldn't publish your post. Your draft is safe.")
+        // Slice C: a 5xx is retryable, so the post queues offline with
+        // its exact words instead of only keeping the draft.
+        XCTAssertEqual(store.publishError, CreationStudioStore.publishQueuedMessage)
+        XCTAssertEqual(drafts.queuedItem(for: "fail-draft")?.snapshot.text, "Keep me")
         XCTAssertEqual(drafts.creationDraft(id: "fail-draft")?.text, "Keep me")
         drafts.discardPost(id: "fail-draft")
     }
@@ -130,7 +133,7 @@ final class CreationDraftTests: XCTestCase {
     func testGenericServerPublishFailureUsesDraftSafeCopy() async {
         let result = await publishFailure(status: 500, code: "SERVER_ERROR", draftID: "fail-500")
         XCTAssertNil(result.published)
-        XCTAssertEqual(result.message, "Couldn't publish your post. Your draft is safe.")
+        XCTAssertEqual(result.message, CreationStudioStore.publishQueuedMessage)
         XCTAssertEqual(result.keptText, "Keep me")
     }
 
