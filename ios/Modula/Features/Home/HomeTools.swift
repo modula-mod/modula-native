@@ -625,7 +625,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .inMail: "Unread In-Mail and your latest threads"
         case .scheduled: "Your next scheduled post, and any that failed"
         case .recents: "Places you opened recently on this iPhone"
-        case .stories: "Stories from people you follow"
+        case .stories: "Stories from you and people you follow"
         }
     }
 
@@ -3744,10 +3744,7 @@ struct BoardWidgetGallery: View {
     @Environment(\.accessibilityReduceMotion) private var galleryReduceMotion
 
     private var kinds: [BoardWidgetKind] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return BoardWidgetKind.galleryOrder.filter {
-            (category == .all || $0.category == category) && (q.isEmpty || $0.title.lowercased().contains(q) || $0.blurb.lowercased().contains(q))
-        }
+        BoardGalleryFacts.kinds(category: category, query: query)
     }
 
     private var categoryBar: some View {
@@ -3792,7 +3789,7 @@ struct BoardWidgetGallery: View {
                     }
                     // Round 32: say so when a search finds nothing.
                     if shownKinds.isEmpty {
-                        ModulaEmptyState(title: "No widgets match", message: "Try another word or category.", symbol: "square.dashed")
+                        ModulaEmptyState(title: "No widgets match", message: "Try another word.", symbol: "square.dashed")
                             .padding(.top, 24)
                             .accessibilityIdentifier("board.gallery.empty")
                     }

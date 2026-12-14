@@ -255,7 +255,14 @@ final class ScheduledPostsStore {
     struct BoardSnapshot: Equatable, Sendable {
         var pending: [ScheduledPost] = []
         var failed: [ScheduledPost] = []
+        /// The repository pages at 50: when a cursor came back, the rows
+        /// here are a page, not a total, and the tile must say "50+"
+        /// rather than print the page size as fact.
+        var pendingHasMore = false
+        var failedHasMore = false
         var next: ScheduledPost? { pending.min { $0.publishAt < $1.publishAt } }
+        var pendingCountText: String { pendingHasMore ? "\(pending.count)+" : "\(pending.count)" }
+        var failedCountText: String { failedHasMore ? "\(failed.count)+" : "\(failed.count)" }
     }
 
     private(set) var boardSnapshot: BoardSnapshot?
@@ -273,12 +280,14 @@ final class ScheduledPostsStore {
         defer { boardIsLoading = false }
         let generation = boardGeneration
         do {
-            let pending = try await repository.list(state: .pending, cursor: nil).items
-            let failed = try await repository.list(state: .failed, cursor: nil).items
+            let pending = try await repository.list(state: .pending, cursor: nil)
+            let failed = try await repository.list(state: .failed, cursor: nil)
             guard generation == boardGeneration else { return }
             boardSnapshot = BoardSnapshot(
-                pending: pending.sorted { $0.publishAt < $1.publishAt },
-                failed: failed.sorted { $0.publishAt > $1.publishAt })
+                pending: pending.items.sorted { $0.publishAt < $1.publishAt },
+                failed: failed.items.sorted { $0.publishAt > $1.publishAt },
+                pendingHasMore: pending.nextCursor != nil,
+                failedHasMore: failed.nextCursor != nil)
             boardLoadedAt = now
             boardLoadError = nil
         } catch {

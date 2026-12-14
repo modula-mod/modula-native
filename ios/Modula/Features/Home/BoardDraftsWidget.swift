@@ -98,8 +98,9 @@ struct BoardDraftsFace: View {
 // given. Saved is deliberately absent: its store was not verified
 // end to end for a tile, and a guessed tile is worse than none.
 
-/// Unread notifications and the latest ones, from `AppEnvironment.activity`.
-/// Tap opens Activity.
+/// Unread notifications and the latest ones, from the Activity store's
+/// Board snapshot — always the unfiltered All page, never whatever
+/// filter the Activity screen is sitting on. Tap opens Activity.
 struct BoardNotificationsFace: View {
     let size: BoardWidgetSize
     @Environment(AppEnvironment.self) private var app: AppEnvironment?
@@ -108,18 +109,17 @@ struct BoardNotificationsFace: View {
         Group { content }
             .task {
                 guard let app else { return }
-                await app.activity.loadIfNeeded(.all, signedIn: app.auth.isSignedIn)
+                await app.activity.loadBoardSnapshotIfNeeded(signedIn: app.auth.isSignedIn)
             }
     }
 
     @ViewBuilder
     private var content: some View {
-        let state = app?.activity.state(for: .all)
-        let events = state?.events ?? []
-        let loadState = state?.loadState ?? .idle
+        let snapshot = app?.activity.boardSnapshot
+        let events = snapshot?.events ?? []
         let presentation = BoardLoadPresentation.resolve(
-            loaded: loadState == .loaded || loadState == .refreshing || loadState == .loadingMore,
-            failed: { if case .failed = loadState { return true }; return false }(),
+            loaded: snapshot != nil,
+            failed: snapshot == nil && app?.activity.boardLoadError != nil,
             hasContent: !events.isEmpty)
         switch presentation {
         case .loading:
@@ -132,7 +132,7 @@ struct BoardNotificationsFace: View {
             BoardStatusFace(size: size, title: "Notifications", symbol: "bell.fill",
                             message: "Nothing new.")
         case .content:
-            latest(events, unread: state?.unreadCount)
+            latest(events, unread: snapshot?.unreadCount)
         }
     }
 
@@ -183,12 +183,13 @@ struct BoardNotificationsFace: View {
     }
 }
 
-/// Unread In-Mail and the latest inbox threads. The count is the server's
-/// inbox count when folders answered; while the folders flag is off it is
-/// the unread threads in the page that loaded, with a "+" when the server
-/// has more pages — never a total nobody gave us. Rows only ever come
-/// from an inbox list: if In-Mail is sitting in Sent, the tile shows the
-/// count and no rows rather than Sent mail under an Inbox heading.
+/// Unread In-Mail and the latest inbox threads, from the In-Mail store's
+/// Board snapshot: every inbox category unioned (or the plain list while
+/// the folders flag is off), never the screen's folder, category,
+/// Important, Unread or Groups subset. The count is the server's inbox
+/// count when folders answered; otherwise the unread threads that
+/// loaded, with a "+" when the server has more — never a total nobody
+/// gave us, and an empty page with more behind it never claims clear.
 struct BoardInMailFace: View {
     let size: BoardWidgetSize
     @Environment(AppEnvironment.self) private var app: AppEnvironment?
@@ -197,32 +198,21 @@ struct BoardInMailFace: View {
         Group { content }
             .task {
                 guard let app else { return }
-                await app.inMail.loadIfNeeded()
+                await app.inMail.loadBoardSnapshotIfNeeded()
                 await app.inMail.loadMailIdentityIfNeeded()
             }
-    }
-
-    private var inboxThreads: [InMailThread] {
-        guard let store = app?.inMail else { return [] }
-        if store.foldersDisabled {
-            var inbox = InMailListFilter()
-            inbox.category = nil
-            return store.localThreads(matching: inbox)
-        }
-        guard store.filter.folder.isInbox else { return [] }
-        return store.threads.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     @ViewBuilder
     private var content: some View {
         let store = app?.inMail
-        let rows = inboxThreads
-        let counts = store?.systemCounts[.inbox]
-        let state = store?.loadState ?? .idle
+        let snapshot = store?.boardSnapshot
+        let rows = snapshot?.threads ?? []
+        let counts = snapshot?.counts
         let presentation = BoardLoadPresentation.resolve(
-            loaded: state == .loaded,
-            failed: { if case .failed = state { return true }; return false }(),
-            hasContent: !rows.isEmpty || (counts?.total ?? 0) > 0)
+            loaded: snapshot != nil,
+            failed: snapshot == nil && store?.boardLoadError != nil,
+            hasContent: !rows.isEmpty || (counts?.total ?? 0) > 0 || snapshot?.hasMore == true)
         switch presentation {
         case .loading:
             BoardStatusFace(size: size, title: "In-Mail", symbol: "envelope.fill",
@@ -234,7 +224,7 @@ struct BoardInMailFace: View {
             BoardStatusFace(size: size, title: "In-Mail", symbol: "envelope.fill",
                             message: emptyMessage)
         case .content:
-            mail(rows: rows, counts: counts)
+            mail(rows: rows, counts: counts, hasMore: snapshot?.hasMore == true)
         }
     }
 
@@ -248,21 +238,21 @@ struct BoardInMailFace: View {
             : "Your mailbox is \(identity.status.label.lowercased())."
     }
 
-    private func unreadText(rows: [InMailThread], counts: InMailFolderCounts?) -> String {
+    private func unreadText(rows: [InMailThread], counts: InMailFolderCounts?, hasMore: Bool) -> String {
         if let counts { return "\(counts.unread)" }
         let loaded = rows.filter(\.unread).count
-        return app?.inMail.hasMore == true ? "\(loaded)+" : "\(loaded)"
+        return hasMore ? "\(loaded)+" : "\(loaded)"
     }
 
     @ViewBuilder
-    private func mail(rows: [InMailThread], counts: InMailFolderCounts?) -> some View {
+    private func mail(rows: [InMailThread], counts: InMailFolderCounts?, hasMore: Bool) -> some View {
         switch BoardFamily(size) {
         case .inline, .round, .square:
-            BoardMetricFace(size: size, value: unreadText(rows: rows, counts: counts), label: "unread", symbol: "envelope.fill")
+            BoardMetricFace(size: size, value: unreadText(rows: rows, counts: counts, hasMore: hasMore), label: "unread", symbol: "envelope.fill")
         case .wide, .big, .tall:
             VStack(alignment: .leading, spacing: 10) {
                 BoardFaceHeader(title: "In-Mail", symbol: "envelope.fill",
-                                trailing: "\(unreadText(rows: rows, counts: counts)) unread")
+                                trailing: "\(unreadText(rows: rows, counts: counts, hasMore: hasMore)) unread")
                 if rows.isEmpty {
                     Spacer(minLength: 0)
                     Text("Tap to open your inbox.").font(.system(size: 15)).foregroundStyle(.secondary)
@@ -337,13 +327,13 @@ struct BoardScheduledFace: View {
     private func posts(_ snapshot: ScheduledPostsStore.BoardSnapshot) -> some View {
         switch BoardFamily(size) {
         case .inline, .round, .square:
-            BoardMetricFace(size: size, value: "\(snapshot.pending.count)",
-                            label: snapshot.failed.isEmpty ? "scheduled" : "scheduled · \(snapshot.failed.count) failed",
+            BoardMetricFace(size: size, value: snapshot.pendingCountText,
+                            label: snapshot.failed.isEmpty ? "scheduled" : "scheduled · \(snapshot.failedCountText) failed",
                             symbol: "clock.badge.checkmark")
         case .wide, .big, .tall:
             VStack(alignment: .leading, spacing: 8) {
                 BoardFaceHeader(title: "Scheduled", symbol: "clock.badge.checkmark",
-                                trailing: snapshot.pending.isEmpty ? nil : "\(snapshot.pending.count)")
+                                trailing: snapshot.pending.isEmpty ? nil : snapshot.pendingCountText)
                 if let next = snapshot.next {
                     Text(next.preview).font(.system(size: 16, weight: .medium))
                         .lineLimit(2).minimumScaleFactor(0.8)
@@ -363,9 +353,9 @@ struct BoardScheduledFace: View {
                 }
                 Spacer(minLength: 0)
                 if !snapshot.failed.isEmpty {
-                    Label(snapshot.failed.count == 1
+                    Label(snapshot.failed.count == 1 && !snapshot.failedHasMore
                           ? "1 post couldn't be published"
-                          : "\(snapshot.failed.count) posts couldn't be published",
+                          : "\(snapshot.failedCountText) posts couldn't be published",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(.red)
                         .lineLimit(2).minimumScaleFactor(0.8)
@@ -452,7 +442,8 @@ struct BoardRecentsFace: View {
     }
 }
 
-/// Stories from people you follow: real rail groups, avatars and names.
+/// Stories from you and people you follow (your own story is in the
+/// rail too): real rail groups, avatars and names.
 /// No seen or unseen claim is made here — the rail summary's ring is the
 /// Stories surface's to draw, and a tile must not invent a badge from it.
 /// Tap opens Stories.

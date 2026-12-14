@@ -510,6 +510,19 @@ enum BoardGalleryFacts {
         return counts
     }()
 
+    /// A query searches every widget, not the selected category: the
+    /// gallery opens on Modula, so a category-scoped search answered
+    /// "Clock" with the empty state. No query, the category rules.
+    static func kinds(category: BoardWidgetCategory, query: String) -> [BoardWidgetKind] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard q.isEmpty else {
+            return BoardWidgetKind.galleryOrder.filter {
+                $0.title.lowercased().contains(q) || $0.blurb.lowercased().contains(q)
+            }
+        }
+        return BoardWidgetKind.galleryOrder.filter { category == .all || $0.category == category }
+    }
+
     static func onBoardCount(_ kind: BoardWidgetKind, in layout: BoardLayout) -> Int {
         layout.pages.reduce(0) { total, page in total + page.widgets.filter { $0.kinds.contains(kind) }.count }
     }

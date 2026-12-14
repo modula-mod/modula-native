@@ -456,6 +456,103 @@ final class BoardWidgets1214Tests: XCTestCase {
         XCTAssertNil(store.boardSnapshot)
     }
 
+    // MARK: - Review 6331424453 blockers: Board tiles own their reads
+
+    func testNotificationsBoardReadIgnoresTheActivityFilter() async {
+        let repository = FakeBoardActivityRepository()
+        repository.unfiltered = [event("n1"), event("n2", kind: .comment)]
+        repository.filtered = []   // the Reactions subset is empty
+        let store = ActivityStore(repository: repository)
+        await store.setFilter(.reactions, mode: .all, signedIn: true)
+        XCTAssertTrue(store.state(for: .all).events.isEmpty, "the screen shows its subset")
+        await store.loadBoardSnapshotIfNeeded(signedIn: true)
+        XCTAssertEqual(store.boardSnapshot?.events.map(\.id), ["board-n1", "board-n2"],
+                       "never Nothing new from a filtered subset")
+        XCTAssertEqual(store.state(for: .all).filter, .reactions, "the screen's filter is not the tile's to move")
+        XCTAssertEqual(repository.requestedFilters.last ?? .reactions, nil, "the Board fetch carries no filter")
+        store.resetForAccountChange()
+        XCTAssertNil(store.boardSnapshot)
+    }
+
+    func testInMailBoardReadUnionsCategoriesAndIgnoresScreenFilters() async {
+        let repository = FakeBoardInMailRepository()
+        repository.byCategory[.primary] = InMailPage(
+            items: [thread("p1", hours: -1, category: .primary)], nextCursor: nil, hasMore: false)
+        repository.byCategory[.promotions] = InMailPage(
+            items: [thread("m1", hours: -2, category: .promotions)], nextCursor: "more", hasMore: true)
+        repository.folderList = InMailFolderList(
+            folders: [], system: [.inbox: InMailFolderCounts(total: 9, unread: 4)])
+        let store = InMailStore(repository: repository)
+        // The screen sits on Social + Important + Unread + Groups: an
+        // empty subset that must not become the tile's inbox.
+        let screen = InMailListFilter(folder: .system(.inbox), category: .social,
+                                      importantOnly: true, unreadOnly: true, groupsOnly: true)
+        await store.applyFilter(screen)
+        XCTAssertTrue(store.threads.isEmpty)
+        repository.requested = []
+        await store.loadBoardSnapshotIfNeeded()
+        XCTAssertEqual(store.boardSnapshot?.threads.map(\.id), ["p1", "m1"],
+                       "every category, not Primary and not the screen subset")
+        XCTAssertEqual(store.boardSnapshot?.hasMore, true)
+        XCTAssertEqual(store.boardSnapshot?.counts, InMailFolderCounts(total: 9, unread: 4))
+        XCTAssertEqual(store.filter, screen, "the inbox screen is not the tile's to move")
+        let asked = repository.requested.compactMap { $0 }
+        XCTAssertEqual(Set(asked.compactMap(\.category)), Set(InMailCategory.allCases))
+        XCTAssertTrue(asked.allSatisfy { $0.folder.isInbox && !$0.importantOnly && !$0.unreadOnly && !$0.groupsOnly })
+        store.resetForAccountChange()
+        XCTAssertNil(store.boardSnapshot)
+    }
+
+    func testInMailBoardReadFoldersOffNeverClaimsClearFromAPage() async {
+        let repository = FakeBoardInMailRepository()
+        repository.foldersError = APIError.rejected(403, "CAPABILITY_DISABLED")
+        // First plain page holds only Sent, with more behind it.
+        repository.plain = InMailPage(items: [thread("s1", hours: -1, folder: "sent")],
+                                      nextCursor: "more", hasMore: true)
+        let store = InMailStore(repository: repository)
+        await store.loadBoardSnapshotIfNeeded()
+        XCTAssertEqual(store.boardSnapshot?.threads, [])
+        XCTAssertEqual(store.boardSnapshot?.hasMore, true,
+                       "hasMore travels, so the tile cannot claim clear")
+        XCTAssertNil(store.boardSnapshot?.counts)
+    }
+
+    func testScheduledBoardCountsCarryTheCursor() async {
+        let store = ScheduledPostsStore(repository: FakeScheduledRepository(
+            pending: [post("p1", hours: 2), post("p2", hours: 5)],
+            failed: [post("f1", hours: -3, state: .failed)],
+            pendingCursor: "next", failedCursor: "next"))
+        await store.loadBoardSnapshotIfNeeded()
+        XCTAssertEqual(store.boardSnapshot?.pendingCountText, "2+", "a page is not a total")
+        XCTAssertEqual(store.boardSnapshot?.failedCountText, "1+")
+        let exact = ScheduledPostsStore(repository: FakeScheduledRepository(
+            pending: [post("p1", hours: 2)], failed: []))
+        await exact.loadBoardSnapshotIfNeeded()
+        XCTAssertEqual(exact.boardSnapshot?.pendingCountText, "1")
+    }
+
+    func testGallerySearchCrossesCategories() {
+        XCTAssertTrue(BoardGalleryFacts.kinds(category: .modula, query: "Clock").contains(.clock),
+                      "the gallery opens on Modula; search still finds the clock")
+        XCTAssertFalse(BoardGalleryFacts.kinds(category: .modula, query: "").contains(.clock))
+        XCTAssertEqual(BoardGalleryFacts.kinds(category: .all, query: "  "),
+                       BoardWidgetKind.galleryOrder)
+    }
+
+    private func event(_ id: String, kind: ActivityEventKind = .like) -> ActivityEvent {
+        ActivityEvent(id: "board-\(id)", kind: kind, actor: nil, actors: [],
+                      createdAt: date(2026, 12, 14), isRead: false, subject: nil, preview: nil,
+                      destination: .none, descriptionText: "did something",
+                      groupHint: nil, requestID: nil)
+    }
+
+    private func thread(_ id: String, hours: Double, category: InMailCategory? = nil,
+                        folder: String? = "inbox") -> InMailThread {
+        InMailThread(id: id, subject: "Mail \(id)", participants: [], preview: "",
+                     unread: true, updatedAt: date(2026, 12, 14).addingTimeInterval(hours * 3_600),
+                     folder: folder, category: category)
+    }
+
     private func post(_ id: String, hours: Double, state: ScheduledPostState = .pending) -> ScheduledPost {
         ScheduledPost(id: id, text: "Post \(id)", publishAt: date(2026, 12, 14).addingTimeInterval(hours * 3_600),
                       state: state, version: 1, publishedPostId: nil, failureReason: nil, attempts: 0,
@@ -466,13 +563,74 @@ final class BoardWidgets1214Tests: XCTestCase {
 private struct FakeScheduledRepository: ScheduledPostRepository {
     var pending: [ScheduledPost]
     var failed: [ScheduledPost]
+    var pendingCursor: String?
+    var failedCursor: String?
 
     func list(state: ScheduledPostState?, cursor: String?) async throws -> ScheduledPostPage {
-        ScheduledPostPage(items: state == .failed ? failed : pending, nextCursor: nil)
+        state == .failed
+            ? ScheduledPostPage(items: failed, nextCursor: failedCursor)
+            : ScheduledPostPage(items: pending, nextCursor: pendingCursor)
     }
     func fetch(id: String) async throws -> ScheduledPost { pending[0] }
     func cancel(id: String, version: Int) async throws -> ScheduledPost { pending[0] }
     func update(id: String, expectedVersion: Int, publishAt: Date?, text: String?) async throws -> ScheduledPost { pending[0] }
     func sendNow(id: String) async throws -> ScheduledPost { pending[0] }
     func retry(id: String, expectedVersion: Int, publishAt: Date?) async throws -> ScheduledPost { pending[0] }
+}
+
+@MainActor
+private final class FakeBoardActivityRepository: ActivityRepository {
+    var unfiltered: [ActivityEvent] = []
+    var filtered: [ActivityEvent] = []
+    var requestedFilters: [ActivityFilter?] = []
+
+    func page(mode: ActivityMode, cursor: String?, filter: ActivityFilter?) async throws -> ActivityPage {
+        requestedFilters.append(filter)
+        let events = filter == nil ? unfiltered : filtered
+        return ActivityPage(events: events, nextCursor: nil,
+                            unreadCount: events.filter { !$0.isRead }.count)
+    }
+    func markRead(_ id: ActivityEventID) async throws {}
+    func markRead(_ ids: [ActivityEventID]) async throws {}
+    func markAllRead(mode: ActivityMode?) async throws {}
+    func acceptRequest(event: ActivityEvent) async throws {}
+    func declineRequest(event: ActivityEvent) async throws {}
+}
+
+@MainActor
+private final class FakeBoardInMailRepository: InMailRepository {
+    var byCategory: [InMailCategory: InMailPage] = [:]
+    var plain = InMailPage(items: [], nextCursor: nil, hasMore: false)
+    var folderList = InMailFolderList()
+    var foldersError: Error?
+    var requested: [InMailListFilter?] = []
+
+    func cached() async -> InMailPage? { nil }
+    func threads(cursor: String?, filter: InMailListFilter?) async throws -> InMailPage {
+        requested.append(filter)
+        guard let filter else { return plain }
+        if let foldersError { throw foldersError }
+        // A narrowed screen request answers its subset; the plain
+        // category pages are the Board's.
+        if filter.importantOnly || filter.unreadOnly {
+            return InMailPage(items: [], nextCursor: nil, hasMore: false)
+        }
+        return filter.category.flatMap { byCategory[$0] }
+            ?? InMailPage(items: [], nextCursor: nil, hasMore: false)
+    }
+    func folders() async throws -> InMailFolderList {
+        if let foldersError { throw foldersError }
+        return folderList
+    }
+    func thread(_ id: InMailThreadID) async throws -> (InMailThread, [InMailMessage]) { throw APIError.invalidResponse }
+    func send(_ draft: InMailDraft) async throws -> InMailThread { throw APIError.invalidResponse }
+    func reply(thread: InMailThreadID, body: String, idempotencyKey: String) async throws -> InMailMessage { throw APIError.invalidResponse }
+    func createFolder(name: String, parentId: InMailFolderID?, colour: String?) async throws -> InMailFolder { throw APIError.invalidResponse }
+    func updateFolder(_ id: InMailFolderID, name: String?, parentId: InMailFolderParentChange, colour: String?) async throws -> InMailFolder { throw APIError.invalidResponse }
+    func deleteFolder(_ id: InMailFolderID) async throws -> Int { throw APIError.invalidResponse }
+    func move(thread id: InMailThreadID, to folder: InMailFolderFilter, category: InMailCategory?) async throws -> InMailThreadFolderState { throw APIError.invalidResponse }
+    func setImportant(thread id: InMailThreadID, important: Bool) async throws -> Bool { throw APIError.invalidResponse }
+    func markRead(thread id: InMailThreadID) async throws {}
+    func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool { throw APIError.invalidResponse }
+    func mailIdentity() async throws -> InMailMailIdentity? { nil }
 }
