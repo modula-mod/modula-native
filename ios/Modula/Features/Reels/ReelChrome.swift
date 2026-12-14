@@ -14,16 +14,35 @@ struct ReelTikTokRail: View {
     @State private var heartFrame: CGRect = .zero
     @State private var suppressLikeTap = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var following = false
+    /// Set only by a follow this rail actually completed; until then the
+    /// server's own `isFollowing` is the truth.
+    @State private var followedHere = false
     @State private var followBusy = false
     /// Brief "followed" confirmation: the + morphs into a checkmark, then the badge leaves.
     @State private var justFollowed = false
 
+    private var relationship: ReelViewerRelationship {
+        ReelViewerRelationship.resolve(
+            creatorID: reel.creator.id, creatorActorID: reel.creatorActorID,
+            creatorHandle: reel.creator.handle,
+            serverIsFollowing: followedHere ? true : reel.creatorIsFollowing,
+            isSignedIn: app.auth.isSignedIn,
+            ownID: app.profile.ownProfile?.id, ownActorID: app.profile.ownProfile?.actorID,
+            ownHandle: app.profile.ownProfile?.handle ?? app.auth.account?.primaryHandle,
+            actingActorID: app.actingActor.actingActorId,
+            actingHandle: app.actingActor.actingProfile?.handle
+        )
+    }
+
     var body: some View {
-        // One white SF Symbol family, same size/weight/shadow, count under each (TikTok spacing).
-        // Only the like heart takes colour when active; Save fills white (no yellow).
-        VStack(spacing: 14) {
+        // One Liquid Glass rail: the same white SF Symbol family in glass
+        // circles, a real count under each, every target at least 44pt.
+        // Only the like heart takes colour when active; Save fills white.
+        // Like, comments and save are post actions, so a reel with no
+        // post behind it does not offer buttons that could only fail.
+        VStack(spacing: 10) {
             creator
+            if reel.postID != nil {
             railButton("heart.fill", count: max(post.likeCount, post.reactionCount), active: post.liked, tint: .red, label: post.liked ? "Unlike" : "Like") {
                 // The release after a long-press (strip opened) must not also toggle the like.
                 if suppressLikeTap { suppressLikeTap = false; return }
@@ -47,8 +66,9 @@ struct ReelTikTokRail: View {
             railButton(post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, label: post.saved ? "Unsave" : "Save", id: "bookmark.fill") {
                 Task { await app.postActions.toggleSave(post) }
             }
+            }
             railButton("paperplane.fill", count: 0, active: false, label: "Share", id: "arrowshape.turn.up.right.fill") { onShare() }
-            soundDisc
+            if reel.audio != nil { soundDisc }
         }
         .foregroundStyle(.white)
         .padding(.trailing, 10)
@@ -67,7 +87,7 @@ struct ReelTikTokRail: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("reels.avatar")
-            if !following {
+            if relationship.showsFollowBadge {
                 Button {
                     guard !followBusy else { return }
                     followBusy = true
@@ -78,7 +98,7 @@ struct ReelTikTokRail: View {
                         HapticEngine.shared.play(.followComplete)
                         withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6)) { justFollowed = true }
                         try? await Task.sleep(for: .milliseconds(reduceMotion ? 300 : 850))
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { following = true }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { followedHere = true }
                     }
                 } label: {
                     // White badge, black glyph (never accent/coral). Hit area padded to 44 pt.
@@ -105,7 +125,7 @@ struct ReelTikTokRail: View {
     }
 
     private var soundDisc: some View {
-        let title = reel.audio?.title ?? "Original audio"
+        let title = ReelSoundPillText.title(audio: reel.audio) ?? ""
         return ZStack {
             Circle()
                 .fill(LinearGradient(colors: [.white.opacity(0.25), .black.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -125,11 +145,12 @@ struct ReelTikTokRail: View {
         Button(action: action) {
             VStack(spacing: ModulaSpacing.hairline) {
                 Image(systemName: symbol)
-                    .font(.system(size: 27, weight: .semibold))
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(active ? tint : .white)
-                    .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
                     .symbolEffect(.bounce, value: active)
-                    .frame(width: 44, height: 40)
+                    .frame(width: 48, height: 48)
+                    .modulaGlass(in: Circle(), tint: .black.opacity(0.22), specular: true)
+                    .environment(\.colorScheme, .dark)
                 // Always reserve the count line so rail spacing stays even.
                 Text(count > 0 ? (ModulaCountFormat.compact(count) ?? "\(count)") : " ")
                     .font(.caption2.weight(.semibold))
@@ -137,7 +158,7 @@ struct ReelTikTokRail: View {
                     .shadow(color: .black.opacity(0.5), radius: 2)
                     .contentTransition(.numericText())
             }
-            .frame(width: 56)
+            .frame(minWidth: 56, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.88, haptic: .selection))
@@ -172,6 +193,8 @@ struct ReelCaptionBlock: View {
                 Text("@\(reel.creator.handle)")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if showsCaption, let caption = reel.caption, !caption.isEmpty {
@@ -257,11 +280,13 @@ struct ReelCaptionBlock: View {
         HapticEngine.shared.play(.navigation)
     }
 
-    /// Round 37: glass sound pill (was a bare marquee line).
-    private var musicMarquee: some View {
-        ReelSoundPill(title: ReelSoundPillText.title(audio: reel.audio, creator: reel.creator.displayName),
-                      isPlaying: isPlaying,
-                      reduceMotion: ModulaEffectGate.reduceMotion(reduceMotion))
+    /// Glass sound pill, only for audio the server actually attributed.
+    @ViewBuilder private var musicMarquee: some View {
+        if let title = ReelSoundPillText.title(audio: reel.audio) {
+            ReelSoundPill(title: title,
+                          isPlaying: isPlaying,
+                          reduceMotion: ModulaEffectGate.reduceMotion(reduceMotion))
+        }
     }
 }
 

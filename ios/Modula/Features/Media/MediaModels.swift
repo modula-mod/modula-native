@@ -29,10 +29,108 @@ struct MediaDimensions: Hashable, Sendable {
 
 enum MediaPlaybackState: Hashable, Sendable {
     case idle
+    /// An item is attached but AVFoundation has not said it can play yet.
     case preparing
+    /// The item can play and nobody has asked it to yet (autoplay off).
+    case ready
     case playing
     case paused
+    /// Playback was asked for and AVFoundation is waiting for data. This is
+    /// deliberately not `.playing`: a reel that has not produced a frame
+    /// must never present itself as playing.
+    case stalled
     case failed
+
+    /// The one place the player's visible state is decided, kept pure so
+    /// every transition is testable without AVFoundation.
+    static func resolve(
+        hasPlayer: Bool,
+        failed: Bool,
+        itemReady: Bool,
+        wantsPlayback: Bool,
+        isSuspended: Bool,
+        hasPlaybackIntent: Bool,
+        timeControlPlaying: Bool,
+        waitingForData: Bool
+    ) -> MediaPlaybackState {
+        guard hasPlayer else { return .idle }
+        if failed { return .failed }
+        if isSuspended { return .paused }
+        if wantsPlayback {
+            if timeControlPlaying { return .playing }
+            // Asked to play, item ready, but no frames are moving: buffering.
+            if itemReady || waitingForData { return .stalled }
+            return .preparing
+        }
+        if hasPlaybackIntent { return .paused }
+        return itemReady ? .ready : .preparing
+    }
+}
+
+/// A sanitised playback failure: the error domain and code only, never the
+/// URL, its query, or any token AVFoundation may have put in `userInfo`.
+struct ModulaVideoFailure: Hashable, Sendable {
+    enum Kind: Hashable, Sendable { case network, media, unknown }
+    let kind: Kind
+    let domain: String
+    let code: Int
+
+    init(_ error: Error?) {
+        guard let error else {
+            kind = .unknown; domain = "none"; code = 0; return
+        }
+        let ns = error as NSError
+        domain = ns.domain
+        code = ns.code
+        switch ns.domain {
+        case NSURLErrorDomain: kind = .network
+        case "AVFoundationErrorDomain", "CoreMediaErrorDomain": kind = .media
+        default: kind = .unknown
+        }
+    }
+
+    /// Safe to log or show in diagnostics: no URL, no query, no credential.
+    var diagnostic: String { "\(domain)/\(code)" }
+
+    var userMessage: String {
+        switch kind {
+        case .network: "The connection dropped while this video was loading."
+        case .media, .unknown: "This video could not be played on this device."
+        }
+    }
+}
+
+/// Resolves media URLs a server payload may send relative to the API.
+/// Absolute HTTPS passes through; a relative URL is accepted only as an
+/// API path (`/v1/…`) on the configured HTTPS origin. Plain HTTP,
+/// protocol-relative, credential-bearing and traversal URLs are refused
+/// rather than handed to AVFoundation or an image loader.
+enum GreenfieldMediaURLResolver {
+    static func resolve(_ url: URL?, baseURL: URL?) -> URL? {
+        guard let url else { return nil }
+        if url.isFileURL { return url }
+        if let scheme = url.scheme?.lowercased() {
+            guard scheme == "https", url.host != nil, url.user == nil, url.password == nil else { return nil }
+            return url
+        }
+        // Relative: no host of its own (that would be protocol-relative),
+        // an absolute API path, and no traversal segment.
+        guard url.host == nil, url.user == nil, url.password == nil,
+              url.path.hasPrefix("/v1/"),
+              !url.path.split(separator: "/").contains(".."),
+              let baseURL, baseURL.scheme?.lowercased() == "https",
+              baseURL.user == nil, baseURL.password == nil, let host = baseURL.host
+        else { return nil }
+        guard let relative = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = host
+        components.port = baseURL.port
+        components.percentEncodedPath = relative.percentEncodedPath
+        components.percentEncodedQuery = relative.percentEncodedQuery
+        guard let resolved = components.url, resolved.host == host else { return nil }
+        return resolved
+    }
 }
 
 struct MediaCacheKey: Hashable, Sendable {

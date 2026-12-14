@@ -51,7 +51,6 @@ struct ReelFeedView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @State private var videoCoordinator = FeedVideoCoordinator()
     @State private var showsComments = false
     @State private var expandedVideo: ModulaAttachment?
     /// Bottom edge of the top bar in screen space, so page controls
@@ -74,12 +73,27 @@ struct ReelFeedView: View {
     /// P7: template picked while the picker sheet is still up; applied when it closes.
     @State private var pendingTemplatePick: ReelRemixTarget?
 
+    /// The reels actually paged: a locally hidden or deleted post leaves
+    /// the feed at once (hiding used to record the hide and change
+    /// nothing on screen). Paging `activeID` is the one activation
+    /// owner — no feed coordinator second-guesses it here.
+    private var visibleItems: [Reel] {
+        app.reels.items.filter { !app.posts.isHidden($0.postID ?? $0.id) }
+    }
+
+    /// Anything modal over the feed suspends playback; closing it
+    /// resumes only what was playing.
+    private var overlayPresented: Bool {
+        showsComments || showsLive || showsLiveNow || showsTemplates || showsDrafts
+            || remixTarget != nil || expandedVideo != nil || app.navigation.presented != nil
+    }
+
     var body: some View {
         Group {
             switch app.reels.loadState {
-            case .loading where app.reels.items.isEmpty:
+            case .loading where visibleItems.isEmpty:
                 ReelLoadingShimmer()
-            case .failed(let message) where app.reels.items.isEmpty:
+            case .failed(let message) where visibleItems.isEmpty:
                 if ReelsModuleGate.isPermissionMessage(message) {
                     ReelsInstallModuleCard {
                         app.navigation.push(.productHub(.featured))
@@ -92,18 +106,37 @@ struct ReelFeedView: View {
                         Task { await app.reels.refresh() }
                     }
                 }
-            case _ where app.reels.items.isEmpty:
+            case _ where visibleItems.isEmpty:
                 if feedTab == .following {
                     ModulaEmptyState(
                         title: "No Reels yet",
-                        message: "Reels from people you follow will show up here.",
-                        symbol: "play.rectangle.on.rectangle"
+                        message: app.auth.isSignedIn
+                            ? "Reels from people you follow will show up here."
+                            : "Sign in to see Reels from people you follow.",
+                        symbol: "play.rectangle.on.rectangle",
+                        primaryTitle: "See For You",
+                        primarySymbol: "play.rectangle.fill",
+                        primaryAction: { feedTab = .forYou },
+                        secondaryTitle: "Refresh",
+                        secondaryAction: { Task { await app.reels.refresh(scope: .following) } }
                     )
                 } else {
                     ModulaEmptyState(
                         title: "No Reels yet",
-                        message: "When short videos land in your feed, they’ll show up here. Pull to refresh anytime.",
-                        symbol: "play.rectangle.on.rectangle"
+                        message: "When short videos land in your feed, they’ll show up here.",
+                        symbol: "play.rectangle.on.rectangle",
+                        primaryTitle: app.auth.isSignedIn ? "Post a reel" : "Refresh",
+                        primarySymbol: app.auth.isSignedIn ? "video.badge.plus" : "arrow.clockwise",
+                        primaryAction: {
+                            if app.auth.isSignedIn {
+                                app.navigation.composeOrigin = .reels
+                                app.navigation.open(.compose(.video))
+                            } else {
+                                Task { await app.reels.refresh(scope: .forYou) }
+                            }
+                        },
+                        secondaryTitle: app.auth.isSignedIn ? "Refresh" : nil,
+                        secondaryAction: app.auth.isSignedIn ? { Task { await app.reels.refresh(scope: .forYou) } } : nil
                     )
                 }
             default:
@@ -120,6 +153,7 @@ struct ReelFeedView: View {
         .onAppear {
             if let focusID { app.reels.activate(focusID) }
             else if let restored = app.reels.restoredID { app.reels.activate(restored) }
+            prefetchNeighbours(of: app.reels.activeID)
         }
         .overlay(alignment: .top) {
             if app.reels.loadState == .refreshing {
@@ -270,7 +304,22 @@ struct ReelFeedView: View {
         .onChange(of: feedTab) { _, newTab in
             Task { await app.reels.refresh(scope: newTab) }
         }
-        .onChange(of: app.reels.activeID) { _, id in prefetchNeighbours(of: id) }
+        .onChange(of: app.reels.activeID) { _, id in
+            prefetchNeighbours(of: id)
+            if ReelPaging.shouldLoadMore(activeID: id, visibleIDs: visibleItems.map(\.id),
+                                         hasCursor: app.reels.nextCursor != nil,
+                                         isLoading: app.reels.isLoadingMore) {
+                Task { await app.reels.loadMore() }
+            }
+        }
+        // A hide, a delete or a refresh can take the active page away:
+        // land on the nearest reel still visible, never a blank page.
+        .onChange(of: visibleItems.map(\.id)) { _, visibleIDs in
+            let landed = ReelPaging.reconciledActiveID(
+                current: app.reels.activeID, allIDs: app.reels.items.map(\.id), visibleIDs: visibleIDs)
+            if let landed, landed != app.reels.activeID { app.reels.activate(landed) }
+            prefetchNeighbours(of: app.reels.activeID)
+        }
         // Hardware keyboard: ↑/↓ previous/next reel; space and M go to the active page.
         .focusable()
         .focusEffectDisabled()
@@ -302,18 +351,20 @@ struct ReelFeedView: View {
     }
 
     private var current: Reel? {
-        if let id = app.reels.activeID { return app.reels.reel(id: id) }
-        return app.reels.items.first
+        if let id = app.reels.activeID, let reel = visibleItems.first(where: { $0.id == id }) { return reel }
+        return visibleItems.first
     }
 
     private var paging: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 0) {
-                ForEach(app.reels.items) { reel in
+                ForEach(visibleItems) { reel in
                     ReelPageView(
                         reel: reel,
-                        isActive: app.reels.activeID == reel.id && expandedVideo == nil && (scenePhase == .active || ModulaPiP.shared.activePlayer != nil || (scenePhase == .inactive && ModulaPiP.autoStartEnabled)),
-                        coordinator: videoCoordinator,
+                        isActive: app.reels.activeID == reel.id,
+                        isPlaybackAllowed: !overlayPresented
+                            && (scenePhase == .active || ModulaPiP.shared.activePlayer != nil
+                                || (scenePhase == .inactive && ModulaPiP.autoStartEnabled)),
                         reduceMotion: reduceMotion,
                         controlsTopInset: topBarBottom,
                         remixTarget: $remixTarget,
@@ -349,43 +400,52 @@ struct ReelFeedView: View {
         .accessibilityAction(named: "Previous Reel") { move(-1) }
     }
 
-    /// Warm the cache for the previous/next two reels so paging never lands on a spinner.
+    /// Warm the first page and its neighbours: posters and avatars for
+    /// the active reel and the ones around it, and a pre-rolled streaming
+    /// item for ±1 when the data policy allows video prefetch.
     private func prefetchNeighbours(of id: ReelID?) {
-        guard let id, let index = app.reels.index(of: id) else { return }
-        // Speed: creator avatars for the next reels are tiny; warm them even when video
-        // prefetch is off, so the rail never pops its avatar in after a swipe.
-        for offset in [1, 2, -1] {
+        let items = visibleItems
+        guard let id, let index = items.firstIndex(where: { $0.id == id }) else { return }
+        for offset in [0, 1, 2, -1] {
             let i = index + offset
-            guard app.reels.items.indices.contains(i), let url = app.reels.items[i].creator.avatarURL else { continue }
-            ModulaImagePrefetcher.prefetch(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: 160, client: app.client)
+            guard items.indices.contains(i) else { continue }
+            let reel = items[i]
+            if let url = reel.creator.avatarURL {
+                ModulaImagePrefetcher.prefetch(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: 160, client: app.client)
+            }
+            if let attachment = reel.attachment, let poster = attachment.bestPreviewURL {
+                ModulaImagePrefetcher.prefetch(url: poster, cacheKey: "media:\(attachment.id):poster",
+                                               maximumPixelSize: 1200, client: app.client)
+            }
         }
         guard ModulaPreferences.prefetchesVideo() else { return }
         // Speed (#3): pre-roll a streaming item instead of downloading the whole
         // neighbour video. `ModulaPlayerPool.prepare` loads only the asset keys and
         // the player buffers ~2.5 s ahead, the pool caps prepared items at 3, and
-        // there is no detached download task left to cancel — swiping on just
-        // drops the pre-rolled item. ±1 neighbours only (was +1/-1/+2 whole files,
-        // uncancellable, even on cellular).
+        // there is no detached download task left to cancel. Only a reel the
+        // server says is playable is ever prepared.
         for offset in [1, -1] {
             let i = index + offset
-            guard app.reels.items.indices.contains(i),
-                  let url = app.reels.items[i].attachment?.playableURL else { continue }
+            guard items.indices.contains(i), items[i].availability == .playable,
+                  let url = items[i].attachment?.playableURL else { continue }
             ModulaPlayerPool.shared.prepare(url)
         }
     }
 
     private func move(_ delta: Int) {
-        guard let id = app.reels.activeID, let index = app.reels.index(of: id) else { return }
+        let items = visibleItems
+        guard let id = app.reels.activeID, let index = items.firstIndex(where: { $0.id == id }) else { return }
         let next = index + delta
-        guard app.reels.items.indices.contains(next) else { return }
-        app.reels.activate(app.reels.items[next].id)
+        guard items.indices.contains(next) else { return }
+        app.reels.activate(items[next].id)
     }
 }
 
 struct ReelPageView: View {
     let reel: Reel
     var isActive: Bool
-    var coordinator: FeedVideoCoordinator
+    /// False while anything modal is over the feed, or the scene is away.
+    var isPlaybackAllowed: Bool = true
     var reduceMotion: Bool
     var controlsTopInset: CGFloat = 0
     var remixTarget: Binding<ReelRemixTarget?>
@@ -419,6 +479,36 @@ struct ReelPageView: View {
     @State private var videoWidth: CGFloat = 0
     @State private var seekSide: ReelSeekSide = .forward
     @State private var seekTick = 0
+    /// A retry or processing check is re-reading the server.
+    @State private var isRefreshingReel = false
+
+    private var isPlayable: Bool {
+        reel.availability == .playable && app.reels.capabilities.videoPlayback
+    }
+
+    /// Sheets and the quick menu on this page suspend playback too.
+    private var playbackAllowedHere: Bool {
+        isActive && isPlaybackAllowed && !showsQuickMenu
+            && seriesReel == nil && insightsReel == nil && seriesDetail == nil
+    }
+
+    /// The player's real track size wins; the payload's dimensions are
+    /// the first guess, so a reel with neither fits until it loads.
+    private var videoLayout: ReelVideoLayout {
+        if let size = playback.naturalSize {
+            return ReelVideoLayout.resolve(width: Double(size.width), height: Double(size.height))
+        }
+        let dimensions = reel.attachment?.dimensions
+        return ReelVideoLayout.resolve(width: dimensions.map { Double($0.width) },
+                                       height: dimensions.map { Double($0.height) })
+    }
+
+    private var isOwnReel: Bool {
+        reel.creator.id == app.profile.ownProfile?.id
+            || (reel.creatorActorID != nil && reel.creatorActorID == app.profile.ownProfile?.actorID)
+            || (!reel.creator.handle.isEmpty
+                && reel.creator.handle.lowercased() == (app.profile.ownProfile?.handle ?? app.auth.account?.primaryHandle ?? "").lowercased())
+    }
 
     var body: some View {
         ZStack {
@@ -429,11 +519,17 @@ struct ReelPageView: View {
             ZStack {
                 poster
                 // KEEP: module/video permission gate — do not remove or "fix".
-                if let attachment = reel.attachment, app.reels.capabilities.videoPlayback {
-                    ModulaVideoSurface(attachment: attachment, coordinator: coordinator, onExpand: onExpand,
-                                       height: nil, cornerRadius: 0, allowsPlayback: isActive,
+                // This page is the one owner of activation, chrome, poster
+                // and gestures: the surface draws no second progress bar,
+                // mute or tap, and no feed coordinator can release the
+                // player into a black page underneath paging.
+                if let attachment = reel.attachment, isPlayable {
+                    ModulaVideoSurface(attachment: attachment, coordinator: nil, onExpand: onExpand,
+                                       height: nil, cornerRadius: 0, allowsPlayback: playbackAllowedHere,
                                        controlsTopInset: controlsTopInset, immersive: true,
-                                       externalController: playback)
+                                       externalController: playback,
+                                       hostManagedPlayback: true,
+                                       videoGravity: videoLayout == .fill ? .resizeAspectFill : .resizeAspect)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -499,8 +595,10 @@ struct ReelPageView: View {
                                 }
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10)
-                                .frame(height: 30)
+                                .frame(height: 32)
                                 .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.3))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("\(series.title), part \(episode) of \(series.episodeCount)")
@@ -509,7 +607,7 @@ struct ReelPageView: View {
                         ReelCaptionBlock(reel: reel, showsCaption: captionsOn, isPlaying: playback.state == .playing && isActive)
                     }
                     .padding(.leading, 14)
-                    .padding(.bottom, 56)
+                    .padding(.bottom, 64)
                     Spacer(minLength: 8)
                     ReelTikTokRail(
                         reel: reel,
@@ -542,16 +640,18 @@ struct ReelPageView: View {
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .transition(.opacity)
             }
-            if !clearDisplay, !holdPaused, reel.attachment != nil {
+            if !clearDisplay, !holdPaused, isPlayable {
                 Button {
                     playback.toggleMute()
                     HapticEngine.shared.play(.selection)
                 } label: {
                     Image(systemName: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .modulaGlass(in: Circle(), tint: .black.opacity(0.25))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .modulaGlass(in: Circle(), tint: .black.opacity(0.25), specular: true)
+                        .environment(\.colorScheme, .dark)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(playback.isMuted ? "Unmute" : "Mute")
@@ -560,7 +660,7 @@ struct ReelPageView: View {
                 .padding(.top, controlsTopInset + 10)
                 .padding(.trailing, 14)
             }
-            if !clearDisplay, !edgeBoost, abs(savedRate - 1) > 0.01, reel.attachment != nil {
+            if !clearDisplay, !edgeBoost, abs(savedRate - 1) > 0.01, isPlayable {
                 Button {
                     playback.setRate(1)
                     savedRate = 1
@@ -571,7 +671,7 @@ struct ReelPageView: View {
                         .font(.caption.weight(.bold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
-                        .frame(minWidth: 36, minHeight: 36)
+                        .frame(minWidth: 44, minHeight: 44)
                         .padding(.horizontal, ModulaSpacing.xxs)
                         .modulaGlass(in: Capsule(), tint: .black.opacity(0.25))
                 }
@@ -579,7 +679,7 @@ struct ReelPageView: View {
                 .accessibilityLabel("Playback speed \(String(format: "%.2g", savedRate)) times. Tap to reset")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .padding(.top, controlsTopInset + 10)
-                .padding(.trailing, 58)
+                .padding(.trailing, 66)
             }
             if edgeBoost {
                 Text("2×")
@@ -652,7 +752,7 @@ struct ReelPageView: View {
                         HapticEngine.shared.play(.navigation)
                         seriesReel = reel
                     },
-                    onInsights: reel.creator.id == app.profile.ownProfile?.id ? {
+                    onInsights: isOwnReel ? {
                         HapticEngine.shared.play(.navigation)
                         insightsReel = reel
                     } : nil,
@@ -675,10 +775,11 @@ struct ReelPageView: View {
             app.navigation.flash("Sleep timer: reels paused", symbol: "moon.zzz")
         }
         .onReceive(NotificationCenter.default.publisher(for: .modulaReelKey)) { note in
-            guard isActive, reel.attachment != nil else { return }
+            guard isActive, isPlayable else { return }
             switch note.object as? String {
             case "m": playback.toggleMute()
             case "l":
+                guard reel.postID != nil else { return }
                 let post = resolved
                 Task { await app.postActions.toggleLike(post) }
                 HapticEngine.shared.play(.reactionSelect)
@@ -689,15 +790,20 @@ struct ReelPageView: View {
             default: playback.toggle()
             }
         }
+        .accessibilityAction(named: playback.wantsPlayback ? "Pause" : "Play") {
+            if isPlayable { playback.toggle() }
+        }
         .accessibilityAction(named: "Skip forward 10 seconds") { playback.skip(by: 10) }
         .accessibilityAction(named: "Skip back 10 seconds") { playback.skip(by: -10) }
         // Auto-scroll: end-of-item notification (not `progress`, so this page doesn't
         // re-render four times a second just to watch for the end).
         .overlay(alignment: .bottom) {
-            if reel.attachment != nil, !clearDisplay {
+            // The one progress bar, and only once a real duration is
+            // known — never a 0:00 strip under a loading video.
+            if isPlayable, !clearDisplay, playback.duration > 0, playback.state != .failed {
                 ReelProgressBar(playback: playback)
                     .padding(.horizontal, 14)
-                    .padding(.bottom, 30)
+                    .padding(.bottom, 8)
             }
         }
         .onChange(of: isActive) { _, active in
@@ -731,6 +837,12 @@ struct ReelPageView: View {
             }
             // Speed chosen in the quick menu sticks across reels and launches.
             if abs(Double(playback.rate) - savedRate) > 0.01 { playback.setRate(Float(savedRate)) }
+            // A reel loops; auto-scroll, when the person turned it on, is
+            // the one thing that moves to the next reel at the end.
+            playback.endBehavior = autoScroll ? .pause : .loop
+        }
+        .onChange(of: autoScroll) { _, enabled in
+            playback.endBehavior = enabled ? .pause : .loop
         }
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
             guard autoScroll, isActive, !showsQuickMenu,
@@ -777,6 +889,7 @@ struct ReelPageView: View {
         guard playback.duration > 0 else { return }
         // Player time, not wall clock: a paused reel must not overstate watch time.
         let watched = min(playback.currentSeconds, playback.duration)
+        guard watched > 0 else { return }
         let fraction = min(max(playback.progress, 0), 1)
         ReelRetentionStore.shared.recordWatch(reelID: reel.id, watchedSeconds: watched, fractionWatched: fraction)
         Task {
@@ -792,14 +905,14 @@ struct ReelPageView: View {
     private var videoTapGesture: some Gesture {
         SpatialTapGesture(count: 2).onEnded { event in
             // Round 24: the outer edges seek ±5 s; the middle keeps double-tap to like.
-            if reel.attachment != nil, let side = ReelSeekZone.side(for: event.location.x, width: videoWidth) {
+            if isPlayable, playback.duration > 0, let side = ReelSeekZone.side(for: event.location.x, width: videoWidth) {
                 playback.skip(by: side.seconds)
                 seekSide = side
                 seekTick += 1
                 HapticEngine.shared.play(.selection)
                 return
             }
-            guard ModulaPreferences.doubleTapToLike else { return }
+            guard reel.postID != nil, ModulaPreferences.doubleTapToLike else { return }
             heartPoint = event.location
             let post = resolved
             if !post.liked { Task { await app.postActions.toggleLike(post) } }
@@ -807,7 +920,7 @@ struct ReelPageView: View {
             heartBurst += 1
         }
         .exclusively(before: TapGesture().onEnded {
-            guard reel.attachment != nil, !showsQuickMenu else { return }
+            guard isPlayable, !showsQuickMenu else { return }
             playback.toggle()
             HapticEngine.shared.play(.selection)
         })
@@ -817,25 +930,19 @@ struct ReelPageView: View {
     private func handleHold(_ pressing: Bool) {
         holdTask?.cancel()
         if pressing {
-            guard reel.attachment != nil, playback.state == .playing else { return }
+            guard isPlayable, playback.wantsPlayback else { return }
             holdTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(180))
                 guard !Task.isCancelled else { return }
-                playback.pause()
+                playback.suspend()
                 holdPaused = true
             }
         } else if holdPaused {
             holdPaused = false
-            if !showsQuickMenu { playback.play() }
+            if !showsQuickMenu { playback.resumeIfWanted() }
         }
     }
 
-    /// Share the backing post when there is one; otherwise the reel itself
-    /// (a reel id is not a post id).
-    private var shareRoute: AppRoute {
-        if let postID = reel.postID { return .post(postID, .root) }
-        return .reels(.reel(reel.id))
-    }
 
     /// Shared reaction strip (same component as posts/comments), opened by long-pressing Like.
     /// Sits to the left of the button; tapping anywhere else closes it.
@@ -879,193 +986,168 @@ struct ReelPageView: View {
         Task { await app.postActions.setReaction(post, reaction: option.reaction) }
     }
 
-    /// Loading spinner while the first frame is coming, an error card with Retry when the item
-    /// fails, and a quiet note when this reel has no playable video (instead of a blank 0:00 page).
+    /// One honest status at a time, over the poster: processing,
+    /// unavailable, a failed stream with a retry that re-reads the
+    /// server first, buffering, loading, or the play glyph for a video
+    /// the person paused (or autoplay never started).
     @ViewBuilder private var playbackStatus: some View {
-        if reel.attachment == nil || !app.reels.capabilities.videoPlayback {
-            if isActive {
-                Label("Video isn't available", systemImage: "video.slash")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 36)
-                    .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.3))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(.top, controlsTopInset + 60)
-                    .allowsHitTesting(false)
-            }
-        } else if isActive, playback.state == .failed {
-            VStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle").font(.title2)
-                Text("Couldn't play this video").font(.subheadline.weight(.semibold))
-                Button("Try again") {
-                    playback.retry()
-                    HapticEngine.shared.play(.selection)
+        if isActive, !showsQuickMenu {
+            if !app.reels.capabilities.videoPlayback || reel.availability == .unavailable {
+                statusCard(symbol: "video.slash", title: "Video unavailable",
+                           message: "This reel has no playable video right now.",
+                           actionTitle: "Check again", identifier: "reels.unavailable") {
+                    Task { await checkReelAgain() }
                 }
-                .buttonStyle(.modulaPrimary)
-                .accessibilityIdentifier("reels.retry")
-            }
-            .foregroundStyle(.white)
-            .padding(20)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, tint: .black.opacity(0.35))
-        } else if isActive, playback.state == .playing, playback.duration == 0 {
-            ProgressView()
-                .tint(.white)
-                .controlSize(.large)
+            } else if reel.availability == .processing {
+                statusCard(symbol: "hourglass", title: "Processing video",
+                           message: "This reel will play here as soon as the server has finished it.",
+                           actionTitle: "Check again", identifier: "reels.processing") {
+                    Task { await checkReelAgain() }
+                }
+            } else if playback.state == .failed {
+                statusCard(symbol: "exclamationmark.triangle", title: "Couldn't play this video",
+                           message: playback.failure?.userMessage ?? "This video could not be played on this device.",
+                           actionTitle: "Try again", identifier: "reels.retry") {
+                    Task { await retryPlayback() }
+                }
+            } else if playback.state == .stalled {
+                HStack(spacing: 8) {
+                    ProgressView().tint(.white).controlSize(.small)
+                    Text("Buffering").font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.3))
+                .environment(\.colorScheme, .dark)
                 .allowsHitTesting(false)
-                .accessibilityLabel("Loading video")
+                .accessibilityLabel("Buffering video")
+                .accessibilityIdentifier("reels.buffering")
+            } else if playback.state == .preparing, playback.wantsPlayback {
+                ProgressView()
+                    .tint(.white)
+                    .controlSize(.large)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel("Loading video")
+            } else if playback.state == .paused || playback.state == .ready, !holdPaused, playbackAllowedHere {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 68, height: 68)
+                    .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.25), specular: true)
+                    .environment(\.colorScheme, .dark)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
+            }
         }
     }
 
+    private func statusCard(symbol: String, title: String, message: String,
+                            actionTitle: String, identifier: String,
+                            action: @escaping () -> Void) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol).font(.title2.weight(.semibold))
+            Text(title).font(.headline)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.78))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                HapticEngine.shared.play(.selection)
+                action()
+            } label: {
+                if isRefreshingReel {
+                    ProgressView().tint(.white).frame(minWidth: 110, minHeight: 44)
+                } else {
+                    Text(actionTitle).frame(minHeight: 44)
+                }
+            }
+            .buttonStyle(.modulaPrimary)
+            .disabled(isRefreshingReel)
+            .accessibilityIdentifier(identifier)
+        }
+        .foregroundStyle(.white)
+        .padding(22)
+        .frame(maxWidth: 320)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
+                     interactive: false, tint: .black.opacity(0.35), specular: true)
+        .environment(\.colorScheme, .dark)
+        .padding(.horizontal, 28)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// A retry asks the server what this reel is now, once, before any
+    /// player is rebuilt: a fresh URL or a processing status wins, and
+    /// only a reel the server no longer returns falls back to the
+    /// address already on screen.
+    private func retryPlayback() async {
+        guard !isRefreshingReel else { return }
+        isRefreshingReel = true
+        defer { isRefreshingReel = false }
+        if let fresh = await app.reels.refreshReel(id: reel.id) {
+            guard fresh.availability == .playable, let url = fresh.attachment?.playableURL else { return }
+            playback.retry(url: url, durationHint: fresh.media?.duration)
+        } else {
+            playback.retry()
+        }
+    }
+
+    private func checkReelAgain() async {
+        guard !isRefreshingReel else { return }
+        isRefreshingReel = true
+        defer { isRefreshingReel = false }
+        _ = await app.reels.refreshReel(id: reel.id)
+    }
+
+    /// Poster first, always: the real poster when the server sent one
+    /// (filled for a portrait reel, fitted over its own blurred backdrop
+    /// for an extreme ratio), the reel's colour when it did not. Never a
+    /// black page with a camera icon.
     private var poster: some View {
         ZStack {
-            Color(hex: reel.posterColor ?? "#111111")
-            if let caption = reel.caption {
-                Text(ModulaRichText.attributed(caption, revealSpoilers: false))
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(28)
-                    .opacity(reel.media?.url == nil ? 1 : 0)
+            LinearGradient(colors: [Color(hex: reel.posterColor ?? "#111111"), .black],
+                           startPoint: .top, endPoint: .bottom)
+            if let attachment = reel.attachment, let posterURL = attachment.bestPreviewURL {
+                ModulaRemoteImage(url: posterURL, cacheKey: "media:\(attachment.id):poster",
+                                  maximumPixelSize: 1200) { phase in
+                    if case .success(let image) = phase {
+                        if videoLayout == .fill {
+                            Image(uiImage: image).resizable().scaledToFill()
+                        } else {
+                            ZStack {
+                                Image(uiImage: image).resizable().scaledToFill()
+                                    .blur(radius: 36)
+                                    .overlay(Color.black.opacity(0.38))
+                                Image(uiImage: image).resizable().scaledToFit()
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .allowsHitTesting(false)
             }
         }
         .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 
     private var accessibilityLabel: String {
         var parts = [reel.creator.displayName]
         if let caption = reel.caption { parts.append(ModulaRichText.plainText(caption)) }
         if let duration = reel.durationLabel { parts.append(duration) }
-        parts.append(String(localized: "\(resolved.likeCount) likes"))
-        parts.append(String(localized: "\(resolved.replyCount) comments"))
+        switch reel.availability {
+        case .processing: parts.append("Video processing")
+        case .unavailable: parts.append("Video unavailable")
+        case .playable: break
+        }
+        if reel.postID != nil {
+            parts.append(String(localized: "\(resolved.likeCount) likes"))
+            parts.append(String(localized: "\(resolved.replyCount) comments"))
+        }
         return parts.joined(separator: ", ")
-    }
-}
-
-struct ReelOverlay: View {
-    let reel: SocialPost
-    var shareRoute: AppRoute
-    var onComment: () -> Void
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @State private var captionExpanded = false
-
-    var body: some View {
-        HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                creatorRow
-                if let caption = reel.text, !caption.isEmpty {
-                    captionView(caption)
-                }
-                commentPill
-            }
-            .padding(.leading, ModulaSpacing.md)
-            .padding(.bottom, 28)
-            Spacer(minLength: 8)
-            PostActionRail(
-                post: reel,
-                onLike: { Task { await app.postActions.toggleLike(reel) } },
-                onComment: onComment,
-                onSave: { Task { await app.postActions.toggleSave(reel) } },
-                onShare: {
-                    app.navigation.presented = .share(shareRoute)
-                },
-                glass: true
-            )
-            .padding(.trailing, 10)
-            .padding(.bottom, 36)
-        }
-    }
-
-    private var creatorRow: some View {
-        Button {
-            if let route = reel.author?.routeID {
-                app.navigation.push(.profile(route, .overview))
-                HapticEngine.shared.play(.navigation)
-            }
-        } label: {
-            HStack(spacing: 10) {
-                ModulaAvatar(initials: reel.author?.initials ?? "?", url: reel.author?.avatarURL, size: 38)
-                    .padding(ModulaSpacing.hairline)
-                    .background(
-                        Circle().stroke(
-                            AngularGradient(colors: [app.appearance.liveAccent, .white.opacity(0.9), app.appearance.liveAccent], center: .center),
-                            lineWidth: 2
-                        )
-                    )
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: ModulaSpacing.xxs) {
-                        Text(reel.author?.displayName ?? "Creator")
-                            .font(.headline)
-                            .lineLimit(1)
-                        if let author = reel.author, author.effectiveBadge.isVerified {
-                            VerificationBadgeView(badge: author.effectiveBadge, size: 12)
-                        }
-                        if let author = reel.author {
-                            ProfileBadgeBylineIcon(badges: author.badges, size: 12)
-                        }
-                    }
-                    if let handle = reel.author?.handle, !handle.isEmpty {
-                        Text("@\(handle)")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
-                            .lineLimit(1)
-                    }
-                }
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
-            }
-            .padding(.trailing, ModulaSpacing.sm)
-            .padding(ModulaSpacing.xxs)
-            .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.18))
-        }
-        .buttonStyle(.modulaPress)
-    }
-
-    private func captionView(_ caption: String) -> some View {
-        Button {
-            withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
-                captionExpanded.toggle()
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                Text(ModulaRichText.attributed(caption, revealSpoilers: false))
-                    .font(.subheadline)
-                    .foregroundStyle(.white)
-                    .lineLimit(captionExpanded ? 10 : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .multilineTextAlignment(.leading)
-                if caption.count > 90 {
-                    Text(captionExpanded ? "less" : "more")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-            }
-            .shadow(color: .black.opacity(0.5), radius: 4, y: 1)
-            .frame(maxWidth: 300, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(ModulaRichText.plainText(caption))
-        .accessibilityHint(captionExpanded ? "Collapses the caption" : "Expands the caption")
-    }
-
-    /// Slim "Add a comment…" strip, matching media post cards.
-    private var commentPill: some View {
-        Button(action: onComment) {
-            HStack(spacing: ModulaSpacing.xs) {
-                Image(systemName: "bubble.left")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(reel.replyCount > 0 ? "View \(ModulaCountFormat.compact(reel.replyCount) ?? "\(reel.replyCount)") comments" : "Add a comment…")
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(.white.opacity(0.88))
-            .padding(.horizontal, ModulaSpacing.sm)
-            .frame(height: 32)
-            .background(.white.opacity(0.12), in: Capsule())
-        }
-        .buttonStyle(.modulaPress)
-        .accessibilityIdentifier("reels.comment.prompt")
     }
 }
 
@@ -1283,7 +1365,8 @@ struct ReelProgressBar: View {
             )
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrubbing == nil)
         }
-        .frame(height: 22)
+        // A thin bar inside a 44pt scrub target.
+        .frame(height: 44)
         .accessibilityElement()
         .accessibilityLabel("Playback position")
         .accessibilityValue("\(Int((playback.progress * 100).rounded())) percent, \(Int((playback.buffered * 100).rounded())) percent loaded")
