@@ -786,12 +786,12 @@ final class CollectionsDraftsShareTests: XCTestCase {
     }
 
     func testMyIdentityIsRealOrNothing() {
-        XCTAssertFalse(SharePayload.route(.me).access.allowsLink)
+        XCTAssertFalse(SharePayload.route(.me(.overview)).access.allowsLink)
         XCTAssertFalse(SharePayload.from(.profile("me")).access.allowsLink)
         XCTAssertFalse(SharePayload.myIdentity(handle: "@me", displayName: nil, avatarURL: nil).access.allowsLink)
         XCTAssertFalse(SharePayload.myIdentity(handle: " ", displayName: nil, avatarURL: nil).access.allowsLink)
         let own = SharePayload.myIdentity(handle: "@andrei", displayName: "Andrei", avatarURL: nil)
-        XCTAssertEqual(SharePayload.route(.me, ownIdentity: own).canonicalURL.absoluteString,
+        XCTAssertEqual(SharePayload.route(.me(.overview), ownIdentity: own).canonicalURL.absoluteString,
                        "https://modula.digital/profile/andrei")
         XCTAssertEqual(SharePayload.from(.profile("me"), ownIdentity: own).title, "Andrei")
         let bad = SharePayload.from(.link("not a link"))
