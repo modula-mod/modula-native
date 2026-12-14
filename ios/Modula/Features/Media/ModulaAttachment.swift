@@ -278,6 +278,20 @@ struct ModulaRemoteImage<Content: View>: View {
         phase = .loading
         do {
             let client = app.client
+            // A local file (a staged chat photo, a decrypted attachment)
+            // is read and decoded directly: the authenticated pipeline
+            // is HTTPS-only, and its disk cache must never hold
+            // decrypted plaintext. Pixels only, in memory, for this view.
+            if url.isFileURL {
+                let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: url) }.value
+                try Task.checkCancellation()
+                guard let image = ModulaRemoteImageDecoder.downsample(data: data, maximumPixelSize: maximumPixelSize) else {
+                    phase = .failure("The image could not be decoded.")
+                    return
+                }
+                phase = .success(image)
+                return
+            }
             let data = try await ModulaRemoteImagePipeline.shared.data(for: cacheKey) {
                 try await client.mediaData(from: url)
             }
