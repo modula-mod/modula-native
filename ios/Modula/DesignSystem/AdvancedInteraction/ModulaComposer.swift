@@ -1412,7 +1412,18 @@ struct ModulaComposer: View {
                 ForEach(attachments) { attachment in
                     ZStack(alignment: .topTrailing) {
                         Group {
-                            if let url = attachment.thumbnailURL {
+                            if let url = attachment.thumbnailURL, url.isFileURL {
+                                // A staged local photo decodes from its file;
+                                // the animated remote cache would disk-cache
+                                // plaintext an encrypted chat has not sent yet.
+                                ModulaRemoteImage(url: url, cacheKey: "local:\(attachment.id)", maximumPixelSize: 256) { phase in
+                                    if case .success(let image) = phase {
+                                        Image(uiImage: image).resizable().scaledToFill()
+                                    } else {
+                                        Color.primary.opacity(0.06)
+                                    }
+                                }
+                            } else if let url = attachment.thumbnailURL {
                                 ModulaAnimatedRemoteImage(url: url)
                             } else {
                                 Image(systemName: attachment.systemImage).font(.title3).foregroundStyle(.secondary)

@@ -322,20 +322,25 @@ final class P14E2EETests: XCTestCase {
     }
 
     func testComposerNeverRoutesEncryptedWithoutARemote() async throws {
-        // Groups and participant-less chats can never route encrypted:
-        // enablement is a direct-chat-only signal, and callers pass a
-        // nil remote for anything that is not a direct chat.
+        // Corrected 2026-12-14: this test used to assert the bug. A
+        // chat treated as encrypted with no single remote — a group
+        // carrying an encryption record, a participant not loaded yet
+        // — is a blocked send, never a plain one.
         var encryptedCalls = 0
         var plaintextCalls = 0
         let router = E2EEComposerRouter(
             isEnabled: { _ in true },
             sendEncrypted: { _, _, _, _ in encryptedCalls += 1; return nil }
         )
-        let route = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: nil, disappearingSeconds: nil) {
-            plaintextCalls += 1
+        do {
+            _ = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: nil, disappearingSeconds: nil) {
+                plaintextCalls += 1
+            }
+            XCTFail("An encrypted chat with no remote must not send")
+        } catch {
+            XCTAssertEqual(error as? E2EECryptoError, .encryptedRouteUnavailable)
         }
-        XCTAssertEqual(route, .plaintext)
-        XCTAssertEqual(plaintextCalls, 1)
+        XCTAssertEqual(plaintextCalls, 0)
         XCTAssertEqual(encryptedCalls, 0)
     }
 

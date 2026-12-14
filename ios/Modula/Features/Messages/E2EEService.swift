@@ -326,7 +326,23 @@ final class E2EEService {
     /// so callers can key the local copy by it — the local-id to
     /// envelope-id mapping own-message edit/delete/report rely on.
     @discardableResult
-    func sendText(_ text: String, conversationID: String, remoteActorID: String, contentType: String = "message", targetEnvelopeID: String? = nil, disappearingSeconds: Int? = nil) async throws -> String? {
+    func sendText(_ text: String, conversationID: String, remoteActorID: String, contentType: String = "message", targetEnvelopeID: String? = nil, disappearingSeconds: Int? = nil, attachmentIDs: [String] = [], clientEnvelopeId: String? = nil) async throws -> String? {
+        let body = try await prepareText(
+            text, conversationID: conversationID, remoteActorID: remoteActorID,
+            contentType: contentType, targetEnvelopeID: targetEnvelopeID,
+            disappearingSeconds: disappearingSeconds, attachmentIDs: attachmentIDs,
+            clientEnvelopeId: clientEnvelopeId
+        )
+        return try await postEnvelope(conversationID: conversationID, body: body)
+    }
+
+    /// Encrypt once and hand back the exact wire body. A media retry
+    /// must post this body byte-identical: the ratchet has already
+    /// advanced, and the server's clientEnvelopeId idempotency returns
+    /// the existing envelope for the same payload but 409s a different
+    /// one under the same id — re-encrypting on retry would be exactly
+    /// that different payload.
+    func prepareText(_ text: String, conversationID: String, remoteActorID: String, contentType: String = "message", targetEnvelopeID: String? = nil, disappearingSeconds: Int? = nil, attachmentIDs: [String] = [], clientEnvelopeId: String? = nil) async throws -> [String: JSONValue] {
         // Audit R13: whether the session was already fully established
         // before this send decides whether the X3DH handshake values
         // ride on the envelope (see shouldAttachHandshake). Captured
@@ -365,9 +381,24 @@ final class E2EEService {
             }
         }
         if let targetEnvelopeID { body["targetEnvelopeId"] = .string(targetEnvelopeID) }
+        // Sealed-media envelopes (2026-12-14): the blob ids ride
+        // outside the ciphertext so the relay can ACL them to the
+        // recipient, and the client envelope id makes a retry the
+        // same logical send. Names, types, keys and the caption stay
+        // inside the ciphertext. Both keys are sent only when the
+        // caller has them, so text envelopes keep their exact shape
+        // against a server that knows neither field.
+        if !attachmentIDs.isEmpty {
+            body["attachmentIds"] = .array(attachmentIDs.prefix(4).map { .string($0) })
+        }
+        if let clientEnvelopeId { body["clientEnvelopeId"] = .string(clientEnvelopeId) }
         if let disappearingSeconds { body["disappearingSeconds"] = .number(Double(disappearingSeconds)) }
+        return body
+    }
+
+    func postEnvelope(conversationID: String, body: [String: JSONValue]) async throws -> String? {
         let response = try await client.authenticatedJSON("POST", path: "/v1/conversations/\(conversationID)/e2ee/envelopes", body: .object(body))
-        return response["envelopeId"]?.string
+        return response["envelopeId"]?.string ?? response["envelope"]?["id"]?.string ?? response["id"]?.string
     }
 
     /// Audit R13 disposition: the handshake transcript (initiator
