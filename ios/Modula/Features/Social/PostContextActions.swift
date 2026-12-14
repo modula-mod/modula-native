@@ -198,12 +198,17 @@ struct PostOptionsMenuContent: View {
             if capabilities.communityNotesCreate {
                 Button("Add a Community Note", systemImage: "megaphone") { onSelect("community-note") }
             }
-            Section {
-                Menu {
-                    Button("Report post", systemImage: "flag", role: .destructive) { onSelect("report") }
-                    Button("Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive) { onSelect("spam") }
-                } label: {
-                    Label("Report", systemImage: "flag")
+            // Reports ride the author endpoint, so a payload with no
+            // author gets no row the executor would silently drop
+            // (PR 758 re-review menu audit).
+            if post.author != nil {
+                Section {
+                    Menu {
+                        Button("Report post", systemImage: "flag", role: .destructive) { onSelect("report") }
+                        Button("Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive) { onSelect("spam") }
+                    } label: {
+                        Label("Report", systemImage: "flag")
+                    }
                 }
             }
         }
