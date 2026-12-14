@@ -200,6 +200,13 @@ enum AccountScopedDefaultsPurge {
         // key and request id for the departing identity). The downloaded
         // temporary files are swept in purge() below.
         "account.dataExport.pending.v1",
+        // Composer dock layouts (slice A): per-identity post/company
+        // favourites, hidden tools and layout version are the departing
+        // account's. The blob names its account, but account-keying is
+        // not a purge -- it goes here, on the switch itself, not whenever
+        // a composer next opens. ComposerDockStore is reset in memory
+        // first in AppEnvironment, so a later save cannot rewrite it.
+        "composer.dock.v1",
     ]
 
     // MARK: Prefix families (scanned via dictionaryRepresentation)
