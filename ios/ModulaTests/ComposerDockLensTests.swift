@@ -37,12 +37,12 @@ final class ComposerDockLensTests: XCTestCase {
         store.activate(accountID: "a1")
         let post = ComposerDockScope(accountID: "a1", actingActorID: nil, context: .post)
         let company = ComposerDockScope(accountID: "a1", actingActorID: "actor-co", context: .company)
-        let chat = ComposerDockScope(accountID: "a1", actingActorID: nil, context: .chat)
+        let otherIdentityPost = ComposerDockScope(accountID: "a1", actingActorID: "actor-co", context: .post)
         store.update(post) { $0.toggleFavourite("poll") }
         store.update(company) { $0.version = .v1 }
         XCTAssertEqual(store.prefs(for: post).favourites, ["poll"])
         XCTAssertEqual(store.prefs(for: company).version, .v1)
-        XCTAssertTrue(store.prefs(for: chat).favourites.isEmpty)
+        XCTAssertTrue(store.prefs(for: otherIdentityPost).favourites.isEmpty)
         // Reloaded from disk for the same account.
         XCTAssertEqual(ComposerDockStore(defaults: defaults).prefs(for: post).favourites, ["poll"])
         // A different account purges the blob whole; the old layouts
@@ -52,6 +52,38 @@ final class ComposerDockLensTests: XCTestCase {
         XCTAssertNil(defaults.data(forKey: ComposerDockStore.storageKey))
         store.activate(accountID: nil)
         XCTAssertTrue(store.entries.isEmpty)
+    }
+
+    func testCentralPurgeRemovesDockBlobOnTheSwitchItself() {
+        // The key is listed exactly once in the central purge, so an
+        // account switch removes the blob at once -- it never waits on
+        // disk until a composer next opens.
+        XCTAssertEqual(
+            AccountScopedDefaultsPurge.accountKeys.filter { $0 == ComposerDockStore.storageKey }.count, 1)
+        XCTAssertEqual(ComposerDockStore.storageKey, "composer.dock.v1")
+        let defaults = defaults()
+        let store = ComposerDockStore(defaults: defaults)
+        store.activate(accountID: "a1")
+        let post = ComposerDockScope(accountID: "a1", actingActorID: nil, context: .post)
+        store.update(post) { $0.toggleFavourite("poll") }
+        XCTAssertNotNil(defaults.data(forKey: ComposerDockStore.storageKey))
+        // In-memory reset first (AppEnvironment's order), then the
+        // central purge: nothing on disk, nothing held, and a later
+        // save under the next account cannot resurrect the old layouts.
+        store.resetForAccountChange()
+        AccountScopedDefaultsPurge.purge(
+            defaults: defaults, widgetDefaults: nil, diskDirectories: [],
+            temporaryDirectory: FileManager.default.temporaryDirectory,
+            spotlightPurge: {}, dimonWalletPurge: {})
+        XCTAssertNil(defaults.data(forKey: ComposerDockStore.storageKey))
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertNil(store.accountID)
+        store.activate(accountID: "a2")
+        store.update(ComposerDockScope(accountID: "a2", actingActorID: nil, context: .post)) {
+            $0.toggleFavourite("voice")
+        }
+        XCTAssertTrue(store.prefs(for: post).favourites.isEmpty)
+        XCTAssertEqual(store.entries.count, 1)
     }
 
     func testLensVerdictsFailClosedForCompanyFollower() {

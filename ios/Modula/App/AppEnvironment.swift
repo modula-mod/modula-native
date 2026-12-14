@@ -727,6 +727,10 @@ final class AppEnvironment {
         BoardCalendarModel.shared.resetForAccountChange()
         BoardMemoriesModel.shared.resetForAccountChange()
         BoardNowPlayingModel.shared.resetForAccountChange()
+        // Composer dock layouts: drop the departing account's in-memory
+        // copy before the purge removes composer.dock.v1, or the live
+        // singleton could rewrite the old layouts on its next save.
+        ComposerDockStore.shared.resetForAccountChange()
         AccountScopedDefaultsPurge.purge()
     }
 

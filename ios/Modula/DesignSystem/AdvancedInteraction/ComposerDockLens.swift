@@ -8,20 +8,24 @@ import SwiftUI
 // layout the composer shipped with and stays choosable forever; v2 is
 // the customisable dock (local favourites first, tools you hide stay
 // hidden). Layouts are kept per account, per identity and per context
-// (chat / post / company), on this device only. The whole blob names
-// its account: the first composer opened under a different account
-// deletes the previous account's layouts whole, so account-keying is
-// never a way for them to survive a switch. Nothing here is synced and
+// (post / company), on this device only. The chat tray is deliberately
+// NOT a dock context: it shipped with Round 26 pins first, then
+// most-used ordering, with badges (ComposerAttachUsage), and that live
+// behaviour stays exactly as shipped -- a static favourites list cannot
+// faithfully migrate a most-used ordering that keeps moving, so this
+// customisation lives only where it regresses nothing. The whole blob
+// names its account, and AccountScopedDefaultsPurge removes it (with the
+// in-memory store reset first) on every account change, so account-keying
+// is never a way for layouts to survive a switch. Nothing here is synced and
 // no tool is invented: callers pass only tools that really exist on
 // that surface right now (built-ins the capabilities allow, plus
 // verified installed Forge composer panels from the panel registry).
 
 enum ComposerDockContext: String, Codable, Hashable, Sendable, CaseIterable {
-    case chat, post, company
+    case post, company
 
     var title: String {
         switch self {
-        case .chat: "Chat"
         case .post: "Post"
         case .company: "Company"
         }
@@ -124,9 +128,19 @@ final class ComposerDockStore {
         }
     }
 
-    /// Call when a composer appears. A different (or no) account
-    /// purges the previous account's layouts from disk and memory;
-    /// they are never read for, or shown to, the next account.
+    /// Account change: drop the departing account's layouts in memory
+    /// first, so a later save cannot resurrect them after
+    /// AccountScopedDefaultsPurge removes the blob from disk.
+    func resetForAccountChange() {
+        defaults.removeObject(forKey: Self.storageKey)
+        entries = [:]
+        accountID = nil
+    }
+
+    /// Call when a composer appears. Defence in depth behind the
+    /// central purge: a different (or no) account still purges any
+    /// previous account's layouts from disk and memory, so they are
+    /// never read for, or shown to, the next account.
     func activate(accountID newAccountID: String?) {
         let next = (newAccountID?.isEmpty == false) ? newAccountID : nil
         guard next != accountID else { return }
@@ -530,15 +544,15 @@ struct ComposerDockCustomiseSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("Layout", selection: Binding(
-                        get: { prefs.version },
-                        set: { version in store.update(scope) { $0.version = version } }
-                    )) {
-                        ForEach(ComposerLayoutVersion.allCases, id: \.self) { version in
-                            Text(version.title).tag(version)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    ModulaSegmentedControl(
+                        segments: ComposerLayoutVersion.allCases.map { .init(id: $0, title: $0.title) },
+                        selection: Binding(
+                            get: { prefs.version },
+                            set: { version in store.update(scope) { $0.version = version } }
+                        ),
+                        accessibilityLabel: "Layout",
+                        identifier: { "compose.dock.version.\($0.rawValue)" }
+                    )
                     .accessibilityIdentifier("compose.dock.version")
                     Text(prefs.version.detail + " Saved on this device for this identity's \(scope.context.title.lowercased()) composer only. v1 stays available; security fixes apply to both.")
                         .font(.footnote).foregroundStyle(.secondary)
