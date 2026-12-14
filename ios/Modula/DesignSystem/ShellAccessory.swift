@@ -1821,7 +1821,7 @@ struct ShellAccessoryHost: View {
         }
         // Gesture Navigation System: every swipe has a VoiceOver / Switch Control equivalent here.
         .accessibilityAction(named: "Open profile") {
-            if app.navigation.spatialEnabled { app.navigation.spatial.openProfile(.me) } else { app.navigation.open(.me(.overview)) }
+            if app.navigation.spatialEnabled { app.navigation.spatial.openProfile(app.navigation.identityPanelTarget) } else { app.navigation.open(.me(.overview)) }
         }
         .accessibilityAction(named: "Open sidebar") { app.navigation.presentSidebar() }
         .accessibilityAction(named: "Command Centre") { PresentationCoordinator.present(.commandCenter, in: app.navigation) }

@@ -173,6 +173,8 @@ final class AppEnvironment {
         profileTabs = ProfileTabStore(client: client)
         identities = IdentityStore(client: client)
         actingActor = ActingActorStore(client: client)
+        let acting = actingActor
+        navigation.currentIdentityTarget = { acting.identityPanelTarget }
         companyPages = CompanyPagesStore(client: client)
         draftMedia = DraftMediaStore()
         drafts = DraftStore(client: client, mediaStore: draftMedia)

@@ -29,11 +29,29 @@ enum SpatialNavigationFeature {
 
 /// Whose profile the right-hand sheet shows.
 struct SpatialProfileTarget: Hashable, Sendable {
-    /// `nil` = the signed-in account (`.me`).
+    /// `nil` = the signed-in account (`.me`), unless
+    /// `actingUnavailable` says an acting identity exists whose handle
+    /// could not be resolved -- that panel says so, with a retry, and
+    /// never silently shows the main account instead.
     var userID: String?
     var section: ProfileSection = .overview
+    var actingUnavailable = false
 
     static let me = SpatialProfileTarget(userID: nil)
+    static let actingUnavailableTarget = SpatialProfileTarget(userID: nil, actingUnavailable: true)
+
+    /// Who the identity panel opens for the person themselves (Andrei,
+    /// 2026-12-14: "when acting with another identity it should open
+    /// the acting one"). No acting context is the primary identity;
+    /// an acting context is that identity by its own handle, whatever
+    /// its kind; an acting context with no resolvable handle is the
+    /// honest unavailable target, never `.me`.
+    static func current(actingActorID: String?, actingHandle: String?) -> SpatialProfileTarget {
+        guard let actingActorID, !actingActorID.isEmpty else { return .me }
+        guard let handle = actingHandle?.trimmingCharacters(in: .whitespaces),
+              !handle.isEmpty else { return .actingUnavailableTarget }
+        return SpatialProfileTarget(userID: handle)
+    }
 
     var route: AppRoute {
         if let userID { return .profile(userID, section) }

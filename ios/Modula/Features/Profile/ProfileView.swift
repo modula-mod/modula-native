@@ -32,6 +32,8 @@ struct ProfileView: View {
     @State private var showsModulaCode = false
     @State private var showsProfiles = false
     @State private var showsIdentities = false
+    /// The owned identity whose real management detail is up, if any.
+    @State private var managedIdentity: OwnedIdentity?
     @State private var showsTabEditor = false
     /// Custom profile tab selected in the shelf (DESIGN §10.4); nil means a
     /// built-in shelf is showing.
@@ -84,6 +86,11 @@ struct ProfileView: View {
         return raw
     }
 
+    /// The PRIMARY identity only, despite the old name: Saved, Drafts,
+    /// the creator dashboard, Edit Identity and every other account-
+    /// private surface key off this, and none of them may appear on an
+    /// acting or owned identity. Standing in general is
+    /// `relationship`, below.
     private var isOwnProfile: Bool {
         if identity == .me { return true }
         guard let profile else { return false }
@@ -91,6 +98,55 @@ struct ProfileView: View {
         if let accountID = app.auth.account?.accountId, profile.id == accountID { return true }
         guard let accountHandle, !accountHandle.isEmpty else { return false }
         return profile.handle.caseInsensitiveCompare(accountHandle) == .orderedSame
+    }
+
+    /// Who the signed-in person is to the identity on screen. Resolved
+    /// from the route handle even before the profile lands, so the
+    /// acting identity is never a stranger for a frame.
+    private var relationship: ProfileViewerRelationship {
+        ProfileViewerRelationship.resolve(
+            isPrimary: isOwnProfile,
+            actorID: profile?.actorID,
+            handle: profile?.handle ?? userID ?? "",
+            actingActorID: app.actingActor.actingActorId,
+            actingHandle: app.actingActor.actingHandle ?? app.actingActor.actingProfile?.handle,
+            owned: app.identities.secondaryIdentities.map { (actorID: $0.actorId, handle: $0.handle) },
+            pages: app.actingActor.pages.map { (actorID: $0.actorId, handle: $0.handle) })
+    }
+
+    private func relationship(to person: ModulaProfile) -> ProfileViewerRelationship {
+        let isPrimary = (app.auth.account?.accountId).map { person.id == $0 } ?? false
+            || (accountHandle.map { !$0.isEmpty && person.handle.caseInsensitiveCompare($0) == .orderedSame } ?? false)
+        return ProfileViewerRelationship.resolve(
+            isPrimary: isPrimary,
+            actorID: person.actorID,
+            handle: person.handle,
+            actingActorID: app.actingActor.actingActorId,
+            actingHandle: app.actingActor.actingHandle ?? app.actingActor.actingProfile?.handle,
+            owned: app.identities.secondaryIdentities.map { (actorID: $0.actorId, handle: $0.handle) },
+            pages: app.actingActor.pages.map { (actorID: $0.actorId, handle: $0.handle) })
+    }
+
+    /// The owned-identity record for this page, when the account owns
+    /// it: the one real management path (page fields, team, people,
+    /// ownership) a secondary identity has.
+    private var ownedIdentityRecord: OwnedIdentity? {
+        app.identities.secondaryIdentities.first { record in
+            if let actorID = profile?.actorID, !actorID.isEmpty { return record.actorId == actorID }
+            let handle = profile?.handle ?? userID ?? ""
+            return !handle.isEmpty && record.handle.caseInsensitiveCompare(handle) == .orderedSame
+        }
+    }
+
+    /// The actor id to act as, from the profile DTO or the lists that
+    /// proved the standing -- never invented.
+    private var managedActorID: String? {
+        if let actorID = profile?.actorID, !actorID.isEmpty { return actorID }
+        if let record = ownedIdentityRecord { return record.actorId }
+        let handle = profile?.handle ?? userID ?? ""
+        return app.actingActor.pages.first {
+            !handle.isEmpty && $0.handle.caseInsensitiveCompare(handle) == .orderedSame
+        }?.actorId
     }
 
     var body: some View {
@@ -234,6 +290,16 @@ struct ProfileView: View {
             }
             .modulaSheetStyle()
         }
+        .sheet(item: $managedIdentity) { record in
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        IdentityDetailView(identity: record)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(isPresented: $showsTabEditor) {
             ProfileTabsEditorView()
         }
@@ -346,7 +412,7 @@ struct ProfileView: View {
             // every frame: each write mutated the shared ProfileStore and
             // invalidated every view observing it.
             .onScrollPhaseChange { _, newPhase, context in
-                guard newPhase == .idle, let handle = profile?.handle ?? accountHandle else { return }
+                guard newPhase == .idle, let handle = profile?.handle else { return }
                 app.profile.rememberScroll(
                     identity: identity,
                     handleHint: handle,
@@ -445,15 +511,19 @@ struct ProfileView: View {
             if let profile {
                 ToolbarItem(placement: .topBarTrailing) {
                     ModulaHeaderActionGroup {
-                        if isOwnProfile {
+                        if relationship.isManaged {
                             Button {
                                 showsModulaCode = true
                                 HapticEngine.shared.play(.selection)
                             } label: {
                                 Image(systemName: "qrcode")
                             }
-                            .accessibilityLabel("My Modula Code")
+                            .accessibilityLabel(isOwnProfile ? "My Modula Code" : "Modula Code")
                             .accessibilityIdentifier("profile.qr.toolbar")
+                        }
+                        if isOwnProfile {
+                            // Edit is the primary's editor only; a managed
+                            // identity is managed from its own menu.
                             Button {
                                 openSection(.edit)
                                 HapticEngine.shared.play(.navigation)
@@ -469,7 +539,7 @@ struct ProfileView: View {
                         // ControlGroup: short labels over cover art were
                         // the low-contrast half of the fault.
                         Menu {
-                            let menu = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(isOwn: isOwnProfile), isOwn: isOwnProfile)
+                            let menu = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(relationship: relationship, canManageIdentity: ownedIdentityRecord != nil, canActAs: managedActorID != nil), isOwn: relationship.isManaged)
                             if !menu.row.isEmpty {
                                 Section {
                                     ForEach(menu.row) { action in
@@ -684,7 +754,7 @@ struct ProfileView: View {
         .task(id: profile.id) {
             CreatorImpressionTracker.shared.recordProfile(
                 profile.id,
-                isOwn: isOwnProfile,
+                isOwn: relationship.isManaged,
                 previewingAsVisitor: app.profile.visitorPreviewActive,
                 app: app
             )
@@ -840,7 +910,7 @@ struct ProfileView: View {
     private func hero(_ profile: ModulaProfile) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             heroMedia(profile)
-            ProfileIdentityBlock(profile: profile, showsFollowsYou: !isOwnProfile, part: .details)
+            ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .details)
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.leading, leadingInteractionInset)
                 .padding(.trailing, trailingInteractionInset)
@@ -903,7 +973,7 @@ struct ProfileView: View {
                 // driven by the scroll offset, so it behaves the same pushed or in the sheet.
                 .opacity(heroAvatarOpacity)
 
-                ProfileIdentityBlock(profile: profile, showsFollowsYou: !isOwnProfile, part: .name)
+                ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name)
                     .padding(.leading, ModulaLayout.contentInset + avatarSize + 12)
                     .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
                     .padding(.top, 8)
@@ -937,7 +1007,8 @@ struct ProfileView: View {
 
     private func heroActions(_ profile: ModulaProfile) -> some View {
         ProfileHeroActions(
-            isOwn: isOwnProfile,
+            // Managed identities get Share, never Follow / Message.
+            isOwn: relationship.isManaged,
             tint: heroTint,
             followTitle: profile.followState.title,
             isFollowing: profile.isFollowing,
@@ -991,7 +1062,7 @@ struct ProfileView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("profile.monetisation.dashboard")
-            } else if let status = monetisationStatus, status.canAcceptPayments {
+            } else if relationship.showsStrangerActions, let status = monetisationStatus, status.canAcceptPayments {
                 HStack(spacing: 10) {
                     if !status.tiers.isEmpty {
                         Button {
@@ -1115,7 +1186,7 @@ struct ProfileView: View {
     private func profileProgression(_ profile: ModulaProfile) -> ProfileProgression? { nil }
 
     private func mutualFollowers(_ profile: ModulaProfile) -> [ModulaProfile] {
-        guard !isOwnProfile, let accountHandle else { return [] }
+        guard relationship.showsStrangerActions, let accountHandle else { return [] }
         let mine = app.profile.session(for: .me, handleHint: accountHandle).following.items
         let theirs = session.followers.items
         guard !mine.isEmpty, !theirs.isEmpty else { return [] }
@@ -1134,7 +1205,7 @@ struct ProfileView: View {
 
     /// First page of my following + their followers → "Followed by …" (real data).
     private func loadMutuals(_ profile: ModulaProfile) async {
-        guard !isOwnProfile, app.auth.isSignedIn, let accountHandle else { return }
+        guard relationship.showsStrangerActions, app.auth.isSignedIn, let accountHandle else { return }
         await app.profile.loadFollowingIfNeeded(.me, handle: accountHandle)
         await app.profile.loadFollowersIfNeeded(identity, handle: profile.handle)
     }
@@ -1383,7 +1454,7 @@ struct ProfileView: View {
                     )
                     .padding(.vertical, 8)
                 } else {
-                    emptyPosts(isOwn: isOwnProfile, compact: true)
+                    emptyPosts(isOwn: relationship.isCurrentVoice, compact: true)
                 }
             } else if mediaOnly || postLayout.wrappedValue == .grid {
                 ProfilePostGrid(
@@ -1471,7 +1542,7 @@ struct ProfileView: View {
 
     @ViewBuilder
     private func primaryActions(_ profile: ModulaProfile) -> some View {
-        if !isOwnProfile {
+        if relationship.showsStrangerActions {
             ProfileToolActions(
                 followTitle: profile.followState.title,
                 isFollowing: profile.isFollowing,
@@ -1592,7 +1663,7 @@ struct ProfileView: View {
                 if case .loading = session.posts.loadState {
                     ProfilePostGridSkeleton()
                 } else {
-                    emptyPosts(isOwn: isOwnProfile, compact: true)
+                    emptyPosts(isOwn: relationship.isCurrentVoice, compact: true)
                 }
             } else if postLayout.wrappedValue == .grid {
                 ProfilePostGrid(
@@ -1670,7 +1741,7 @@ struct ProfileView: View {
                 openSection(.posts)
             }
             if posts.isEmpty {
-                emptyPosts(isOwn: isOwnProfile, compact: true)
+                emptyPosts(isOwn: relationship.isCurrentVoice, compact: true)
             } else {
                 ForEach(posts) { post in
                     postCard(post, compactAuthor: true)
@@ -1739,7 +1810,7 @@ struct ProfileView: View {
                     }
                     .padding(.top, 28)
                 case _ where items.isEmpty:
-                    emptyPosts(isOwn: isOwnProfile, compact: false)
+                    emptyPosts(isOwn: relationship.isCurrentVoice, compact: false)
                         .padding(.top, 20)
                 default:
                     ForEach(items) { post in
@@ -1947,7 +2018,7 @@ struct ProfileView: View {
         return VStack(alignment: .leading, spacing: 0) {
             sectionHero(profile)
             LazyVStack(alignment: .leading, spacing: 0) {
-                if !isOwnProfile, (accountHandle ?? "").isEmpty {
+                if relationship.showsStrangerActions, (accountHandle ?? "").isEmpty {
                     // No signed-in identity means no "people you follow" list
                     // to intersect; that is not an empty result.
                     ModulaEmptyState(
@@ -1970,8 +2041,8 @@ struct ProfileView: View {
                     if people.isEmpty, presentation == .complete {
                         ModulaEmptyState(
                             title: "No connections yet",
-                            message: isOwnProfile
-                                ? "When someone you follow follows you back, they’ll show up here."
+                            message: relationship.isManaged
+                                ? "When someone this identity follows follows it back, they’ll show up here."
                                 : "People you follow who also follow this identity will show up here.",
                             symbol: "person.2"
                         )
@@ -2013,13 +2084,13 @@ struct ProfileView: View {
     /// The two lists Connections intersects: your followers and following on
     /// your own identity; their followers and the people you follow on theirs.
     private var connectionSources: [ProfileCollectionState<ModulaProfile>] {
-        if isOwnProfile { return [session.followers, session.following] }
+        if relationship.isManaged { return [session.followers, session.following] }
         return [session.followers, app.profile.session(for: .me, handleHint: accountHandle).following]
     }
 
     private func refreshConnectionSources(_ profile: ModulaProfile) async {
         await app.profile.refreshFollowers(identity, handle: profile.handle)
-        if isOwnProfile {
+        if relationship.isManaged {
             await app.profile.refreshFollowing(identity, handle: profile.handle)
         } else if let accountHandle {
             await app.profile.refreshFollowing(.me, handle: accountHandle)
@@ -2029,7 +2100,7 @@ struct ProfileView: View {
     private func loadMoreConnectionSources(_ profile: ModulaProfile) async {
         // Each call no-ops when its list has no later page.
         await app.profile.loadMoreFollowers(identity, handle: profile.handle)
-        if isOwnProfile {
+        if relationship.isManaged {
             await app.profile.loadMoreFollowing(identity, handle: profile.handle)
         } else if let accountHandle {
             await app.profile.loadMoreFollowing(.me, handle: accountHandle)
@@ -2037,11 +2108,14 @@ struct ProfileView: View {
     }
 
     private func connectionPeople(_ profile: ModulaProfile) -> [ModulaProfile] {
-        if isOwnProfile {
+        if relationship.isManaged {
             let followed = Set(session.following.items.map { $0.handle.lowercased() })
             guard !followed.isEmpty else { return [] }
+            // Only the identity itself is filtered out: the main account
+            // can be a real connection of a company identity.
             return session.followers.items.filter {
-                followed.contains($0.handle.lowercased()) && !isSameAsViewer($0)
+                followed.contains($0.handle.lowercased())
+                    && $0.handle.caseInsensitiveCompare(profile.handle) != .orderedSame
             }
         }
         return mutualFollowers(profile)
@@ -2051,7 +2125,7 @@ struct ProfileView: View {
         VStack(alignment: .leading, spacing: 0) {
             heroMedia(profile)
             VStack(alignment: .leading, spacing: 16) {
-                ProfileIdentityBlock(profile: profile, showsFollowsYou: !isOwnProfile, part: .details)
+                ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .details)
                 ProfileActionsRow(
                     profile: profile,
                     selected: section,
@@ -2080,6 +2154,7 @@ struct ProfileView: View {
             post: resolved,
             showsCompactAuthor: compactAuthor,
             showsActionRail: post.hasMedia,
+            isOwnPost: relationship.isCurrentVoice,
             onOpenPost: {
                 app.navigation.open(.post(resolved.id, .root))
                 HapticEngine.shared.play(.navigation)
@@ -2265,6 +2340,14 @@ struct ProfileView: View {
         // Load the profile and the module catalogue concurrently: the profile used to
         // wait for the whole catalogue before its first request (slow first paint).
         let catalogueLoad = Task { await app.catalogue.load() }
+        // The standing facts (owned identities, pages) beside the
+        // profile, so an owned identity opened from a comment is
+        // recognised as managed rather than offered stranger actions.
+        let ownershipLoad = Task {
+            guard app.auth.isSignedIn else { return }
+            await app.identities.loadIfNeeded()
+            await app.actingActor.loadPagesIfNeeded()
+        }
         await app.profile.loadIfNeeded(
             identity,
             handleHint: userID,
@@ -2281,9 +2364,13 @@ struct ProfileView: View {
                 catalogue: app.catalogue.products
             )
         }
+        await ownershipLoad.value
+        // Only the loaded identity's own handle, ever: falling back to
+        // the main account's handle here loaded the main account's
+        // posts and people into another identity's session when its
+        // profile failed. A failed profile keeps its honest error and
+        // retry, and nothing else loads.
         guard let handle = app.profile.session(for: identity, handleHint: accountHandle).profile?.handle
-                ?? accountHandle
-                ?? userID
         else { return }
 
         let featured = app.profile.session(for: identity, handleHint: accountHandle).profile?.featuredModuleIds ?? []
@@ -2302,7 +2389,7 @@ struct ProfileView: View {
         case .following:
             await app.profile.loadFollowingIfNeeded(identity, handle: handle)
         case .connections:
-            if isOwnProfile {
+            if relationship.isManaged {
                 await app.profile.loadFollowersIfNeeded(identity, handle: handle)
                 await app.profile.loadFollowingIfNeeded(identity, handle: handle)
             } else if let profile {
@@ -2322,7 +2409,8 @@ struct ProfileView: View {
             accountHandle: accountHandle,
             catalogue: app.catalogue.products
         )
-        guard let handle = profile?.handle ?? accountHandle ?? userID else { return }
+        // The loaded identity's own handle only (see bootstrap).
+        guard let handle = profile?.handle else { return }
         switch section {
         case .posts:
             if !postsFresh {
@@ -2340,7 +2428,7 @@ struct ProfileView: View {
         case .following:
             await app.profile.refreshFollowing(identity, handle: handle)
         case .connections:
-            if isOwnProfile {
+            if relationship.isManaged {
                 await app.profile.refreshFollowers(identity, handle: handle)
                 await app.profile.refreshFollowing(identity, handle: handle)
             } else {
@@ -2372,12 +2460,11 @@ struct ProfileView: View {
     }
 
     private func isSameAsViewer(_ person: ModulaProfile) -> Bool {
-        guard let accountHandle else { return false }
-        return person.handle.caseInsensitiveCompare(accountHandle) == .orderedSame
+        relationship(to: person).isManaged
     }
 
     private func toggleFollow(_ person: ModulaProfile) async {
-        guard !followBusyIDs.contains(person.routeID) else { return }
+        guard !isSameAsViewer(person), !followBusyIDs.contains(person.routeID) else { return }
         followBusyIDs.insert(person.routeID)
         defer { followBusyIDs.remove(person.routeID) }
         HapticEngine.shared.play(.selection)
@@ -2396,6 +2483,7 @@ struct ProfileView: View {
     }
 
     private func toggleFollowPrimary(_ profile: ModulaProfile) async {
+        guard relationship.showsStrangerActions else { return }
         followBusy = true
         HapticEngine.shared.play(.lightImpact)
         defer { followBusy = false }
@@ -2460,6 +2548,7 @@ struct ProfileView: View {
     /// Message opens the 1:1 chat with this person (existing thread, else a starter addressed to them),
     /// never the inbox. Without chat, In-Mail compose opens already addressed to them.
     private func openMessaging(for profile: ModulaProfile) {
+        guard relationship.showsStrangerActions else { return }
         let person = profile.handle.isEmpty ? profile.id : profile.handle
         if app.messaging.capabilities.send {
             if let existing = app.messaging.directConversation(with: person) {
@@ -2548,13 +2637,27 @@ struct ProfileView: View {
         case "frames":
             showsFrames = true
             HapticEngine.shared.play(.selection)
+        case "manage-identity":
+            managedIdentity = ownedIdentityRecord
+            HapticEngine.shared.play(.navigation)
+        case "act-as":
+            if let actorID = managedActorID {
+                Task { await app.actingActor.setActingActor(actorId: actorID, handle: profile.handle) }
+            }
+            HapticEngine.shared.play(.selection)
+        case "act-as-yourself":
+            app.actingActor.setActingAsPrimary()
+            HapticEngine.shared.play(.selection)
         case "mute":
+            guard relationship.showsStrangerActions else { return }
             Task {
                 await app.profile.mute(identity: identity, handleHint: profile.handle)
             }
         case "block":
+            guard relationship.showsStrangerActions else { return }
             confirmsBlock = true
         case "report":
+            guard relationship.showsStrangerActions else { return }
             confirmsReport = true
         case "view-photo":
             openAvatarViewer(profile)

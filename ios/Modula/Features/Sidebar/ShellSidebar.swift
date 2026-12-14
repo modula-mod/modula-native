@@ -531,7 +531,9 @@ struct ShellSidebarView: View {
                     .foregroundStyle(.primary)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 40, height: 40)
-                    .modulaGlass(in: Circle(), interactive: true, specular: true)
+                    // Same rule as the close button beside it: interactive
+                    // glass balloons on press and can swallow the tap.
+                    .modulaGlass(in: Circle(), interactive: false, specular: true)
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }
