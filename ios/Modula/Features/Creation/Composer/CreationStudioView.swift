@@ -46,6 +46,9 @@ struct CreationStudioView: View {
     @StateObject private var photoLibrary = ModulaPhotoLibraryModel(includeVideos: true)
     @State private var showsFullCamera = false
     @State private var cameraLibraryItems: [PhotosPickerItem] = []
+    /// The composer's real height, so the docked library is measured
+    /// against the screen that is there, not a fixed slab.
+    @State private var composerHeight: CGFloat = 0
 
     init(route: ComposeRoute) {
         self.route = route
@@ -367,7 +370,7 @@ struct CreationStudioView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     threadRow(store)
 
-                    if store.draft.kind == .post, store.draft.text.isEmpty, store.draft.media.isEmpty, !store.kindUnavailable {
+                    if store.draft.kind == .post, store.draft.text.isEmpty, store.draft.media.isEmpty, !store.kindUnavailable, !mediaStage.isExpanded {
                         ComposerIdeaStarters { starter in
                             store.handlePaste(starter)
                             editorFocused = true
@@ -383,11 +386,6 @@ struct CreationStudioView: View {
                             onHashtag: store.applyHashtag
                         )
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                    }
-
-                    if mediaStage.isExpanded {
-                        mediaAttachStage(store, accent: accent)
-                        .modulaGlassID("compose.media.stage", in: glassMorph)
                     }
 
                     if store.draft.link == nil, let url = ComposerLinkDetector.firstURL(in: store.draft.text) {
@@ -631,12 +629,27 @@ struct CreationStudioView: View {
             accessoryBar(store)
                 .accessibilitySortPriority(40)
                 .modulaComposerMascot(.other, busy: store.draft.isPublishing, text: store.draft.text, attachmentCount: store.draft.media.count, slotted: true)
+            if mediaStage.isExpanded {
+                // Docked where the keyboard was (2026-12-14), exactly like
+                // the emoji panel and the chat tray: never a slab inside
+                // the scroll with a dead void under it. One of keyboard,
+                // library or media panel owns the space at a time; the
+                // draft and caret are untouched, and tapping the words
+                // brings the keyboard back.
+                mediaAttachStage(store, accent: accent)
+                    .modulaGlassID("compose.media.stage", in: glassMorph)
+                    .padding(.horizontal, ModulaSpacing.xs)
+                    .padding(.bottom, 6)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
             if mediaPanelActive {
                 composerMediaPanel(store)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
         .animation(stageMotion, value: editorFocused)
         .animation(stageMotion, value: mediaPanelActive)
+        .animation(stageMotion, value: mediaStage)
         .animation(stageMotion, value: recorder.isRecording)
         .sheet(item: Binding(get: { linkSheet.map { ComposerLinkSheetItem(mode: $0) } }, set: { linkSheet = $0?.mode })) { item in
             Group {
@@ -653,7 +666,12 @@ struct CreationStudioView: View {
             .modulaSheetStyle()
         }
         .onChange(of: editorFocused) { _, focused in
-            if focused { mediaPanelActive = false }
+            if focused {
+                mediaPanelActive = false
+                if mediaStage.isExpanded {
+                    withAnimation(stageMotion) { mediaStage = .collapsed }
+                }
+            }
         }
         .fullScreenCover(isPresented: $showsFullCamera) {
             StoryCaptureStage(
@@ -689,7 +707,7 @@ struct CreationStudioView: View {
             stage: $mediaStage,
             accent: accent,
             idPrefix: "compose.media",
-            height: 300,
+            height: ModulaPhotoGridLayout.dockedHeight(available: composerHeight),
             maxSelectionCount: store.capabilities.carouselPost
                 ? (store.capabilities.maxMediaCount ?? 10) : 1,
             matching: .images,
@@ -872,10 +890,16 @@ struct CreationStudioView: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 } else {
+                    // The real identity image (2026-12-14): the account
+                    // row carries no avatar, the own profile does — the
+                    // composer simply never asked it, so a person with a
+                    // photo still got initials. Initials stay only as
+                    // the honest fallback when there is no photo.
                     ModulaAvatar(
-                        initials: String((app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "M").prefix(2)).uppercased(),
+                        initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
+                        url: app.profile.ownProfile?.avatarURL,
                         size: 40,
-                        name: app.auth.account?.displayName
+                        name: app.profile.ownProfile?.displayName ?? app.auth.account?.displayName
                     )
                 }
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {

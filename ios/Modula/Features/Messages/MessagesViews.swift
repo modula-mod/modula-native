@@ -3958,16 +3958,25 @@ struct ConversationComposerDock: View {
     /// The chat attach tray: only options with a working chat path. Photos and
     /// Camera have no photo-send pipeline in chat (no picker, no upload+send);
     /// Poll, Location and File have no chat capability at all — they are left out
-    /// deliberately, so the tray never shows a dead tile.
+    /// deliberately, so the tray never shows a dead tile. Everything chat can
+    /// really do is here (2026-12-14): GIF, Sticker and Faces open the shared
+    /// panel on their tab, Link and Code finish inside the field at the caret
+    /// (the composer handles both itself while formatting is on), and Voice
+    /// note records when the capability is real.
     private var chatAttachmentOptions: [ModulaComposerAttachmentOption] {
         typealias O = ModulaComposerAttachmentOption
         var options = [
-            O(id: "gif", title: "GIF", systemImage: "play.square.stack.fill", tint: .purple),
-            O(id: "sticker", title: "Sticker", systemImage: "seal.fill", tint: .orange),
+            O(id: "gif", title: "GIF", systemImage: "play.square.stack", tint: .purple),
+            O(id: "sticker", title: "Sticker", systemImage: "seal", tint: .orange),
+            O(id: "faces", title: "Faces", systemImage: "textformat.abc.dottedunderline", tint: .teal),
         ]
         if app.messaging.capabilities.voiceNotes {
             options.append(O(id: "voice", title: "Voice note", systemImage: "waveform", tint: .red))
         }
+        options += [
+            O(id: "link", title: "Link", systemImage: "link", tint: .blue),
+            O(id: "code", title: "Code", systemImage: "chevron.left.forwardslash.chevron.right", tint: .gray),
+        ]
         return options
     }
 
@@ -3977,6 +3986,7 @@ struct ConversationComposerDock: View {
         switch option.id {
         case "gif": panelTabRequest = .gifs
         case "sticker": panelTabRequest = .stickers
+        case "faces": panelTabRequest = .kaomoji
         default: break
         }
     }
@@ -5846,8 +5856,11 @@ struct DirectMessageView: View {
     private var newChatAttachmentOptions: [ModulaComposerAttachmentOption] {
         typealias O = ModulaComposerAttachmentOption
         return [
-            O(id: "gif", title: "GIF", systemImage: "play.square.stack.fill", tint: .purple),
-            O(id: "sticker", title: "Sticker", systemImage: "seal.fill", tint: .orange),
+            O(id: "gif", title: "GIF", systemImage: "play.square.stack", tint: .purple),
+            O(id: "sticker", title: "Sticker", systemImage: "seal", tint: .orange),
+            O(id: "faces", title: "Faces", systemImage: "textformat.abc.dottedunderline", tint: .teal),
+            O(id: "link", title: "Link", systemImage: "link", tint: .blue),
+            O(id: "code", title: "Code", systemImage: "chevron.left.forwardslash.chevron.right", tint: .gray),
         ]
     }
 
@@ -5855,6 +5868,7 @@ struct DirectMessageView: View {
         switch option.id {
         case "gif": panelTabRequest = .gifs
         case "sticker": panelTabRequest = .stickers
+        case "faces": panelTabRequest = .kaomoji
         default: break
         }
     }
