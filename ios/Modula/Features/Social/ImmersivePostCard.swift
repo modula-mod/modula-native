@@ -204,7 +204,7 @@ struct ImmersivePostCard: View {
             .modulaGlassPresentation()
         }
         .fullScreenCover(item: $viewer) { item in
-            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText)) { viewer = nil }
+            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText), shareGate: .post(post.id)) { viewer = nil }
                 .environment(app)
                 .modulaZoomDestination(id: "viewer", namespace: viewerZoom, reduceMotion: calm)
         }
@@ -1121,7 +1121,7 @@ struct ImmersivePostCard: View {
         if let onContextAction { onContextAction(action); return }
         switch action.id {
         case "share": share()
-        case "copy-link": UIPasteboard.general.string = post.shareURL.absoluteString
+        case "copy-link": PostSharing.copyLink(post, app: app)
         case "save": onSave()
         case "save-collection": app.navigation.presented = .collectionPicker(postID: post.id)
         default: break
@@ -1275,7 +1275,7 @@ struct ImmersivePostCard: View {
                     if case .audio(let value)? = canonical.content.first {
                         ImmersiveMusicPlayer(attachment: value.attachment, onExpand: {
                             viewer = ImmersiveViewerItem(attachment: value.attachment, gallery: [])
-                        }, embedded: true)
+                        }, embedded: true, shareGate: .post(post.id))
                     } else if !canonical.content.isEmpty || canonical.context.module != nil {
                         PostCanonicalContent(
                             source: post,
@@ -1731,6 +1731,8 @@ struct ImmersiveMusicPlayer: View {
     let attachment: ModulaAttachment
     var onExpand: () -> Void
     var embedded = false
+    /// Where the audio came from, recorded with its download.
+    var shareGate: ShareGate = .blocked
     @State private var audio = ModulaAudioPlayerState()
     @State private var download = AttachmentDownloadModel()
     @Environment(AppEnvironment.self) private var app
@@ -1808,7 +1810,7 @@ struct ImmersiveMusicPlayer: View {
         )
         .onDisappear { audio.release() }
         .task(id: attachment.id) {
-            download.prepare(attachment, downloadsRemote: true, manager: app.attachmentDownloads)
+            download.prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: app.attachmentDownloads)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(attachment.accessibilityLabel)

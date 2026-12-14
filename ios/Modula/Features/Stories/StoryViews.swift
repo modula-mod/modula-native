@@ -901,7 +901,7 @@ struct StoryViewer: View {
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .fullScreenCover(item: $expandedVideo) { attachment in
-            AttachmentViewerRouter(attachment: attachment, onDismiss: { expandedVideo = nil })
+            AttachmentViewerRouter(attachment: attachment, shareGate: item?.audience == .everyone ? .established : .blocked, onDismiss: { expandedVideo = nil })
         }
         .confirmationDialog("Mute \(item?.author.displayName ?? "this person")?", isPresented: $confirmMute, titleVisibility: .visible) {
             Button("Mute", role: .destructive) {
@@ -1604,15 +1604,18 @@ struct StoryViewer: View {
     }
 
     private func copyLink(_ item: StoryItem) {
+        guard item.audience == .everyone else { share(item); return }
         UIPasteboard.general.url = ModulaShareLink.story(item.id)
         app.navigation.flash("Story link copied", symbol: "link")
         HapticEngine.shared.play(.confirmation)
     }
 
     private func share(_ item: StoryItem) {
-        app.navigation.presented = .universalShare(
-            .link(url: ModulaShareLink.story(item.id), title: "\(item.author.displayName)’s story")
-        )
+        app.navigation.presented = .universalShare(.content(.init(
+            kind: .story, title: "\(item.author.displayName)’s story",
+            subtitle: item.text, url: ModulaShareLink.story(item.id),
+            imageURL: item.media?.posterURL ?? (item.kind == .image ? item.media?.url : nil),
+            access: item.audience.shareAccess)))
         if !reduceMotion { HapticEngine.shared.play(.selection) }
     }
 

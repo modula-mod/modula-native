@@ -40,25 +40,127 @@ enum PostSharing {
         share(post, app: app, method: method())
     }
 
-    private static func share(_ post: SocialPost, app: AppEnvironment, method: Method) {
-        switch method {
-        case .copyLink:
+    // MARK: The one checked gate
+
+    /// The audience decision for a SERVER copy, pure so tests pin it.
+    /// Only an established public post is a link; followers and private
+    /// are known restrictions, unknown and a failed read establish
+    /// nothing at all.
+    static func access(serverPost: SocialPost?) -> ShareAccess {
+        switch serverPost?.visibility {
+        case .public: .link
+        case .followers:
+            .restricted("This post is for followers only, so Modula will not turn it into a link or a QR code.")
+        case .private:
+            .restricted("This post is private, so Modula will not turn it into a link or a QR code.")
+        case .unknown, nil:
+            .unavailable("Modula could not check who can see this post, so no link was made.")
+        }
+    }
+
+    /// Re-reads the post from the server and decides on that raw copy
+    /// alone. A locally cached visibility is never trusted for a copy,
+    /// a message, the system sheet or an export — and neither is the
+    /// merged store copy, which keeps a cached audience when the fresh
+    /// payload omits one.
+    static func checked(postID: String, app: AppEnvironment) async -> (post: SocialPost?, access: ShareAccess) {
+        let post = try? await app.postActions.loadServerPost(id: postID)
+        return (post, access(serverPost: post))
+    }
+
+    static func payload(for post: SocialPost) -> SharePayload {
+        .post(id: post.id, authorName: post.author?.displayName,
+              excerpt: post.text, hasMedia: !post.media.isEmpty)
+    }
+
+    static func presentSheet(postID: String, known: SocialPost? = nil, app: AppEnvironment) {
+        app.navigation.presented = .universalShare(
+            known.map(payload(for:)) ?? .post(id: postID, authorName: nil, excerpt: nil, hasMedia: false))
+    }
+
+    /// Runs `perform` with the SERVER post only when that copy is public.
+    /// Anything else opens the shared sheet, which re-checks and explains
+    /// in plain words; nothing is copied, sent or exported on the way.
+    static func ifPublic(postID: String, known: SocialPost? = nil, app: AppEnvironment,
+                         otherwise: (@MainActor (ShareAccess) -> Void)? = nil,
+                         perform: @escaping @MainActor (SocialPost) -> Void) {
+        Task { @MainActor in
+            let (post, access) = await checked(postID: postID, app: app)
+            guard access.allowsLink, let post else {
+                // A caller already inside a sheet or cover explains
+                // locally; the root presentation would be swallowed.
+                if let otherwise { otherwise(access) }
+                else { presentSheet(postID: postID, known: known, app: app) }
+                return
+            }
+            perform(post)
+        }
+    }
+
+    static func ifPublic(_ post: SocialPost, app: AppEnvironment,
+                         otherwise: (@MainActor (ShareAccess) -> Void)? = nil,
+                         perform: @escaping @MainActor (SocialPost) -> Void) {
+        ifPublic(postID: post.id, known: post, app: app, otherwise: otherwise, perform: perform)
+    }
+
+    /// A viewer gate: established content runs, a post attachment is
+    /// re-checked, blocked content was never offered an action.
+    static func run(_ gate: ShareGate, app: AppEnvironment,
+                    otherwise: (@MainActor (ShareAccess) -> Void)? = nil,
+                    perform: @escaping @MainActor () -> Void) {
+        switch gate {
+        case .established, .ownFile: perform()
+        case .post(let id): ifPublic(postID: id, app: app, otherwise: otherwise) { _ in perform() }
+        case .blocked: break
+        }
+    }
+
+    /// The shared-sheet payload that explains a refused gate locally.
+    static func explanation(for gate: ShareGate) -> SharePayload? {
+        if case .post(let id) = gate {
+            return .post(id: id, authorName: nil, excerpt: nil, hasMedia: true)
+        }
+        return nil
+    }
+
+    /// Copy Link, everywhere: checked first, confirmed only when copied.
+    static func copyLink(postID: String, known: SocialPost? = nil, app: AppEnvironment,
+                         confirmation: String = "Link copied") {
+        ifPublic(postID: postID, known: known, app: app) { post in
             UIPasteboard.general.string = post.shareURL.absoluteString
-            ModulaHapticTexture.play(.share)
-            app.navigation.flash("Link copied", symbol: "link")
-        case .systemSheet:
-            presentSystemSheet(items: [shareText(for: post)])
-            ModulaHapticTexture.play(.share)
+            HapticEngine.shared.play(.confirmation)
+            app.navigation.flash(confirmation, symbol: "link")
+        }
+    }
+
+    static func copyLink(_ post: SocialPost, app: AppEnvironment, confirmation: String = "Link copied") {
+        copyLink(postID: post.id, known: post, app: app, confirmation: confirmation)
+    }
+
+    private static func share(_ post: SocialPost, app: AppEnvironment, method: Method) {
+        // A preference never outranks an audience, and a cached public
+        // visibility is not an audience: a silent copy or the system
+        // sheet waits for the server copy, and the shared sheet checks
+        // for itself.
+        switch method {
         case .modulaSheet:
             ModulaHapticTexture.play(.share)
-            app.navigation.presented = .universalShare(.post(
-                id: post.id,
-                authorName: post.author?.displayName,
-                excerpt: post.text,
-                hasMedia: !post.media.isEmpty
-            ))
+            presentSheet(postID: post.id, known: post, app: app)
+            Task { await app.postActions.recordShare(post) }
+        case .copyLink:
+            ifPublic(post, app: app) { server in
+                UIPasteboard.general.string = server.shareURL.absoluteString
+                ModulaHapticTexture.play(.share)
+                app.navigation.flash("Link copied", symbol: "link")
+                Task { await app.postActions.recordShare(server) }
+            }
+        case .systemSheet:
+            ifPublic(post, app: app) { server in
+                presentSystemSheet(items: [shareText(for: server)])
+                ModulaHapticTexture.play(.share)
+                Task { await app.postActions.recordShare(server) }
+            }
         }
-        Task { await app.postActions.recordShare(post) }
     }
 
     /// Whether a system sheet could be presented right now. Callers whose
@@ -92,5 +194,17 @@ enum PostSharing {
         var top = window?.rootViewController
         while let presented = top?.presentedViewController { top = presented }
         return top
+    }
+}
+
+extension AppEnvironment {
+    /// The signed-in person as a share payload: the loaded identity when
+    /// there is one, otherwise the account handle, otherwise nothing.
+    var ownIdentitySharePayload: SharePayload {
+        let profile = profile.ownProfile
+        return .myIdentity(
+            handle: profile?.handle.isEmpty == false ? profile?.handle : auth.account?.primaryHandle,
+            displayName: profile?.displayName ?? auth.account?.displayName,
+            avatarURL: profile?.avatarURL)
     }
 }

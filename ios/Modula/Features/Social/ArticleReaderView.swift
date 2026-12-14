@@ -240,7 +240,7 @@ struct ArticleReaderView: View {
         }
         .sheet(isPresented: $showsShare) {
             Group {
-                ModulaSheet(sizing: .form) {
+                ModulaSheet(sizing: .content()) {
                     ArticleShareSheet(post: post, article: article) { copied in
                         if copied { model.copiedTick &+= 1 }
                         showsShare = false
@@ -502,8 +502,10 @@ struct ArticleReaderView: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             Button("Copy article link") {
-                UIPasteboard.general.string = post.shareURL.absoluteString
-                model.copiedTick &+= 1
+                PostSharing.ifPublic(post, app: app) { server in
+                    UIPasteboard.general.string = server.shareURL.absoluteString
+                    model.copiedTick &+= 1
+                }
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(app.appearance.liveAccent)
@@ -700,33 +702,31 @@ private struct ArticleShareSheet: View {
     let post: SocialPost
     let article: SocialArticle
     var onDone: (Bool) -> Void
+    @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ModulaSheetHeader("Share article", subtitle: article.title.isEmpty ? nil : ModulaRichText.plainText(article.title))
-            VStack(alignment: .leading, spacing: 4) {
-                ShareLink(item: post.shareURL) {
-                    Label("Share link", systemImage: "square.and.arrow.up")
-                }
-                .padding(.vertical, 8)
+        VStack(alignment: .leading, spacing: 4) {
+            ModulaShareSheet(payload: .post(
+                id: post.id, authorName: post.author?.displayName,
+                excerpt: article.title.isEmpty ? post.text : article.title,
+                hasMedia: !post.media.isEmpty))
+            if !article.plainText.isEmpty {
                 Button {
-                    UIPasteboard.general.string = post.shareURL.absoluteString
-                    onDone(true)
-                } label: {
-                    Label("Copy link", systemImage: "link")
-                }
-                .padding(.vertical, 8)
-                Button {
-                    UIPasteboard.general.string = article.plainText
-                    onDone(true)
+                    // Checked at the tap, against the server copy; a
+                    // cached public flag never exports the article.
+                    PostSharing.ifPublic(post, app: app, otherwise: { _ in }) { _ in
+                        UIPasteboard.general.string = article.plainText
+                        onDone(true)
+                    }
                 } label: {
                     Label("Copy article text", systemImage: "doc.on.doc")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
                 }
-                .padding(.vertical, 8)
-                .disabled(article.plainText.isEmpty)
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, ModulaSpacing.md)
-            .padding(.bottom, ModulaSpacing.lg)
         }
     }
 }

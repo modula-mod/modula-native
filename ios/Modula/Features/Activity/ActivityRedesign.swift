@@ -1010,10 +1010,19 @@ struct ActivityClusterFeed: View {
     @ViewBuilder private func contextMenu(_ cluster: ActivityCluster) -> some View {
         if !cluster.isRead { Button("Mark as Read", systemImage: "checkmark.circle") { onMarkRead(cluster.events) } }
         // Round 34: copy a mention / comment preview.
-        if let text = cluster.lead.preview?.text, !text.isEmpty {
+        if let text = cluster.lead.preview?.text, !text.isEmpty,
+           cluster.lead.subject?.kind != .comment {
             Button("Copy Text", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = text
-                HapticEngine.shared.play(.confirmation)
+                // A post preview inherits its post's audience.
+                if let subject = cluster.lead.subject, subject.kind == .post {
+                    PostSharing.ifPublic(postID: subject.id, app: app) { _ in
+                        UIPasteboard.general.string = text
+                        HapticEngine.shared.play(.confirmation)
+                    }
+                } else {
+                    UIPasteboard.general.string = text
+                    HapticEngine.shared.play(.confirmation)
+                }
             }
         }
         if let a = cluster.actors.first {

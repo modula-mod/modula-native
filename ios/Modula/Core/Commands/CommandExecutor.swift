@@ -14,6 +14,7 @@ enum CommandExecutor {
         _ command: ModulaCommand,
         navigation: NavigationCoordinator,
         signedIn: Bool,
+        ownIdentity: SharePayload? = nil,
         present: (AppPresentation) -> Void
     ) -> Outcome {
         switch command.availability {
@@ -24,12 +25,13 @@ enum CommandExecutor {
         case .developerOnly, .available, .requiresSignIn:
             break
         }
-        return perform(command.action, navigation: navigation, present: present)
+        return perform(command.action, navigation: navigation, ownIdentity: ownIdentity, present: present)
     }
 
     static func perform(
         _ action: CommandAction,
         navigation: NavigationCoordinator,
+        ownIdentity: SharePayload? = nil,
         present: (AppPresentation) -> Void
     ) -> Outcome {
         switch action {
@@ -47,7 +49,7 @@ enum CommandExecutor {
             navigation.openWhenPresentationClears(.search(.root(query)))
             return .executed
         case .shareStart(let ref):
-            present(.universalShare(SharePayload.from(ref)))
+            present(.universalShare(SharePayload.from(ref, ownIdentity: ownIdentity)))
             return .executed
         case .settingsOpen(let route):
             navigation.open(.settings(route))

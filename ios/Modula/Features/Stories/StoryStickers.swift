@@ -71,12 +71,28 @@ enum StoryAudience: String, Hashable, Sendable, CaseIterable {
     case everyone = "public"
     case followers = "followers"
     case closeFriends = "close"
+    /// Missing or unrecognised. Display stays neutral and sharing fails
+    /// closed; this is never a wire value anyone may publish.
+    case unknown = "unknown"
 
     init(parsing raw: String?) {
         switch (raw ?? "").lowercased() {
+        case "public": self = .everyone
         case "close", "close_friends", "closefriends", "close-friends": self = .closeFriends
         case "followers": self = .followers
-        default: self = .everyone
+        default: self = .unknown
+        }
+    }
+
+    /// The one story sharing decision: only an established public story
+    /// is a link, QR code, message or In-Mail.
+    var shareAccess: ShareAccess {
+        switch self {
+        case .everyone: .link
+        case .followers, .closeFriends:
+            .restricted("This story was shared with a smaller audience, so Modula will not turn it into a link or a QR code.")
+        case .unknown:
+            .unavailable("Modula could not check who can see this story, so no link was made.")
         }
     }
 
@@ -87,6 +103,7 @@ enum StoryAudience: String, Hashable, Sendable, CaseIterable {
         case .everyone: "Everyone"
         case .followers: "Followers"
         case .closeFriends: "Close Friends"
+        case .unknown: "Audience unknown"
         }
     }
 
@@ -95,6 +112,7 @@ enum StoryAudience: String, Hashable, Sendable, CaseIterable {
         case .everyone: "globe"
         case .followers: "person.2"
         case .closeFriends: "star.circle.fill"
+        case .unknown: "questionmark.circle"
         }
     }
 }

@@ -1,6 +1,17 @@
 import XCTest
 @testable import Modula
 
+/// A download that never leaves the device: writes known bytes to a
+/// temporary file, like the real downloader's result.
+private struct StubAttachmentDownloader: AttachmentRemoteDownloading {
+    func download(from url: URL) async throws -> URL {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stub-download-\(UUID().uuidString)")
+        try Data(repeating: 7, count: 64).write(to: destination)
+        return destination
+    }
+}
+
 /// Settings audit S11 race stub: the second `GET /v1/accounts/me` (the
 /// background launch check, or the earlier of two overlapping refreshes) is
 /// held open until the test releases or fails it, then answers with the
@@ -632,6 +643,111 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertEqual(index.list().map(\.filename), ["b.pdf"])
         XCTAssertEqual(try index.removeAll(), 1_024)
         XCTAssertTrue(index.list().isEmpty)
+    }
+
+    /// Downloads is not a detour around a post's audience: provenance
+    /// travels with the file, legacy files are blocked for export, a
+    /// conflict stays blocked, and the purge takes the index with it.
+    func testDownloadsProvenanceGatesExport() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("downloads-prov-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PrivateFileStore(domain: .attachmentDownloads, rootURL: root)
+        let index = DownloadedMediaIndex(store: store)
+        func item(_ name: String) -> DownloadedMedia? { index.list().first { $0.filename == name } }
+
+        // A legacy index, written before provenance existed, and a
+        // file with no entry at all: listed, viewable, never shared.
+        try store.saveData(Data(repeating: 1, count: 10), filename: "legacy.pdf")
+        try store.saveData(Data(#"{"legacy.pdf":{"title":"Old.pdf","kind":"pdf","savedAt":0}}"#.utf8),
+                           filename: DownloadedMediaIndex.indexFilename)
+        try store.saveData(Data(repeating: 2, count: 10), filename: "stray.docx")
+        XCTAssertEqual(item("legacy.pdf")?.title, "Old.pdf")
+        XCTAssertEqual(item("legacy.pdf")?.shareGate, .blocked)
+        XCTAssertEqual(item("legacy.pdf")?.availableMenuActions, [.delete])
+        XCTAssertEqual(item("stray.docx")?.shareGate, .blocked)
+
+        // Opening the legacy file from its post gives it that source,
+        // keeping its original saved date; the gate is the post's.
+        index.record(filename: "legacy.pdf", title: "Old.pdf", kind: "pdf", mimeType: "application/pdf",
+                     provenance: .post("p1"), at: Date(timeIntervalSince1970: 9_999))
+        XCTAssertEqual(item("legacy.pdf")?.shareGate, .post("p1"))
+        XCTAssertEqual(item("legacy.pdf")?.availableMenuActions, [.share, .delete])
+        XCTAssertNotEqual(item("legacy.pdf")?.savedAt, Date(timeIntervalSince1970: 9_999))
+
+        // The same source again changes nothing; a different one is a
+        // sticky conflict, blocked however often it is re-opened.
+        index.record(filename: "legacy.pdf", title: nil, kind: "pdf", mimeType: nil, provenance: .post("p1"))
+        XCTAssertEqual(item("legacy.pdf")?.shareGate, .post("p1"))
+        index.record(filename: "legacy.pdf", title: nil, kind: "pdf", mimeType: nil, provenance: .post("p2"))
+        XCTAssertEqual(item("legacy.pdf")?.provenance, .conflicting)
+        XCTAssertEqual(item("legacy.pdf")?.shareGate, .blocked)
+        index.record(filename: "legacy.pdf", title: nil, kind: "pdf", mimeType: nil, provenance: .post("p1"))
+        XCTAssertEqual(item("legacy.pdf")?.shareGate, .blocked, "a conflict is never quietly re-established")
+
+        // Own mail is the one recorded established source; a blocked,
+        // empty or merely established gate records nothing.
+        try store.saveData(Data(repeating: 3, count: 10), filename: "mail.pdf")
+        index.record(filename: "mail.pdf", title: "Mail.pdf", kind: "pdf", mimeType: nil, provenance: .ownFile)
+        XCTAssertEqual(item("mail.pdf")?.shareGate, .ownFile)
+        XCTAssertNil(DownloadProvenance(gate: .blocked))
+        XCTAssertNil(DownloadProvenance(gate: .established),
+                     "an everyone story was safe on that screen, not for ever")
+        XCTAssertNil(DownloadProvenance(gate: .post("  ")))
+        XCTAssertEqual(DownloadProvenance(gate: .post("p9")), .post("p9"))
+
+        // The account-change purge: files and index go together, so a
+        // later file under the same name inherits no source or title.
+        _ = try index.removeAll()
+        XCTAssertTrue(index.list().isEmpty)
+        try store.saveData(Data(repeating: 4, count: 10), filename: "mail.pdf")
+        XCTAssertEqual(item("mail.pdf")?.shareGate, .blocked)
+        XCTAssertNotEqual(item("mail.pdf")?.title, "Mail.pdf")
+    }
+
+    /// The manager itself records the source, on a fresh download and
+    /// on a cached legacy file alike.
+    func testDownloadManagerRecordsProvenance() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("downloads-mgr-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PrivateFileStore(domain: .attachmentDownloads, rootURL: root)
+        let manager = AttachmentDownloadManager(store: store, downloader: StubAttachmentDownloader())
+        let attachment = ModulaAttachment(
+            id: "att-1", kind: .pdf, remoteURL: URL(string: "https://modula.digital/f.pdf"),
+            mimeType: "application/pdf", filename: "Contract.pdf")
+        _ = try await manager.download(attachment, provenance: .post("p7"))
+        var listed = await manager.listDownloads()
+        XCTAssertEqual(listed.first?.shareGate, .post("p7"))
+        XCTAssertEqual(listed.first?.title, "Contract.pdf")
+
+        // A file already on disk with no entry: the cached read records
+        // the caller's source instead of leaving it unprovenanced.
+        let legacy = ModulaAttachment(
+            id: "att-2", kind: .pdf, remoteURL: URL(string: "https://modula.digital/g.pdf"),
+            mimeType: "application/pdf", filename: "Old.pdf")
+        try store.saveData(Data(repeating: 5, count: 10), filename: "att-2.pdf")
+        _ = await manager.cachedURL(for: legacy, provenance: .post("p8"))
+        listed = await manager.listDownloads()
+        XCTAssertEqual(listed.first { $0.filename == "att-2.pdf" }?.shareGate, .post("p8"))
+
+        // Removing an attachment removes its index entry too.
+        try await manager.remove(attachment)
+        listed = await manager.listDownloads()
+        XCTAssertNil(listed.first { $0.title == "Contract.pdf" })
+    }
+
+    func testLocalFilePreviewIsHonestAboutWhatItShows() {
+        func kind(_ name: String) -> ModulaLocalFilePreviewKind {
+            ModulaLocalFilePreviewKind.resolve(URL(fileURLWithPath: "/tmp/\(name)"))
+        }
+        XCTAssertEqual(kind("a.pdf"), .pdf)
+        XCTAssertEqual(kind("a.DOCX"), .document)
+        XCTAssertEqual(kind("a.txt"), .document)
+        XCTAssertEqual(kind("a.jpg"), .image)
+        XCTAssertEqual(kind("a.mov"), .video)
+        XCTAssertEqual(kind("a.m4a"), .audio)
+        XCTAssertEqual(kind("a.zip"), .unsupported)
+        XCTAssertEqual(kind("a.html"), .unsupported)
+        XCTAssertEqual(kind("a"), .unsupported)
     }
 
     // MARK: Registry honesty

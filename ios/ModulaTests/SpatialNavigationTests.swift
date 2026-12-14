@@ -629,6 +629,91 @@ final class SpatialSearchTests: XCTestCase {
                        64 * 24 / 852, accuracy: 0.001)
     }
 
+    func testTravellingSurfaceCrossesTheScreenOpaqueAndRounded() {
+        // Identity, 2026-12-13 22:24. A whole width out closed, exactly
+        // settled open, half way at half -- the surface itself travels,
+        // where the crossfade moved a half-transparent page 32 pt.
+        let width: CGFloat = 440
+        XCTAssertEqual(FullBodyPanelMath.surfaceOffset(progress: 0, edge: .trailing, container: width), width)
+        XCTAssertEqual(FullBodyPanelMath.surfaceOffset(progress: 1, edge: .trailing, container: width), 0)
+        XCTAssertEqual(FullBodyPanelMath.surfaceOffset(progress: 0.5, edge: .trailing, container: width), 220)
+        // Mirrored for the leading edge, the day the sidebar takes it.
+        XCTAssertEqual(FullBodyPanelMath.surfaceOffset(progress: 0, edge: .leading, container: width), -width)
+        XCTAssertEqual(FullBodyPanelMath.surfaceOffset(progress: 0.5, edge: .leading, container: width), -220)
+        // Overshoot never opens a gap at the surface's own edge, and a
+        // closing spring never throws it past a whole width.
+        XCTAssertEqual(FullBodyPanelMath.surfaceOffset(progress: 1.07, edge: .trailing, container: width), 0)
+        XCTAssertEqual(FullBodyPanelMath.surfaceOffset(progress: -0.2, edge: .trailing, container: width), width)
+        // No ghost text, by construction: opaque at every progress,
+        // where the filmed build ramped content and backdrop together.
+        for progress in [CGFloat(0), 0.25, 0.5, 0.75, 1, 1.07] {
+            XCTAssertEqual(FullBodyPanelMath.surfaceOpacity(progress: progress), 1)
+        }
+        // The finger hauls the surface its own width, one for one.
+        XCTAssertEqual(FullBodyPanelMath.surfaceInteractionDistance(container: width), width)
+        XCTAssertEqual(FullBodyPanelMath.surfaceInteractionDistance(container: 0), 1)
+    }
+
+    func testSurfaceCornersMeltToFullBleedOnlyAsItLands() {
+        // Full morph for almost the whole journey -- the corners Andrei
+        // asked for are plainly there mid-swipe, not a hint at the start.
+        XCTAssertEqual(FullBodyPanelMath.surfaceCornerRadius(progress: 0), 38)
+        XCTAssertEqual(FullBodyPanelMath.surfaceCornerRadius(progress: 0.5), 38)
+        XCTAssertEqual(FullBodyPanelMath.surfaceCornerRadius(progress: 0.78), 38)
+        XCTAssertEqual(FullBodyPanelMath.surfaceVerticalInset(progress: 0.5), 10)
+        // Settled is full bleed: no corner, no inset, no shadow.
+        XCTAssertEqual(FullBodyPanelMath.surfaceCornerRadius(progress: 1), 0)
+        XCTAssertEqual(FullBodyPanelMath.surfaceVerticalInset(progress: 1), 0)
+        XCTAssertEqual(FullBodyPanelMath.surfaceShadowOpacity(progress: 1), 0)
+        XCTAssertEqual(FullBodyPanelMath.surfaceCornerRadius(progress: 1.07), 0)
+        // The melt is continuous and monotonic, and already well under
+        // way a little before landing -- no pop at rest.
+        var previous = FullBodyPanelMath.surfaceCornerRadius(progress: 0.78)
+        for step in 79...100 {
+            let radius = FullBodyPanelMath.surfaceCornerRadius(progress: CGFloat(step) / 100)
+            XCTAssertLessThanOrEqual(radius, previous, "Corners only melt at \(step)")
+            XCTAssertLessThan(previous - radius, 4, "No kink at \(step)")
+            previous = radius
+        }
+        XCTAssertLessThan(FullBodyPanelMath.surfaceCornerRadius(progress: 0.92), 20)
+        // Dragged a little out of settled, the corners are already back.
+        XCTAssertGreaterThan(FullBodyPanelMath.surfaceCornerRadius(progress: 0.92), 8)
+        // Home frosts ahead of the surface and dims under its shadow.
+        XCTAssertEqual(FullBodyPanelMath.surfaceBackdropOpacity(progress: 0), 0)
+        XCTAssertEqual(FullBodyPanelMath.surfaceBackdropOpacity(progress: 0.5), 0.8, accuracy: 0.001)
+        XCTAssertEqual(FullBodyPanelMath.surfaceBackdropOpacity(progress: 1), 1)
+        XCTAssertEqual(FullBodyPanelMath.surfaceDimOpacity(progress: 0), 0)
+        XCTAssertEqual(FullBodyPanelMath.surfaceDimOpacity(progress: 1), 0.22, accuracy: 0.001)
+        XCTAssertGreaterThan(FullBodyPanelMath.surfaceShadowOpacity(progress: 0.5), 0)
+    }
+
+    func testTravellingDragCancelsAndReversesUnderTheFinger() {
+        // The same one progress, over the surface's width: summoned
+        // 228 pt left of 440 is half in, dragged back to the edge is
+        // honestly closed, and a settled page dragged 110 pt right is
+        // a quarter out with its edge exactly under the finger.
+        let width: CGFloat = 440
+        let distance = FullBodyPanelMath.surfaceInteractionDistance(container: width)
+        XCTAssertEqual(FullBodyPanelMath.summonProgress(translation: -228, distance: distance, edge: .trailing),
+                       0.5, accuracy: 0.001)
+        XCTAssertEqual(FullBodyPanelMath.summonProgress(translation: 0, distance: distance, edge: .trailing), 0)
+        let quarter = FullBodyPanelMath.dismissProgress(translation: 110, distance: distance, edge: .trailing)
+        XCTAssertEqual(quarter, 0.75)
+        XCTAssertEqual(FullBodyPanelMath.surfaceOffset(progress: quarter, edge: .trailing, container: width), 110)
+        // Let go gently a quarter out it comes back; past the shared
+        // distance rule, or flicked, it leaves. A short slow summon
+        // falls closed, a flicked one opens.
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: quarter, velocity: 0, edge: .trailing, startingOpen: true))
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.7, velocity: 0, edge: .trailing, startingOpen: true))
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.95, velocity: 900, edge: .trailing, startingOpen: true))
+        XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.15, velocity: 0, edge: .trailing, startingOpen: false))
+        XCTAssertTrue(FullBodyPanelMath.settlesOpen(progress: 0.05, velocity: -900, edge: .trailing, startingOpen: false))
+        // Menus are untouched: 64 pt of direction and a shared fade.
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0, edge: .leading), -64)
+        XCTAssertEqual(FullBodyPanelMath.contentOffset(progress: 0, edge: .bottom), 64)
+        XCTAssertEqual(FullBodyPanelMath.contentOpacity(progress: 0.5), 0.5)
+    }
+
     func testAFlickBeatsDistanceInBothDirections() {
         // Barely moved, flicked out: closed. Nearly out, flicked back: open.
         XCTAssertFalse(FullBodyPanelMath.settlesOpen(progress: 0.95, velocity: 900, edge: .bottom, startingOpen: true))
@@ -994,46 +1079,75 @@ final class NavigationArrivalTests: XCTestCase {
     }
 }
 
-/// Identity pull-to-refresh and sticky-header maths (Andrei's 2026-12-13
-/// video: ballooning cover, invisible spinner, a grey band flashing at
-/// the threshold, the handle ghosting through the sticky name).
+/// Identity pull-to-refresh and sticky-header maths (Andrei's
+/// 2026-12-13 22:24 video and words: the cover stretches up and morphs;
+/// the morning's bounded stretch left a dark band over a cover sliding
+/// down, and the build before that painted over the system spinner).
 final class ProfileScrollMathTests: XCTestCase {
-    func testCoverRestsUnstretchedAndPullStretchIsBounded() {
+    func testCoverStretchesTheWholePullSoNoBandCanOpen() {
         XCTAssertEqual(ProfileScrollMath.coverScale(pull: 0, coverHeight: 315, reduceMotion: false), 1)
-        XCTAssertEqual(ProfileScrollMath.refreshBand(pull: 0, reduceMotion: false), 0)
-        // 120 pt of pull stretches the cover 24 pt and reveals 96 pt of
-        // spinner band; the old one-for-one stretch revealed nothing.
-        XCTAssertEqual(ProfileScrollMath.coverStretch(pull: 120, reduceMotion: false), 24, accuracy: 0.001)
-        XCTAssertEqual(ProfileScrollMath.refreshBand(pull: 120, reduceMotion: false), 96, accuracy: 0.001)
-        // However hard the pull, stretch never reaches the rubber-band
-        // limit and the scale stays a slight zoom, not a balloon.
-        XCTAssertLessThan(ProfileScrollMath.coverStretch(pull: 10_000, reduceMotion: false),
-                          FullBodyPanelMath.rubberBandLimit)
-        XCTAssertLessThan(ProfileScrollMath.coverScale(pull: 10_000, coverHeight: 315, reduceMotion: false),
-                          (315 + FullBodyPanelMath.rubberBandLimit) / 315)
+        XCTAssertEqual(ProfileScrollMath.coverStretch(pull: 0, reduceMotion: false), 0)
+        // Every point of pull is a point of stretch: the cover's top
+        // stays on the top edge at the threshold and past it, so there
+        // is no band to flash grey and nothing re-anchors on release.
+        for pull in [CGFloat(1), 42, 84, 120, 200] {
+            XCTAssertEqual(ProfileScrollMath.coverStretch(pull: pull, reduceMotion: false), pull)
+            XCTAssertEqual(ProfileScrollMath.coverScale(pull: pull, coverHeight: 315, reduceMotion: false),
+                           (315 + pull) / 315, accuracy: 0.001)
+        }
         XCTAssertEqual(ProfileScrollMath.coverScale(pull: 120, coverHeight: 0, reduceMotion: false), 1)
         // Scrolled up is not a pull.
         XCTAssertEqual(ProfileScrollMath.coverScale(pull: -200, coverHeight: 315, reduceMotion: false), 1)
-        XCTAssertEqual(ProfileScrollMath.refreshBand(pull: -200, reduceMotion: false), 0)
+        XCTAssertEqual(ProfileScrollMath.coverStretch(pull: -200, reduceMotion: false), 0)
     }
 
-    func testRefreshBandGrowsContinuouslyWithNoThresholdJump() {
-        // The filmed band appeared a safe area tall in one frame at the
-        // trigger and snapped away. Here every point of finger reveals
-        // less than a point of band, at every pull, trigger included.
-        var previous = ProfileScrollMath.refreshBand(pull: 0, reduceMotion: false)
-        for pull in stride(from: CGFloat(1), through: 300, by: 1) {
-            let band = ProfileScrollMath.refreshBand(pull: pull, reduceMotion: false)
-            XCTAssertGreaterThan(band, previous, "Band grows at \(pull)")
-            XCTAssertLessThan(band - previous, 1, "No jump at \(pull)")
-            previous = band
+    func testMorphAnswersThePullAndStaysPhotographic() {
+        // Nothing at rest, the ring full at the threshold, the morph
+        // still answering a little past it and then done.
+        XCTAssertEqual(ProfileScrollMath.pullProgress(pull: 0), 0)
+        XCTAssertEqual(ProfileScrollMath.pullProgress(pull: 42), 0.5)
+        XCTAssertEqual(ProfileScrollMath.pullProgress(pull: 84), 1)
+        XCTAssertEqual(ProfileScrollMath.pullProgress(pull: 300), 1)
+        XCTAssertEqual(ProfileScrollMath.morphProgress(pull: 0, reduceMotion: false), 0)
+        XCTAssertLessThan(ProfileScrollMath.morphProgress(pull: 84, reduceMotion: false), 1)
+        XCTAssertEqual(ProfileScrollMath.morphProgress(pull: 140, reduceMotion: false), 1)
+        XCTAssertEqual(ProfileScrollMath.morphProgress(pull: 300, reduceMotion: false), 1)
+        // Bounded however hard the pull: a breath of colour, avatar and
+        // name up two and a half percent, never a filter or a balloon.
+        XCTAssertEqual(ProfileScrollMath.coverSaturation(pull: 0, reduceMotion: false), 1)
+        XCTAssertEqual(ProfileScrollMath.coverSaturation(pull: 10_000, reduceMotion: false), 1.14, accuracy: 0.001)
+        XCTAssertEqual(ProfileScrollMath.coverBrightness(pull: 10_000, reduceMotion: false), 0.04, accuracy: 0.001)
+        XCTAssertEqual(ProfileScrollMath.heroScale(pull: 0, reduceMotion: false), 1)
+        XCTAssertEqual(ProfileScrollMath.heroScale(pull: 10_000, reduceMotion: false), 1.025, accuracy: 0.001)
+        // Continuous: no frame of finger jumps the morph.
+        var previous = ProfileScrollMath.morphProgress(pull: 0, reduceMotion: false)
+        for pull in stride(from: CGFloat(1), through: 200, by: 1) {
+            let morph = ProfileScrollMath.morphProgress(pull: pull, reduceMotion: false)
+            XCTAssertGreaterThanOrEqual(morph, previous, "Morph grows at \(pull)")
+            XCTAssertLessThan(morph - previous, 0.02, "No jump at \(pull)")
+            previous = morph
         }
     }
 
-    func testReduceMotionNeverStretchesTheCover() {
+    func testArmedPullRefreshesAndACancelledOneDoesNot() {
+        XCTAssertTrue(ProfileScrollMath.shouldRefresh(armed: true, pull: 84))
+        // A little retreat after arming still refreshes.
+        XCTAssertTrue(ProfileScrollMath.shouldRefresh(armed: true, pull: 50))
+        // Most of the way back, or never armed: nothing happens.
+        XCTAssertFalse(ProfileScrollMath.shouldRefresh(armed: true, pull: 20))
+        XCTAssertFalse(ProfileScrollMath.shouldRefresh(armed: false, pull: 80))
+        XCTAssertFalse(ProfileScrollMath.shouldRefresh(armed: false, pull: 0))
+    }
+
+    func testReduceMotionNeverStretchesOrMorphsTheCover() {
         XCTAssertEqual(ProfileScrollMath.coverScale(pull: 200, coverHeight: 315, reduceMotion: true), 1)
         XCTAssertEqual(ProfileScrollMath.coverStretch(pull: 200, reduceMotion: true), 0)
-        XCTAssertEqual(ProfileScrollMath.refreshBand(pull: 200, reduceMotion: true), 200)
+        XCTAssertEqual(ProfileScrollMath.morphProgress(pull: 200, reduceMotion: true), 0)
+        XCTAssertEqual(ProfileScrollMath.coverSaturation(pull: 200, reduceMotion: true), 1)
+        XCTAssertEqual(ProfileScrollMath.heroScale(pull: 200, reduceMotion: true), 1)
+        // Refresh itself is not motion: the pull still arms and runs.
+        XCTAssertEqual(ProfileScrollMath.pullProgress(pull: 84), 1)
+        XCTAssertTrue(ProfileScrollMath.shouldRefresh(armed: true, pull: 84))
     }
 
     func testStickyHeaderBlurHoldsThroughTheWholeHeader() {

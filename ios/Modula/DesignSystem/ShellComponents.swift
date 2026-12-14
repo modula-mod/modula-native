@@ -1049,41 +1049,6 @@ struct Lab30CollectionsDeck: View {
     }
 }
 
-// MARK: 29) Glass share sheet
-struct Lab30GlassShareSheet: View {
-    var url: URL
-    var people: [Lab30PeekProfile]
-    var onSendTo: (Lab30PeekProfile) -> Void   // PLACEHOLDER: route to Messages when wired.
-    @State private var copied = false
-    var body: some View {
-        VStack(spacing: 18) {
-            ModulaSheetHandle(bottomPadding: 0)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ModulaSpacing.md) {
-                    ForEach(people) { p in
-                        Button { onSendTo(p) } label: { VStack { ModulaAvatar(initials: ModulaAvatar.initials(from: p.name), url: p.avatarURL, size: 56, name: p.name); Text(p.name).font(.caption).lineLimit(1) }.frame(width: 64) }
-                            .buttonStyle(.plain)
-                    }
-                }.padding(.horizontal, 20)
-            }
-            HStack(spacing: 14) {
-                shareButton(copied ? "Copied" : "Copy link", copied ? "checkmark" : "link") { UIPasteboard.general.url = url; if !copied { HapticEngine.shared.play(.success) }; copied = true; Lab30Sound.play(.success) }
-                ShareLink(item: url) { VStack(spacing: 6) { Image(systemName: "square.and.arrow.up").font(.title3).frame(width: 56, height: 56).modulaGlass(in: Circle()); Text("More").font(.caption) } }
-                    .buttonStyle(.plain)
-            }
-            .padding(.bottom, ModulaSpacing.sm)
-        }
-        .frame(maxWidth: .infinity)
-        .presentationBackground(.clear)
-        .background(Color.clear.modulaGlass(in: RoundedRectangle(cornerRadius: 32, style: .continuous), interactive: false).ignoresSafeArea())
-    }
-    private func shareButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) { Image(systemName: symbol).font(.title3).contentTransition(.symbolEffect(.replace)).frame(width: 56, height: 56).modulaGlass(in: Circle()); Text(title).font(.caption) }
-        }.buttonStyle(.plain)
-    }
-}
-
 // MARK: Widgets: app side writes a snapshot to the App Group the extension reads.
 enum Lab30WidgetSnapshot {
     static let appGroup = "group.digital.modula.app.native"   // Mac step: enable this App Group on both targets.

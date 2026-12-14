@@ -416,6 +416,20 @@ enum FullBodyPanelMath {
     static let maxContentBlur: CGFloat = 8
     /// Rubber band past the settled edge never gives more than this.
     static let rubberBandLimit: CGFloat = 48
+    /// A travelling surface's leading corners at full morph (Andrei,
+    /// 2026-12-13 22:24: "when opening the profile ( swipe right ) I want
+    /// to open nicely, some rounded corners, more nicer effect"). Close
+    /// to the phone's own corner, so the page reads as a second screen
+    /// sliding over the first, never as a card or a sheet detent.
+    static let surfaceCornerRadius: CGFloat = 38
+    /// How far a travelling surface pulls in from the top and bottom
+    /// while it is in flight, melting back to full bleed as it settles.
+    /// Clip only -- the page inside never re-lays itself out.
+    static let surfaceVerticalInset: CGFloat = 10
+    /// The last fraction of travel over which corners and inset melt
+    /// away. Short enough that the corners are plainly there for almost
+    /// the whole journey, long enough that they never pop off at rest.
+    static let surfaceMorphSpan: CGFloat = 0.22
 
     static func clamped(_ progress: CGFloat) -> CGFloat { min(max(progress, 0), 1) }
 
@@ -464,6 +478,84 @@ enum FullBodyPanelMath {
 
     static func contentBlurRadius(progress: CGFloat) -> CGFloat {
         maxContentBlur * (1 - clamped(progress))
+    }
+
+    // MARK: Travelling surface (identity)
+    //
+    // The frost-in-place crossfade above is right for menus -- the
+    // sidebar, Modules, Search -- where plain rows coming into focus
+    // over a blurred app is the reference Andrei pointed at. Filmed on
+    // identity (2026-12-13, build 11c2d52f) the same maths was a double
+    // exposure: a cover, a name and a grid of cards at half opacity,
+    // 32 pt from home, with Home's own text still sharp through them,
+    // because content opacity and backdrop opacity ramped together and
+    // the page painted no surface of its own. A page is not a menu. So
+    // a horizontal panel may instead travel as one opaque surface: the
+    // same one progress, the same drag, settle and cancel rules, but
+    // the surface itself crosses the screen with the finger, its
+    // leading corners rounded in flight and melting to full bleed as
+    // it lands, the app behind frosting and dimming in place. Content
+    // opacity is 1 at every progress, so ghost text is impossible by
+    // construction, not by tuning. Mirrored for the leading edge, so
+    // the sidebar can take it the day Andrei asks; today it keeps the
+    // blurry in-place treatment he asked for by name.
+
+    /// Finger distance for a travelling surface: its own width, so the
+    /// leading edge stays under the finger one for one, summon and
+    /// dismiss alike -- the interactive-pop feel, not a focus change
+    /// mapped over a shorter distance.
+    static func surfaceInteractionDistance(container: CGFloat) -> CGFloat {
+        max(container, 1)
+    }
+
+    /// Surface offset from settled, along the panel's axis: a whole
+    /// container out at 0, exactly settled at 1, and clamped there --
+    /// a spring's overshoot or a rubber-banded over-drag must never
+    /// pull the surface past settled and open a gap at its own edge.
+    static func surfaceOffset(progress: CGFloat, edge: FullBodyPanelEdge,
+                              container: CGFloat) -> CGFloat {
+        (1 - clamped(progress)) * max(container, 0) * edge.towardClosedSign
+    }
+
+    /// 1 in flight, 0 settled: how much of the corner-and-inset morph
+    /// is on. Full until the last `surfaceMorphSpan` of travel, then a
+    /// smoothstep to nothing, so the melt has no kink at either end.
+    static func surfaceMorph(progress: CGFloat) -> CGFloat {
+        let remaining = min(max((1 - clamped(progress)) / surfaceMorphSpan, 0), 1)
+        return remaining * remaining * (3 - 2 * remaining)
+    }
+
+    static func surfaceCornerRadius(progress: CGFloat) -> CGFloat {
+        surfaceCornerRadius * surfaceMorph(progress: progress)
+    }
+
+    static func surfaceVerticalInset(progress: CGFloat) -> CGFloat {
+        surfaceVerticalInset * surfaceMorph(progress: progress)
+    }
+
+    /// The travelling surface is opaque at every progress. Named, and
+    /// held by a test, because the filmed fault was exactly this number
+    /// ramping with the backdrop's.
+    static func surfaceOpacity(progress: CGFloat) -> Double { 1 }
+
+    /// Frost over the app behind a travelling surface: ahead of the
+    /// surface, so Home is already soft where it is still visible,
+    /// and full well before the surface lands.
+    static func surfaceBackdropOpacity(progress: CGFloat) -> Double {
+        Double(min(clamped(progress) * 1.6, 1))
+    }
+
+    /// Depth dim over that frost, so the surface's shadow has something
+    /// to fall on and an opaque Reduce Transparency backdrop still
+    /// reads as behind the page, not as the page.
+    static func surfaceDimOpacity(progress: CGFloat) -> Double {
+        0.22 * Double(clamped(progress))
+    }
+
+    /// Shadow strength follows the morph: a settled full-bleed page
+    /// casts nothing, a page in flight floats.
+    static func surfaceShadowOpacity(progress: CGFloat) -> Double {
+        0.35 * Double(surfaceMorph(progress: progress))
     }
 
     /// Resistance past the settled edge: the first points give almost

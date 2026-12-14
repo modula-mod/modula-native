@@ -36,6 +36,12 @@ struct MolibooGenesisDNAFigure: View {
     var outfit: ResidentOutfit = .bare
     /// A named rig expression clip for contact sheets / still surfaces.
     var expressionClip: String?
+    /// A whole still pose in the behaviour vocabulary (locomotion plus
+    /// expression, e.g. jump + laugh): mapped through the family's own
+    /// clip names below, so a wisp glides and never walks, and a clip
+    /// the rig does not carry is dropped by the evaluator, never faked.
+    var poseClips: [MolibooRigPlaying]?
+    var poseGaze: MolibooRigPoint?
     private var primary: Color { Color(genesisHex: dna.palettePrimary ?? "#8A6BE8") }
     private var secondary: Color { Color(genesisHex: dna.paletteSecondary ?? "#3A3FA8") }
     private var accent: Color { Color(genesisHex: dna.paletteAccent ?? "#FF8AC2") }
@@ -53,7 +59,7 @@ struct MolibooGenesisDNAFigure: View {
         // no TimelineView — and the plain DNA drawing only for a body
         // with no rig yet, never a substitute being.
         if let figure = AliveMolibooResidentFigure.resolve(dna: dna),
-           let identity = figure.style.identity, expressionClip == nil,
+           let identity = figure.style.identity, expressionClip == nil, poseClips == nil,
            let items = MolibooSpriteOutfit.resolve(outfit, family: identity.family) {
             // DNA v2 still figure is the same sprite as the stage, dressed
             // through the same no-drop gate; anything unresolvable falls
@@ -68,10 +74,13 @@ struct MolibooGenesisDNAFigure: View {
         } else if let figure = AliveMolibooResidentFigure.resolve(dna: dna) {
             Canvas { context, canvasSize in
                 let frame = MolibooRigEvaluator.evaluate(figure.rig, input: MolibooRigInput(
-                    playing: [MolibooRigPlaying(clip: "idle", time: 0)]
+                    playing: poseClips.map { pose in
+                        pose.map { MolibooRigPlaying(clip: figure.clipNames[$0.clip] ?? $0.clip,
+                                                     time: $0.time, weight: $0.weight) }
+                    } ?? [MolibooRigPlaying(clip: "idle", time: 0)]
                         + (expressionClip.map { [MolibooRigPlaying(clip: $0, time: 0.6)] }
                            ?? (smiling ? [] : [MolibooRigPlaying(clip: "shy", time: 0.6)])),
-                    personality: figure.personality.patch))
+                    personality: figure.personality.patch, gaze: poseGaze))
                 AliveMolibooRigRenderer.draw(rig: figure.rig, frame: frame, in: context,
                                              size: canvasSize, centreFraction: 0.5, facing: 1,
                                              style: figure.style, drawsGround: false,

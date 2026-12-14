@@ -224,26 +224,47 @@ struct ModulaCharacterLimitRing: View {
     }
 }
 
-/// Find 379: where the attachment tray opens. With the keyboard up it is
-/// a glass popover floating above the composer — the keyboard stays, the
-/// draft and caret stay, and because it is an overlay the transcript
-/// behind is not resized. With the keyboard down it keeps the docked
-/// tray in the keyboard's place, which hosts may expand a sheet for.
-/// The large emoji/GIF panel stays a keyboard replacement on purpose:
-/// it needs the height, and floating it would cover the whole thread.
-enum ComposerAttachPresentation: Equatable, Sendable {
-    case docked
-    case keyboardPopover
+/// Andrei, 2026-12-13, on the "+" tray rendering behind the keyboard:
+/// "Better turn off the keyboard." That retires Find 379's floating
+/// keyboard popover. One thing owns the space under the field at a time —
+/// the keyboard, the docked attach tray, or the emoji/GIF panel — and the
+/// tray is real layout under the field, never an overlay, so nothing can
+/// cover it and VoiceOver reads it where it sits. The draft is untouched
+/// and the rich editor keeps its last selection, so tapping the text
+/// brings the keyboard back at the same caret.
+struct ComposerDockState: Equatable, Sendable {
+    var focused = false
+    var attachTrayOpen = false
+    var mediaPanelOpen = false
 
-    static func resolve(keyboardUp: Bool) -> Self {
-        keyboardUp ? .keyboardPopover : .docked
+    /// A host sheet or dock is in use while any of the three is up; the
+    /// tray counts, or a comments sheet could unlock its compact detent
+    /// under a 214 pt tray.
+    var isComposing: Bool { focused || attachTrayOpen || mediaPanelOpen }
+
+    /// Mention and hashtag suggestions belong to typing. They step away
+    /// while a panel owns the dock instead of stacking above it; the
+    /// draft and its query are untouched, so they return with the field.
+    var showsSuggestions: Bool { !attachTrayOpen && !mediaPanelOpen }
+
+    /// "+" behaves exactly like the emoji button: opening turns the
+    /// keyboard off and clears the media panel first. Closing the tray
+    /// only closes the tray — the keyboard stays down until the person
+    /// taps the text, which is the predictable way back.
+    func togglingAttachTray() -> Self {
+        if attachTrayOpen {
+            var next = self
+            next.attachTrayOpen = false
+            return next
+        }
+        return Self(focused: false, attachTrayOpen: true, mediaPanelOpen: false)
     }
 
-    /// Options that finish inside the field keep the keyboard; anything
-    /// that leaves it (a picker, the camera, a voice recording) resigns
-    /// first, exactly as the docked tray always did.
-    static func optionKeepsKeyboard(id: String, showsFormatting: Bool) -> Bool {
-        showsFormatting && (id == "link" || id == "code")
+    /// A media panel a host asks for (chat's GIF chip, a tray GIF or
+    /// sticker tile) gets the same rule as the emoji button, wherever
+    /// the request came from.
+    func openingMediaPanel() -> Self {
+        Self(focused: false, attachTrayOpen: false, mediaPanelOpen: true)
     }
 }
 
@@ -323,8 +344,6 @@ struct ModulaComposer: View {
         nonmutating set { if usesEditorField { richFocused = newValue } else { plainFocused = newValue } }
     }
     @State private var attachMenuOpen = false
-    /// Find 379: decided when the tray opens, from the keyboard as it is then.
-    @State private var attachPresentation: ComposerAttachPresentation = .docked
     @StateObject private var dictation = NodusDictation()
     @StateObject private var recorder = ModulaVoiceRecorder()
     @State private var micPressStart: Date?
@@ -359,6 +378,25 @@ struct ModulaComposer: View {
 
     private var state: ModulaComposerState {
         ModulaComposerState(text: text, isEnabled: enabled, isSending: sending, attachments: attachments, characterLimit: characterLimit, hasSendableStagedContent: hasSendableStagedContent)
+    }
+
+    private var dockState: ComposerDockState {
+        ComposerDockState(focused: focused,
+                          attachTrayOpen: attachMenuOpen,
+                          mediaPanelOpen: mediaPanelActive?.wrappedValue == true)
+    }
+
+    /// All three in one action, so the dock never renders a frame with
+    /// the keyboard and a panel up together.
+    private func apply(_ next: ComposerDockState) {
+        // Changed values only: a host media binding may have side effects
+        // on a write (comments reset the panel tab), and rewriting the
+        // same value must never trigger them.
+        if attachMenuOpen != next.attachTrayOpen { attachMenuOpen = next.attachTrayOpen }
+        if mediaPanelActive?.wrappedValue != next.mediaPanelOpen {
+            mediaPanelActive?.wrappedValue = next.mediaPanelOpen
+        }
+        if focused != next.focused { focused = next.focused }
     }
 
     private var showsMic: Bool {
@@ -507,11 +545,19 @@ struct ModulaComposer: View {
                 mediaPanelActive?.wrappedValue = false
             } else if wasFocused {
                 // Keyboard went down after it was up. A failed focus before the field exists stays expanded.
+                // Losing focus never closes the tray or the panel: turning
+                // the keyboard off is how each of them opens.
                 holdExpanded = false
-                // Find 379: the popover floats over the keyboard; with no
-                // keyboard under it, it goes too rather than stranding.
-                if attachPresentation == .keyboardPopover { attachMenuOpen = false }
             }
+        }
+        .onChange(of: mediaPanelActive?.wrappedValue) { _, open in
+            // A panel a host opened from outside the composer (chat's GIF
+            // chip) turns the keyboard off and clears the tray here too,
+            // so no caller can stack it behind or under either.
+            guard open == true else { return }
+            if dictation.isListening || dictation.isPending { dictation.finish() }
+            guard focused || attachMenuOpen else { return }
+            apply(dockState.openingMediaPanel())
         }
         .onChange(of: externalFocus?.wrappedValue) { _, value in
             guard let value else { return }
@@ -564,8 +610,8 @@ struct ModulaComposer: View {
 
     private var dockedComposer: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                if !mentionSuggestions.isEmpty { mentionList }
-                if !hashtagSuggestions.isEmpty { hashtagList }
+                if dockState.showsSuggestions, !mentionSuggestions.isEmpty { mentionList }
+                if dockState.showsSuggestions, !hashtagSuggestions.isEmpty { hashtagList }
                 // The formatting bar lives inside the field card (see `fieldPill`), so the
                 // composer is one compact stack with no separate glass strip.
                 if let reply { replyPreview(reply) }
@@ -606,23 +652,15 @@ struct ModulaComposer: View {
                 // recording happens inside it too, so the held mic keeps its identity (and its
                 // gesture) and no separate glass circles melt into blobs.
                 fieldPill
-                // Keyboard down, the "+" tray opens under the field, in the keyboard's
-                // place (iMessage app drawer). Gap > the glass group's 10 pt merge
-                // distance, so it never fuses with the pill.
-                if attachMenuOpen && attachPresentation == .docked && !attachmentOptions.isEmpty {
+                // The "+" tray always opens here, under the field in the
+                // keyboard's place (iMessage app drawer), because opening
+                // it turned the keyboard off. Real layout, not an overlay:
+                // nothing covers it and VoiceOver reaches it after the
+                // field. Gap > the glass group's 10 pt merge distance, so
+                // it never fuses with the pill.
+                if attachMenuOpen && !attachmentOptions.isEmpty {
                     attachMenu.padding(.top, 6)
                 }
-        }
-        // Find 379: keyboard up, the same tray floats above the composer
-        // as an overlay, so no layout behind it moves and focus is kept.
-        // Reduce Transparency already makes the tray solid (see attachMenu).
-        .overlay(alignment: .top) {
-            if attachMenuOpen && attachPresentation == .keyboardPopover && !attachmentOptions.isEmpty {
-                attachMenu
-                    .frame(maxWidth: .infinity)
-                    .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
-                    .alignmentGuide(.top) { $0[.bottom] + 8 }
-            }
         }
         .task(id: holdExpanded) {
             guard collapsesWhenUnfocused, holdExpanded, !focused else { return }
@@ -1075,20 +1113,20 @@ struct ModulaComposer: View {
         }
     }
 
-    /// Find 379: one route for both "+" buttons. Opening over a live
-    /// keyboard never resigns it; opening docked behaves as before.
+    /// One route for both "+" buttons, and the emoji button's rule:
+    /// opening turns the keyboard off and clears the media panel, so the
+    /// tray docks in the keyboard's place instead of behind it.
     private func toggleAttachMenu() {
         guard !attachmentOptions.isEmpty else {
             onAttachment?()
             return
         }
-        if attachMenuOpen {
-            attachMenuOpen = false
-            return
+        if !attachMenuOpen, dictation.isListening || dictation.isPending {
+            // The tray is not a place to keep dictating into. finish(),
+            // not stop(), so the last spoken word still lands.
+            dictation.finish()
         }
-        attachPresentation = ComposerAttachPresentation.resolve(keyboardUp: focused)
-        mediaPanelActive?.wrappedValue = false
-        attachMenuOpen = true
+        apply(dockState.togglingAttachTray())
     }
 
     /// Options the composer handles itself (no host round-trip).
@@ -1097,12 +1135,10 @@ struct ModulaComposer: View {
         guard option.unavailableReason == nil else { return }
         ComposerAttachUsage.shared.record(option.id)
         attachMenuOpen = false
-        // Find 379: browsing attachments kept the keyboard; leaving the
-        // field for a picker, camera or recording still resigns it first.
-        if attachPresentation == .keyboardPopover,
-           !ComposerAttachPresentation.optionKeepsKeyboard(id: option.id, showsFormatting: showsFormatting) {
-            focused = false
-        }
+        // The keyboard is already down: opening the tray turned it off.
+        // Link and code finish inside the field, so they refocus it below
+        // at the caret the editor kept; pickers, the camera and a voice
+        // recording simply proceed with no keyboard in their way.
         HapticEngine.shared.play(.selection)
         switch option.id {
         case "link" where showsFormatting:

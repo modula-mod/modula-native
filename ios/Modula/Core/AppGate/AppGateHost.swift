@@ -97,7 +97,7 @@ struct AppGateHost: View {
                         // Shared-sheet step 3 (F1): same .form wrap as the
                         // production share hosts, so the harness shows the
                         // real half-height sheet.
-                        ModulaSheet(sizing: .form) { ModulaShareSheet(payload: payload) }
+                        ModulaSheet(sizing: .content()) { ModulaShareSheet(payload: payload) }
                     }
                     .modulaSheetStyle()
                 }

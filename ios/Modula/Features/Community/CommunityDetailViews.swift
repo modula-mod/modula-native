@@ -296,7 +296,10 @@ struct CommunityEventView: View {
                 HStack(spacing: 10) {
                     responseButton("Going", response: .going, event: event)
                     responseButton("Interested", response: .interested, event: event)
-                    ShareLink(item: event.location.onlineURL?.absoluteString ?? "\(event.title) — \(event.startsAt.formatted(date: .abbreviated, time: .shortened))") {
+                    Button {
+                        app.navigation.presented = .universalShare(.event(
+                            title: event.title, subtitle: event.startsAt.formatted(date: .abbreviated, time: .shortened)))
+                    } label: {
                         Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
