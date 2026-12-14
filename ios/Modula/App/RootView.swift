@@ -333,7 +333,7 @@ struct RootView: View {
                     }
                 } else if tab == .profile, navigation.spatialEnabled {
                     // Profile is a sheet from the right over the current tab, not a tab swap.
-                    navigation.spatial.openProfile(.me)
+                    navigation.spatial.openProfile(navigation.identityPanelTarget)
                     HapticEngine.shared.play(.contextOpen)
                 } else {
                     navigation.selectedTab = tab

@@ -20,6 +20,22 @@ final class Round22Tests: XCTestCase {
         XCTAssertNil(close.identifier, "no generic identifier shadows a caller's own")
     }
 
+    func testCloseButtonNeverBalloonsAndKeepsAFingerSizedTarget() {
+        // 2026-12-14 phone video: interactive glass ballooned the
+        // sidebar X on press and swallowed taps. The glass is static,
+        // the only press motion is a small shrink, and Reduce Motion
+        // removes even that.
+        XCTAssertFalse(ModulaCloseButtonMetrics.glassIsInteractive)
+        XCTAssertEqual(ModulaCloseButtonMetrics.scale(isPressed: false, reduceMotion: false), 1)
+        XCTAssertLessThan(ModulaCloseButtonMetrics.scale(isPressed: true, reduceMotion: false), 1)
+        XCTAssertGreaterThan(ModulaCloseButtonMetrics.scale(isPressed: true, reduceMotion: false), 0.9,
+                             "Subtle, not a collapse")
+        XCTAssertEqual(ModulaCloseButtonMetrics.scale(isPressed: true, reduceMotion: true), 1)
+        XCTAssertEqual(ModulaCloseButtonMetrics.hitTarget(visualSize: 28), 44)
+        XCTAssertEqual(ModulaCloseButtonMetrics.hitTarget(visualSize: 44), 44)
+        XCTAssertEqual(ModulaCloseButtonMetrics.hitTarget(visualSize: 46), 46)
+    }
+
     func testClearFieldButtonRunsItsAction() {
         var cleared = false
         let button = ModulaClearFieldButton(isVisible: true, identifier: "x") { cleared = true }
