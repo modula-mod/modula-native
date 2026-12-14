@@ -5420,7 +5420,7 @@ final class MessagingV3ContractTests: XCTestCase {
         XCTAssertNil(MessagingPayloadDecoder.capabilitiesV3(from: try decode(#"{"groups":true}"#)))
     }
 
-    func testCapabilitiesV3ForcesPhotoVideoOffAndKeepsV2Flags() throws {
+    func testCapabilitiesV3ReadsPhotoVideoAndKeepsV2Flags() throws {
         let json = """
         {"version":3,"groups":true,"maxGroupMembers":32,"mentions":true,"voiceNotes":true,
          "voiceNoteMaxMs":900000,"voiceNoteMimeTypes":["audio/mp4"],"photoVideo":true,
@@ -5435,7 +5435,9 @@ final class MessagingV3ContractTests: XCTestCase {
         XCTAssertEqual(caps.maxGroupMembers, 32)
         XCTAssertTrue(caps.mentions)
         XCTAssertTrue(caps.voiceNotes)
-        XCTAssertFalse(caps.photoVideo)
+        XCTAssertTrue(caps.photoVideo, "the native pipeline landed 2026-12-14; the server flag is read, not forced off")
+        XCTAssertFalse(caps.files, "files stay off until the server advertises them")
+        XCTAssertFalse(caps.e2eeMedia)
         XCTAssertTrue(caps.reactionDetails)
         XCTAssertTrue(caps.historySearch)
         XCTAssertTrue(caps.presence)
