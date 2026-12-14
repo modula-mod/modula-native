@@ -308,16 +308,67 @@ final class IdentityPresentationTests: XCTestCase {
             "actorId": "actor-9", "handle": "acme-studio", "displayName": "Acme Studio",
             "kind": "organisation", "isPrimary": false, "transferable": true,
         ]))!
-        XCTAssertEqual(IdentityFoundingProgress.editing.submitTarget(wantsPage: false), .identityOnly)
-        XCTAssertEqual(IdentityFoundingProgress.editing.submitTarget(wantsPage: true), .identityThenPage)
+        XCTAssertEqual(IdentityFoundingProgress.editing.claimingSubmit(wantsPage: false).target, .identityOnly)
+        XCTAssertEqual(IdentityFoundingProgress.editing.claimingSubmit(wantsPage: true).target, .identityThenPage)
         XCTAssertEqual(
             IdentityFoundingProgress.pageFailed(identity: identity, message: "refused")
-                .submitTarget(wantsPage: true),
-            .pageOnly(actorId: "actor-9"))
-        XCTAssertEqual(IdentityFoundingProgress.working.submitTarget(wantsPage: true), .none)
+                .claimingSubmit(wantsPage: true).target,
+            .pageOnly(identity: identity))
+        XCTAssertEqual(
+            IdentityFoundingProgress.working(createdIdentity: nil).claimingSubmit(wantsPage: true).target,
+            .none)
         XCTAssertEqual(
             IdentityFoundingProgress.done(identity: identity, pageCreated: true)
-                .submitTarget(wantsPage: true),
+                .claimingSubmit(wantsPage: true).target,
             .none)
+    }
+
+    /// The review blocker: the claim itself must move progress to
+    /// working, in the button action and before any Task, so a second
+    /// tap claims nothing -- and a page retry keeps the created
+    /// identity through the working state.
+    func testSubmitClaimTransitionClaimsOnceAndKeepsTheCreatedIdentity() {
+        let identity = OwnedIdentity.from(json([
+            "actorId": "actor-9", "handle": "acme-studio", "displayName": "Acme Studio",
+            "kind": "organisation", "isPrimary": false, "transferable": true,
+        ]))!
+
+        let first = IdentityFoundingProgress.editing.claimingSubmit(wantsPage: true)
+        XCTAssertEqual(first.progress, .working(createdIdentity: nil))
+        XCTAssertEqual(first.target, .identityThenPage)
+        let secondTap = first.progress.claimingSubmit(wantsPage: true)
+        XCTAssertEqual(secondTap.progress, first.progress, "a second tap changes nothing")
+        XCTAssertEqual(secondTap.target, .none, "a second tap sends no second POST")
+
+        let retry = IdentityFoundingProgress.pageFailed(identity: identity, message: "refused")
+            .claimingSubmit(wantsPage: true)
+        XCTAssertEqual(retry.progress, .working(createdIdentity: identity))
+        XCTAssertEqual(retry.target, .pageOnly(identity: identity))
+        XCTAssertEqual(retry.progress.identityAwaitingPage, identity)
+        XCTAssertEqual(retry.progress.claimingSubmit(wantsPage: true).target, .none)
+
+        let done = IdentityFoundingProgress.done(identity: identity, pageCreated: true)
+        XCTAssertEqual(done.claimingSubmit(wantsPage: true).progress, done)
+        XCTAssertEqual(done.claimingSubmit(wantsPage: true).target, .none)
+    }
+
+    func testFoundingLimitCountIsUnknownUntilIdentitiesLoadAndLinksSubmitTrimmed() {
+        XCTAssertNil(IdentityFoundingDraft.knownSecondaryCount(in: []),
+                     "unloaded or failed is never 0 of 10")
+        let primary = OwnedIdentity.from(json([
+            "actorId": "actor-1", "handle": "owner", "kind": "person", "isPrimary": true,
+        ]))!
+        let service = OwnedIdentity.from(json([
+            "actorId": "actor-2", "handle": "helper", "kind": "service", "isPrimary": false,
+        ]))!
+        XCTAssertEqual(IdentityFoundingDraft.knownSecondaryCount(in: [primary]), 0)
+        XCTAssertEqual(IdentityFoundingDraft.knownSecondaryCount(in: [primary, service]), 1,
+                       "service identities count")
+
+        var draft = makeDraft()
+        draft.links = [PageLinkItem(label: "  Website ", url: " https://example.com\n"),
+                       PageLinkItem(label: " ", url: "")]
+        XCTAssertEqual(draft.enteredLinks,
+                       [PageLinkItem(label: "Website", url: "https://example.com")])
     }
 }

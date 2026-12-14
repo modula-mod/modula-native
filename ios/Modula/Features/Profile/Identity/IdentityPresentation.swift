@@ -436,16 +436,27 @@ struct IdentityFoundingDraft: Equatable, Sendable {
     /// non-primary actor counts, bots included.
     static let secondaryLimit = 10
 
+    /// The secondary count, only when the identities actually loaded.
+    /// An empty list is unloaded, still loading or a failed load -- a
+    /// loaded account holds at least its primary -- so it is never
+    /// proof of 0 of 10. The server refuses over the limit either way.
+    static func knownSecondaryCount(in identities: [OwnedIdentity]) -> Int? {
+        guard !identities.isEmpty else { return nil }
+        return identities.filter { !$0.isPrimary }.count
+    }
+
     var trimmedName: String { displayName.trimmingCharacters(in: .whitespacesAndNewlines) }
     var trimmedBio: String { bio.trimmingCharacters(in: .whitespacesAndNewlines) }
     var trimmedAbout: String { about.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// Links with anything in them; a wholly blank row is not a link.
+    /// Links with anything in them, trimmed -- what is validated is
+    /// exactly what is submitted. A wholly blank row is not a link.
     var enteredLinks: [PageLinkItem] {
-        links.filter {
-            !$0.label.trimmingCharacters(in: .whitespaces).isEmpty
-                || !$0.url.trimmingCharacters(in: .whitespaces).isEmpty
-        }
+        links.map {
+            PageLinkItem(
+                label: $0.label.trimmingCharacters(in: .whitespacesAndNewlines),
+                url: $0.url.trimmingCharacters(in: .whitespacesAndNewlines))
+        }.filter { !$0.label.isEmpty || !$0.url.isEmpty }
     }
 
     var presentation: IdentityPresentation {
@@ -495,22 +506,57 @@ struct IdentityFoundingDraft: Equatable, Sendable {
 /// identity POST, never a claim that both failed.
 enum IdentityFoundingProgress: Equatable, Sendable {
     case editing
-    case working
+    /// A submit in flight. `createdIdentity` is present once the
+    /// identity exists and only its page is still owed, so claiming a
+    /// page retry can never drop the identity it is retrying for.
+    case working(createdIdentity: OwnedIdentity?)
     case pageFailed(identity: OwnedIdentity, message: String)
     case done(identity: OwnedIdentity, pageCreated: Bool)
+
+    var isWorking: Bool {
+        if case .working = self { return true }
+        return false
+    }
+
+    /// The identity that exists while its page does not yet -- failed,
+    /// or being created right now.
+    var identityAwaitingPage: OwnedIdentity? {
+        switch self {
+        case .pageFailed(let identity, _): identity
+        case .working(let identity): identity
+        case .editing, .done: nil
+        }
+    }
+
+    var pageFailureMessage: String? {
+        if case .pageFailed(_, let message) = self { return message }
+        return nil
+    }
 
     enum SubmitTarget: Equatable, Sendable {
         case identityOnly
         case identityThenPage
-        case pageOnly(actorId: String)
+        case pageOnly(identity: OwnedIdentity)
         case none
     }
 
-    func submitTarget(wantsPage: Bool) -> SubmitTarget {
+    /// The pure submit claim. The button action applies this
+    /// synchronously, before any Task exists: setting `working`
+    /// inside the Task let a second tap fire a duplicate create
+    /// before the first Task ran (the page form's two POSTs 1 ms
+    /// apart, 201 + 409 -- and here the refusal landing after the
+    /// success could blank the Founded step). A claim on `working`
+    /// or `done` changes nothing and targets nothing, so the second
+    /// tap is a no-op however the Tasks are scheduled.
+    func claimingSubmit(wantsPage: Bool) -> (progress: Self, target: SubmitTarget) {
         switch self {
-        case .editing: wantsPage ? .identityThenPage : .identityOnly
-        case .pageFailed(let identity, _): .pageOnly(actorId: identity.actorId)
-        case .working, .done: .none
+        case .editing:
+            (.working(createdIdentity: nil),
+             wantsPage ? .identityThenPage : .identityOnly)
+        case .pageFailed(let identity, _):
+            (.working(createdIdentity: identity), .pageOnly(identity: identity))
+        case .working, .done:
+            (self, .none)
         }
     }
 }

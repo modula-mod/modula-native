@@ -224,7 +224,11 @@ struct PageManagementView: View {
         working = true
         defer { working = false }
         let trimmedAbout = about.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanLinks = links.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
+        let cleanLinks = links.map {
+            PageLinkItem(
+                label: $0.label.trimmingCharacters(in: .whitespacesAndNewlines),
+                url: $0.url.trimmingCharacters(in: .whitespacesAndNewlines))
+        }.filter { !$0.label.isEmpty }
         let ok: Bool
         if hasPage {
             ok = await store.updatePage(

@@ -47,16 +47,32 @@ struct CreateIdentityView: View {
     @State private var checkingHandle: String?
 
     private var store: IdentityStore { app.identities }
-    /// Every non-primary actor, bots included: the server's own count.
-    private var secondaryCount: Int { store.identities.filter { !$0.isPrimary }.count }
+    /// Every non-primary actor, bots included: the server's own
+    /// count -- nil until the identities have actually loaded, so a
+    /// failed load never asserts 0 of 10.
+    private var knownSecondaryCount: Int? {
+        IdentityFoundingDraft.knownSecondaryCount(in: store.identities)
+    }
     private var atLimit: Bool {
-        !store.identities.isEmpty && secondaryCount >= IdentityFoundingDraft.secondaryLimit
+        knownSecondaryCount.map { $0 >= IdentityFoundingDraft.secondaryLimit } ?? false
+    }
+    private var limitLine: String {
+        if let knownSecondaryCount {
+            return "Owned by this account and transferable later. \(knownSecondaryCount) of \(IdentityFoundingDraft.secondaryLimit) secondary identities used; service identities count towards the limit."
+        }
+        return "Owned by this account and transferable later. Up to \(IdentityFoundingDraft.secondaryLimit) secondary identities per account; service identities count towards the limit. The current count is not shown until your identities have loaded."
+    }
+    private var reviewLimit: String {
+        guard let knownSecondaryCount else {
+            return "Up to \(IdentityFoundingDraft.secondaryLimit) secondary identities"
+        }
+        return "\(knownSecondaryCount + 1) of \(IdentityFoundingDraft.secondaryLimit) secondary identities"
     }
     private var shownAvailability: UsernameAvailability? {
         guard let availability, availability.handle == draft.handle else { return nil }
         return availability
     }
-    private var working: Bool { progress == .working }
+    private var working: Bool { progress.isWorking }
 
     var body: some View {
         SettingsScrollCanvas {
@@ -114,9 +130,9 @@ struct CreateIdentityView: View {
             subtitle: "An organisation or a team this account owns, with its own handle, followers and posts. Your personal identity stays you.",
             symbol: "building.2")
 
-        if atLimit {
+        if atLimit, let knownSecondaryCount {
             SettingsGroup(title: "Limit reached") {
-                Text("This account already holds \(secondaryCount) of \(IdentityFoundingDraft.secondaryLimit) secondary identities, which is the limit. Service identities count towards it too.")
+                Text("This account already holds \(knownSecondaryCount) of \(IdentityFoundingDraft.secondaryLimit) secondary identities, which is the limit. Service identities count towards it too.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
@@ -125,7 +141,7 @@ struct CreateIdentityView: View {
             ForEach(IdentitySecondaryKind.allCases) { kind in
                 kindCard(kind)
             }
-            Text("Owned by this account and transferable later. \(secondaryCount) of \(IdentityFoundingDraft.secondaryLimit) secondary identities used; service identities count towards the limit.")
+            Text(limitLine)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
@@ -395,22 +411,25 @@ struct CreateIdentityView: View {
     private var reviewStep: some View {
         previewCard(presentation: draft.presentation)
 
-        if case .pageFailed(let identity, let message) = progress {
+        if let identity = progress.identityAwaitingPage {
             SettingsGroup(title: "The identity exists; the page does not") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("@\(identity.handle) was created. The page was refused: \(message)")
+                    Text(progress.pageFailureMessage.map {
+                        "@\(identity.handle) was created. The page was refused: \($0)"
+                    } ?? "@\(identity.handle) was created. Its page is being created now.")
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Retrying sends the page alone. The identity is never created twice.")
+                    Text("The page is sent alone. The identity is never created twice.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 6)
             }
             continueButton(working ? "Creating page…" : "Retry Page", enabled: !working) {
-                Task { await submit() }
+                claimAndSubmit()
             }
             quietButton("View \(identity.displayName)") { land(on: identity) }
+                .disabled(working)
         } else {
             SettingsGroup(title: "What will exist") {
                 VStack(alignment: .leading, spacing: 10) {
@@ -420,7 +439,7 @@ struct CreateIdentityView: View {
                              ? "\(draft.category?.label ?? "") page"
                              : "None yet")
                     factLine("Owned by", "This account, transferable later")
-                    factLine("Limit", "\(secondaryCount + 1) of \(IdentityFoundingDraft.secondaryLimit) secondary identities")
+                    factLine("Limit", reviewLimit)
                     Text("Its name and bio cannot be edited yet, and it carries its monogram seal until logos can be saved. Page fields can be edited at any time.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -431,7 +450,7 @@ struct CreateIdentityView: View {
             navigationButtons(back: .page,
                               title: working ? "Creating…" : "Create \(draft.kind?.label ?? "Identity")",
                               enabled: !working && draft.isValid(handleAvailable: shownAvailability?.isAvailable)) {
-                Task { await submit() }
+                claimAndSubmit()
             }
         }
     }
@@ -561,20 +580,41 @@ struct CreateIdentityView: View {
 
     // MARK: Creating
 
-    private func submit() async {
-        let snapshot = draft
-        switch progress.submitTarget(wantsPage: snapshot.wantsPage) {
+    /// Claim the submit synchronously in the button action, before
+    /// the Task exists -- setting `working` inside the Task let a
+    /// second tap fire a duplicate create before the first Task ran,
+    /// and the refusal landing after the success could blank the
+    /// Founded step. The claim carries the page-failed identity
+    /// through, so a retry still sends the page alone.
+    private func claimAndSubmit() {
+        let claim = progress.claimingSubmit(wantsPage: draft.wantsPage)
+        switch claim.target {
         case .none:
             return
+        case .identityOnly, .identityThenPage:
+            guard draft.kind != nil else { return }
         case .pageOnly:
-            guard case .pageFailed(let identity, _) = progress else { return }
-            progress = .working
-            error = nil
+            break
+        }
+        progress = claim.progress
+        error = nil
+        let snapshot = draft
+        let target = claim.target
+        Task { await submit(target: target, snapshot: snapshot) }
+    }
+
+    private func submit(target: IdentityFoundingProgress.SubmitTarget,
+                        snapshot: IdentityFoundingDraft) async {
+        switch target {
+        case .none:
+            return
+        case .pageOnly(let identity):
             await createPage(for: identity, snapshot: snapshot)
         case .identityOnly, .identityThenPage:
-            guard let kind = snapshot.kind else { return }
-            progress = .working
-            error = nil
+            guard let kind = snapshot.kind else {
+                progress = .editing
+                return
+            }
             let created = await store.createIdentity(
                 kind: kind.rawValue,
                 handle: snapshot.handle,
@@ -588,7 +628,10 @@ struct CreateIdentityView: View {
                 HapticEngine.shared.play(.failure)
                 return
             }
-            if snapshot.wantsPage {
+            if target == .identityThenPage {
+                // The identity exists from here on, whatever the page
+                // does -- keep it in the working state, never drop it.
+                progress = .working(createdIdentity: created)
                 await createPage(for: created, snapshot: snapshot)
             } else {
                 progress = .done(identity: created, pageCreated: false)
