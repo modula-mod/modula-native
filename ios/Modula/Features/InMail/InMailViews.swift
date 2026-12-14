@@ -793,7 +793,7 @@ struct InMailThreadView: View {
         guard !message.isExternal, !message.isOwn,
               !message.sender.id.isEmpty, message.sender.id != "unknown" else { return nil }
         return {
-            app.navigation.push(.profile(message.sender.id, .overview))
+            app.navigation.push(.profile(message.sender.routeID, .overview))
             HapticEngine.shared.play(.navigation)
         }
     }

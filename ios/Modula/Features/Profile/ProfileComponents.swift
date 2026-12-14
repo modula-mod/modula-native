@@ -230,7 +230,7 @@ struct ProfileCover: View {
         }
         .accessibilityHidden(coverURL == nil)
         .accessibilityElement(children: coverURL == nil ? .ignore : .contain)
-        .accessibilityLabel("Profile cover photo")
+        .accessibilityLabel("Identity cover photo")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens cover photo")
         .accessibilityIdentifier("profile.cover")
@@ -692,7 +692,7 @@ struct ProfileIdentityBlock: View {
                     HapticEngine.shared.play(.confirmation)
                     ModulaToastCenter.shared.show("Handle copied", symbol: "at", tone: .info)
                 }
-                Button("Copy profile link", systemImage: "link") {
+                Button("Copy identity link", systemImage: "link") {
                     UIPasteboard.general.string = profile.shareURL.absoluteString
                     HapticEngine.shared.play(.confirmation)
                     ModulaToastCenter.shared.show("Link copied", symbol: "link", tone: .info)
@@ -1203,13 +1203,11 @@ struct ProfileHeroActions: View {
     var isFollowing: Bool = false
     var followBusy: Bool = false
     var messageTitle: String? = nil
-    var moreActions: [ModulaContextAction] = []
     var onEdit: () -> Void = {}
     var onShare: () -> Void = {}
     var onCode: () -> Void = {}
     var onFollow: () -> Void = {}
     var onMessage: () -> Void = {}
-    var onMore: (ModulaContextAction) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Namespace private var glass
@@ -1228,10 +1226,7 @@ struct ProfileHeroActions: View {
                         pill(messageTitle, symbol: "bubble.left.and.bubble.right", prominent: false, id: "message", action: onMessage)
                             .accessibilityIdentifier("profile.message.cta")
                     }
-                    // Notifications bell removed: it only flashed "coming soon".
-                    if !moreActions.isEmpty {
-                        moreMenu
-                    }
+                    // No hero ellipsis: the toolbar holds the one identity menu.
                 }
             }
         }
@@ -1310,41 +1305,6 @@ struct ProfileHeroActions: View {
         .accessibilityLabel(title)
     }
 
-    /// Glass sits behind a plain native Menu, so the menu presents like the tab-bar
-    /// accessory's Options menu (above all chrome) instead of morphing out of glass.
-    private var moreMenu: some View {
-        ZStack {
-            Circle()
-                .fill(Color.clear)
-                .frame(width: 44, height: 44)
-                .modulaGlass(in: Circle(), interactive: false, specular: true)
-                .modulaGlassID("more", in: glass)
-                .accessibilityHidden(true)
-            Menu {
-                ForEach(moreActions) { action in
-                    Button(role: action.role == .destructive ? .destructive : nil) {
-                        onMore(action)
-                    } label: {
-                        if let systemImage = action.systemImage {
-                            Label(action.title, systemImage: systemImage)
-                        } else {
-                            Text(action.title)
-                        }
-                    }
-                    .disabled(action.role == .disabled)
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
-            }
-            .menuOrder(.fixed)
-            .accessibilityLabel("More")
-            .accessibilityIdentifier("profile.more.inline")
-        }
-    }
 }
 
 // MARK: - Highlights

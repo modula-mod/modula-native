@@ -1267,7 +1267,7 @@ struct ConversationListView: View {
         }
         Menu("More", systemImage: "ellipsis.circle") {
             if conversation.kind == .direct, let person = conversation.participants.first {
-                Button("View Profile", systemImage: "person.crop.circle") { app.navigation.push(.profile(person.id, .overview)) }
+                Button("View Identity", systemImage: "person.crop.circle") { app.navigation.push(.profile(person.routeID, .overview)) }
             }
             Button("Chat Settings", systemImage: "slider.horizontal.3") { infoSheetID = conversation.id }
             Button("Select", systemImage: "checkmark.circle") {
@@ -6417,9 +6417,9 @@ struct ChatInfoSheet: View {
         ScrollView(.horizontal, showsIndicators: false) {
         HStack(alignment: .top, spacing: 12) {
             if let person = conversation?.participants.first {
-                circleAction("Profile", symbol: "person.fill") {
+                circleAction("Identity", symbol: "person.fill") {
                     dismiss()
-                    app.navigation.push(.profile(person.handle.isEmpty ? person.id : person.handle, .overview))
+                    app.navigation.push(.profile(person.routeID, .overview))
                 }
             }
             NavigationLink {

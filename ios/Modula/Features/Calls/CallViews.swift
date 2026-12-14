@@ -1917,7 +1917,7 @@ struct CallsContactMenu: View {
                 Label("Share Contact", systemImage: "square.and.arrow.up")
             }
         }
-        Button("View Profile", systemImage: "person.crop.circle") { CallsActions.profile(contact, app: app) }
+        Button("View Identity", systemImage: "person.crop.circle") { CallsActions.profile(contact, app: app) }
     }
 }
 
@@ -2469,7 +2469,7 @@ struct CallsContactCard: View {
                     app.calls.toggleFavourite(id)
                 }
             }
-            row("View Profile", "person.crop.circle") { navigate { CallsActions.profile(contact, app: app) } }
+            row("View Identity", "person.crop.circle") { navigate { CallsActions.profile(contact, app: app) } }
             if !contact.handle.isEmpty { row("Copy Handle", "doc.on.doc") { CallsActions.copyHandle(contact, app: app) } }
             if let link = contact.profileLink {
                 ShareLink(item: link, subject: Text(contact.name), message: Text("\(contact.name) on Modula")) {

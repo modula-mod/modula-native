@@ -166,7 +166,7 @@ final class ProfileStore {
             if hasContent {
                 state.loadState = .loaded
                 sessions[key] = state
-                actionError = "Profile could not be refreshed."
+                actionError = "Identity could not be refreshed."
             } else {
                 state.loadState = .notFound
                 state.profile = nil
@@ -192,13 +192,13 @@ final class ProfileStore {
             }
         } catch {
             // Pull-to-refresh used to cancel its own request (the refresh task is torn down
-            // when the view re-renders), which surfaced as a bogus "Unable to load profile."
+            // when the view re-renders), which surfaced as a bogus "Unable to load identity."
             // Cancellation and transient failures over cached content are silent.
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
             #if DEBUG
             print("[Profile] refresh failed (\(cancelled ? "cancelled" : "error")): \(error)")
             #endif
-            let message = "Unable to load profile."
+            let message = "Unable to load identity."
             if hasContent || cancelled {
                 state.loadState = hasContent ? .loaded : .idle
                 sessions[key] = state
@@ -425,7 +425,7 @@ final class ProfileStore {
             sessions[key] = state
             HapticEngine.shared.play(.mediumImpact)
         } catch {
-            actionError = "Could not block this profile."
+            actionError = "Could not block this identity."
             HapticEngine.shared.play(.failure)
         }
     }
@@ -437,7 +437,7 @@ final class ProfileStore {
             try await repository.mute(profileID: profile.id)
             HapticEngine.shared.play(.mediumImpact)
         } catch {
-            actionError = "Could not mute this profile."
+            actionError = "Could not mute this identity."
             HapticEngine.shared.play(.failure)
         }
     }
@@ -451,7 +451,7 @@ final class ProfileStore {
             HapticEngine.shared.play(.mediumImpact)
             return true
         } catch {
-            actionError = "Could not mute this profile."
+            actionError = "Could not mute this identity."
             HapticEngine.shared.play(.failure)
             return false
         }
@@ -478,7 +478,7 @@ final class ProfileStore {
             HapticEngine.shared.play(.mediumImpact)
             return true
         } catch {
-            actionError = "Could not block this profile."
+            actionError = "Could not block this identity."
             HapticEngine.shared.play(.failure)
             return false
         }
@@ -512,30 +512,61 @@ final class ProfileStore {
     }
 
     func beginEditing(from profile: ModulaProfile) {
-        // Keep an in-progress edit of the same profile (e.g. returning from the frames sheet).
-        if let current = editing.draft, editing.status == .dirty, current.expectedVersion == profile.version {
+        // Keep an in-progress edit of the SAME identity (e.g. returning
+        // from the frames sheet). Version alone was never identity: two
+        // accounts can share a version, and a draft must never cross.
+        if editing.profileID == profile.id, editing.draft != nil,
+           editing.status == .dirty || editing.status == .failed {
             return
         }
         var draft = ProfileEditDraft.from(profile)
         var status: ProfileEditingState.Status = .idle
-        // Restore an autosaved draft for this profile version (survives relaunch).
+        var recoveryNotice: String?
+        // Restore an autosaved draft for this identity (survives relaunch),
+        // whatever version it was written against. Gating on an exact
+        // version match silently dropped it whenever the identity had
+        // moved since -- or the first profile this task saw carried a
+        // different version -- and the clean editor that replaced it
+        // cleared the autosave for good on Cancel. The draft started from
+        // the current profile, so expectedVersion is already the current
+        // one; the saved version must never overwrite it. A mismatched
+        // restore can differ from current in fields changed elsewhere,
+        // which is exactly why it comes back dirty, with a notice and the
+        // changed-field chips, and is never saved without an explicit Save.
         if let data = UserDefaults.standard.data(forKey: Self.draftKey(profile)),
-           let saved = try? JSONDecoder().decode(AutosavedDraft.self, from: data),
-           saved.version == profile.version {
+           let saved = try? JSONDecoder().decode(AutosavedDraft.self, from: data) {
             draft.displayName = saved.displayName
             draft.bio = saved.bio
-            draft.headline = saved.headline
-            if draft != .from(profile) { status = .dirty }
+            draft.pronouns = saved.pronouns ?? draft.pronouns
+            draft.location = saved.location ?? draft.location
+            draft.website = saved.website ?? draft.website
+            if let visibility = saved.visibility {
+                draft.visibility = ProfileVisibility(parsing: visibility)
+            }
+            if draft != .from(profile) {
+                status = .dirty
+                if saved.version != profile.version {
+                    recoveryNotice = "Recovered unsaved changes. Your identity changed since you wrote them, so check them before saving."
+                }
+            }
         }
         editingKey = Self.draftKey(profile)
-        editing = ProfileEditingState(draft: draft, status: status)
+        editing = ProfileEditingState(
+            draft: draft, original: .from(profile), profileID: profile.id,
+            status: status, recoveryNotice: recoveryNotice
+        )
     }
 
     private struct AutosavedDraft: Codable {
         var version: Int?
         var displayName: String
         var bio: String
-        var headline: String
+        // Optional so a draft autosaved by an older build still decodes.
+        var headline: String?
+        var pronouns: String?
+        var location: String?
+        var website: String?
+        var visibility: String?
     }
 
     private var editingKey: String?
@@ -546,7 +577,19 @@ final class ProfileStore {
 
     private func autosaveDraft() {
         guard let key = editingKey, let draft = editing.draft else { return }
-        let saved = AutosavedDraft(version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio, headline: draft.headline)
+        // A clean draft is not an autosave. Keeping one -- after a
+        // successful save rebased through applyOwn, or after putting
+        // every field back -- would let a later change made elsewhere
+        // resurrect it as recovered unsaved work that never existed.
+        if draft == editing.original {
+            UserDefaults.standard.removeObject(forKey: key)
+            return
+        }
+        let saved = AutosavedDraft(
+            version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio,
+            headline: nil, pronouns: draft.pronouns, location: draft.location,
+            website: draft.website, visibility: draft.visibility.rawValue
+        )
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: key)
         }
@@ -564,30 +607,41 @@ final class ProfileStore {
         if draft != previous, editing.status != .saving {
             editing.status = .dirty
             editing.error = nil
+            // recoveryNotice deliberately stays: editing one recovered
+            // field does not mean the rest have been checked.
             autosaveDraft()
         }
     }
 
     func discardEditing() {
         clearAutosavedDraft()
+        editingKey = nil
         editing = ProfileEditingState()
     }
 
     func saveEdits() async -> Bool {
-        guard var draft = editing.draft else { return false }
+        guard editing.status != .saving, var draft = editing.draft else { return false }
         editing.status = .saving
         editing.error = nil
         draft.displayName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !draft.displayName.isEmpty else {
             editing.status = .failed
-            editing.error = "Display name is required."
+            editing.error = "Your name is required."
+            return false
+        }
+        guard draft.website == editing.original?.website || ProfileWebsiteRule.isValid(draft.website) else {
+            editing.status = .failed
+            editing.error = "That website doesn’t look like a web address."
             return false
         }
         do {
-            let profile = try await repository.updateMe(draft)
+            let profile = try await repository.updateMe(draft, original: editing.original)
             editing.status = .saved
+            editing.recoveryNotice = nil
             clearAutosavedDraft()
             editing.draft = .from(profile)
+            editing.original = .from(profile)
+            editing.profileID = profile.id
             applyOwn(profile)
             HapticEngine.shared.play(.saveComplete)
             return true
@@ -598,7 +652,7 @@ final class ProfileStore {
             return false
         } catch {
             editing.status = .failed
-            editing.error = "Could not save profile."
+            editing.error = "Could not save identity."
             HapticEngine.shared.play(.failure)
             return false
         }
@@ -623,7 +677,7 @@ final class ProfileStore {
             }
             var draft = ProfileEditDraft.from(base)
             draft.displayName = trimmed
-            let profile = try await repository.updateMe(draft)
+            let profile = try await repository.updateMe(draft, original: .from(base))
             applyOwn(profile)
             return nil
         } catch let api as APIError {
@@ -648,6 +702,9 @@ final class ProfileStore {
         sessions = [:]
         actionError = nil
         visitorPreviewActive = false
+        // An unsaved identity draft belongs to the account that wrote it.
+        editing = ProfileEditingState()
+        editingKey = nil
     }
 
     func clearActionError() { actionError = nil }
@@ -706,7 +763,14 @@ final class ProfileStore {
     private func applyOwn(_ profile: ModulaProfile) {
         // Media mutations increment the same profile version as text edits.
         // Keep unsaved fields, but rebase their optimistic concurrency token.
-        editing.draft?.expectedVersion = profile.version
+        if editing.profileID == profile.id {
+            editing.draft?.expectedVersion = profile.version
+            editing.original?.expectedVersion = profile.version
+            // The stored autosave must carry the rebased version too, or
+            // genuine unsaved text comes back after a relaunch with a
+            // recovery warning it never earned.
+            if editing.draft != nil { autosaveDraft() }
+        }
         let key = sessionKey(.me, handleHint: profile.handle)
         var state = sessions[key] ?? ProfileSessionState()
         state.profile = profile
@@ -900,8 +964,16 @@ final class ProfileStore {
 
 struct ProfileEditingState: Equatable {
     var draft: ProfileEditDraft?
+    /// The identity as the server last gave it: dirty, revert and the
+    /// save payload all compare against this, never a sticky status.
+    var original: ProfileEditDraft?
+    var profileID: String?
     var status: Status = .idle
     var error: String?
+    /// Set when an autosave written against an older identity version is
+    /// recovered with real differences. Survives edits; cleared by a
+    /// successful save or by discarding the whole editing state.
+    var recoveryNotice: String?
 
     enum Status: Equatable {
         case idle, dirty, saving, saved, failed

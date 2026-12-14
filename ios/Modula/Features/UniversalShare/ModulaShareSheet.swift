@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// Share-sheet layout maths. The people row reserves its loaded height
+/// before anyone arrives, so empty, searching and loaded are one height
+/// and nothing below it can jump or clip (2026-12-13 video).
+enum ShareSheetLayout {
+    static func peopleHeight(dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        // 58 pt avatar + 6 + two caption lines + rail padding, growing
+        // with type instead of clipping names at large sizes.
+        if dynamicTypeSize.isAccessibilitySize { return 156 }
+        switch dynamicTypeSize {
+        case .xLarge: return 118
+        case .xxLarge: return 126
+        case .xxxLarge: return 134
+        default: return 110
+        }
+    }
+}
+
 /// Modula's share sheet (X-style, dense): search, a horizontal people row, then two rows of
 /// real share actions. Selecting someone checks them, slides the action rows away, and brings
 /// up a message field with an accent Send button. Two or more people retitle it "Send separately".
@@ -11,6 +28,7 @@ struct ModulaShareSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var noteFocused: Bool
 
     @State private var showCollectionPicker = false
@@ -98,12 +116,6 @@ struct ModulaShareSheet: View {
                     if canMessage {
                         peopleSection
                     }
-                    // Enhancements-50: X-style dense layout — two action rows live in the sheet
-                    // body; the bottom bar only appears (with Send) once someone is selected.
-                    if selectedKeys.isEmpty {
-                        actionRows
-                            .transition(slide)
-                    }
                 }
                 .animation(motion, value: selectedKeys.isEmpty)
                 .padding(.horizontal, 20)
@@ -119,7 +131,22 @@ struct ModulaShareSheet: View {
             .modulaSoftScrollEdge(edges: .top)
             .modulaCustomScrollEdge(.bottom)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if canMessage && !selectedKeys.isEmpty { bottomBar.transition(slide) }
+                // 2026-12-13 video: people loading in pushed the action
+                // rows down and clipped Copy Link / More labels off the
+                // sheet. Actions are pinned in the bottom inset (Send
+                // replaces them on selection), so async people can only
+                // fill their reserved row, never move a label.
+                if canMessage && !selectedKeys.isEmpty {
+                    bottomBar.transition(slide)
+                } else if selectedKeys.isEmpty {
+                    actionRows
+                        .padding(.horizontal, 20)
+                        .padding(.top, ModulaSpacing.xs)
+                        .padding(.bottom, ModulaSpacing.xs)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.55).padding(.top, -24) }
+                        .transition(slide)
+                }
             }
             .animation(motion, value: selectedKeys.isEmpty)
             .navigationTitle("Share")
@@ -186,7 +213,7 @@ struct ModulaShareSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, ModulaSpacing.sm)
+                    .frame(height: ShareSheetLayout.peopleHeight(dynamicTypeSize: dynamicTypeSize), alignment: .topLeading)
                     .accessibilityIdentifier("share.people.empty")
             } else {
                 // Enhancements-50: dense horizontal people row (avatar + name, check badge).
@@ -200,6 +227,7 @@ struct ModulaShareSheet: View {
                 }
                 .modulaHorizontalRail()
                 .scrollClipDisabled()
+                .frame(height: ShareSheetLayout.peopleHeight(dynamicTypeSize: dynamicTypeSize), alignment: .top)
                 .accessibilityIdentifier("share.people")
             }
         }
@@ -713,7 +741,7 @@ private struct ShareHeroPreview: View {
 
     private var kind: String {
         switch payload {
-        case .profile: "Profile"
+        case .profile: "Identity"
         case .post: "Post"
         case .module: "Module"
         case .link: "Link"

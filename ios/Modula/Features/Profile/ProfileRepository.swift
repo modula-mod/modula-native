@@ -13,7 +13,7 @@ protocol ProfileRepository: Sendable {
     func mute(profileID: ProfileID) async throws
     func unmute(profileID: ProfileID) async throws
     func report(profileID: ProfileID, category: String, details: String?) async throws
-    func updateMe(_ draft: ProfileEditDraft) async throws -> ModulaProfile
+    func updateMe(_ draft: ProfileEditDraft, original: ProfileEditDraft?) async throws -> ModulaProfile
     func uploadOwnMedia(kind: ProfileMediaKind, image: PreparedImage) async throws -> ModulaProfile
     func removeOwnMedia(kind: ProfileMediaKind) async throws -> ModulaProfile
 }
@@ -187,15 +187,8 @@ actor GreenfieldProfileRepository: ProfileRepository {
         )
     }
 
-    func updateMe(_ draft: ProfileEditDraft) async throws -> ModulaProfile {
-        var body: [String: JSONValue] = [
-            "displayName": .string(draft.displayName),
-            "bio": .string(draft.bio),
-            "visibility": .string(draft.visibility.rawValue)
-        ]
-        if let version = draft.expectedVersion {
-            body["expectedVersion"] = .number(Double(version))
-        }
+    func updateMe(_ draft: ProfileEditDraft, original: ProfileEditDraft?) async throws -> ModulaProfile {
+        let body = ProfileEditPayload.make(draft: draft, original: original)
         let value: JSONValue = try await client.authenticatedJSON(
             "PATCH",
             path: "/v1/profiles/me",
@@ -367,4 +360,44 @@ actor GreenfieldProfileRepository: ProfileRepository {
 enum ProfileRepositoryError: Error, Equatable {
     case notFound
     case unavailable
+}
+
+/// Exactly the fields that changed, in Greenfield's own contract.
+/// Unchanged visibility is never rewritten (a legacy server scope must
+/// not be silently converted by a name edit), clears are explicit
+/// nulls, and location/website go public because the API does not
+/// enforce per-field privacy. The website domain is omitted so the
+/// server derives it from the URL it validated.
+enum ProfileEditPayload {
+    static func make(draft: ProfileEditDraft, original: ProfileEditDraft?) -> [String: JSONValue] {
+        var body: [String: JSONValue] = [:]
+        func changed<T: Equatable>(_ value: T, _ before: T?) -> Bool { before == nil || before != value }
+        let name = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bio = draft.bio.trimmingCharacters(in: .whitespacesAndNewlines)
+        if changed(draft.displayName, original?.displayName) { body["displayName"] = .string(name) }
+        if changed(draft.bio, original?.bio) { body["bio"] = .string(bio) }
+        if changed(draft.visibility, original?.visibility) {
+            body["visibility"] = .string(draft.visibility.rawValue)
+        }
+        if changed(draft.pronouns, original?.pronouns) {
+            let value = draft.pronouns.trimmingCharacters(in: .whitespacesAndNewlines)
+            body["pronouns"] = value.isEmpty ? .null : .string(value)
+        }
+        if changed(draft.location, original?.location) {
+            let value = draft.location.trimmingCharacters(in: .whitespacesAndNewlines)
+            body["location"] = value.isEmpty ? .null : .object([
+                "label": .string(value), "visibility": .string("public")
+            ])
+        }
+        if changed(draft.website, original?.website),
+           let value = ProfileWebsiteRule.normalized(draft.website) {
+            body["website"] = value.isEmpty ? .null : .object([
+                "url": .string(value), "label": .string(draft.websiteLabel), "visibility": .string("public")
+            ])
+        }
+        if let version = draft.expectedVersion {
+            body["expectedVersion"] = .number(Double(version))
+        }
+        return body
+    }
 }
