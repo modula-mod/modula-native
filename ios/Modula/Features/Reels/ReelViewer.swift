@@ -510,7 +510,88 @@ struct ReelPageView: View {
                 && reel.creator.handle.lowercased() == (app.profile.ownProfile?.handle ?? app.auth.account?.primaryHandle ?? "").lowercased())
     }
 
-    var body: some View {
+    @ViewBuilder
+    private var quickMenuOverlay: some View {
+        if showsQuickMenu {
+            Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { showsQuickMenu = false }
+                .transition(.opacity)
+            ReelQuickMenu(
+                rate: playback.rate,
+                captionsOn: captionsOn,
+                clearDisplay: clearDisplay,
+                onRate: { rate in
+                    playback.setRate(rate)
+                    savedRate = Double(rate)
+                    app.navigation.flash(String(format: "Speed %.2g×", rate), symbol: "gauge.with.needle")
+                },
+                onHide: {
+                    app.postActions.hideLocally(resolved)
+                    app.navigation.flash(PostFeedbackTruth.reelHiddenForNow, symbol: "eye.slash", actionTitle: "Undo") {
+                        app.postActions.unhideLocally(resolved)
+                    }
+                },
+                onSave: reel.postID == nil ? nil : { Task { await app.postActions.toggleSave(resolved) } },
+                onToggleCaptions: { captionsOn.toggle() },
+                onToggleClear: { clearDisplay.toggle() },
+                autoScroll: autoScroll,
+                onToggleAutoScroll: {
+                    autoScroll.toggle()
+                    app.navigation.flash(autoScroll ? "Auto-scroll on" : "Auto-scroll off", symbol: "arrow.down.to.line.circle")
+                },
+                onCopyLink: reel.postID == nil ? nil : {
+                    PostSharing.copyLink(resolved, app: app)
+                },
+                onMiniPlayer: (playback.player == nil || playback.state == .failed) ? nil : {
+                    ModulaVideoDock.shared.dock(from: playback, title: reel.caption ?? "Reel by \(reel.creator.displayName)",
+                                                aspect: 9.0 / 16.0, route: .reels(.reel(reel.id)))
+                },
+                onPictureInPicture: (playback.player == nil || playback.state == .failed || !ModulaPiP.isSupported) ? nil : {
+                    ModulaPiP.shared.start(playback.player)
+                },
+                // Caption and rendered card are content exports: a
+                // reel with no post to re-check offers neither, and a
+                // post reel exports only when the server copy is public.
+                onCopyCaption: (reel.postID == nil || (reel.caption?.isEmpty ?? true)) ? nil : {
+                    PostSharing.ifPublic(resolved, app: app) { server in
+                        UIPasteboard.general.string = server.text ?? reel.caption
+                        HapticEngine.shared.play(.success)
+                        app.navigation.flash("Caption copied", symbol: "text.quote")
+                    }
+                },
+                onShareCard: reel.postID == nil ? nil : {
+                    PostSharing.ifPublic(resolved, app: app) { server in
+                        guard let image = ReelShareCard.render(reel) else { return }
+                        HapticEngine.shared.play(.success)
+                        PostSharing.presentSystemSheet(items: [image, server.shareURL])
+                    }
+                },
+                onRemix: isPlayable ? {
+                    HapticEngine.shared.play(.navigation)
+                    remixTarget.wrappedValue = ReelRemixTarget(reel: reel, kind: .duet, template: nil)
+                } : nil,
+                onAddToSeries: {
+                    HapticEngine.shared.play(.navigation)
+                    seriesReel = reel
+                },
+                onInsights: isOwnReel ? {
+                    HapticEngine.shared.play(.navigation)
+                    insightsReel = reel
+                } : nil,
+                onSleepTimer: { minutes in
+                    ReelSleepTimer.shared.set(minutes: minutes)
+                    app.navigation.flash(minutes == 0 ? "Sleep timer off" : "Reels pause in \(minutes) min", symbol: "moon.zzz")
+                },
+                sleepMinutesLeft: ReelSleepTimer.shared.minutesLeft,
+                onDismiss: { showsQuickMenu = false }
+            )
+            // Grows out of the press point area instead of popping in.
+            .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
+        }
+    }
+
+    /// The page itself, apart from its modifiers: together they grew
+    /// past what the type checker will do in one expression.
+    private var pageContent: some View {
         ZStack {
             // Video layer only: double-tap like, tap pause and hold live HERE, not on the page.
             // On the page container they sat above the rail/top bar Buttons, so every tap had to
@@ -691,82 +772,12 @@ struct ReelPageView: View {
                     .padding(.top, controlsTopInset + 12)
                     .allowsHitTesting(false)
             }
-            if showsQuickMenu {
-                Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { showsQuickMenu = false }
-                    .transition(.opacity)
-                ReelQuickMenu(
-                    rate: playback.rate,
-                    captionsOn: captionsOn,
-                    clearDisplay: clearDisplay,
-                    onRate: { rate in
-                        playback.setRate(rate)
-                        savedRate = Double(rate)
-                        app.navigation.flash(String(format: "Speed %.2g×", rate), symbol: "gauge.with.needle")
-                    },
-                    onHide: {
-                        app.postActions.hideLocally(resolved)
-                        app.navigation.flash(PostFeedbackTruth.reelHiddenForNow, symbol: "eye.slash", actionTitle: "Undo") {
-                            app.postActions.unhideLocally(resolved)
-                        }
-                    },
-                    onSave: reel.postID == nil ? nil : { Task { await app.postActions.toggleSave(resolved) } },
-                    onToggleCaptions: { captionsOn.toggle() },
-                    onToggleClear: { clearDisplay.toggle() },
-                    autoScroll: autoScroll,
-                    onToggleAutoScroll: {
-                        autoScroll.toggle()
-                        app.navigation.flash(autoScroll ? "Auto-scroll on" : "Auto-scroll off", symbol: "arrow.down.to.line.circle")
-                    },
-                    onCopyLink: reel.postID == nil ? nil : {
-                        PostSharing.copyLink(resolved, app: app)
-                    },
-                    onMiniPlayer: (playback.player == nil || playback.state == .failed) ? nil : {
-                        ModulaVideoDock.shared.dock(from: playback, title: reel.caption ?? "Reel by \(reel.creator.displayName)",
-                                                    aspect: 9.0 / 16.0, route: .reels(.reel(reel.id)))
-                    },
-                    onPictureInPicture: (playback.player == nil || playback.state == .failed || !ModulaPiP.isSupported) ? nil : {
-                        ModulaPiP.shared.start(playback.player)
-                    },
-                    // Caption and rendered card are content exports: a
-                    // reel with no post to re-check offers neither, and a
-                    // post reel exports only when the server copy is public.
-                    onCopyCaption: (reel.postID == nil || (reel.caption?.isEmpty ?? true)) ? nil : {
-                        PostSharing.ifPublic(resolved, app: app) { server in
-                            UIPasteboard.general.string = server.text ?? reel.caption
-                            HapticEngine.shared.play(.success)
-                            app.navigation.flash("Caption copied", symbol: "text.quote")
-                        }
-                    },
-                    onShareCard: reel.postID == nil ? nil : {
-                        PostSharing.ifPublic(resolved, app: app) { server in
-                            guard let image = ReelShareCard.render(reel) else { return }
-                            HapticEngine.shared.play(.success)
-                            PostSharing.presentSystemSheet(items: [image, server.shareURL])
-                        }
-                    },
-                    onRemix: isPlayable ? {
-                        HapticEngine.shared.play(.navigation)
-                        remixTarget.wrappedValue = ReelRemixTarget(reel: reel, kind: .duet, template: nil)
-                    } : nil,
-                    onAddToSeries: {
-                        HapticEngine.shared.play(.navigation)
-                        seriesReel = reel
-                    },
-                    onInsights: isOwnReel ? {
-                        HapticEngine.shared.play(.navigation)
-                        insightsReel = reel
-                    } : nil,
-                    onSleepTimer: { minutes in
-                        ReelSleepTimer.shared.set(minutes: minutes)
-                        app.navigation.flash(minutes == 0 ? "Sleep timer off" : "Reels pause in \(minutes) min", symbol: "moon.zzz")
-                    },
-                    sleepMinutesLeft: ReelSleepTimer.shared.minutesLeft,
-                    onDismiss: { showsQuickMenu = false }
-                )
-                // Grows out of the press point area instead of popping in.
-                .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
-            }
+            quickMenuOverlay
         }
+    }
+
+    var body: some View {
+        pageContent
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: holdPaused)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.82), value: showsQuickMenu)
         .onReceive(NotificationCenter.default.publisher(for: .modulaReelSleep)) { _ in
