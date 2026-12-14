@@ -64,7 +64,8 @@ struct SpatialSurfaceContainer<Content: View>: View {
     /// The identity last shown, kept for the close: the panel unmounts its
     /// content itself once the frost is gone, so this is never cleared on
     /// a timer — a timer that beat the panel's hide would swap another
-    /// person's identity for your own mid-fade. A summon sets it to `.me`
+    /// person's identity for your own mid-fade. A summon sets it to the
+    /// identity being acted as (the primary only when not acting)
     /// before the first point of progress, and an open always prefers the
     /// coordinator's current target, so a kept value can never be the
     /// wrong page on the way in.
@@ -205,7 +206,51 @@ struct SpatialSurfaceContainer<Content: View>: View {
 
     // MARK: Pieces
 
+    /// The person's own identity right now: the acting identity while
+    /// acting, whatever its kind, the primary only when not acting.
+    /// The identities list is one more source for an acting handle;
+    /// the main account's handle never is.
+    private var currentIdentityTarget: SpatialProfileTarget {
+        let target = app.actingActor.identityPanelTarget
+        guard target.actingUnavailable, let actorID = app.actingActor.actingActorId,
+              let handle = app.identities.identities.first(where: { $0.actorId == actorID })?.handle,
+              !handle.isEmpty else { return target }
+        return SpatialProfileTarget(userID: handle)
+    }
+
+    @ViewBuilder
     private func identity(target: SpatialProfileTarget) -> some View {
+        if target.actingUnavailable {
+            // An acting identity whose handle could not be resolved:
+            // say so and offer a real retry, never the main account
+            // dressed as the acting identity.
+            ZStack(alignment: .topLeading) {
+                ModulaErrorState(message: "The identity you are acting as could not be loaded.") {
+                    Task {
+                        await app.identities.load()
+                        await app.actingActor.loadPages()
+                        let resolved = currentIdentityTarget
+                        if !resolved.actingUnavailable {
+                            shownTarget = resolved
+                            spatial.openProfile(resolved)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ModulaCloseButton(title: "Close identity", identifier: "spatial.profile.close") {
+                    close(haptic: true)
+                }
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.top, ModulaSpacing.sm)
+            }
+            .id(target)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            identityPage(target: target)
+        }
+    }
+
+    private func identityPage(target: SpatialProfileTarget) -> some View {
         @Bindable var spatial = self.spatial
         return NavigationStack(path: $spatial.sheetPath) {
             ProfileView(userID: target.userID, section: target.section)
@@ -281,7 +326,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         return
                     }
                     summonTracking = true
-                    shownTarget = .me
+                    // Captured once, at the summon: the acting identity
+                    // travels under the finger, and a context change
+                    // mid-drag cannot swap the page being pulled in.
+                    shownTarget = currentIdentityTarget
                 }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
@@ -299,8 +347,9 @@ struct SpatialSurfaceContainer<Content: View>: View {
                     guard value.translation.width < -24,
                           abs(value.translation.width) > abs(value.translation.height) * 1.2,
                           canBeginSummon(at: value.startLocation) else { return }
-                    shownTarget = .me
-                    spatial.openProfile(.me)
+                    let target = currentIdentityTarget
+                    shownTarget = target
+                    spatial.openProfile(target)
                     HapticEngine.shared.play(.contextOpen)
                     return
                 }
@@ -311,7 +360,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 if opens {
                     // The panel animates the rest at the finger's speed.
                     releaseVelocity = velocity
-                    spatial.openProfile(.me)
+                    spatial.openProfile(shownTarget ?? currentIdentityTarget)
                     HapticEngine.shared.play(.contextOpen)
                 } else if identityProgress > 0 {
                     // Let go short, dragged back, or the stack pushed
