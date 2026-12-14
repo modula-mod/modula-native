@@ -132,8 +132,12 @@ Rules (enforced by `validateGubicManifest`, unit-tested):
   style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none';
   object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `nosniff`,
   `no-referrer`, `no-store` and a Permissions-Policy denying camera, mic, location and motion.
-* **Data**: `WKWebsiteDataStore.nonPersistent()`, so no cookies, storage or cache survive the session.
-  (Namespaced saves come later through `storage.namespaced`.)
+* **Data**: `WKWebsiteDataStore.nonPersistent()`, so no cookies, cache or WebKit storage survive the
+  session. Saves survive only through `storage.namespaced` (below): a verified, installed game in
+  `WebGameHost` gets one bounded namespace in its per-account, per-module install directory, beside
+  the release slots and never inside one, so updates, rollbacks and new archive digests keep the save
+  while account purge and uninstall remove it. The bundled sample in `GubicPlayerView` has no install
+  and therefore no namespace; it stays save-less and says so.
 * **Navigation**: only the session origin; everything else is cancelled. No new windows; `alert/confirm/prompt` are suppressed; media/device permission requests are denied, and the device-API shim from `WebGameHost` is reused.
 * **Lifecycle**: scene phase changes pause the game (`gubic:pause`/`gubic:resume` events); the web process crashing shows a recoverable state; closing the player ends the session and clears the web view.
 * **Reduce Motion**: the host passes `reduceMotion` in the `hello` payload; games must honour it (the sample does: no screen shake or particle bursts).
@@ -148,6 +152,9 @@ gubic.ready()                       // game finished loading
 gubic.reportScore(n)                // integer 0…1e9, max 4/s; shown by the host (no leaderboards in v1)
 gubic.unlockAchievement(key)        // host validates key format + manifest + rate, then calls the API
 gubic.gameOver({score})             // ends the round; the host offers Play again
+gubic.storage                       // storage.namespaced: synchronous getItem/setItem/removeItem/clear/key/length,
+                                    // seeded at document start and also installed as window.localStorage, so
+                                    // games that already save through localStorage persist unchanged
 gubic.lobby.send(payload)           // only when the manifest declares lobby; relayed over the lobby WebSocket
 addEventListener('gubic:hello', e)  // {bridgeVersion:1, reduceMotion, locale, player:{handle}|null, lobby|null}
 addEventListener('gubic:pause' | 'gubic:resume' | 'gubic:lobby', …)
@@ -156,8 +163,19 @@ addEventListener('gubic:pause' | 'gubic:resume' | 'gubic:lobby', …)
 Native side (`GubicBridge`, a `WKScriptMessageHandler` named `gubic`):
 
 * Accepts messages only from the session origin's main frame; every message is a small JSON object with a `type` from an allow-list, otherwise it is dropped.
-* Capabilities not declared in the manifest are refused even if the page calls them.
-* Rate limits per message type; payload cap of 4 KB.
+* Server capabilities not declared in the manifest are refused even if the page calls them.
+  `storage.namespaced` is the one host baseline, for a verified installed game only: the entries never
+  leave the device, name no account, and are keyed by the install itself, so an offline game saves
+  exactly like an online one. Quota, re-validated natively on every message: 256 entries, 256-byte
+  keys, 2 MiB per value, 4 MiB total; a rejected write keeps the old save, writes are coalesced and
+  landed atomically and flushed on exit/reload, and the document-start seed is rebuilt before every
+  reload. Migration: whatever the old WebKit localStorage still holds is adopted once, only into a
+  namespace that has never had a save file (the old store was non-persistent, so on a real phone that
+  is normally empty — nothing is recovered that never existed); a corrupt or newer-schema file fails
+  closed and is never overwritten.
+* Rate limits per control message type; payload cap of 4 KB for control messages, the storage quota
+  plus JSON overhead for storage messages (a real save is far larger than 4 KB, and dropping the last
+  write to a rate limit would lose progress).
 * The page never receives tokens, account IDs or wallet data, only the public handle (if `player.profile` is declared).
 * Achievement unlocks go to `POST /v1/gubic/sessions/:id/achievements/:key`; the server is authoritative. For the bundled sample (not in the catalogue) unlocks are shown as **local preview, not recorded** — nothing is faked.
 
