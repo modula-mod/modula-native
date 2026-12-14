@@ -502,10 +502,10 @@ struct IdentityKindSurface<Posts: View>: View {
 
     @ViewBuilder
     private var actionRows: some View {
-        let actions = actions
+        let offered = actions
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                if actions.follow {
+                if offered.follow {
                     Button(action: onFollow) {
                         HStack(spacing: 6) {
                             if followBusy {
@@ -527,15 +527,15 @@ struct IdentityKindSurface<Posts: View>: View {
                     .disabled(followBusy)
                     .accessibilityIdentifier("profile.follow.cta")
                 }
-                if actions.actAs {
+                if offered.actAs {
                     pill("Act as \(profile.displayName)", symbol: "person.crop.circle.badge.checkmark",
                          prominent: true, identifier: "identity.kind.actAs", action: onActAs)
                 }
-                if actions.actAsYourself {
+                if offered.actAsYourself {
                     pill("Act as yourself", symbol: "person.crop.circle",
                          prominent: false, identifier: "identity.kind.actAsYourself", action: onActAsYourself)
                 }
-                if actions.share {
+                if offered.share {
                     Button {
                         HapticEngine.shared.play(.selection)
                         onShare()
@@ -553,24 +553,24 @@ struct IdentityKindSurface<Posts: View>: View {
             }
             // Management, by standing: the controls the server will
             // actually accept, and no others.
-            if actions.createPage || actions.editPage || actions.pageTeam || actions.manageIdentity {
+            if offered.createPage || offered.editPage || offered.pageTeam || offered.manageIdentity {
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                     : AnyLayout(HStackLayout(spacing: 10))
                 layout {
-                    if actions.createPage {
+                    if offered.createPage {
                         pill("Create page", symbol: "doc.text.image", prominent: false,
                              identifier: "identity.kind.createPage", action: onCreatePage)
                     }
-                    if actions.editPage {
+                    if offered.editPage {
                         pill("Edit page", symbol: "pencil", prominent: false,
                              identifier: "identity.kind.editPage", action: onEditPage)
                     }
-                    if actions.pageTeam {
+                    if offered.pageTeam {
                         pill("Team and people", symbol: "person.2.badge.gearshape", prominent: false,
                              identifier: "identity.kind.pageTeam", action: onPageTeam)
                     }
-                    if actions.manageIdentity {
+                    if offered.manageIdentity {
                         pill("Manage", symbol: "gearshape", prominent: false,
                              identifier: "identity.kind.manage", action: onManage)
                     }
