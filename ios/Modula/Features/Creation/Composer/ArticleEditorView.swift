@@ -30,6 +30,9 @@ struct ArticleEditorView: View {
 
     @State private var showsPreview = false
     @State private var showsDrafts = false
+    /// Slice B: Moliboo desk, contents and chapters.
+    @State private var showsWritingDesk = false
+    @State private var scrollTargetID: String?
     @State private var headerPickerItem: PhotosPickerItem?
     @State private var blockImagePickerItem: PhotosPickerItem?
     @State private var blockImageTargetID: String?
@@ -55,16 +58,23 @@ struct ArticleEditorView: View {
             if let gate = store.publishGateMessage {
                 gateBanner(gate)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                    if store.mode == .longPost {
-                        longPostEditor
-                    } else {
-                        articleEditor
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                        if store.mode == .longPost {
+                            longPostEditor
+                        } else {
+                            articleEditor
+                        }
                     }
+                    .padding(.horizontal, ModulaSpacing.lg)
+                    .padding(.vertical, ModulaSpacing.md)
                 }
-                .padding(.horizontal, ModulaSpacing.lg)
-                .padding(.vertical, ModulaSpacing.md)
+                .onChange(of: scrollTargetID) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id, anchor: .top)
+                    scrollTargetID = nil
+                }
             }
             bottomBar
         }
@@ -92,6 +102,36 @@ struct ArticleEditorView: View {
                         store = ArticleEditorStore(
                             draft: selected, client: client,
                             capabilities: capabilities, onPublished: store.onPublished
+                        )
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsWritingDesk) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if store.mode == .longPost {
+                        ComposerWritingDeskView(
+                            initialText: store.draft.longPostText,
+                            accountID: app.auth.account?.accountId,
+                            currentAccountID: { app.auth.account?.accountId },
+                            onApply: { store.setLongPostText($0) }
+                        )
+                    } else {
+                        // Block structure is never flattened: title,
+                        // contents, search and stats only.
+                        ComposerWritingDeskView(
+                            initialText: store.draft.blocks.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n"),
+                            accountID: app.auth.account?.accountId,
+                            currentAccountID: { app.auth.account?.accountId },
+                            currentTitle: store.draft.title,
+                            onApplyTitle: { store.draft.title = $0 },
+                            contents: ComposerLongWriting.contents(blocks: store.draft.blocks),
+                            onSelectContents: { id in
+                                showsWritingDesk = false
+                                scrollTargetID = id
+                            }
                         )
                     }
                 }
@@ -174,6 +214,8 @@ struct ArticleEditorView: View {
                     .accessibilityIdentifier("article.editor.error")
             }
             HStack {
+                Button("Moliboo desk") { showsWritingDesk = true }
+                    .accessibilityIdentifier("article.editor.desk")
                 Button("Drafts") { showsDrafts = true }
                     .accessibilityIdentifier("article.editor.drafts")
                 Button("Save draft") {
@@ -279,7 +321,7 @@ struct ArticleEditorView: View {
             headerImageEditor
             Divider()
             ForEach(Array(store.draft.blocks.enumerated()), id: \.element.id) { _, block in
-                blockEditor(block)
+                blockEditor(block).id(block.id)
             }
             addBlockMenu(after: nil)
             audiencePicker
