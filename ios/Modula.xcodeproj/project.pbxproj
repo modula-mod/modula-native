@@ -49,6 +49,7 @@
 		F12A00000000000000000006 /* ArticleCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000005 /* ArticleCard.swift */; };
 		F12A00000000000000000008 /* ArticleEditorStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000007 /* ArticleEditorStore.swift */; };
 		F12A0000000000000000000A /* ArticleEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000009 /* ArticleEditorView.swift */; };
+		CB1214000000000000000002 /* ComposerWritingDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1214000000000000000001 /* ComposerWritingDesk.swift */; };
 		838D878E1CDE4F0798B71159 /* PDFInlinePostUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */; };
 		5EE15A11C0DE4A7E8B1A2D02 /* SidebarSwipeFreezeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */; };
 		5EE15A11C0DE4A7E8B1A2C02 /* ReelsTapUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */; };
@@ -824,6 +825,7 @@
 		45E0DF53B613B84ED554655E /* Round60Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC042F5F45E0DF53B613B84E /* Round60Tests.swift */; };
 		455CEA9CC6689501E170955A /* Round61Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B1383CD455CEA9CC6689501 /* Round61Tests.swift */; };
 		01D8C218C30C420EAA8E97A7 /* Round62Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */; };
+		CB1214000000000000000004 /* ComposerWritingDeskTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1214000000000000000003 /* ComposerWritingDeskTests.swift */; };
 		C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */; };
 		D51C00010000000000000001 /* DraftFamilySyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51C00010000000000000002 /* DraftFamilySyncTests.swift */; };
 		F16700000000000000000005 /* Find167RedactionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16700000000000000000006 /* Find167RedactionTests.swift */; };
@@ -1014,6 +1016,7 @@
 		F12A00000000000000000005 /* ArticleCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCard.swift; path = Features/Social/ArticleCard.swift; sourceTree = "<group>"; };
 		F12A00000000000000000007 /* ArticleEditorStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleEditorStore.swift; path = Features/Creation/Composer/ArticleEditorStore.swift; sourceTree = "<group>"; };
 		F12A00000000000000000009 /* ArticleEditorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleEditorView.swift; path = Features/Creation/Composer/ArticleEditorView.swift; sourceTree = "<group>"; };
+		CB1214000000000000000001 /* ComposerWritingDesk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerWritingDesk.swift; path = Features/Creation/Composer/ComposerWritingDesk.swift; sourceTree = "<group>"; };
 		B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFInlinePostUITests.swift; sourceTree = "<group>"; };
 		5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidebarSwipeFreezeUITests.swift; sourceTree = "<group>"; };
 		5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReelsTapUITests.swift; sourceTree = "<group>"; };
@@ -1781,6 +1784,7 @@
 		CC042F5F45E0DF53B613B84E /* Round60Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round60Tests.swift; path = Round60Tests.swift; sourceTree = "<group>"; };
 		6B1383CD455CEA9CC6689501 /* Round61Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round61Tests.swift; path = Round61Tests.swift; sourceTree = "<group>"; };
 		2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round62Tests.swift; path = Round62Tests.swift; sourceTree = "<group>"; };
+		CB1214000000000000000003 /* ComposerWritingDeskTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerWritingDeskTests.swift; path = ComposerWritingDeskTests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionDraftSyncTests.swift; sourceTree = "<group>"; };
 		D51C00010000000000000002 /* DraftFamilySyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DraftFamilySyncTests.swift; sourceTree = "<group>"; };
 		F16700000000000000000006 /* Find167RedactionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Find167RedactionTests.swift; sourceTree = "<group>"; };
@@ -2047,6 +2051,7 @@
 				6B1383CD455CEA9CC6689501 /* Round61Tests.swift */,
 				N40100000000000000000015 /* ReelRemixModelsTests.swift */,
 				2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */,
+				CB1214000000000000000003 /* ComposerWritingDeskTests.swift */,
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
 				D51C00010000000000000002 /* DraftFamilySyncTests.swift */,
 				F16700000000000000000006 /* Find167RedactionTests.swift */,
@@ -2275,6 +2280,7 @@
 				F12A00000000000000000005 /* ArticleCard.swift */,
 				F12A00000000000000000007 /* ArticleEditorStore.swift */,
 				F12A00000000000000000009 /* ArticleEditorView.swift */,
+				CB1214000000000000000001 /* ComposerWritingDesk.swift */,
 				A03100000000000000000006 /* ContentPostCatalogView.swift */,
 				084039C8EE9493F07C7F4946 /* AppEnvironment.swift */,
 				B8D0072715530545613031A3 /* ModulaApp.swift */,
@@ -3393,6 +3399,7 @@
 				455CEA9CC6689501E170955A /* Round61Tests.swift in Sources */,
 				N50100000000000000000015 /* ReelRemixModelsTests.swift in Sources */,
 				01D8C218C30C420EAA8E97A7 /* Round62Tests.swift in Sources */,
+				CB1214000000000000000004 /* ComposerWritingDeskTests.swift in Sources */,
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
 				D51C00010000000000000001 /* DraftFamilySyncTests.swift in Sources */,
 				F16700000000000000000005 /* Find167RedactionTests.swift in Sources */,
@@ -3548,6 +3555,7 @@
 				F12A00000000000000000006 /* ArticleCard.swift in Sources */,
 				F12A00000000000000000008 /* ArticleEditorStore.swift in Sources */,
 				F12A0000000000000000000A /* ArticleEditorView.swift in Sources */,
+				CB1214000000000000000002 /* ComposerWritingDesk.swift in Sources */,
 				A03200000000000000000006 /* ContentPostCatalogView.swift in Sources */,
 				C5321327FFFE3ADE609BB112 /* AppEnvironment.swift in Sources */,
 				A50100000000000000000001 /* AppLaunchState.swift in Sources */,

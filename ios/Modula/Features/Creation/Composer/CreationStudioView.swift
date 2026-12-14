@@ -28,6 +28,8 @@ struct CreationStudioView: View {
     @State private var showMoreOptions = false
     /// P16: caption help sheet (capability-gated Moliboo entry point).
     @State private var showsCaptionHelp = false
+    /// Slice B: Moliboo desk (diff suggestions, translation, dictation).
+    @State private var showsWritingDesk = false
     @State private var assistantCenter = InFeedAssistantCenter.shared
     /// P13: schedule picker sheet.
     @State private var showsScheduleSheet = false
@@ -230,6 +232,19 @@ struct CreationStudioView: View {
                             // with, separated so the tag stays a tag.
                             _ = insertAtCaret("#" + tag, store, separated: true)
                         }
+                    )
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsWritingDesk) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ComposerWritingDeskView(
+                        initialText: store.draft.text,
+                        accountID: store.draft.accountID,
+                        currentAccountID: { app.auth.account?.accountId },
+                        onApply: { store.textChanged($0) }
                     )
                 }
             }
@@ -1016,6 +1031,10 @@ struct CreationStudioView: View {
                                 editorFocused = false
                                 showsCaptionHelp = true
                             }
+                        }
+                        barIcon("pencil.line", "Moliboo desk", id: "compose.tool.desk", accent: accent) {
+                            editorFocused = false
+                            showsWritingDesk = true
                         }
                         barIcon("ellipsis", "More options", id: "compose.tool.more", accent: accent) {
                             editorFocused = false
