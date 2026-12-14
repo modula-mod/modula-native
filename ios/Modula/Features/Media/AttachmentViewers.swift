@@ -137,7 +137,7 @@ struct ModulaVideoViewer: View {
                             .accessibilityHidden(true)
                         }
                         if let player = controller.player {
-                            ModulaPlayerLayerView(player: player, autoPiP: !controller.isMuted && controller.state == .playing)
+                            ModulaPlayerLayerView(player: player, autoPiP: !controller.isMuted && controller.wantsPlayback)
                                 .ignoresSafeArea()
                         }
                         // A failed stream used to be a black screen with no feedback;
@@ -175,7 +175,8 @@ struct ModulaVideoViewer: View {
                     .onAppear {
                         controller.autoplayAllowed = false
                         controller.resumesPosition = true
-                        controller.attach(url: url)
+                        controller.endBehavior = loops ? .loop : .pause
+                        controller.attach(url: url, durationHint: attachment.duration)
                         // The viewer remembers the last speed you picked.
                         if savedRate != 1 { controller.setRate(Float(savedRate)) }
                         controller.play()
@@ -186,12 +187,8 @@ struct ModulaVideoViewer: View {
                         controller.play()
                     }
                     .onChange(of: controller.rate) { _, rate in savedRate = Double(rate) }
-                    // Loop (toggle in the controls): restart at the end instead of pausing.
-                    .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
-                        guard loops, let item = note.object as? AVPlayerItem, item === controller.player?.currentItem else { return }
-                        controller.seek(to: 0)
-                        controller.play()
-                    }
+                    // Loop (toggle in the controls): the controller owns the end.
+                    .onChange(of: loops) { _, enabled in controller.endBehavior = enabled ? .loop : .pause }
                     // Hardware keyboard: space play/pause, ←/→ 10 s, M mute.
                     .focusable()
                     .focusEffectDisabled()
@@ -208,7 +205,7 @@ struct ModulaVideoViewer: View {
                     .onDisappear { controller.release() }
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(attachment.accessibilityLabel)
-                    .accessibilityAction(named: controller.state == .playing ? "Pause" : "Play") {
+                    .accessibilityAction(named: controller.wantsPlayback ? "Pause" : "Play") {
                         controller.toggle()
                     }
                 } else {
@@ -735,9 +732,9 @@ struct ModulaFullscreenVideoControls: View {
             }
             HStack(spacing: 18) {
                 Button { controller.toggle() } label: {
-                    Image(systemName: controller.state == .playing ? "pause.fill" : "play.fill").font(.title2).frame(width: 44, height: 44)
+                    Image(systemName: controller.wantsPlayback ? "pause.fill" : "play.fill").font(.title2).frame(width: 44, height: 44)
                 }
-                .accessibilityLabel(controller.state == .playing ? "Pause" : "Play")
+                .accessibilityLabel(controller.wantsPlayback ? "Pause" : "Play")
                 Button { _ = controller.cycleRate() } label: {
                     Text(String(format: "%g×", controller.rate)).font(.subheadline.weight(.bold).monospacedDigit()).frame(minWidth: 44, minHeight: 44)
                 }

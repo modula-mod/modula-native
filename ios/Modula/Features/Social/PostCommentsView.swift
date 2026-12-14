@@ -1146,6 +1146,45 @@ private struct CommentPollKey: Hashable {
     var live = false
 }
 
+/// What is behind the comments. Pushed (post detail, the comments
+/// destination) it is the chosen app canvas, like every other page -- a
+/// black screen there is the dark canvas someone picked, never a hardcoded
+/// slab. In the sheet there is no canvas of our own at all: the sheet's
+/// glass presentation is the background (Andrei, 2026-12-14: the comments
+/// were having an opaque background, which we shouldn't). Painting the
+/// canvas inside the sheet defeated that glass twice over, because the
+/// sheet also defaulted to an opaque canvas presentation.
+private struct CommentsSurfaceBackground: ViewModifier {
+    let isSheet: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isSheet {
+            content
+                .scrollContentBackground(.hidden)
+                .modulaSoftScrollEdge()
+        } else {
+            content.modulaCanvas()
+        }
+    }
+}
+
+extension View {
+    /// A notice above the comment composer (an error, a failed attachment,
+    /// the restored-draft chip). The composer zone has no backing of its own
+    /// any more, so the words that have to stay readable carry a small
+    /// frosted panel each -- the shared chrome panel, opaque under Reduce
+    /// Transparency -- instead of a full-width canvas slab behind everything.
+    func modulaCommentComposerNotice() -> some View {
+        self
+            .padding(.horizontal, ModulaSpacing.sm)
+            .padding(.vertical, ModulaSpacing.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modulaChromePanel(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+            .padding(.horizontal, ModulaSpacing.sm)
+    }
+}
+
 struct PostCommentsView: View {
     @Environment(\.scenePhase) private var scenePhase
     let postID: SocialPostID
@@ -1222,8 +1261,6 @@ struct PostCommentsView: View {
     @State private var unfolded: Set<SocialCommentID> = []
     @State private var listMemo = CommentListMemo()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1307,7 +1344,7 @@ struct PostCommentsView: View {
                 .transition(.opacity)
             }
         }
-        .modulaCanvas()
+        .modifier(CommentsSurfaceBackground(isSheet: isSheet))
         .modulaShareSheet(item: $shareItem)
         // Never presented at zero capacity; the 1 is only the dismissed
         // modifier's placeholder count, not an item anyone can pick.
@@ -2318,8 +2355,19 @@ struct PostCommentsView: View {
         return "\(verb) \(author?.displayName ?? "comment")"
     }
 
+    /// Room above the composer for Moliboo's perch, only while he is
+    /// actually perched. He hides while composing (keyboard, tray, panel)
+    /// and while the media stage is up, so reserving his 48 pt then was
+    /// empty space -- with the old canvas backing, the black band above
+    /// the comment field in Andrei's 2026-12-14 screenshot. Pure, so the
+    /// tests pin it; the draft is deliberately not read here, because
+    /// reading it in this body would re-evaluate the whole comments
+    /// surface on every keystroke.
+    static func composerHeadroom(mascotShown: Bool, composing: Bool, mediaStageExpanded: Bool) -> CGFloat {
+        mascotShown && !composing && !mediaStageExpanded ? 48 : 6
+    }
+
     @ViewBuilder private var composer: some View {
-        let canvas = ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
         VStack(spacing: 0) {
             VStack(spacing: ModulaSpacing.xs) {
                 if let store, let restoredDraft {
@@ -2333,16 +2381,14 @@ struct PostCommentsView: View {
                     Text("Attachments aren't saved in the draft — send them before closing.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, ModulaSpacing.md)
+                        .modulaCommentComposerNotice()
                         .accessibilityIdentifier("post.comment.attachments-not-saved")
                 }
                 if let error = store?.composerError {
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, ModulaSpacing.md)
+                        .modulaCommentComposerNotice()
                 }
                 // I10: a failed attachment retries in place; the member
                 // never has to find and pick it again.
@@ -2359,7 +2405,7 @@ struct PostCommentsView: View {
                             Button("Remove") { store.removeMedia(id: item.id) }
                                 .font(.caption)
                         }
-                        .padding(.horizontal, ModulaSpacing.md)
+                        .modulaCommentComposerNotice()
                     }
                 }
                 if mediaStage.isExpanded, let store, let pickerCapacity = store.mediaPickerMaxSelectionCount {
@@ -2415,7 +2461,7 @@ struct PostCommentsView: View {
                     CommentQuickEmojiGate(store: store, trailing: commentsMascotShown ? 70 : 12)
                 }
                 // Composer + perched mascot always sit fully above the emoji/GIF panel
-                // (keyboard-replacement). Opaque backing stops the comment list showing through.
+                // (keyboard-replacement), floating on glass over the list like chat.
                 ModulaComposer(
                     text: Binding(
                         get: { store?.draft ?? "" },
@@ -2506,39 +2552,27 @@ struct PostCommentsView: View {
                 .padding(.horizontal, ModulaSpacing.sm)
                 .accessibilityIdentifier("post.comment.composer")
             }
-            // Reserve headroom for Moliboo, who perches on top of the bar, so he sits on the
-            // composer's own background instead of over the last comments.
-            .padding(.top, commentsMascotShown ? 48 : 6)
+            // Reserve headroom for Moliboo only while he perches on the bar
+            // (see composerHeadroom); no backing behind the zone in any state.
+            .padding(.top, Self.composerHeadroom(mascotShown: commentsMascotShown,
+                                                 composing: composerActive,
+                                                 mediaStageExpanded: mediaStage.isExpanded))
             .padding(.bottom, mediaPanelActive ? 10 : 8)
             .frame(maxWidth: .infinity)
-            // Floating glass bar over a soft progressive fade: comments stay visible as they
-            // scroll under it, and the fade (not a solid block) keeps the bar readable. The
-            // top headroom is clear so Moliboo perches above the bar, never on it.
-            .background {
-                if mediaPanelActive {
-                    canvas
-                } else if !(composerFocused || attachTrayOpen || mediaStage.isExpanded || store?.isSending == true) {
-                    // Idle: comments fade out under the floating pill instead of showing through it.
-                    // Clear over Moliboo's headroom, solid canvas behind the field.
-                    LinearGradient(stops: [
-                        .init(color: canvas.opacity(0), location: 0),
-                        .init(color: canvas.opacity(reduceTransparency ? 1 : 0.92), location: commentsMascotShown ? 0.45 : 0.15),
-                        .init(color: canvas.opacity(reduceTransparency ? 1 : 0.96), location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                    .allowsHitTesting(false)
-                } else if composerFocused || attachTrayOpen || mediaStage.isExpanded || store?.isSending == true {
-                    // Docked to the keyboard. The idle state is the floating pill, with no full-bleed bar behind it.
-                    // Solid canvas with a short top fade: no live blur or mask pass while the
-                    // keyboard animates and the list scrolls behind.
-                    LinearGradient(stops: [
-                        .init(color: canvas.opacity(0), location: 0),
-                        .init(color: canvas.opacity(reduceTransparency ? 1 : 0.96), location: 0.12),
-                        .init(color: canvas.opacity(reduceTransparency ? 1 : 0.96), location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                }
-            }
+            // No background here, in any state (Andrei, 2026-12-14: the
+            // comments were having an opaque background, which we
+            // shouldn't). This zone used to paint the canvas over the list:
+            // fully opaque while the media panel was up, a 0.92-0.96 canvas
+            // gradient at rest and docked to the keyboard. Over a dark
+            // canvas that read as a black slab around the field, it hid the
+            // post and comments the glass panel below is meant to float
+            // over, and it was the one composer in the app that had one --
+            // chat's bar and panel float with nothing behind them. Readability
+            // never needed it: the field, the tray, the attach stage and the
+            // panel each carry their own glass, and the notices above the
+            // field carry a small frosted panel each
+            // (modulaCommentComposerNotice). Deleting it also deletes a
+            // full-width gradient pass from every keyboard and scroll frame.
             // Keep the composer + mascot above the panel even if a glass layer tries to float.
             .zIndex(2)
 
@@ -2578,8 +2612,8 @@ struct PostCommentsView: View {
                 .zIndex(1)
             }
         }
-        // No solid fill behind the panel: it floats over the list like chat's, with the
-        // panel's own fill and the composer's own canvas backing covering the zone.
+        // No solid fill anywhere in the dock: composer and panel float over the
+        // list like chat's, each on its own glass.
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22), value: mediaPanelActive)
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22), value: mediaStage)
         .gesture(
@@ -2716,7 +2750,12 @@ struct PostCommentsSheet: View {
     var body: some View {
         // Content scrolls instead of resizing the sheet: dragging the list no longer snaps
         // the sheet between detents mid-scroll (the handle/header still resize it).
-        ModulaSheet(detents: detents, selectedDetent: $selectedDetent, contentScrolls: true) {
+        // Glass, not the opaque canvas the sheet defaults to: the system
+        // Liquid Glass sheet on iOS 26 (partial detents float, the large
+        // detent goes opaque on its own), regular material before it, and a
+        // solid canvas under Reduce Transparency -- all through the shared
+        // presentation, so Modula's own Appearance choice reaches it too.
+        ModulaSheet(detents: detents, selectedDetent: $selectedDetent, background: .material, contentScrolls: true) {
             PostCommentsView(
                 postID: postID,
                 isSheet: true,

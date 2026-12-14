@@ -27,10 +27,16 @@ struct GreenfieldPublishingRepository: PublishingRepository {
             let body = CreationPayloadEncoder.postBody(from: draft)
             // Company Pages §3: post create is one of the two routes
             // that resolve `X-Acting-Actor` server-side. The draft's
-            // recorded acting actor wins; a nil one falls back to the
-            // client's current acting context (nil again = primary,
-            // no header sent).
-            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body, actingActorId: draft.actingActorId)
+            // recorded identity decides, nil included: nil is the
+            // primary actor explicitly, never whoever the client is
+            // acting as when this runs — a primary post queued offline
+            // must not go out under a company or page switched to
+            // before the retry. The draft's account binds it too.
+            let value: JSONValue = try await client.authenticatedJSON(
+                "POST", path: "/v1/posts", body: body,
+                boundActingActorId: draft.actingActorId,
+                expectedAccountID: draft.accountID
+            )
             let payload = value["post"] ?? value
             guard let post = SocialPayloadDecoder.post(payload) else {
                 throw APIError.invalidResponse
@@ -63,6 +69,13 @@ struct GreenfieldPublishingRepository: PublishingRepository {
         // for a caller that skipped it. APIError.unavailable carries no
         // copy of its own, which is why the honest sentence must live in
         // validation rather than only here.
+        // The scheduled-posts route sends no acting header and the
+        // server does not resolve one there, so a non-primary draft
+        // would silently schedule as the primary identity. Fail
+        // closed here as well as in the composer guard.
+        guard draft.actingActorId?.isEmpty != false else {
+            throw APIError.unavailable(ComposerIdentityGuard.Problem.scheduledAsNonPrimary.message)
+        }
         guard draft.poll == nil, draft.kind != .poll else {
             throw APIError.unavailable(CreationValidation.pollCannotBeScheduled.accessibilityHint)
         }

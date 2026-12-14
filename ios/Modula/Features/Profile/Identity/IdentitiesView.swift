@@ -105,21 +105,26 @@ struct IdentitiesView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 10)
                 }
-                ForEach(store.identities) { identity in
+                // Bots are not identities a person lists or opens: a
+                // service actor has no profile and an empty handle,
+                // and its row went nowhere. They still count against
+                // the ten secondaries, which the founding flow states.
+                let listed = store.identities.filter(\.isListedIdentity)
+                ForEach(listed) { identity in
                     SettingsTileRow(
                         title: identity.displayName,
                         subtitle: identitySubtitle(identity),
-                        value: isActing(identity) ? "Acting" : (identity.isPrimary ? "Personal" : kindLabel(identity.kind)),
+                        value: isActing(identity) ? "Acting" : identity.presentation.kindLabel,
                         symbol: symbol(for: identity)
                     ) {
                         route = .detail(identity)
                     }
-                    if identity.actorId != store.identities.last?.actorId { SettingsDivider() }
+                    if identity.actorId != listed.last?.actorId { SettingsDivider() }
                 }
             }
 
             SettingsGroup(title: "Create", subtitle: "A company identity is an asset of this account: it has its own handle, followers and posts, and it can be transferred later.") {
-                SettingsTileRow(title: "Create Company Identity", subtitle: "Organisation or team", symbol: "building.2") {
+                SettingsTileRow(title: "Found an Identity", subtitle: "Organisation or team, with a page if you want one", symbol: "building.2") {
                     route = .create
                 }
             }
@@ -195,9 +200,12 @@ struct IdentitiesView: View {
         if identity.isPrimary {
             return "@\(identity.handle) · Personal — cannot be transferred"
         }
-        let followers = identity.followerCount == 1 ? "1 follower" : "\(identity.followerCount.formatted()) followers"
-        let posts = identity.postCount == 1 ? "1 post" : "\(identity.postCount.formatted()) posts"
-        return "@\(identity.handle) · \(kindLabel(identity.kind)) · \(followers) · \(posts)"
+        // Counts only when the read sent them: this list sends none,
+        // and "0 followers · 0 posts" was a fabrication.
+        var parts = ["@\(identity.handle)"]
+        if let followers = identity.followerCount { parts.append("\(followers) followers") }
+        if let posts = identity.postCount { parts.append("\(posts) posts") }
+        return parts.joined(separator: " · ")
     }
 
     private func symbol(for identity: OwnedIdentity) -> String {
@@ -205,14 +213,6 @@ struct IdentitiesView: View {
         return identity.kind == "team" ? "person.3.fill" : "building.2.fill"
     }
 
-    private func kindLabel(_ kind: String) -> String {
-        switch kind {
-        case "organisation": return "Organisation"
-        case "team": return "Team"
-        case "person": return "Personal"
-        default: return kind.capitalized
-        }
-    }
 
     @ViewBuilder
     private func transferHistoryRow(_ transfer: IdentityTransfer) -> some View {
@@ -301,8 +301,8 @@ struct IdentityDetailView: View {
         SettingsScrollCanvas {
             IdentityFlowHeader(
                 title: identity.displayName,
-                subtitle: "@\(identity.handle) · \(identity.isPrimary ? "Personal identity" : kindLabel(identity.kind))",
-                symbol: identity.isPrimary ? "person.fill" : "building.2.fill"
+                subtitle: "@\(identity.handle)",
+                symbol: identity.isPrimary ? "person.fill" : (identity.kindValue == .team ? "person.3.fill" : "building.2.fill")
             )
 
             actingGroup
@@ -313,6 +313,52 @@ struct IdentityDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
+                }
+            }
+
+            if !identity.isPrimary {
+                // Kind-true management: the facts the server holds,
+                // and the honest reason there is no editor for them.
+                // No disabled text fields pretending to be editable,
+                // no logo picker that cannot save -- the monogram
+                // seal is the mark until a server write path exists.
+                SettingsGroup(title: "Identity") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 12) {
+                            IdentityMarkView(shape: identity.presentation.markShape,
+                                             name: identity.displayName,
+                                             handle: identity.handle, size: 48)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(identity.presentation.kindLabel)
+                                    .font(.subheadline.weight(.semibold))
+                                Text("@\(identity.handle) · Public")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        Text("Its name, bio and handle were set when it was founded and cannot be edited yet. Page fields below can.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 8)
+                    SettingsDivider()
+                    SettingsTileRow(title: "View Identity", subtitle: "Its own surface", symbol: "eye") {
+                        dismiss()
+                        app.navigation.open(.profile(identity.handle, .overview))
+                    }
+                    if identity.isActableIdentity {
+                        SettingsDivider()
+                        if app.actingActor.actingActorId == identity.actorId {
+                            SettingsTileRow(title: "Act as Yourself", subtitle: "Posts and comments carry your own name again", symbol: "person.crop.circle") {
+                                app.actingActor.setActingAsPrimary()
+                            }
+                        } else {
+                            SettingsTileRow(title: "Act as \(identity.displayName)", subtitle: "Posts and comments will carry this name", symbol: "person.crop.circle.badge.checkmark") {
+                                Task { await app.actingActor.setActingActor(actorId: identity.actorId, handle: identity.handle) }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -577,90 +623,10 @@ struct IdentityDoesNotMoveGroup: View {
     }
 }
 
-// MARK: - Create company identity
-
-struct CreateIdentityView: View {
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State private var kind = "organisation"
-    @State private var handle = ""
-    @State private var displayName = ""
-    @State private var bio = ""
-    @State private var working = false
-
-    private var store: IdentityStore { app.identities }
-
-    private var canSubmit: Bool {
-        !handle.trimmingCharacters(in: .whitespaces).isEmpty
-            && !displayName.trimmingCharacters(in: .whitespaces).isEmpty
-            && !working
-    }
-
-    var body: some View {
-        SettingsScrollCanvas {
-            IdentityFlowHeader(
-                title: "Create Company Identity",
-                subtitle: "A separate public identity owned by this account, with its own handle, followers and posts.",
-                symbol: "building.2"
-            )
-            SettingsGroup(title: "Kind") {
-                ModulaSegmentedControl("Kind", selection: $kind, segments: [("organisation", "Organisation"), ("team", "Team")])
-                .padding(.vertical, 8)
-            }
-            SettingsGroup(title: "Identity") {
-                VStack(alignment: .leading, spacing: 12) {
-                    TextField("Handle, e.g. acme-studio", text: $handle)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Display name", text: $displayName)
-                    TextField("Bio (optional)", text: $bio, axis: .vertical)
-                        .lineLimit(2...4)
-                }
-                .padding(.vertical, 8)
-            }
-            if let error = store.actionError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 14)
-            }
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    Button {
-                        Task { await create() }
-                    } label: {
-                        Text(working ? "Creating…" : "Create Identity")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.plain)
-                    .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-                    .disabled(!canSubmit)
-                }
-            }
-        }
-        .navigationTitle("New Identity")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { store.clearActionError() }
-    }
-
-    private func create() async {
-        working = true
-        defer { working = false }
-        let created = await store.createIdentity(
-            kind: kind,
-            handle: handle.trimmingCharacters(in: .whitespaces).lowercased(),
-            displayName: displayName.trimmingCharacters(in: .whitespaces),
-            bio: bio.trimmingCharacters(in: .whitespaces).isEmpty ? nil : bio
-        )
-        if created != nil {
-            HapticEngine.shared.play(.success)
-            dismiss()
-        } else {
-            HapticEngine.shared.play(.failure)
-        }
-    }
-}
+// Creation is the stepped founding flow in IdentityFoundingView
+// (Andrei, 2026-12-14 10:03): kind cards in their own silhouettes, a
+// live handle check, the real header previewing, an optional page,
+// and a landing on the new identity's surface.
 
 // MARK: - Step-up retry plumbing
 

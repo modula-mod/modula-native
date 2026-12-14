@@ -3,7 +3,7 @@ import SwiftUI
 /// Modules Dock icon-launcher sections (2026-12-11, STARTMENU-DESIGN).
 ///
 /// Layout inspiration only — search on top, a pinned icon grid, a real
-/// recently-used band, All with categories, the identity at the bottom —
+/// recently-used band, All with categories, nothing fixed at the bottom —
 /// drawn as Modula: the existing full-body frost untouched, registry
 /// module art, SF Symbols for Modula's own destinations, no card, no
 /// per-tile glass, and no "Recommended" label (no such signal exists;
@@ -110,6 +110,21 @@ enum ModulesDockSections {
         let available = ProductHubCatalogue.discoverable(products, installed: installedIDs)
         return (ProductHubSearch.rank(installed, query: query),
                 ProductHubSearch.rank(available, query: query))
+    }
+
+    /// Discover's three: modules with real registry art first, then the
+    /// rest of what is genuinely downloadable, registry order kept
+    /// within each half. Never more than three, never a module the
+    /// caller did not hand in -- installed and non-downloadable rows are
+    /// filtered before this, by the Hub's one discoverable definition.
+    static func explore(_ discoverable: [CatalogueProduct], limit: Int = 3,
+                        hasArt: (CatalogueProduct) -> Bool) -> [CatalogueProduct] {
+        var withArt: [CatalogueProduct] = []
+        var withoutArt: [CatalogueProduct] = []
+        for product in discoverable {
+            if hasArt(product) { withArt.append(product) } else { withoutArt.append(product) }
+        }
+        return Array((withArt + withoutArt).prefix(max(limit, 0)))
     }
 }
 
@@ -361,8 +376,7 @@ struct ModulesDockSectionHeader<Trailing: View>: View {
 
 // MARK: - Identity
 
-/// The identity image, shared by the tab-bar capsule and the dock footer
-/// so the two can never disagree: acting as a saved identity is its image
+/// The identity image the tab bar draws: acting as a saved identity is its image
 /// rounded-square with the accent ring; primary is the tab-bar photo when
 /// loaded, else the own identity's image, in a circle.
 struct IdentityImageView: View {
@@ -400,73 +414,5 @@ struct IdentityImageView: View {
     static func initials(of name: String?) -> String {
         guard let name, !name.isEmpty else { return "?" }
         return name.split(separator: " ").prefix(2).map { String($0.prefix(1)).uppercased() }.joined()
-    }
-}
-
-/// Who you are, and Settings, fixed under the scroll. A hairline and
-/// nothing else — the frost continues through it. Identity switching and
-/// Focus stay in the tab bar; there is no power action and no sign-out
-/// one stray tap from a launcher.
-struct ModulesDockIdentityFooter: View {
-    let closePanel: () -> Void
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 0.5)
-            HStack(spacing: ModulaSpacing.xs) {
-                Button {
-                    closePanel()
-                    app.navigation.select(.profile)
-                    HapticEngine.shared.play(.navigation)
-                } label: {
-                    HStack(spacing: ModulaSpacing.xs) {
-                        IdentityImageView(actingName: app.actingActor.actingIdentityName,
-                                          actingAvatarURL: app.actingActor.actingAvatarURL,
-                                          size: 32)
-                        Text(identityLabel)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.panelRow)
-                .accessibilityLabel(identityLabel)
-                .accessibilityHint("Opens your identity")
-                .accessibilityIdentifier("accessory.modules.identity")
-                Spacer(minLength: 0)
-                Button {
-                    closePanel()
-                    app.navigation.open(.settings(.root))
-                    HapticEngine.shared.play(.navigation)
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 18))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.panelRow)
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("accessory.modules.settings")
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, ModulaSpacing.xxs)
-        }
-        .accessibilityIdentifier("accessory.modules.footer")
-    }
-
-    /// "Acting as <identity name>" verbatim when non-primary, as the
-    /// capsule says it; the primary identity's own name otherwise.
-    private var identityLabel: String {
-        if let acting = app.actingActor.actingIdentityName {
-            return "Acting as \(acting)"
-        }
-        return app.profile.ownProfile?.displayName
-            ?? app.identities.primaryIdentity?.displayName ?? "You"
     }
 }

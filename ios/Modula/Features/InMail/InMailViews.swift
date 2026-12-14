@@ -1846,7 +1846,7 @@ struct InMailComposer: View {
                             app.navigation.replaceTop(with: .messages(.inMail(.inbox)))
                         case .notApplicable:
                             if let thread = await app.inMail.sendDraft() {
-                                app.drafts.discardInMail()
+                                app.drafts.discardInMail(keepForRecovery: false)
                                 app.navigation.replaceTop(with: .messages(.inMail(.thread(thread.id))))
                             }
                         case .failed:

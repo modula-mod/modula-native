@@ -30,6 +30,7 @@ struct DraftsView: View {
     @State private var pendingCancelScheduled: ScheduledPost?
     @State private var rescheduleTarget: ScheduledPost?
     @State private var filter: DraftLibraryFilter = .all
+    @State private var timeMachineDraftID: String?
 
     private var items: [DraftLibraryItem] {
         switch filter {
@@ -144,6 +145,7 @@ struct DraftsView: View {
                     }
                 }
             }
+            DraftOfflineQueueSection()
             if let error = app.drafts.saveError {
                 Section {
                     Label(error, systemImage: "exclamationmark.icloud")
@@ -221,6 +223,22 @@ struct DraftsView: View {
                                 .buttonStyle(.bordered)
                                 conflictDetail(item)
                             }
+                            if item.kind == .post {
+                                HStack {
+                                    Button("History & versions") { timeMachineDraftID = item.id }
+                                        .accessibilityIdentifier("drafts.time.open.\(item.id)")
+                                    if let label = app.drafts.branchLabel(for: item.id) {
+                                        Label(label, systemImage: "arrow.triangle.branch")
+                                            .font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    if app.drafts.queuedItem(for: item.id) != nil {
+                                        Label("Waiting to post", systemImage: "wifi.slash")
+                                            .font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .font(.footnote.weight(.semibold))
+                                .buttonStyle(.bordered)
+                            }
                             if item.kind == .inMail, app.drafts.capabilities.serverInMailDrafts, item.syncState == .synced {
                                 HStack {
                                     Button("Send") {
@@ -244,6 +262,8 @@ struct DraftsView: View {
                     }
                 }
             }
+            DraftCaptureInboxSection()
+            DraftDeletedSection()
             Section {
                 if let saved = app.drafts.lastSavedAt {
                     ModulaAutosaveIndicator(savedAt: saved)
@@ -289,7 +309,13 @@ struct DraftsView: View {
             }
             Button("Cancel", role: .cancel) { pendingDiscard = nil }
         } message: {
-            Text("This cannot be undone.")
+            Text("It stays in Recently deleted on this iPhone for 30 days. The server copy is deleted now.")
+        }
+        .sheet(item: Binding(
+            get: { timeMachineDraftID.map { TimeMachineTarget(id: $0) } },
+            set: { timeMachineDraftID = $0?.id }
+        )) { target in
+            DraftTimeMachineSheet(draftID: target.id)
         }
         .confirmationDialog(
             pendingCancelScheduled?.state == .failed
@@ -648,3 +674,5 @@ private extension View {
         }
     }
 }
+
+private struct TimeMachineTarget: Identifiable { let id: String }

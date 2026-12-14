@@ -150,6 +150,19 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
     /// so a scheduled draft that moves devices loses its schedule intent.
     /// Scheduling sends `publishAt` on POST /v1/me/scheduled-posts instead.
     var scheduledAt: Date? = nil
+    /// Local-only draft binding (PR #757 review blocker 1): the identity
+    /// this draft was composed under, nil = primary. The server draft
+    /// contract has no such field (and its publish always authors as
+    /// primary), so this is deliberately absent from the sync body
+    /// (GreenfieldDraftRepository.bodyObject builds an allow-list) and
+    /// a non-primary draft publishes through direct post create.
+    /// Shape is a plain optional actor id so #750's offline queue can
+    /// compare it in sameContent / invalidate on switch after rebase.
+    var actingActorId: String? = nil
+    /// Also local-only, and previously dropped by the same conversion.
+    var location: LocationAttachment? = nil
+    var contentWarning: String? = nil
+    var sensitive: Bool = false
     var syncState: DraftSyncState
     var syncConflict: DraftSyncConflict?
 
@@ -180,6 +193,10 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
         serverUpdatedAt: Date? = nil,
         publishedPostID: String? = nil,
         scheduledAt: Date? = nil,
+        actingActorId: String? = nil,
+        location: LocationAttachment? = nil,
+        contentWarning: String? = nil,
+        sensitive: Bool = false,
         syncState: DraftSyncState = .localOnly,
         syncConflict: DraftSyncConflict? = nil
     ) {
@@ -209,6 +226,10 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
         self.serverUpdatedAt = serverUpdatedAt
         self.publishedPostID = publishedPostID
         self.scheduledAt = scheduledAt
+        self.actingActorId = actingActorId
+        self.location = location
+        self.contentWarning = contentWarning
+        self.sensitive = sensitive
         self.syncState = syncState
         self.syncConflict = syncConflict
     }
@@ -244,6 +265,12 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
         serverUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .serverUpdatedAt)
         publishedPostID = try c.decodeIfPresent(String.self, forKey: .publishedPostID)
         scheduledAt = try c.decodeIfPresent(Date.self, forKey: .scheduledAt)
+        // decodeIfPresent: draft files written before these fields
+        // decode as a primary draft with no place or warning.
+        actingActorId = try c.decodeIfPresent(String.self, forKey: .actingActorId)
+        location = try c.decodeIfPresent(LocationAttachment.self, forKey: .location)
+        contentWarning = try c.decodeIfPresent(String.self, forKey: .contentWarning)
+        sensitive = try c.decodeIfPresent(Bool.self, forKey: .sensitive) ?? false
         syncState = try c.decodeIfPresent(DraftSyncState.self, forKey: .syncState) ?? .localOnly
         syncConflict = try c.decodeIfPresent(DraftSyncConflict.self, forKey: .syncConflict)
     }
@@ -265,6 +292,8 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
     func asCreationDraft(fallbackAccount: String) -> CreationDraft {
         var accessibility = MediaAccessibilityMetadata.empty
         accessibility.altTextByMediaID = altTextByMediaID
+        accessibility.contentWarning = contentWarning
+        accessibility.sensitive = sensitive
         for item in media where item.hasAltText {
             accessibility.altTextByMediaID[item.id] = item.altText
         }
@@ -290,14 +319,15 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
             audience: AudienceSelection(greenfield: audience),
             mentions: mentions,
             topics: topics,
-            location: nil,
+            location: location,
             accessibility: accessibility,
             state: CreationState(rawValue: state) ?? .editing,
             lastEdited: lastEdited,
             scheduledAt: scheduledAt,
             idempotencyKey: idempotencyKey,
             publishError: nil,
-            originPath: originPath
+            originPath: originPath,
+            actingActorId: actingActorId
         )
     }
 
@@ -321,7 +351,11 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
             state: draft.state.rawValue,
             idempotencyKey: draft.idempotencyKey,
             originPath: draft.originPath,
-            scheduledAt: draft.scheduledAt
+            scheduledAt: draft.scheduledAt,
+            actingActorId: draft.actingActorId,
+            location: draft.location,
+            contentWarning: draft.accessibility.contentWarning,
+            sensitive: draft.accessibility.sensitive
         )
     }
 }
