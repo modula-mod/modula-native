@@ -7,6 +7,26 @@ enum PostCardStyle: Sendable {
     case immersive
 }
 
+/// The one string post translation judges and renders. The menu used
+/// to decide on the raw markup while the block translated the plain
+/// text, so a post whose length was all markup (a one-letter link, a
+/// long spoiler) could be offered Translate and then render no
+/// control at all. Judging and rendering the same plain string, with
+/// hidden content already redacted by `plainText`, means a menu row
+/// that exists always has a control to show.
+enum PostMenuTranslationPolicy {
+    static func plainText(_ text: String?) -> String? {
+        guard let text, !text.isEmpty else { return nil }
+        let plain = ModulaRichText.plainText(text)
+        return plain.isEmpty ? nil : plain
+    }
+
+    static func isOffered(text: String?, alreadyShowing: Bool) -> Bool {
+        guard !alreadyShowing, let plain = plainText(text) else { return false }
+        return PostTranslationPolicy.decision(for: plain, explicitRequest: true) != nil
+    }
+}
+
 // MARK: - Emoji reactions
 
 /// One emoji in the reaction picker, mapped to the closest semantic value the backend accepts.
@@ -126,9 +146,15 @@ struct ImmersivePostCard: View {
     /// Post detail shows comments inline below, so the card drops its comment button and
     /// "Add a comment…" strip there (comment intents focus the inline composer instead).
     var showsCommentAffordances: Bool = true
-    /// `.detail` renders the same shell flush and full-width (no card radius, stroke, fill or
-    /// shadow) and drops the in-card "…" because the detail nav bar owns the post menu.
+    /// `.detail` is the opened post as a screen, not this card with its
+    /// radius removed: a full-bleed hero or an editorial writing layout,
+    /// then one story sheet carrying the identity, the writing and the
+    /// action dock into the conversation. The detail bar owns the menu.
     var style: Style = .feed
+    /// Status bar plus floating bar, measured by the detail screen.
+    var detailTopClearance: CGFloat = 0
+    /// Reports whether that bar is over the media hero right now.
+    var onDetailHeroUnderChrome: ((Bool) -> Void)? = nil
     enum Style: Sendable { case feed, detail }
     private var isDetail: Bool { style == .detail }
 
@@ -183,6 +209,7 @@ struct ImmersivePostCard: View {
     @State private var bursts: [ReactionBurst] = []
     /// P12: the article reader for this card's post, when it carries one.
     @State private var articleReader: SocialPost? = nil
+    @State private var showsDetailAltText = false
 
     private var radius: CGFloat { isDetail ? 0 : 24 }
     private var space: String { "immersive.\(post.id)" }
@@ -227,10 +254,12 @@ struct ImmersivePostCard: View {
     /// the overlays, gestures and the swipe-takeover observer. Extracted from
     /// `body` so the compiler type-checks it as its own expression.
     private var cardBody: some View {
-        let canonical = ModulaPostMapper.map(post)
+        let canonical = ModulaPostMapper.map(post, galleryLimit: isDetail ? nil : 10)
         let pages = Self.mediaPages(canonical)
         return Group {
-            if pages.isEmpty {
+            if isDetail {
+                detailCard(canonical, pages: pages)
+            } else if pages.isEmpty {
                 textCard(canonical)
             } else {
                 mediaCard(canonical, pages: pages)
@@ -245,7 +274,9 @@ struct ImmersivePostCard: View {
             .allowsHitTesting(false)
         }
         .zIndex(showsReactions || !bursts.isEmpty ? 5 : 0)
-        .padding(.vertical, ModulaSpacing.xxs)
+        // Detail starts at the physical top edge; a card gutter here
+        // would put a canvas strip back above the picture.
+        .padding(.vertical, isDetail ? 0 : ModulaSpacing.xxs)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { linkBox.frame = $0 }
         // Tap tracker (see PostCard): the touch point lets a link tap morph
         // out of the actual link. A UIKit simultaneous recognizer, never a
@@ -317,6 +348,9 @@ struct ImmersivePostCard: View {
 
     /// Native aspect, clamped so photos fill the card: 4:5 tallest, 1.2:1 widest (rail always fits).
     private func stageRatio(_ attachment: ModulaAttachment?) -> CGFloat {
+        if isDetail {
+            return PostDetailLayoutPolicy.mediaAspectRatio(dimensions: attachment?.dimensions)
+        }
         // Unknown size (e.g. media still loading or missing): a shorter landscape stage instead of a tall dark slab.
         guard let size = attachment?.dimensions, size.width > 0, size.height > 0 else { return 1.2 }
         return min(max(size.width / size.height, 0.8), 1.2)
@@ -339,8 +373,8 @@ struct ImmersivePostCard: View {
 
     @ViewBuilder
     private var translationBlock: some View {
-        if showsTranslation, let text = post.text, !text.isEmpty {
-            PostTranslationControl(text: ModulaRichText.plainText(text), autoStart: true, explicitRequest: true)
+        if showsTranslation, let text = PostMenuTranslationPolicy.plainText(post.text) {
+            PostTranslationControl(text: text, autoStart: true, explicitRequest: true)
                 .padding(.horizontal, 10)
                 .transition(.opacity.combined(with: .move(edge: .top)))
         }
@@ -396,7 +430,7 @@ struct ImmersivePostCard: View {
             // instead of a tall empty dark slab. Header and caption overlays still sit on top.
             MediaUnavailableStage(kind: pages.first?.kind ?? .image, count: pages.count)
                 .frame(maxWidth: .infinity)
-                .frame(height: ModulaLayout.mediaUnavailableHeight)
+                .frame(height: isDetail ? detailTopClearance + 190 : ModulaLayout.mediaUnavailableHeight)
         } else {
             mediaStageBaseLoaded(pages: pages)
         }
@@ -408,13 +442,21 @@ struct ImmersivePostCard: View {
             .frame(maxWidth: .infinity)
             .overlay { mediaPager(pages) }
             .overlay(alignment: .top) { mediaTopFade }
-            .overlay(alignment: .bottom) { mediaBottomFade }
+            // Detail keeps the picture clean: the caption lives in the
+            // story sheet, so only the bar needs a scrim.
+            .overlay(alignment: .bottom) { if !isDetail { mediaBottomFade } }
             .overlay { DoubleTapHeartBurst(trigger: heartBurst) }
     }
 
     private var mediaTopFade: some View {
-        LinearGradient(colors: [.black.opacity(0.55), .black.opacity(0.18), .clear], startPoint: .top, endPoint: .bottom)
-            .frame(height: 120)
+        LinearGradient(
+            colors: isDetail
+                ? [.black.opacity(0.46), .black.opacity(0.20), .clear]
+                : [.black.opacity(0.55), .black.opacity(0.18), .clear],
+            startPoint: .top, endPoint: .bottom)
+            // Detail: just past the floating bar, so a short landscape
+            // hero is not mostly scrim.
+            .frame(height: isDetail ? detailTopClearance + 24 : 120)
             .allowsHitTesting(false)
     }
 
@@ -446,7 +488,10 @@ struct ImmersivePostCard: View {
             // Horizontal paging owns only horizontal drags; the feed keeps vertical scrolling.
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 8) {
-                    ForEach(Array(pages.enumerated()), id: \.element.id) { index, attachment in
+                    // Identity by page, not attachment id: a payload
+                    // that repeats an id still pages through both
+                    // copies the plan kept (PR 758 re-review).
+                    ForEach(Array(pages.enumerated()), id: \.offset) { index, attachment in
                         mediaPage(attachment, gallery: pages)
                             .containerRelativeFrame([.horizontal, .vertical])
                             .id(index)
@@ -640,8 +685,9 @@ struct ImmersivePostCard: View {
 
     private func menuRequest(anchor: CGRect) -> PostMenuRequest {
         // Find 180: the menu is the explicit escape from inline suppression
-        // (a preferred language, or a reading too unsure to name).
-        let translatable = post.text.flatMap { PostTranslationPolicy.decision(for: $0, explicitRequest: true) } != nil
+        // (a preferred language, or a reading too unsure to name), judged
+        // on the plain string the translation block renders.
+        let translatable = PostMenuTranslationPolicy.isOffered(text: post.text, alreadyShowing: showsTranslation)
         return PostMenuRequest(
             post: post,
             isOwn: isOwnPost,
@@ -652,7 +698,7 @@ struct ImmersivePostCard: View {
                     onSave()
                 },
                 onShare: share,
-                onTranslate: translatable && !showsTranslation ? {
+                onTranslate: translatable ? {
                     withAnimation(calm ? nil : .snappy) { showsTranslation = true }
                 } : nil,
                 onContextAction: onContextAction
@@ -1231,6 +1277,495 @@ struct ImmersivePostCard: View {
             .padding(.horizontal, 4)
     }
 
+    // MARK: Detail screen
+
+    /// The opened post. One shell, designed per variant: media gets a
+    /// clean full-bleed hero with the story lapping it, writing gets an
+    /// editorial page where the words are the picture, and polls, quotes,
+    /// articles, links, audio and files keep their own real renderers in
+    /// the same identity-to-conversation rhythm. Nothing is overlaid on a
+    /// picture except the controls that belong to the picture itself.
+    @ViewBuilder
+    private func detailCard(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> some View {
+        let variant = detailVariant(canonical, pages: pages)
+        // One content plan for every variant: the hierarchy changes,
+        // what the payload carries never does.
+        let plan = PostDetailContentPlan.resolve(
+            post: canonical,
+            heroPages: pages,
+            variant: variant,
+            hasArticle: post.article != nil,
+            hasText: post.text?.isEmpty == false)
+        if variant.isMediaHero, !pages.isEmpty {
+            let current = min(max(page ?? 0, 0), pages.count - 1)
+            let missing = pages.allSatisfy(\.isMissingMedia)
+            VStack(alignment: .leading, spacing: 0) {
+                detailMediaHero(pages: pages, current: current, variant: variant, missing: missing)
+                detailStorySheet(variant: variant, plan: plan, currentAttachment: pages[current])
+                    .padding(.top, -detailSheetOverlap(pages: pages, variant: variant, missing: missing))
+            }
+        } else {
+            detailWriting(variant: variant, plan: plan)
+        }
+    }
+
+    private func detailVariant(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> PostDetailVariant {
+        PostDetailLayoutPolicy.variant(
+            heroKinds: pages.map(\.kind),
+            attachmentKinds: canonical.content.compactMap { $0.attachment?.kind },
+            hasArticle: post.article != nil,
+            hasPoll: post.poll != nil,
+            hasQuote: post.quoted != nil,
+            hasLink: post.link != nil,
+            hasModule: canonical.context.module != nil)
+    }
+
+    private var detailCanvas: Color {
+        ModulaPalette.resolve(app.appearance, scheme: appScheme).canvas
+    }
+
+    /// A whisper of the post's own glow colour (the accent when the
+    /// payload carries none), gone by the time the conversation starts.
+    /// A static gradient, never a sampled blur: no image is processed,
+    /// nothing is recomputed while scrolling, and Reduce Transparency
+    /// removes it outright.
+    private var detailAmbience: LinearGradient {
+        LinearGradient(stops: [
+            .init(color: glow.opacity(reduceTransparency ? 0 : 0.14), location: 0),
+            .init(color: glow.opacity(reduceTransparency ? 0 : 0.05), location: 0.42),
+            .init(color: .clear, location: 1)
+        ], startPoint: .top, endPoint: .bottom)
+    }
+
+    private func detailSheetOverlap(pages: [ModulaAttachment], variant: PostDetailVariant, missing: Bool) -> CGFloat {
+        PostDetailLayoutPolicy.sheetOverlap(
+            variant: variant,
+            isMissingMedia: missing,
+            containsVideo: pages.contains { $0.kind == .video },
+            aspectRatio: stageRatio(pages.first))
+    }
+
+    private func detailMediaHero(pages: [ModulaAttachment], current: Int, variant: PostDetailVariant, missing: Bool) -> some View {
+        let overlap = detailSheetOverlap(pages: pages, variant: variant, missing: missing)
+        return mediaStageBase(pages: pages)
+            .environment(\.colorScheme, .dark)
+            .overlay(alignment: .topTrailing) {
+                if pages.count > 1 {
+                    Text("\(current + 1) of \(pages.count)")
+                        .font(.system(.caption2, design: font, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 28)
+                        // Dark-tinted glass in the dark scheme, whatever
+                        // the app is wearing: white words on a white
+                        // picture in light mode were the review's worry.
+                        .modulaGlass(in: Capsule(), interactive: false, tint: .black)
+                        .environment(\.colorScheme, .dark)
+                        .padding(.trailing, ModulaLayout.contentInset)
+                        .padding(.top, detailTopClearance + 10)
+                        .accessibilityLabel("Item \(current + 1) of \(pages.count)")
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if pages.count > 1 {
+                    detailPageDots(pages: pages, current: current)
+                        .padding(.bottom, overlap + 2)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if PostDetailLayoutPolicy.showsVideoExpand(current: pages[current]) {
+                    Button {
+                        viewer = ImmersiveViewerItem(attachment: pages[current], gallery: pages)
+                        HapticEngine.shared.play(.contextOpen)
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                            .modulaGlass(in: Circle(), interactive: true, tint: .black, specular: true)
+                    }
+                    .buttonStyle(.plain)
+                    .environment(\.colorScheme, .dark)
+                    .padding(.trailing, ModulaLayout.contentInset)
+                    // Clear of the player's own progress at the bottom
+                    // edge, and of the page dots in a mixed gallery.
+                    .padding(.bottom, pages.count > 1 ? 52 : 34)
+                    .accessibilityLabel("Open full-screen player")
+                    .accessibilityIdentifier("post.detail.video.expand")
+                }
+            }
+            .postMenuLongPress(enabled: !showsReactions && !suppressHeartTap, previewStyle: .immersive) { menuRequest(anchor: $0) }
+            .environment(\.colorScheme, appScheme)
+            .modulaZoomSource(id: "viewer", namespace: viewerZoom)
+            // Bool output: the bar changes scheme once when the hero
+            // arrives or leaves, never per scroll frame.
+            .onGeometryChange(for: Bool.self) { [detailTopClearance, missing] proxy in
+                !missing && PostDetailLayoutPolicy.heroUnderChrome(
+                    frame: proxy.frame(in: .global), topClearance: detailTopClearance)
+            } action: { onDetailHeroUnderChrome?($0) }
+            .onDisappear { onDetailHeroUnderChrome?(false) }
+            .accessibilityIdentifier("post.detail.hero")
+    }
+
+    private func detailPageDots(pages: [ModulaAttachment], current: Int) -> some View {
+        HStack(spacing: 0) {
+            ForEach(pages.indices, id: \.self) { index in
+                Button {
+                    withAnimation(calm ? nil : .snappy) { page = index }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Capsule()
+                        .fill(.white.opacity(index == current ? 0.98 : 0.62))
+                        .frame(width: index == current ? 20 : 7, height: 7)
+                        // A dark edge as well as the shadow, so a dot
+                        // still exists on a bright picture.
+                        .overlay { Capsule().strokeBorder(.black.opacity(0.28), lineWidth: 0.7) }
+                        .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                        .frame(minWidth: PostDetailLayoutPolicy.pageDotTargetWidth(count: pages.count), minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Go to item \(index + 1) of \(pages.count)")
+                .accessibilityAddTraits(index == current ? .isSelected : [])
+            }
+        }
+        .animation(calm ? nil : .snappy, value: current)
+    }
+
+    /// The story sheet: the app canvas itself, lapped over the picture
+    /// with one continuous corner, so the post, its actions and the
+    /// comments below are one surface instead of stacked bands.
+    private func detailStorySheet(variant: PostDetailVariant, plan: PostDetailContentPlan, currentAttachment: ModulaAttachment) -> some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 28, bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0, topTrailingRadius: 28, style: .continuous)
+        return VStack(alignment: .leading, spacing: 16) {
+            detailIdentity
+            detailWritingContent(variant: variant, plan: plan)
+            detailAltText(currentAttachment)
+            detailContext(location: plan.location)
+            detailActionDock
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.top, 20)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                detailCanvas
+                detailAmbience
+            }
+            .clipShape(shape)
+        }
+        .accessibilityIdentifier("post.detail.sheet")
+    }
+
+    /// Writing, article, poll, quote, link, audio, file and module
+    /// posts: an editorial page under the floating bar, never an empty
+    /// media stage with the words apologising underneath.
+    private func detailWriting(variant: PostDetailVariant, plan: PostDetailContentPlan) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            // The long-press menu owns the writing, never the dock:
+            // holding the heart must open the reaction picker.
+            VStack(alignment: .leading, spacing: 18) {
+                if let eyebrow = variant.eyebrow {
+                    Label(eyebrow.title, systemImage: eyebrow.symbol)
+                        .font(.system(.caption, design: font, weight: .bold))
+                        .foregroundStyle(app.appearance.liveAccent)
+                        .textCase(.uppercase)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                detailIdentity
+                detailWritingContent(variant: variant, plan: plan)
+                // The plan gives the place to this line alone, so an
+                // attachment post keeps it without a duplicate chip.
+                detailContext(location: plan.location)
+            }
+            .postMenuLongPress(enabled: !showsReactions && !suppressHeartTap, previewStyle: .immersive) { menuRequest(anchor: $0) }
+            detailActionDock
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.top, detailTopClearance + 18)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { detailAmbience.allowsHitTesting(false) }
+        .accessibilityIdentifier("post.detail.writing")
+    }
+
+    /// Avatar, name, verification, affiliation, Page marker, handle and
+    /// relative time, from the author payload alone. The avatar and the
+    /// name are sibling controls and the affiliation badge is last, the
+    /// same arrangement the byline uses everywhere else.
+    @ViewBuilder
+    private var detailIdentity: some View {
+        if let author = post.author {
+            HStack(alignment: .center, spacing: 12) {
+                Button(action: onOpenAuthor) {
+                    RingedAvatar(author: author, size: 50)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Button(action: onOpenAuthor) {
+                            Text(author.displayName)
+                                .font(.system(.headline, design: font, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(postTypeSize.isAccessibilitySize ? 3 : 1)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(author.displayName), @\(author.handle)\(author.page == nil ? "" : ", Page")")
+                        .accessibilityHint("Opens this identity")
+                        .accessibilityIdentifier("home.author.\(author.id)")
+                        if author.effectiveBadge.isVerified {
+                            VerificationBadgeView(badge: author.effectiveBadge, size: 15)
+                        }
+                        ProfileBadgeBylineIcon(badges: author.badges, size: 15)
+                        if author.page != nil {
+                            Text("Page")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                                .accessibilityHidden(true)
+                        }
+                        AffiliationBylineBadge(affiliations: author.affiliations, size: 16)
+                    }
+                    Text("@\(author.handle) · \(ActivityRelativeTime.string(from: post.createdAt))")
+                        .font(.system(.subheadline, design: font))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .help(ModulaPostDateText.complete(post.createdAt))
+                        .accessibilityLabel(ModulaPostDateText.posted(post.createdAt))
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    /// The real content renderers, drawn from the plan's slots and
+    /// nothing else. PostBody owns rich text, links, mentions,
+    /// hashtags, spoilers and collapse, without its own extras: the
+    /// note, poll and quote are the next slot, exactly once. The
+    /// canonical renderer gets only the blocks the hero did not claim,
+    /// in detail presentation, so a picture's audio, PDF, document,
+    /// link and overflow media are all really there and the picture
+    /// itself is never drawn twice.
+    private func detailWritingContent(variant: PostDetailVariant, plan: PostDetailContentPlan) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(plan.slots) { slot in
+                detailContentSlot(slot, variant: variant, plan: plan)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func detailContentSlot(_ slot: PostDetailContentSlot, variant: PostDetailVariant, plan: PostDetailContentPlan) -> some View {
+        switch slot {
+        case .article:
+            ArticleCard(post: post) { articleReader = post }
+        case .text:
+            // Display size only when the writing is the picture; a
+            // caption under a hero stays at reading size.
+            PostBody(post: post, detailDisplayText: !variant.isMediaHero, includesExtras: false,
+                     includesInlineTranslation: !showsTranslation)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("post.detail.body")
+        case .extras:
+            PostExtras(post: post)
+        case .translation:
+            translationBlock
+        case .featuredAudio(let attachment):
+            ImmersiveMusicPlayer(attachment: attachment, onExpand: {
+                viewer = ImmersiveViewerItem(attachment: attachment, gallery: [])
+            }, embedded: true, shareGate: .post(post.id))
+        case .sheetBlocks:
+            // Detail, not feed: every attachment the payload carries,
+            // never a "+2 attachments" promise.
+            ModulaPostContentRenderer(
+                post: plan.sheetPost,
+                presentation: .detail,
+                videoCoordinator: videoCoordinator,
+                onOpenAttachment: { attachment in
+                    if let media = post.media.first(where: { $0.id == attachment.id }) { onOpenMedia?(media) }
+                },
+                onOpenLink: { openURL($0) },
+                onOpenModule: { onOpenModule?($0) },
+                embeddedAttachments: true
+            )
+        case .module(let module):
+            PostModuleChip(module: module) { onOpenModule?(module) }
+        }
+    }
+
+    /// The author's own description of the picture on show, offered in
+    /// the open instead of only to VoiceOver. Nothing renders when the
+    /// payload carries no alt text.
+    @ViewBuilder
+    private func detailAltText(_ attachment: ModulaAttachment) -> some View {
+        if let alt = attachment.accessibilityDescription, !alt.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    withAnimation(calm ? nil : .snappy) { showsDetailAltText.toggle() }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("ALT")
+                            .font(.caption2.weight(.heavy))
+                        Text(showsDetailAltText ? "Hide image description" : "Image description")
+                            .font(.footnote.weight(.semibold))
+                        Image(systemName: showsDetailAltText ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Capsule())
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("post.detail.altText")
+                if showsDetailAltText {
+                    Text(alt)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
+            }
+            .onChange(of: attachment.id) { _, _ in showsDetailAltText = false }
+        }
+    }
+
+    /// When, for whom, and where, in one quiet line. An unknown audience
+    /// is not named, and the place is the real search it always was.
+    @ViewBuilder
+    private func detailContext(location: String?) -> some View {
+        let layout = postTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            Text(post.createdAt.formatted(date: .abbreviated, time: .shortened))
+                .accessibilityLabel(ModulaPostDateText.posted(post.createdAt))
+            if let visibility = PostDetailLayoutPolicy.visibilityLabel(post.visibility) {
+                Label(visibility.title, systemImage: visibility.symbol)
+            }
+            if post.isEdited {
+                Label("Edited", systemImage: "pencil")
+            }
+            if let location {
+                Button {
+                    app.navigation.push(.search(.section(.posts, location)))
+                    HapticEngine.shared.play(.navigation)
+                } label: {
+                    Label(location, systemImage: "mappin.and.ellipse")
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Searches posts from this place")
+            }
+            if !postTypeSize.isAccessibilitySize {
+                Spacer(minLength: 0)
+            }
+        }
+        .font(.system(.footnote, design: font, weight: .medium))
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("post.detail.context")
+    }
+
+    /// One glass dock for every variant, in the sheet instead of a rail
+    /// floating over the picture: react with the real summary, comment,
+    /// repost, save and share. The comment button focuses the inline
+    /// composer below; counts are the server's, and an active action is
+    /// filled and backed, never colour alone.
+    private var detailActionDock: some View {
+        Group {
+            if postTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        heartControl(vertical: false)
+                        reactionSummaryChip(onMedia: false)
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: 4) {
+                        detailDockButtons
+                    }
+                }
+            } else {
+                HStack(spacing: 2) {
+                    heartControl(vertical: false)
+                    reactionSummaryChip(onMedia: false)
+                    Spacer(minLength: 4)
+                    detailDockButtons
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Post actions")
+        .accessibilityIdentifier("post.detail.actions")
+    }
+
+    @ViewBuilder
+    private var detailDockButtons: some View {
+        detailActionButton("Comment", symbol: "bubble.right", count: post.replyCount, active: false) {
+            onComment()
+        }
+        .accessibilityIdentifier("home.action.comment.\(post.id)")
+        .accessibilityHint("Moves to the comments and opens the composer")
+        detailActionButton("Repost", symbol: "arrow.2.squarepath", count: post.repostCount, active: post.reposted) {
+            onRepost()
+        }
+        .accessibilityIdentifier("home.action.repost.\(post.id)")
+        detailActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved) {
+            saveBounce += 1
+            onSave()
+        }
+        .accessibilityIdentifier("home.action.save.\(post.id)")
+        detailActionButton("Share", symbol: "paperplane", count: 0, active: false) {
+            share()
+        }
+        .accessibilityIdentifier("home.action.share.\(post.id)")
+    }
+
+    private func detailActionButton(_ title: String, symbol: String, count: Int, active: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            HapticEngine.shared.play(.selection)
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: symbol.contains("bookmark") ? saveBounce : active ? 1 : 0)
+                if let text = ModulaCountFormat.compact(count) {
+                    Text(text)
+                        .font(.system(.footnote, design: font, weight: .semibold).monospacedDigit())
+                        .contentTransition(.numericText())
+                }
+            }
+            .foregroundStyle(active ? Color.primary : Color.secondary)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(active ? Color.primary.opacity(0.09) : .clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
+        .accessibilityLabel(title)
+        .accessibilityValue(count > 0 ? "\(count)" : "")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
     // MARK: Text card
 
     @ViewBuilder
@@ -1252,7 +1787,7 @@ struct ImmersivePostCard: View {
                         .padding(.horizontal, 14)
                         .padding(.bottom, 10)
                 } else if post.text?.isEmpty == false {
-                    PostBody(post: post)
+                    PostBody(post: post, includesInlineTranslation: !showsTranslation)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 10)

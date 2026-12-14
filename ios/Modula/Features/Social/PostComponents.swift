@@ -401,6 +401,17 @@ private struct PostCommentPrompt: View {
 struct PostBody: View {
     let post: SocialPost
     var allowsCollapse = true
+    /// Opened writing: short text is set large, because on a text post
+    /// the writing is the picture. A caption under a picture stays at
+    /// reading size, the caption-size preference still wins, and long
+    /// writing is never display text.
+    var detailDisplayText = false
+    /// The opened post renders the note, poll and quote as its own
+    /// plan slot, so its text must not carry a second copy.
+    var includesExtras = true
+    /// False once the menu's explicit translation block is on screen,
+    /// so one post never carries two translation controls.
+    var includesInlineTranslation = true
     @State private var expanded = false
     @Environment(\.modulaLinkSource) private var linkSource
     @Environment(AppEnvironment.self) private var app
@@ -408,8 +419,11 @@ struct PostBody: View {
 
 
     var body: some View {
-        if post.poll != nil || post.quoted != nil {
+        if includesExtras,
+           post.poll != nil || post.quoted != nil || post.communityNote?.isShown == true {
             // Round 11: poll results / voting and the quoted post sit under the text.
+            // A shown community note is moderation context, not an
+            // optional extra that needs a poll or quote to appear.
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 textBody
                 PostExtras(post: post)
@@ -483,7 +497,9 @@ struct PostBody: View {
                         }
                     }
                 }
-                PostTranslationControl(text: ModulaRichText.plainText(text))
+                if includesInlineTranslation {
+                    PostTranslationControl(text: ModulaRichText.plainText(text))
+                }
             }
         }
     }
@@ -518,7 +534,11 @@ struct PostBody: View {
     }
 
     private var bodyFont: Font {
-        .system(captionSize == .compact ? .subheadline : .body, design: app.appearance.fontDesign)
+        if detailDisplayText, captionSize != .compact,
+           PostDetailLayoutPolicy.usesDisplayText(characterCount: post.text?.count ?? 0) {
+            return .system(.title3, design: app.appearance.fontDesign, weight: .regular)
+        }
+        return .system(captionSize == .compact ? .subheadline : .body, design: app.appearance.fontDesign)
     }
 }
 
