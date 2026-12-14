@@ -69,6 +69,13 @@ struct GreenfieldPublishingRepository: PublishingRepository {
         // for a caller that skipped it. APIError.unavailable carries no
         // copy of its own, which is why the honest sentence must live in
         // validation rather than only here.
+        // The scheduled-posts route sends no acting header and the
+        // server does not resolve one there, so a non-primary draft
+        // would silently schedule as the primary identity. Fail
+        // closed here as well as in the composer guard.
+        guard draft.actingActorId?.isEmpty != false else {
+            throw APIError.unavailable(ComposerIdentityGuard.Problem.scheduledAsNonPrimary.message)
+        }
         guard draft.poll == nil, draft.kind != .poll else {
             throw APIError.unavailable(CreationValidation.pollCannotBeScheduled.accessibilityHint)
         }

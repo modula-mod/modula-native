@@ -39,6 +39,13 @@ final class CreationStudioStore {
     var showsLocalLinkEditor = false
     var showsLocalPollEditor = false
     var composerTip: String?
+    /// Set when the person changes the audience in this composer, so
+    /// an otherwise empty draft still asks before changing identity.
+    private(set) var audienceChangedByUser = false
+    /// Live account/identity, supplied by the view from the app
+    /// environment. The init default is the static context the store
+    /// was opened with (unit tests); production always replaces it.
+    @ObservationIgnored var identityContextProvider: @MainActor () -> ComposerIdentityContext
 
     private let drafts: DraftStore
     private let mediaStore: DraftMediaStore
@@ -74,6 +81,7 @@ final class CreationStudioStore {
         // keyed to it.
         fresh.actingActorId = actingActorId
         self.draft = fresh
+        self.identityContextProvider = { ComposerIdentityContext(accountID: accountID, actorID: actingActorId) }
     }
 
     var validation: CreationValidation? {
@@ -338,6 +346,7 @@ final class CreationStudioStore {
     }
 
     func setAudience(_ audience: AudienceSelection) {
+        if audience != draft.audience { audienceChangedByUser = true }
         draft.audience = audience
         drafts.rememberAudience(audience)
         persist()
@@ -745,11 +754,43 @@ final class CreationStudioStore {
         return true
     }
 
+    /// Identity snapshot taken at the publish tap and revalidated
+    /// after every await, so a switch, account change or draft swap
+    /// during upload can never send this draft under another name.
+    private struct BoundIdentity {
+        var draftID: String
+        var accountID: String
+        var actorID: String?
+    }
+
+    private func boundIdentity(scheduled: Bool) -> BoundIdentity? {
+        if let problem = ComposerIdentityGuard.problem(for: draft, context: identityContextProvider(), scheduled: scheduled) {
+            publishError = problem.message
+            return nil
+        }
+        return BoundIdentity(draftID: draft.id, accountID: draft.accountID, actorID: draft.actingActorId)
+    }
+
+    private func stillBound(_ bound: BoundIdentity, scheduled: Bool) -> Bool {
+        guard draft.id == bound.draftID, draft.accountID == bound.accountID,
+              ComposerIdentitySwitchRules.normalised(draft.actingActorId) == ComposerIdentitySwitchRules.normalised(bound.actorID),
+              ComposerIdentityGuard.problem(for: draft, context: identityContextProvider(), scheduled: scheduled) == nil
+        else {
+            publishError = ComposerIdentityGuard.Problem.identityChanged.message
+            draft.state = .editing
+            uploadFraction = nil
+            persist(debounce: false)
+            return false
+        }
+        return true
+    }
+
     func publish() async -> SocialPost? {
         if let problem = validation {
             publishError = problem.accessibilityHint
             return nil
         }
+        guard let bound = boundIdentity(scheduled: false) else { return nil }
         // Settings → Network → "Prefer Wi‑Fi for large uploads".
         let pendingBytes = draft.media.filter { $0.remoteAttachmentID == nil }.reduce(Int64(0)) { $0 + Int64($1.byteCount ?? 0) }
         if Self.shouldWaitForWiFi(pendingBytes: pendingBytes) {
@@ -771,10 +812,15 @@ final class CreationStudioStore {
                 persist(debounce: false)
                 try await uploadPendingMedia()
             }
+            guard stillBound(bound, scheduled: false) else { return nil }
             draft.state = .publishing
             uploadFraction = nil
             persist(debounce: false)
-            var post = try await drafts.publish(draft, fallback: publisher)
+            var toPublish = draft
+            toPublish.id = bound.draftID
+            toPublish.accountID = bound.accountID
+            toPublish.actingActorId = bound.actorID
+            var post = try await drafts.publish(toPublish, fallback: publisher)
             do {
                 post = try await attachPollIfNeeded(to: post)
             } catch {
@@ -858,6 +904,7 @@ final class CreationStudioStore {
             publishError = "Choose a date and time to schedule this post."
             return nil
         }
+        guard let bound = boundIdentity(scheduled: true) else { return nil }
         let pendingBytes = draft.media.filter { $0.remoteAttachmentID == nil }.reduce(Int64(0)) { $0 + Int64($1.byteCount ?? 0) }
         if Self.shouldWaitForWiFi(pendingBytes: pendingBytes) {
             publishError = "Waiting for Wi‑Fi. This upload is large and “Prefer Wi‑Fi for large uploads” is on (Settings → Network). Your draft is saved."
@@ -876,11 +923,16 @@ final class CreationStudioStore {
                 persist(debounce: false)
                 try await uploadPendingMedia()
             }
+            guard stillBound(bound, scheduled: true) else { return nil }
             draft.state = .publishing
             uploadFraction = nil
             persist(debounce: false)
             scheduleRequestReached = true
-            let scheduled = try await publisher.schedule(draft)
+            var toSchedule = draft
+            toSchedule.id = bound.draftID
+            toSchedule.accountID = bound.accountID
+            toSchedule.actingActorId = bound.actorID
+            let scheduled = try await publisher.schedule(toSchedule)
             drafts.markPublished(id: draft.id)
             draft.state = .published
             publishError = nil

@@ -257,28 +257,35 @@ struct CreationMoreOptionsSheet: View {
     var onMentionsTip: () -> Void
     var onHashtagsTip: () -> Void
     var onShapeEverywhere: () -> Void = {}
+    /// A poll already in the post is edited in the post; the row is
+    /// absent rather than a tap that does nothing visible.
+    var hasPoll: Bool = false
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let columns = [GridItem(.adaptive(minimum: 100, maximum: 160), spacing: 12)]
 
     var body: some View {
         VStack(spacing: 0) {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    // Real actions only (2026-12-14): every row does
+                    // what it says, in words, and a row the server
+                    // cannot honour yet is absent rather than a dead
+                    // tile. Schedule, content warnings and location
+                    // stay out until their wiring is real here.
                     section("Add to post") {
-                        tile(.files, enabled: capabilities.mediaUpload) { onFiles() }
-                        tile(.link, enabled: true) { onLink() }
-                        tile(.poll, enabled: true) { onPoll() }
+                        if capabilities.mediaUpload {
+                            row(.files) { onFiles() }
+                        }
+                        row(.link) { onLink() }
+                        if !hasPoll { row(.poll) { onPoll() } }
                     }
                     section("Send") {
                         tile(.shapeEverywhere, enabled: true) { onShapeEverywhere() }
                     }
                     section("Writing") {
-                        tile(.mentions, enabled: true) { onMentionsTip() }
-                        tile(.hashtags, enabled: true) { onHashtagsTip() }
+                        row(.mentions) { onMentionsTip() }
+                        row(.hashtags) { onHashtagsTip() }
                     }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
@@ -293,9 +300,14 @@ struct CreationMoreOptionsSheet: View {
 
     private var header: some View {
         HStack {
-            Text("More")
-                .font(.title3.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("More")
+                    .font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("Add to this post, or get help writing it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
             Button("Done") { dismiss() }
                 .font(.body.weight(.semibold))
@@ -312,53 +324,54 @@ struct CreationMoreOptionsSheet: View {
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        let tiles = content()
-        return VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
                 .padding(.horizontal, ModulaSpacing.xxs)
-            ModulaGlassGroup(spacing: 12) {
-                LazyVGrid(columns: columns, spacing: 12) { tiles }
+            ModulaGlassGroup(spacing: 8) {
+                VStack(spacing: 8) { content() }
             }
         }
     }
 
-    private func tile(_ option: CreationMoreOption, enabled: Bool, soon: Bool = false, action: @escaping () -> Void) -> some View {
+    private func row(_ option: CreationMoreOption, action: @escaping () -> Void) -> some View {
         Button {
             HapticEngine.shared.play(.selection)
             dismiss()
             action()
         } label: {
-            VStack(spacing: ModulaSpacing.xs) {
+            HStack(spacing: ModulaSpacing.sm) {
                 Image(systemName: option.symbol)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(soon ? Color.secondary : accent)
-                    .frame(height: 28)
-                Text(option.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(soon ? Color.secondary : Color.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.85)
-                if soon {
-                    Text("Soon")
-                        .font(.caption2.weight(.semibold))
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 40, height: 40)
+                    .background(accent.opacity(0.13), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.title)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(option.subtitle)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, ModulaSpacing.hairline)
-                        .background(.secondary.opacity(0.14), in: Capsule())
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: ModulaSpacing.sm)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, minHeight: 96)
-            .padding(.vertical, 6)
+            .padding(.horizontal, ModulaSpacing.sm)
+            .padding(.vertical, ModulaSpacing.xs)
+            .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
             .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
-            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: enabled, tint: soon ? nil : accent.opacity(0.12), specular: !soon)
-            .opacity(soon ? 0.55 : (enabled ? 1 : 0.7))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
+                         interactive: true, specular: true)
         }
         .buttonStyle(.plain)
-        .disabled(soon || !enabled)
         .accessibilityLabel(option.title)
         .accessibilityHint(option.subtitle)
         .accessibilityIdentifier("compose.more.\(option.rawValue)")
@@ -422,6 +435,7 @@ struct CreationSuggestionRail: View {
             .padding(.horizontal, ModulaSpacing.xxs)
         }
         .modulaHorizontalRail()
+        .scrollDismissesKeyboard(.never)
         .accessibilityIdentifier("compose.suggestions")
     }
 }
@@ -471,6 +485,7 @@ struct MediaAttachmentGrid: View {
                 }
             }
             .modulaHorizontalRail()
+            .scrollDismissesKeyboard(.never)
         }
         .padding(ModulaSpacing.sm)
         .background {

@@ -644,3 +644,56 @@ private extension CreationMedia.Kind {
         }
     }
 }
+
+/// The live account/identity a publish is checked against.
+struct ComposerIdentityContext: Equatable, Sendable {
+    var accountID: String?
+    var actorID: String?
+}
+
+/// Fail-closed publish guard (PR #757 review blockers 2-3), with the
+/// same name, cases, copy and semantics as #749's ComposerIdentityGuard
+/// so the rebase (slices first, #757 last) deduplicates to one guard
+/// rather than reconciling two different rules. Every publish entry
+/// funnels through CreationStudioView.startPublishing and again
+/// through the store, so a warning can never be bypassed by Post,
+/// Retry, Post Anyway or Schedule.
+enum ComposerIdentityGuard {
+    enum Problem: Equatable, Sendable {
+        case identityChanged
+        case scheduledAsNonPrimary
+        case accountChanged
+
+        var message: String {
+            switch self {
+            case .identityChanged:
+                "This draft was written under a different identity than the one you are acting as now. Switch back to that identity to post it — it will not be posted under the wrong name. Your draft is safe."
+            case .scheduledAsNonPrimary:
+                "Scheduling does not carry the identity you are acting as yet, so this would go out under your main identity. Remove the schedule to post it as this identity now. Your draft is safe."
+            case .accountChanged:
+                "This draft belongs to a different account. It will not be posted from this one. Your draft is safe."
+            }
+        }
+    }
+
+    static func problem(
+        draftAccountID: String,
+        currentAccountID: String?,
+        draftActorID: String?,
+        currentActorID: String?,
+        scheduled: Bool
+    ) -> Problem? {
+        guard !draftAccountID.isEmpty, draftAccountID == currentAccountID else { return .accountChanged }
+        let draft = (draftActorID?.isEmpty == false) ? draftActorID : nil
+        let current = (currentActorID?.isEmpty == false) ? currentActorID : nil
+        if draft != current { return .identityChanged }
+        if scheduled, draft != nil { return .scheduledAsNonPrimary }
+        return nil
+    }
+
+    static func problem(for draft: CreationDraft, context: ComposerIdentityContext, scheduled: Bool) -> Problem? {
+        problem(draftAccountID: draft.accountID, currentAccountID: context.accountID,
+                draftActorID: draft.actingActorId, currentActorID: context.actorID,
+                scheduled: scheduled)
+    }
+}
