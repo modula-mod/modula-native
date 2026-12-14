@@ -17,8 +17,9 @@ final class ComposerShapeEverywhereTests: XCTestCase {
         return value
     }
 
-    private func media(_ kind: CreationMedia.Kind, id: String = UUID().uuidString) -> CreationMedia {
-        CreationMedia(id: id, kind: kind, filename: "\(id).bin", altText: "",
+    private func media(_ kind: CreationMedia.Kind, id: String = UUID().uuidString,
+                       altText: String = "") -> CreationMedia {
+        CreationMedia(id: id, kind: kind, filename: "\(id).bin", altText: altText,
                       pixelWidth: 100, pixelHeight: 100, byteCount: 10,
                       duration: nil, sensitive: false,
                       mimeType: kind == .video ? "video/mp4" : "image/jpeg")
@@ -34,17 +35,19 @@ final class ComposerShapeEverywhereTests: XCTestCase {
         _ destination: ComposerDestination,
         _ draft: CreationDraft,
         postProblem: String? = nil,
+        preparingMedia: Bool = false,
         storyCreate: Bool = true,
         channelsEnabled: Bool = true,
         inMailSend: Bool = true
     ) -> ComposerShapePlan {
         ComposerShapePlanner.plan(destination, draft: draft, postProblem: postProblem,
+                                  preparingMedia: preparingMedia,
                                   storyCreate: storyCreate, channelsEnabled: channelsEnabled,
                                   inMailSend: inMailSend)
     }
 
     func testEveryDestinationGetsItsOwnPlan() {
-        let plans = ComposerShapePlanner.plans(for: draft(), postProblem: nil,
+        let plans = ComposerShapePlanner.plans(for: draft(), postProblem: nil, preparingMedia: false,
                                                storyCreate: true, channelsEnabled: true, inMailSend: true)
         XCTAssertEqual(plans.map(\.destination), [.post, .story, .channel, .inMail])
     }
@@ -199,6 +202,60 @@ final class ComposerShapeEverywhereTests: XCTestCase {
         for destination in [ComposerDestination.channel, .inMail] {
             XCTAssertTrue(plan(destination, value).warnings.contains { $0.contains("sends now") })
         }
+    }
+
+    func testMediaDescriptionIsNamedBeforeAStoryOrChannelSend() {
+        var photo = draft()
+        photo.media = [media(.image, altText: "The harbour at dawn")]
+        // The post carries the description, so it warns about nothing.
+        XCTAssertTrue(plan(.post, photo).canSend)
+        XCTAssertTrue(plan(.post, photo).warnings.isEmpty)
+        // Story and Channel bodies have no field for it: the send stays
+        // possible, but the loss is named before the explicit tap.
+        for destination in [ComposerDestination.story, .channel] {
+            let shaped = plan(destination, photo)
+            XCTAssertTrue(shaped.canSend, "\(destination) should still be sendable")
+            XCTAssertTrue(shaped.warnings.contains {
+                $0.contains("photo description") && $0.contains("will not include it")
+            }, "\(destination) must not quietly drop the description")
+        }
+
+        var video = draft()
+        video.media = [media(.video, altText: "Waves over the pier")]
+        XCTAssertTrue(plan(.channel, video).warnings.contains { $0.contains("video description") })
+
+        // No description, or only whitespace, warns about nothing.
+        var bare = draft()
+        bare.media = [media(.image)]
+        XCTAssertTrue(plan(.story, bare).warnings.isEmpty)
+        XCTAssertTrue(plan(.channel, bare).warnings.isEmpty)
+        var blank = draft()
+        blank.media = [media(.image, altText: "  \n ")]
+        XCTAssertTrue(plan(.story, blank).warnings.isEmpty)
+        XCTAssertTrue(plan(.channel, blank).warnings.isEmpty)
+    }
+
+    func testPreparingMediaBlocksEverySend() {
+        // Words alone would post, channel and In-Mail; a photo would
+        // also Story. While media prepares, none of them may go — the
+        // sheet is not a way around the composer's own publish gate.
+        var photo = draft()
+        photo.media = [media(.image)]
+        XCTAssertTrue(plan(.story, photo).canSend)
+        for value in [draft(), photo] {
+            let plans = ComposerShapePlanner.plans(for: value, postProblem: nil, preparingMedia: true,
+                                                   storyCreate: true, channelsEnabled: true,
+                                                   inMailSend: true)
+            XCTAssertEqual(plans.map(\.destination), [.post, .story, .channel, .inMail])
+            for shaped in plans {
+                XCTAssertFalse(shaped.canSend, "\(shaped.destination) must wait for the media")
+                XCTAssertTrue(shaped.blockedReason?.contains("still being prepared") == true)
+            }
+        }
+        // Once preparation finishes the same draft plans as before.
+        XCTAssertTrue(plan(.post, photo).canSend)
+        XCTAssertTrue(plan(.channel, photo).canSend)
+        XCTAssertTrue(plan(.inMail, draft()).canSend)
     }
 
     func testSuggestedSubjectIsTheFirstLineInsideTheLimit() {

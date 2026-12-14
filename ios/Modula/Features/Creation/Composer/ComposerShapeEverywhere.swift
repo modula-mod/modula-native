@@ -106,13 +106,14 @@ enum ComposerShapePlanner {
     static func plans(
         for draft: CreationDraft,
         postProblem: String?,
+        preparingMedia: Bool,
         storyCreate: Bool,
         channelsEnabled: Bool,
         inMailSend: Bool
     ) -> [ComposerShapePlan] {
         ComposerDestination.allCases.map {
-            plan($0, draft: draft, postProblem: postProblem, storyCreate: storyCreate,
-                 channelsEnabled: channelsEnabled, inMailSend: inMailSend)
+            plan($0, draft: draft, postProblem: postProblem, preparingMedia: preparingMedia,
+                 storyCreate: storyCreate, channelsEnabled: channelsEnabled, inMailSend: inMailSend)
         }
     }
 
@@ -120,16 +121,26 @@ enum ComposerShapePlanner {
         _ destination: ComposerDestination,
         draft: CreationDraft,
         postProblem: String?,
+        preparingMedia: Bool,
         storyCreate: Bool,
         channelsEnabled: Bool,
         inMailSend: Bool
     ) -> ComposerShapePlan {
+        var result: ComposerShapePlan
         switch destination {
-        case .post: postPlan(draft, problem: postProblem)
-        case .story: storyPlan(draft, create: storyCreate)
-        case .channel: channelPlan(draft, enabled: channelsEnabled)
-        case .inMail: inMailPlan(draft, send: inMailSend)
+        case .post: result = postPlan(draft, problem: postProblem)
+        case .story: result = storyPlan(draft, create: storyCreate)
+        case .channel: result = channelPlan(draft, enabled: channelsEnabled)
+        case .inMail: result = inMailPlan(draft, send: inMailSend)
         }
+        // The composer's own publish gate refuses to publish while media
+        // is still being prepared (canPublish), and no destination here
+        // may be a way around it: the draft may still be gaining its
+        // attachment, so every send waits, not only the post.
+        if preparingMedia {
+            result.blockedReason = "Your media is still being prepared. Wait for it to finish before sending anywhere, so nothing goes without its attachment."
+        }
+        return result
     }
 
     // MARK: Shared facts
@@ -158,6 +169,21 @@ enum ComposerShapePlanner {
     private static func scheduleWarning(_ draft: CreationDraft) -> [String] {
         draft.scheduledAt == nil ? []
             : ["This sends now. Your scheduled post keeps its own time."]
+    }
+
+    /// A media description rides the post body as the attachment's
+    /// caption, but neither the Story body (photo, caption, visibility)
+    /// nor the Channel media object has a field for it. Sending there is
+    /// still the person's choice — refusing would punish writing a
+    /// description at all — but it is named before the explicit tap,
+    /// never dropped quietly.
+    private static func mediaDescriptionWarning(
+        for media: CreationMedia?,
+        destination: ComposerDestination
+    ) -> [String] {
+        guard let media, media.hasAltText else { return [] }
+        let noun = media.kind == .video ? "video" : "photo"
+        return ["The \(noun) description cannot ride on a \(destination.title) yet, so this send will not include it. It stays in your draft, and the post can carry it."]
     }
 
     static func mediaLine(_ draft: CreationDraft) -> String? {
@@ -234,6 +260,7 @@ enum ComposerShapePlanner {
             carriedLine: "Carries the photo"
                 + (draft.trimmedText.isEmpty ? "." : ", with your words as its caption."),
             warnings: scheduleWarning(draft)
+                + (blocked == nil ? mediaDescriptionWarning(for: draft.media.first, destination: .story) : [])
         )
     }
 
@@ -275,6 +302,9 @@ enum ComposerShapePlanner {
         var warnings = scheduleWarning(draft)
         if draft.audience != .everyone {
             warnings.append("Wider than your post audience: a channel is public, whatever the post is set to.")
+        }
+        if blocked == nil {
+            warnings += mediaDescriptionWarning(for: draft.media.first, destination: .channel)
         }
         return ComposerShapePlan(
             destination: .channel,
@@ -349,6 +379,7 @@ struct ComposerShapeEverywhereSheet: View {
         ComposerShapePlanner.plans(
             for: draft,
             postProblem: store.validation?.accessibilityHint,
+            preparingMedia: store.preparingMedia,
             storyCreate: app.stories.capabilities.create,
             channelsEnabled: ChannelAPIFeatureFlags.isEnabled,
             inMailSend: app.inMail.capabilities.send
@@ -536,11 +567,12 @@ struct ComposerShapeEverywhereSheet: View {
         switch destination {
         case .post:
             Button(draft.scheduledAt == nil ? "Post this" : "Schedule this post") {
+                guard !store.preparingMedia else { return }
                 dismiss()
                 onPost()
             }
             .buttonStyle(.modulaPrimary)
-            .disabled(busy != nil || draft.isPublishing)
+            .disabled(busy != nil || draft.isPublishing || store.preparingMedia)
             .accessibilityIdentifier("compose.shape.post.send")
         case .story:
             sendButton("Share this Story", destination: .story) { await sendStory() }
@@ -587,7 +619,7 @@ struct ComposerShapeEverywhereSheet: View {
             }
         }
         .buttonStyle(.modulaPrimary)
-        .disabled(busy != nil)
+        .disabled(busy != nil || store.preparingMedia)
         .accessibilityIdentifier("compose.shape.\(destination.rawValue).send")
     }
 
@@ -601,6 +633,13 @@ struct ComposerShapeEverywhereSheet: View {
     }
 
     private func begin(_ destination: ComposerDestination) -> String? {
+        // The planner already blocks every card while media prepares;
+        // this is the same gate at the send itself, so a preparation
+        // that starts after the card was drawn still cannot be bypassed.
+        guard !store.preparingMedia else {
+            failures[destination] = "Your media is still being prepared, so nothing was sent."
+            return nil
+        }
         let account = draft.accountID
         guard busy == nil, accountStillCurrent(account) else {
             failures[destination] = "The account changed, so nothing was sent. Your draft is safe."
