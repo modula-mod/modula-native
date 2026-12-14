@@ -526,6 +526,19 @@ struct PostScheduleSheet: View {
     var onCancel: () -> Void
 
     @State private var selection: Date
+    /// Slice C: on by default only when the person actually has Quiet
+    /// Hours; turning it off posts at the exact time picked.
+    @State private var respectQuietHours = QuietHoursWindow.stored().enabled
+    private let quietWindow = QuietHoursWindow.stored()
+
+    /// What will really be sent: the picked time, moved to the end of
+    /// Quiet Hours when it falls inside them and the person left that
+    /// on. Shown before saving, never applied silently.
+    private var effectiveDate: Date {
+        respectQuietHours
+            ? DraftTimeMachineLogic.quietAdjusted(selection, window: quietWindow)
+            : selection
+    }
 
     init(initial: Date?, policy: PostSchedulePolicy = .fallback, onSave: @escaping (Date) -> Void, onClear: @escaping () -> Void, onCancel: @escaping () -> Void) {
         self.initial = initial
@@ -546,7 +559,7 @@ struct PostScheduleSheet: View {
         return now.addingTimeInterval(3_600)
     }
 
-    private var isValid: Bool { policy.isValid(selection) }
+    private var isValid: Bool { policy.isValid(effectiveDate) }
 
     var body: some View {
         Form {
@@ -583,6 +596,30 @@ struct PostScheduleSheet: View {
                 }
             }
 
+            ScheduleEventStartSection(selection: $selection, policy: policy)
+
+            if quietWindow.enabled || quietWindow.manualActive {
+                Section {
+                    Toggle("Hold during my Quiet Hours", isOn: $respectQuietHours)
+                        .accessibilityIdentifier("compose.schedule.quietHours")
+                    if respectQuietHours, effectiveDate != selection {
+                        Text("That time is inside your Quiet Hours (\(QuietHoursWindow.clock(quietWindow.startMinutes))–\(QuietHoursWindow.clock(quietWindow.endMinutes))\(quietWindow.timezoneIdentifier.map { ", \($0)" } ?? "")). This post will go out \(effectiveDate.formatted(date: .abbreviated, time: .shortened)) instead.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("compose.schedule.quietAdjusted")
+                    }
+                    if quietWindow.manualActive, quietWindow.manualUntil == nil {
+                        Text("Quiet Hours are on until you turn them off, so there is no end time to hold this post to. It will go out at the time shown.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Quiet Hours")
+                } footer: {
+                    Text("Your Quiet Hours from Settings, in their saved time zone. The adjusted time is what the server is given.")
+                }
+            }
+
             Section {
                 Text("Your post publishes automatically at the scheduled time. You can cancel it from Drafts until then.")
                     .font(.footnote)
@@ -604,7 +641,7 @@ struct PostScheduleSheet: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 10) {
-                Button("Schedule post", action: { onSave(selection) })
+                Button("Schedule post", action: { onSave(effectiveDate) })
                     .buttonStyle(.modulaPrimary)
                     .frame(maxWidth: .infinity)
                     .disabled(!isValid)

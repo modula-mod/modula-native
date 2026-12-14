@@ -623,7 +623,14 @@ final class AppEnvironment {
             resumePendingSignupIfNeeded()
             // Drafts Sync §4.2: pull on foreground when the last pull is
             // stale, so cross-device draft changes reconcile.
-            Task { await drafts.refreshIfStale() }
+            Task {
+                await drafts.refreshIfStale()
+                // Slice C: posts queued offline retry when the person
+                // comes back, after drafts have reconciled, so a draft
+                // changed on another device is seen before anything
+                // posts. Only due items; backoff is honoured.
+                await drafts.retryOfflineQueue(publisher: publishing)
+            }
         @unknown default:
             break
         }
