@@ -401,6 +401,10 @@ private struct PostCommentPrompt: View {
 struct PostBody: View {
     let post: SocialPost
     var allowsCollapse = true
+    /// Opened post: short writing is set large, because on a text post
+    /// the writing is the picture. The caption-size preference still
+    /// wins, and long writing stays at reading size.
+    var isDetail = false
     @State private var expanded = false
     @Environment(\.modulaLinkSource) private var linkSource
     @Environment(AppEnvironment.self) private var app
@@ -518,7 +522,11 @@ struct PostBody: View {
     }
 
     private var bodyFont: Font {
-        .system(captionSize == .compact ? .subheadline : .body, design: app.appearance.fontDesign)
+        if isDetail, captionSize != .compact,
+           PostDetailLayoutPolicy.usesDisplayText(characterCount: post.text?.count ?? 0) {
+            return .system(.title3, design: app.appearance.fontDesign, weight: .regular)
+        }
+        return .system(captionSize == .compact ? .subheadline : .body, design: app.appearance.fontDesign)
     }
 }
 

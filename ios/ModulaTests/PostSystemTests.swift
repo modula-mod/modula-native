@@ -1138,3 +1138,114 @@ final class PostGestureArbitrationTests: XCTestCase {
         XCTAssertFalse(PostGestureArbitration.panelShouldHide(isOpen: false, isSummonTracking: true))
     }
 }
+
+// MARK: - Post screen overhaul
+
+final class PostDetailLayoutPolicyTests: XCTestCase {
+    private func variant(
+        hero: [AttachmentKind] = [],
+        attachments: [AttachmentKind] = [],
+        article: Bool = false,
+        poll: Bool = false,
+        quote: Bool = false,
+        link: Bool = false,
+        module: Bool = false
+    ) -> PostDetailVariant {
+        PostDetailLayoutPolicy.variant(
+            heroKinds: hero, attachmentKinds: attachments,
+            hasArticle: article, hasPoll: poll, hasQuote: quote,
+            hasLink: link, hasModule: module)
+    }
+
+    func testVariantComesFromThePayloadThatIsPresent() {
+        XCTAssertEqual(variant(hero: [.image]), .photo)
+        XCTAssertEqual(variant(hero: [.image, .image]), .gallery)
+        XCTAssertEqual(variant(hero: [.image, .video]), .gallery)
+        XCTAssertEqual(variant(hero: [.video]), .video)
+        XCTAssertEqual(variant(article: true), .article)
+        XCTAssertEqual(variant(attachments: [.audio]), .audio)
+        XCTAssertEqual(variant(attachments: [.pdf]), .document)
+        XCTAssertEqual(variant(attachments: [.document]), .document)
+        XCTAssertEqual(variant(attachments: [.unknown]), .document)
+        XCTAssertEqual(variant(poll: true), .poll)
+        XCTAssertEqual(variant(quote: true), .quote)
+        XCTAssertEqual(variant(link: true), .link)
+        XCTAssertEqual(variant(module: true), .module)
+        XCTAssertEqual(variant(), .text)
+    }
+
+    func testPictureKeepsItsScreenAndCarriesTheRestInTheSheet() {
+        // A photo post with a poll, a quote and a link is still a photo
+        // post; the extras render under the caption instead of
+        // replacing the picture with a card.
+        XCTAssertEqual(variant(hero: [.image], poll: true, quote: true, link: true), .photo)
+        XCTAssertEqual(variant(hero: [.video], article: true), .video)
+        // Without a hero, an article outranks the attachments it carries.
+        XCTAssertEqual(variant(attachments: [.pdf], article: true), .article)
+    }
+
+    func testOpenedMediaKeepsFarMoreOfItselfThanAFeedCard() {
+        // 16:9 landscape whole, square whole, 3:4 portrait whole.
+        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 1920, height: 1080)), 1920.0 / 1080.0, accuracy: 0.0001)
+        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 1000, height: 1000)), 1)
+        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 750, height: 1000)), 0.75)
+        // Only the extremes are brought back, and never to the feed crop.
+        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 900, height: 1600)), 0.72)
+        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 2560, height: 1080)), 1.78)
+        // Unknown or corrupt dimensions get a calm stage, not a guess.
+        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: nil), 1.25)
+        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: 0, height: 100)), 1.25)
+        XCTAssertEqual(PostDetailLayoutPolicy.mediaAspectRatio(dimensions: CGSize(width: CGFloat.nan, height: 100)), 1.25)
+    }
+
+    func testSheetLapsAStillPictureNeverAPlayer() {
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .photo, isMissingMedia: false), 28)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .gallery, isMissingMedia: false), 28)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .video, isMissingMedia: false), 0)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .gallery, isMissingMedia: false, containsVideo: true), 0)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .photo, isMissingMedia: true), 0)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .text, isMissingMedia: false), 0)
+    }
+
+    func testOnlyAnEstablishedAudienceIsNamed() {
+        XCTAssertEqual(PostDetailLayoutPolicy.visibilityLabel(.public)?.title, "Public")
+        XCTAssertEqual(PostDetailLayoutPolicy.visibilityLabel(.followers)?.title, "Followers")
+        XCTAssertEqual(PostDetailLayoutPolicy.visibilityLabel(.private)?.title, "Private")
+        XCTAssertNil(PostDetailLayoutPolicy.visibilityLabel(.unknown))
+    }
+
+    func testShortWritingIsDisplayLongWritingIsReading() {
+        XCTAssertFalse(PostDetailLayoutPolicy.usesDisplayText(characterCount: 0))
+        XCTAssertTrue(PostDetailLayoutPolicy.usesDisplayText(characterCount: 42))
+        XCTAssertTrue(PostDetailLayoutPolicy.usesDisplayText(characterCount: 180))
+        XCTAssertFalse(PostDetailLayoutPolicy.usesDisplayText(characterCount: 181))
+    }
+
+    func testCompactIdentityOnlyOnceThePostHasLeft() {
+        XCTAssertFalse(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: 640, topClearance: 111))
+        XCTAssertFalse(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: 120, topClearance: 111))
+        XCTAssertTrue(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: 111, topClearance: 111))
+        XCTAssertTrue(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: -80, topClearance: 111))
+        XCTAssertFalse(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: 0, topClearance: 0))
+    }
+
+    func testBarTakesTheHeroSchemeOnlyWhileOverTheHero() {
+        let clearance: CGFloat = 111
+        XCTAssertTrue(PostDetailLayoutPolicy.heroUnderChrome(
+            frame: CGRect(x: 0, y: 0, width: 440, height: 520), topClearance: clearance))
+        XCTAssertTrue(PostDetailLayoutPolicy.heroUnderChrome(
+            frame: CGRect(x: 0, y: -400, width: 440, height: 520), topClearance: clearance))
+        XCTAssertFalse(PostDetailLayoutPolicy.heroUnderChrome(
+            frame: CGRect(x: 0, y: -500, width: 440, height: 520), topClearance: clearance))
+        XCTAssertFalse(PostDetailLayoutPolicy.heroUnderChrome(
+            frame: CGRect(x: 0, y: 140, width: 440, height: 520), topClearance: clearance))
+    }
+
+    func testEyebrowsNameOnlyWhatNeedsNaming() {
+        XCTAssertNil(PostDetailVariant.photo.eyebrow)
+        XCTAssertNil(PostDetailVariant.text.eyebrow)
+        XCTAssertNil(PostDetailVariant.article.eyebrow)
+        XCTAssertEqual(PostDetailVariant.poll.eyebrow?.title, "Poll")
+        XCTAssertEqual(PostDetailVariant.document.eyebrow?.title, "File")
+    }
+}
