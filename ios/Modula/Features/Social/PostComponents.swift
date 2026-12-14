@@ -409,6 +409,9 @@ struct PostBody: View {
     /// The opened post renders the note, poll and quote as its own
     /// plan slot, so its text must not carry a second copy.
     var includesExtras = true
+    /// False once the menu's explicit translation block is on screen,
+    /// so one post never carries two translation controls.
+    var includesInlineTranslation = true
     @State private var expanded = false
     @Environment(\.modulaLinkSource) private var linkSource
     @Environment(AppEnvironment.self) private var app
@@ -494,7 +497,9 @@ struct PostBody: View {
                         }
                     }
                 }
-                PostTranslationControl(text: ModulaRichText.plainText(text))
+                if includesInlineTranslation {
+                    PostTranslationControl(text: ModulaRichText.plainText(text))
+                }
             }
         }
     }

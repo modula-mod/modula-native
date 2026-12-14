@@ -1571,7 +1571,8 @@ struct ImmersivePostCard: View {
         case .text:
             // Display size only when the writing is the picture; a
             // caption under a hero stays at reading size.
-            PostBody(post: post, detailDisplayText: !variant.isMediaHero, includesExtras: false)
+            PostBody(post: post, detailDisplayText: !variant.isMediaHero, includesExtras: false,
+                     includesInlineTranslation: !showsTranslation)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("post.detail.body")
         case .extras:
@@ -1786,7 +1787,7 @@ struct ImmersivePostCard: View {
                         .padding(.horizontal, 14)
                         .padding(.bottom, 10)
                 } else if post.text?.isEmpty == false {
-                    PostBody(post: post)
+                    PostBody(post: post, includesInlineTranslation: !showsTranslation)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 10)
