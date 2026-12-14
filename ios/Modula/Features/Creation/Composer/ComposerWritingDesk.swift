@@ -699,12 +699,12 @@ struct ComposerWritingDeskView: View {
             .buttonStyle(.bordered)
             .disabled(!hasText || suggestionWorkBlocked)
             .accessibilityIdentifier("composer.desk.spellcheck")
-            if let spellFindings {
-                if spellFindings.isEmpty {
+            if let findings = spellFindings {
+                if findings.isEmpty {
                     Text("iOS spellcheck found no misspellings. This is the system dictionary, not Moliboo.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                ForEach(spellFindings) { finding in
+                ForEach(findings) { finding in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(finding.word).font(.subheadline.weight(.semibold))
                         if finding.guesses.isEmpty {
