@@ -13,6 +13,14 @@ struct PostActionRail: View {
     var onContextAction: ((ModulaContextAction) -> Void)? = nil
     /// Liquid Glass capsule (Reels). Default keeps the dark scrim used on feed cards.
     var glass = false
+    /// Ownership as the hosting card resolved it (a managed identity's
+    /// post is yours even when the author id is an actor, not the
+    /// account). Nil falls back to the account-id comparison.
+    var isOwnPost: Bool? = nil
+
+    private var isOwn: Bool {
+        isOwnPost ?? (post.author?.id != nil && post.author?.id == app.auth.account?.accountId)
+    }
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,7 +28,7 @@ struct PostActionRail: View {
     @State private var showsReactions = false
 
     private var contextActions: [ModulaContextAction] {
-        PostContextActions.railContextActions(saved: post.saved, capabilities: app.postActions.capabilities)
+        PostContextActions.railContextActions(isOwn: isOwn, saved: post.saved, capabilities: app.postActions.capabilities)
             .filter { onContextAction != nil || ["share", "copy-link", "save", "save-collection"].contains($0.id) }
     }
 
@@ -141,7 +149,7 @@ struct PostActionRail: View {
     private func menuRequest(anchor: CGRect) -> PostMenuRequest {
         PostMenuRequest(
             post: post,
-            isOwn: post.author?.id != nil && post.author?.id == app.auth.account?.accountId,
+            isOwn: isOwn,
             anchor: anchor,
             hooks: PostMenuHooks(onSave: onSave, onShare: onShare, onContextAction: onContextAction)
         )

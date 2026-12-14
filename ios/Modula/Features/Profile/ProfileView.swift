@@ -41,6 +41,10 @@ struct ProfileView: View {
     /// Whether the person has chosen a shelf themselves: a brand page
     /// may open on its media only until they do.
     @State private var shelfChosenByUser = false
+    /// Bumped when a count (or a see-all) chooses a shelf, so the one
+    /// identity screen scrolls that shelf into view instead of changing
+    /// content silently far below the header.
+    @State private var shelfScrollRequest = 0
     @State private var showsTabEditor = false
     /// Custom profile tab selected in the shelf (DESIGN §10.4); nil means a
     /// built-in shelf is showing.
@@ -423,6 +427,7 @@ struct ProfileView: View {
 
     private var profileChrome: some View {
         ZStack(alignment: .top) {
+            ScrollViewReader { identityScroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     // Zero-height anchor for tab-reselect scroll-to-top only. The
@@ -451,7 +456,8 @@ struct ProfileView: View {
             .modulaSoftScrollEdge()
             .modulaFreezesScrollDuringReactions()
             // Round 13: Back to top once you're a couple of screens into the posts.
-            .modulaBackToTop(.profile, identifier: "profile.backToTop")
+            .modulaBackToTop(.profile, identifier: "profile.backToTop",
+                             bottomPadding: isIdentityPanelRoot ? 12 : shellChromeMetrics.reservedBottomHeight + shellChromeMetrics.opticalClearance)
             .modifier(ProfileTopEdgeEffectHidden())
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
@@ -516,6 +522,15 @@ struct ProfileView: View {
                 }
             }
             #endif
+            .onChange(of: shelfScrollRequest) { _, _ in
+                // The shelf anchor sits just above the tab bar. Scrolling
+                // to it keeps the same header, cover and close button --
+                // no pushed copy of the identity (Andrei, 2026-12-14).
+                withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .snappy(duration: 0.35)) {
+                    identityScroll.scrollTo(ProfileIdentityFlow.shelfAnchorID, anchor: .top)
+                }
+            }
+            }
 
             // One progressive top blur for the whole page: held at full
             // strength through everything the header occupies, then
@@ -781,33 +796,15 @@ struct ProfileView: View {
             .padding(.horizontal, ModulaLayout.contentInset)
         default:
             if let profile {
-                // Sections a non-person identity does not have -- no
-                // products read, no following write path, no personal
-                // links or connections -- land on its own surface,
-                // never on a person's empty room.
-                if !presentation(profile).isPersonal,
-                   [.modules, .following, .links, .connections].contains(section) {
-                    overview(profile)
-                } else {
-                switch section {
-                case .overview:
-                    overview(profile)
-                case .posts:
-                    postsSection(profile, embedded: false)
-                case .modules:
-                    modulesSection(profile, embedded: false)
-                case .followers:
-                    peopleSection(kind: .followers, profile: profile)
-                case .following:
-                    peopleSection(kind: .following, profile: profile)
-                case .links:
-                    linksSection(profile)
-                case .connections:
-                    connectionsSection(profile)
-                case .edit:
-                    EmptyView()
-                }
-                }
+                // One continuous identity (Andrei, 2026-12-14 video):
+                // every route section lands on this same screen, with
+                // the matching shelf selected under the same header.
+                // Counts used to push a second copy of the cover,
+                // Share and the dashboard, and the close button became
+                // a back chevron. Sections a non-person identity does
+                // not have are absent from its shelves, so they land
+                // on its own surface rather than a person's empty room.
+                overview(profile)
             } else {
                 ProfileSkeleton()
             }
@@ -850,6 +847,8 @@ struct ProfileView: View {
 
             AnyView(overviewDetails(profile))
 
+            Color.clear.frame(height: 0).id(ProfileIdentityFlow.shelfAnchorID)
+                .accessibilityHidden(true)
             Section {
                 AnyView(shelfContent(profile))
                     .padding(.horizontal, ModulaLayout.contentInset)
@@ -892,6 +891,8 @@ struct ProfileView: View {
             onPosts: { openSection(.posts) }
         ) {
             VStack(alignment: .leading, spacing: 8) {
+                Color.clear.frame(height: 0).id(ProfileIdentityFlow.shelfAnchorID)
+                    .accessibilityHidden(true)
                 if shelfTabs.count > 1 {
                     AnyView(shelfBar(profile, pinnedBehaviour: false, inset: false))
                 }
@@ -1373,7 +1374,7 @@ struct ProfileView: View {
 
     // MARK: - Sticky shelf (Posts / Media / Modules / Saved·Liked)
 
-    private var shelfTabs: [ProfileShelfTab] {
+    private var contentShelfTabs: [ProfileShelfTab] {
         // A non-person identity carries posts and media alone,
         // whatever built-ins were materialised for its actor: no
         // modules (no identity-to-products read), no saved (the
@@ -1401,6 +1402,18 @@ struct ProfileView: View {
         return derived.isEmpty ? [.posts] : derived
     }
 
+
+    /// The shelves on show: the identity's content shelves plus the
+    /// people and modules a count can open, all in place. A hidden or
+    /// absent built-in can never make a count a dead end, and a
+    /// non-person identity gains only the followers read it really has.
+    private var shelfTabs: [ProfileShelfTab] {
+        guard let profile else { return contentShelfTabs }
+        return ProfileIdentityFlow.tabs(
+            content: contentShelfTabs,
+            isPersonal: presentation(profile).isPersonal,
+            hasLinks: !profile.publicLinks.isEmpty)
+    }
     /// Custom (non-built-in) tabs from the DTO, in strip order. Empty when
     /// the server sent no tab set — the strip is then exactly the shelves.
     private func customTabs(_ profile: ModulaProfile) -> [ProfileTabDto] {
@@ -1425,6 +1438,11 @@ struct ProfileView: View {
     private func selectedShelf(_ profile: ModulaProfile) -> ProfileShelfTab {
         let tabs = shelfTabs
         if !shelfChosenByUser {
+            // A deep link or an older route to followers, modules and
+            // the rest selects that shelf here; it never pushes a copy.
+            if let routed = ProfileIdentityFlow.shelf(for: section), tabs.contains(routed) {
+                return routed
+            }
             let items = session.posts.items.isEmpty ? session.overviewPreviewPosts : session.posts.items
             let initial = ProfileShelfTab(rawValue: presentation(profile).initialShelfKey(
                 hasMedia: items.contains(where: \.hasMedia))) ?? .posts
@@ -1549,6 +1567,10 @@ struct ProfileView: View {
                 ModulaEmptyState(title: "Replies", message: "Replies by this identity will show here.", symbol: "arrowshape.turn.up.left")
                     .padding(.vertical, 8)
             case .modules: modulesTab(profile)
+            case .followers: peopleSection(kind: .followers, profile: profile, embedded: true)
+            case .following: peopleSection(kind: .following, profile: profile, embedded: true)
+            case .connections: connectionsSection(profile, embedded: true)
+            case .links: linksTab(profile)
             case .saved: savedShelf
             case .liked: likedShelf
             }
@@ -1576,7 +1598,18 @@ struct ProfileView: View {
                     featuredIDs: profile.featuredModuleIds,
                     catalogue: app.catalogue.products
                 )
-            case .replies, .saved, .liked:
+            case .followers:
+                await app.profile.loadFollowersIfNeeded(identity, handle: profile.handle)
+            case .following:
+                await app.profile.loadFollowingIfNeeded(identity, handle: profile.handle)
+            case .connections:
+                if relationship.isManaged {
+                    await app.profile.loadFollowersIfNeeded(identity, handle: profile.handle)
+                    await app.profile.loadFollowingIfNeeded(identity, handle: profile.handle)
+                } else {
+                    await loadMutuals(profile)
+                }
+            case .replies, .saved, .liked, .links:
                 break
             }
         })
@@ -1737,8 +1770,9 @@ struct ProfileView: View {
             if !profileTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Follow / unfollow ticks the follower count with a rolling-digit transition.
-        .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .snappy(duration: 0.3), value: profile.followerCount)
+        // No rolling or counting transition: filmed 2026-12-14, the
+        // counts showed 1 / 1 / 1 on their way to 18 / 1 / 13. A count
+        // is the real number or it is not on screen.
         .accessibilityIdentifier("profile.stats")
     }
 
@@ -1751,7 +1785,6 @@ struct ProfileView: View {
                 Text(ModulaCountFormat.compact(value) ?? "0")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.primary)
-                    .contentTransition(.numericText(value: Double(value)))
                 Text(" \(label)").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary.opacity(0.72))
             }
             .monospacedDigit()
@@ -1873,6 +1906,16 @@ struct ProfileView: View {
             if modules.isEmpty {
                 if case .loading = session.modules.loadState {
                     ProfilePostGridSkeleton(rows: 1)
+                } else if case .failed = session.modules.loadState {
+                    ModulaErrorState(message: session.modules.lastError ?? "Unable to load modules.") {
+                        Task {
+                            await app.profile.loadModulesIfNeeded(
+                                identity, handle: profile.handle,
+                                featuredIDs: profile.featuredModuleIds,
+                                catalogue: app.catalogue.products)
+                        }
+                    }
+                    .padding(.vertical, 8)
                 } else {
                     emptyModules(compact: true)
                 }
@@ -2025,16 +2068,16 @@ struct ProfileView: View {
 
     private enum PeopleKind { case followers, following }
 
-    private func peopleSection(kind: PeopleKind, profile: ModulaProfile) -> some View {
+    private func peopleSection(kind: PeopleKind, profile: ModulaProfile, embedded: Bool = false) -> some View {
         let collection = kind == .followers ? session.followers : session.following
         return VStack(alignment: .leading, spacing: 0) {
-            sectionHero(profile)
+            if !embedded { sectionHero(profile) }
             LazyVStack(alignment: .leading, spacing: 0) {
                 switch collection.loadState {
                 case .idle where collection.items.isEmpty, .loading where collection.items.isEmpty:
                     // Enhancements-50: people-shaped skeleton instead of a spinner.
                     ModulaSkeletonList(title: "Loading people", rows: 5, showsMedia: false)
-                        .padding(.horizontal, ModulaLayout.contentInset)
+                        .padding(.horizontal, embedded ? 0 : ModulaLayout.contentInset)
                 case .failed where collection.items.isEmpty:
                     ModulaErrorState(message: collection.lastError ?? "Unable to load people.") {
                         Task {
@@ -2089,7 +2132,7 @@ struct ProfileView: View {
                     )
                 }
             }
-            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.horizontal, embedded ? 0 : ModulaLayout.contentInset)
         }
     }
 
@@ -2174,12 +2217,12 @@ struct ProfileView: View {
     /// profile, people who follow you and whom you follow back; on someone else's,
     /// people you follow who also follow them (the mutuals behind the header's
     /// "Followed by \u2026" line, computed by `mutualFollowers`).
-    private func connectionsSection(_ profile: ModulaProfile) -> some View {
+    private func connectionsSection(_ profile: ModulaProfile, embedded: Bool = false) -> some View {
         let people = connectionPeople(profile)
         let sources = connectionSources
         let presentation = ProfileConnectionsPresentation.resolve(sources)
         return VStack(alignment: .leading, spacing: 0) {
-            sectionHero(profile)
+            if !embedded { sectionHero(profile) }
             LazyVStack(alignment: .leading, spacing: 0) {
                 if relationship.showsStrangerActions, (accountHandle ?? "").isEmpty {
                     // No signed-in identity means no "people you follow" list
@@ -2192,7 +2235,7 @@ struct ProfileView: View {
                     .padding(.top, 20)
                 } else if presentation == .loading, people.isEmpty {
                     ModulaSkeletonList(title: "Loading connections", rows: 5, showsMedia: false)
-                        .padding(.horizontal, ModulaLayout.contentInset)
+                        .padding(.horizontal, embedded ? 0 : ModulaLayout.contentInset)
                 } else if presentation == .failed, people.isEmpty {
                     // One source list never loaded, so the intersection is
                     // unknown — never "No connections yet".
@@ -2240,7 +2283,7 @@ struct ProfileView: View {
                     }
                 }
             }
-            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.horizontal, embedded ? 0 : ModulaLayout.contentInset)
         }
     }
 
@@ -2341,7 +2384,10 @@ struct ProfileView: View {
             post: resolved,
             showsCompactAuthor: compactAuthor,
             showsActionRail: post.hasMedia,
-            isOwnPost: relationship.isCurrentVoice,
+            // Managed, not only the current voice: an owned or
+            // role-held identity's posts must never offer Report or
+            // Mark as spam as if they were a stranger's.
+            isOwnPost: relationship.isManaged,
             onOpenPost: {
                 app.navigation.open(.post(resolved.id, .root))
                 HapticEngine.shared.play(.navigation)
@@ -2638,9 +2684,12 @@ struct ProfileView: View {
             catalogue: app.catalogue.products
         )
         // The loaded identity's own handle only (see bootstrap).
-        guard let handle = profile?.handle else { return }
-        switch section {
-        case .posts:
+        guard let profile else { return }
+        let handle = profile.handle
+        // Refresh the shelf actually on show, not the route this
+        // screen happened to be opened with.
+        switch selectedShelf(profile) {
+        case .posts, .media, .reels:
             if !postsFresh {
                 await app.profile.refreshPosts(identity, handle: handle)
             }
@@ -2648,7 +2697,7 @@ struct ProfileView: View {
             await app.profile.loadModulesIfNeeded(
                 identity,
                 handle: handle,
-                featuredIDs: profile?.featuredModuleIds ?? [],
+                featuredIDs: profile.featuredModuleIds,
                 catalogue: app.catalogue.products
             )
         case .followers:
@@ -2661,14 +2710,28 @@ struct ProfileView: View {
                 await app.profile.refreshFollowing(identity, handle: handle)
             } else {
                 await app.profile.refreshFollowers(identity, handle: handle)
-                if let profile { await loadMutuals(profile) }
+                await loadMutuals(profile)
             }
-        case .overview, .links, .edit:
+        case .replies, .saved, .liked, .links:
             break
         }
     }
 
     private func openSection(_ next: ProfileSection) {
+        // Edit is its own task and still pushes. Everything else is a
+        // shelf of this identity: select it here, under the same
+        // header and the same close button, and bring it into view.
+        if next != .edit, let target = ProfileIdentityFlow.shelf(for: next) {
+            guard shelfTabs.contains(target) else { return }
+            selectedCustomTab = nil
+            shelfChosenByUser = true
+            withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
+                shelf = target
+            }
+            shelfScrollRequest += 1
+            HapticEngine.shared.play(.selection)
+            return
+        }
         if identity == .me || isOwnProfile {
             app.navigation.push(.me(next))
         } else if let routeID = profile?.routeID ?? userID {
@@ -2961,7 +3024,7 @@ struct ProfileView: View {
 /// Sticky profile shelf tabs. Posts / Media / Modules are real data; Saved (own) opens
 /// the Saved library. Replies and Likes need API support that doesn't exist yet.
 enum ProfileShelfTab: String, Hashable, Identifiable {
-    case posts, replies, media, reels, modules, saved, liked
+    case posts, replies, media, reels, modules, followers, following, connections, links, saved, liked
 
     var id: String { rawValue }
 
@@ -2983,6 +3046,10 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
         case .media: "Media"
         case .reels: "Reels"
         case .modules: "Modules"
+        case .followers: "Followers"
+        case .following: "Following"
+        case .connections: "Connections"
+        case .links: "Links"
         case .saved: "Saved"
         case .liked: "Likes"
         }
@@ -2995,6 +3062,10 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
         case .media: "photo.on.rectangle"
         case .reels: "play.rectangle"
         case .modules: "shippingbox"
+        case .followers: "person.2"
+        case .following: "person.crop.circle.badge.checkmark"
+        case .connections: "point.3.connected.trianglepath.dotted"
+        case .links: "link"
         case .saved: "bookmark"
         case .liked: "heart"
         }
@@ -3002,6 +3073,54 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
 
     /// Grid / list toggle applies to post-based shelves.
     var usesLayout: Bool { self == .posts || self == .media }
+}
+
+/// One continuous identity (Andrei, 2026-12-14: "when I press on
+/// posts, followers, following... it takes me to other screens...
+/// make it a flow"). Pure policy so the tab set and the route mapping
+/// are testable without a screen.
+///
+/// Content shelves keep the order the identity chose (the server tab
+/// set, or the kind surface's own). The shelves a count opens are
+/// then guaranteed present, before the private Saved shelf: a hidden
+/// built-in must not turn a real count into a dead button, and no
+/// shelf is invented for data that does not exist -- a non-person
+/// identity has no following write path, no identity-to-products
+/// read and no personal links or connections, so it gains followers
+/// alone.
+enum ProfileIdentityFlow {
+    static let shelfAnchorID = "profile.identity.shelf"
+
+    static func tabs(content: [ProfileShelfTab], isPersonal: Bool, hasLinks: Bool) -> [ProfileShelfTab] {
+        var tabs: [ProfileShelfTab] = []
+        for tab in content where !tabs.contains(tab) { tabs.append(tab) }
+        let required: [ProfileShelfTab] = isPersonal
+            ? [.posts, .modules, .followers, .following, .connections] + (hasLinks ? [.links] : [])
+            : [.posts, .followers]
+        for tab in required where !tabs.contains(tab) {
+            if let privateIndex = tabs.firstIndex(where: { $0 == .saved || $0 == .liked }) {
+                tabs.insert(tab, at: privateIndex)
+            } else {
+                tabs.append(tab)
+            }
+        }
+        return tabs
+    }
+
+    /// The shelf a route section selects in place. Overview selects
+    /// nothing (the identity's own opening shelf stands) and Edit is
+    /// a separate task, never a shelf.
+    static func shelf(for section: ProfileSection) -> ProfileShelfTab? {
+        switch section {
+        case .posts: .posts
+        case .modules: .modules
+        case .followers: .followers
+        case .following: .following
+        case .connections: .connections
+        case .links: .links
+        case .overview, .edit: nil
+        }
+    }
 }
 
 

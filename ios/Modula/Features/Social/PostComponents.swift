@@ -117,7 +117,8 @@ struct PostCard: View {
                         onSave: onSave,
                         onShare: { onShare?() ?? onRepost() },
                         onReactLongPress: onReactLongPress,
-                        onContextAction: onContextAction
+                        onContextAction: onContextAction,
+                        isOwnPost: isOwnPost
                     )
                     .padding(.trailing, 8)
                 }

@@ -614,3 +614,65 @@ final class VideoFaults1213Tests: XCTestCase {
         XCTAssertTrue((other.row + other.sections.flatMap { $0 }).allSatisfy { !$0.title.contains("Profile") })
     }
 }
+
+
+final class IdentityFlow1214Tests: XCTestCase {
+    func testPersonalCountsAlwaysHaveAShelfInPlace() {
+        let tabs = ProfileIdentityFlow.tabs(
+            content: [.posts, .media, .reels, .modules, .saved],
+            isPersonal: true, hasLinks: true)
+        XCTAssertEqual(tabs, [.posts, .media, .reels, .modules, .followers,
+                              .following, .connections, .links, .saved])
+        // A hidden built-in never turns a real count into a dead end.
+        let hidden = ProfileIdentityFlow.tabs(content: [.media], isPersonal: true, hasLinks: false)
+        XCTAssertTrue([.posts, .modules, .followers, .following].allSatisfy(hidden.contains))
+        XCTAssertFalse(hidden.contains(.links), "No links, no links shelf")
+        XCTAssertEqual(hidden.count, Set(hidden).count, "No shelf twice")
+    }
+
+    func testNonPersonGainsOnlyTheReadItReallyHas() {
+        XCTAssertEqual(ProfileIdentityFlow.tabs(content: [.posts, .media], isPersonal: false, hasLinks: true),
+                       [.posts, .media, .followers])
+        XCTAssertEqual(ProfileIdentityFlow.tabs(content: [.posts], isPersonal: false, hasLinks: false),
+                       [.posts, .followers])
+    }
+
+    func testRoutesSelectAShelfAndEditStaysATask() {
+        XCTAssertEqual(ProfileIdentityFlow.shelf(for: .followers), .followers)
+        XCTAssertEqual(ProfileIdentityFlow.shelf(for: .following), .following)
+        XCTAssertEqual(ProfileIdentityFlow.shelf(for: .modules), .modules)
+        XCTAssertEqual(ProfileIdentityFlow.shelf(for: .posts), .posts)
+        XCTAssertEqual(ProfileIdentityFlow.shelf(for: .connections), .connections)
+        XCTAssertEqual(ProfileIdentityFlow.shelf(for: .links), .links)
+        XCTAssertNil(ProfileIdentityFlow.shelf(for: .overview))
+        XCTAssertNil(ProfileIdentityFlow.shelf(for: .edit))
+    }
+
+    func testManagedIdentityIsNeverAStranger() {
+        for relationship in [ProfileViewerRelationship.primary, .acting, .owned, .pageRole] {
+            XCTAssertTrue(relationship.isManaged)
+            XCTAssertFalse(relationship.showsStrangerActions)
+        }
+        XCTAssertFalse(ProfileViewerRelationship.other.isManaged)
+        // The rail used to hard-code a stranger's menu.
+        var caps = PostBackendCapabilities.production; caps.reportPost = true
+        let own = PostContextActions.railContextActions(isOwn: true, saved: false, capabilities: caps).map(\.id)
+        XCTAssertFalse(own.contains("report"))
+        XCTAssertFalse(own.contains("spam"))
+        let other = PostContextActions.railContextActions(isOwn: false, saved: false, capabilities: caps).map(\.id)
+        XCTAssertTrue(other.contains("report"))
+    }
+
+    func testCommentsTitleSaidOnce() {
+        XCTAssertFalse(PostCommentsTitlePolicy.showsInlineTitle(isSheet: false, hasHostHeader: false))
+        XCTAssertTrue(PostCommentsTitlePolicy.showsInlineTitle(isSheet: true, hasHostHeader: false))
+        XCTAssertTrue(PostCommentsTitlePolicy.showsInlineTitle(isSheet: false, hasHostHeader: true))
+    }
+
+    func testBackToTopLeavesSettledContentAlone() {
+        XCTAssertTrue(ModulaBackToTopVisibility.shows(deep: true, settled: false))
+        XCTAssertFalse(ModulaBackToTopVisibility.shows(deep: true, settled: true))
+        XCTAssertFalse(ModulaBackToTopVisibility.shows(deep: false, settled: false))
+        XCTAssertGreaterThan(ModulaBackToTopVisibility.lingerSeconds, 1)
+    }
+}

@@ -76,11 +76,15 @@ enum PostContextActions {
     }
 
     static func railContextActions(
+        isOwn: Bool = false,
         saved: Bool,
         capabilities: PostBackendCapabilities = .production
     ) -> [ModulaContextAction] {
-        // Same set as PostMenuOverlay — never the old light system-menu items.
-        menu(isOwn: false, saved: saved, capabilities: capabilities)
+        // Same set as PostMenuOverlay — never the old light system-menu
+        // items, and never a stranger's set for your own post: this
+        // hard-coded isOwn false, so the rail offered Report post and
+        // Mark as spam on the author's own post (2026-12-14 video).
+        menu(isOwn: isOwn, saved: saved, capabilities: capabilities)
     }
 
     static func commentMenu(

@@ -1146,6 +1146,17 @@ private struct CommentPollKey: Hashable {
     var live = false
 }
 
+/// Where the word "Comments" is said. Standalone, the navigation bar
+/// already says it, so the conversation header keeps only the count
+/// and its controls (filmed 2026-12-14: "Comments" in the bar and
+/// "Comments 1" directly underneath). In a sheet there is no bar,
+/// and under a post the header is the section title, so both keep it.
+enum PostCommentsTitlePolicy {
+    static func showsInlineTitle(isSheet: Bool, hasHostHeader: Bool) -> Bool {
+        isSheet || hasHostHeader
+    }
+}
+
 struct PostCommentsView: View {
     @Environment(\.scenePhase) private var scenePhase
     let postID: SocialPostID
@@ -1530,9 +1541,11 @@ struct PostCommentsView: View {
             // One horizontal title: "Comments" + a quiet glass count badge. Fixed size so it can
             // never be squeezed into a vertical column by the buttons beside it.
             HStack(spacing: 6) {
-                Text("Comments")
-                    .font(.headline)
-                    .lineLimit(1)
+                if PostCommentsTitlePolicy.showsInlineTitle(isSheet: isSheet, hasHostHeader: header != nil) {
+                    Text("Comments")
+                        .font(.headline)
+                        .lineLimit(1)
+                }
                 if displayedCount > 0 {
                     Text("\(displayedCount)")
                         .font(.caption.weight(.semibold).monospacedDigit())
