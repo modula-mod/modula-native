@@ -58,7 +58,7 @@ struct CommentRestoredDraftChip: View {
                 .accessibilityLabel("Clear restored draft")
                 .accessibilityIdentifier("comments.draft.clear")
             }
-            .padding(.horizontal, ModulaSpacing.md)
+            .modulaCommentComposerNotice()
             .transition(.opacity)
             .accessibilityElement(children: .contain)
         }

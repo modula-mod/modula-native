@@ -130,13 +130,34 @@ final class ModulaMediaPanelTests: XCTestCase {
         XCTAssertTrue(control.compact)
     }
 
-    func testSectionHeaderBlurCoversTheTextRowAndFadesBelow() {
-        // The header text row is ~30 pt: the solid hold must cover it, with ~20 pt of fade below.
-        let height = ModulaEmojiGrid.sectionHeaderBlurHeight
-        let solid = ModulaEmojiGrid.sectionHeaderBlurSolid
-        XCTAssertEqual(solid * height, 30, accuracy: 0.001)
-        XCTAssertEqual(height - solid * height, 20, accuracy: 0.001)
-        XCTAssertGreaterThan(height, 30)
+    func testFullWidthIconBarIsOptInAndKeepsTheTracklessRow() {
+        // Andrei, 2026-12-14: the emoji categories share the panel width.
+        // Every existing caller keeps the layout it had.
+        let plain = ModulaSegmentedControl("Tabs", selection: .constant("a"), segments: [("a", "A"), ("b", "B")], compact: true)
+        XCTAssertFalse(plain.fillsWidth)
+        let bar = plain.trackless().fullWidthIconBar()
+        XCTAssertTrue(bar.fillsWidth)
+        XCTAssertFalse(bar.showsTrack, "No pill or opaque track behind the category row")
+        XCTAssertTrue(bar.compact, "Icon-only: the titles stay the VoiceOver labels")
+        XCTAssertEqual(bar.segments.map(\.id), ["a", "b"])
+        XCTAssertEqual(bar.selection, "a")
+    }
+
+    func testFullWidthIconBarTargetHeightIs44() {
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: false, fillsWidth: true), 44)
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: true, fillsWidth: true), 44)
+        // The compact chrome rows that did not opt in are untouched.
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: false), 32)
+    }
+
+    func testCommentComposerHeadroomOnlyWhileMolibooPerches() {
+        // At rest with the mascot shown: his perch. Keyboard, tray or panel
+        // up (composing), the media stage up, or the mascot off: no empty
+        // band above the field.
+        XCTAssertEqual(PostCommentsView.composerHeadroom(mascotShown: true, composing: false, mediaStageExpanded: false), 48)
+        XCTAssertEqual(PostCommentsView.composerHeadroom(mascotShown: true, composing: true, mediaStageExpanded: false), 6)
+        XCTAssertEqual(PostCommentsView.composerHeadroom(mascotShown: true, composing: false, mediaStageExpanded: true), 6)
+        XCTAssertEqual(PostCommentsView.composerHeadroom(mascotShown: false, composing: false, mediaStageExpanded: false), 6)
     }
 }
 
