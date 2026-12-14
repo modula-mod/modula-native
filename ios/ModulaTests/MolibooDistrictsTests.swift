@@ -166,6 +166,68 @@ final class MolibooDistrictsTests: XCTestCase {
         XCTAssertEqual(MolibooGoalsSummary.countLine(active: 50, hasMore: true), "50+ active goals")
     }
 
+    /// Record progress from Home (council 2026-12-14, record alone):
+    /// the action exists only for the focus goal of a page that
+    /// really loaded. Loading, a failed read, an empty list and a
+    /// list with nothing active offer nothing to record on.
+    func testGoalsRecordTargetIsTheFocusGoalAndOnlyFromALoadedPage() {
+        func goal(_ id: String, _ title: String, percent: Int, deadline: String? = nil,
+                  status: GoalStatus = .active) -> GoalDto {
+            GoalDto(id: id, idempotencyKey: nil, title: title, unit: "times",
+                    targetAmount: 10, currentAmount: Double(percent) / 10,
+                    progressPercent: percent, progressUpdatedAt: nil, deadlineAt: deadline,
+                    status: status, completedAt: nil, streakCurrentDays: 0,
+                    version: 1, createdAt: "", updatedAt: "")
+        }
+        func page(_ items: [GoalDto]) -> GoalPage {
+            GoalPage(items: items, nextCursor: nil, hasMore: false)
+        }
+        let sooner = goal("c", "Sooner", percent: 5, deadline: "2027-01-01T00:00:00.000Z")
+        let loaded = page([goal("a", "Nearly there", percent: 90),
+                           goal("b", "Later", percent: 10, deadline: "2027-02-01T00:00:00.000Z"),
+                           sooner])
+        // The goal recorded on is the focus goal shown, whole -- not
+        // a neighbour, and not a rebuilt copy with guessed fields.
+        XCTAssertEqual(MolibooGoalsSummary.recordTarget(page: loaded, loadFailed: false), sooner)
+        XCTAssertEqual(MolibooGoalsSummary.recordTarget(page: loaded, loadFailed: false),
+                       MolibooGoalsSummary.focus(loaded.items))
+        // Loading and a failed first read have no page; a failed
+        // read offers no action even if a page is somehow present.
+        XCTAssertNil(MolibooGoalsSummary.recordTarget(page: nil, loadFailed: false))
+        XCTAssertNil(MolibooGoalsSummary.recordTarget(page: nil, loadFailed: true))
+        XCTAssertNil(MolibooGoalsSummary.recordTarget(page: loaded, loadFailed: true))
+        // Empty, and nothing active: a completed goal is never a
+        // record target, so Home cannot re-record or re-celebrate
+        // what the S6 detector owns.
+        XCTAssertNil(MolibooGoalsSummary.recordTarget(page: page([]), loadFailed: false))
+        XCTAssertNil(MolibooGoalsSummary.recordTarget(
+            page: page([goal("a", "Done", percent: 100, status: .completed),
+                        goal("b", "Put away", percent: 40, status: .archived)]),
+            loadFailed: false))
+    }
+
+    /// The idempotency seam Home reuses, at the level a unit test can
+    /// honestly reach without a server: beginning an intent twice
+    /// keeps the one pending key (so reopening the record sheet, or
+    /// retrying from the Goals sheet through the shared store,
+    /// replays the same entry), and abandoning it clears the way
+    /// for a fresh intent. That a failed network record keeps the
+    /// key is the store's existing recordProgress behaviour and is
+    /// not re-proved here.
+    @MainActor
+    func testGoalsRecordIntentKeepsOneKeyUntilAbandoned() throws {
+        let store = GoalsStore(client: GreenfieldClient(baseURL: URL(string: "https://example.invalid")))
+        XCTAssertNil(store.pendingProgressKey)
+        store.beginProgressIntent()
+        let key = try XCTUnwrap(store.pendingProgressKey)
+        store.beginProgressIntent()
+        XCTAssertEqual(store.pendingProgressKey, key)
+        store.abandonProgressIntent()
+        XCTAssertNil(store.pendingProgressKey)
+        store.beginProgressIntent()
+        XCTAssertNotEqual(store.pendingProgressKey, key)
+    }
+
 }
 
 /// 2026-12-13 video polish: the server wardrobe's browse rules, the
