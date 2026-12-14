@@ -54,7 +54,7 @@ struct PostPollCard: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(ModulaSpacing.sm)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
+        .modulaPostInnerSurface(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .onChange(of: post.poll) { _, fresh in if let fresh, !voting { poll = fresh } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("post.poll.\(post.id)")
@@ -203,7 +203,8 @@ struct PostQuoteCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle())
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: !quoted.unavailable)
+        // A quote keeps a subtle hairline so it reads as someone else's post.
+        .modulaPostInnerSurface(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: !quoted.unavailable)
         .accessibilityLabel(accessibilityText)
         .accessibilityHint(quoted.unavailable ? "" : "Opens the quoted post")
         .accessibilityIdentifier("post.quote.\(quoted.id)")

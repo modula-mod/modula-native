@@ -99,6 +99,147 @@ final class PostEmojiReactionStore {
     }
 }
 
+// MARK: - Frameless feed post (2026-12-14)
+
+// Andrei, on the phone build: "we're getting rid of the frame of the post and
+// make it better. Also I don't want any drop blur". The feed post is therefore
+// content on the app canvas -- avatar column, content column, hairline between
+// posts -- with no outer card, fill, stroke, drop shadow, glow or blurred halo.
+// Post detail keeps its own shell (`Style.detail`, owned by the detail track);
+// this policy and the `framelessFeed` views below are feed-only.
+
+/// Pure decisions for the frameless feed row, pinned by tests without a device.
+enum FramelessFeedPostPolicy {
+    static let avatarSize: CGFloat = 40
+    static let columnSpacing: CGFloat = 10
+    /// Media itself may be rounded and clipped; nothing is drawn around it.
+    static let mediaCornerRadius: CGFloat = 16
+    static let horizontalInset: CGFloat = 8
+    static let topInset: CGFloat = 8
+
+    enum Byline: Equatable { case singleLine, stacked }
+
+    /// One compact line (name, badges, handle, time) while text is a normal
+    /// size; accessibility sizes stack handle and time under the name so the
+    /// identity is never hidden or shrunk to fit.
+    static func byline(isAccessibilitySize: Bool) -> Byline {
+        isAccessibilitySize ? .stacked : .singleLine
+    }
+
+    /// The emoji shown beside the one reaction control. The heart (or the
+    /// viewer's own emoji) already carries the real total, so a lone heart
+    /// reaction needs no second pill repeating it; a genuinely mixed set
+    /// keeps its top emoji, plain, with no capsule and no second count.
+    static func reactionCluster(count: Int, topEmojis: [String]) -> [String] {
+        guard count > 0 else { return [] }
+        let top = Array(topEmojis.prefix(3))
+        return top == [PostEmojiReaction.heart.emoji] ? [] : top
+    }
+
+    /// Blocks the media stage did not take. The old media card rendered only
+    /// a link from this remainder, so a PDF, file or audio attachment after a
+    /// photo silently vanished in the feed; every remaining block renders.
+    static func remainingBlocks(_ content: [PostContentBlock], hasMediaStage: Bool) -> [PostContentBlock] {
+        hasMediaStage ? content.filter { !$0.isMediaFirst } : content
+    }
+
+    /// `PostBody` already carries the poll, quote and community note when
+    /// there is text and a poll or quote. Extras render separately in every
+    /// other case, so a shown note is never dropped and nothing prints twice.
+    static func showsExtrasSeparately(hasText: Bool, hasPoll: Bool, hasQuote: Bool) -> Bool {
+        !(hasText && (hasPoll || hasQuote))
+    }
+
+    /// A single audio attachment keeps the music player; audio mixed with
+    /// anything else goes through the canonical renderer so the rest shows.
+    static func usesMusicPlayer(_ blocks: [PostContentBlock], hasMediaStage: Bool) -> Bool {
+        guard !hasMediaStage, blocks.count == 1, case .audio = blocks[0] else { return false }
+        return true
+    }
+
+    /// Audience is named only when the server sent a restricted one. Public
+    /// needs no label on every row and unknown stays unknown, never guessed.
+    static func audienceLabel(_ visibility: PostVisibility) -> String? {
+        switch visibility {
+        case .followers: "Followers"
+        case .private: "Private"
+        case .public, .unknown: nil
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// True inside a frameless feed post, so shared inner surfaces (poll,
+    /// quote, community note, video and PDF controls) go flat and hairline
+    /// there while detail and other hosts keep their existing treatment.
+    @Entry var modulaFramelessFeedPost: Bool = false
+}
+
+/// Inner post surface: Liquid Glass in its usual hosts, a plain hairline in
+/// the frameless feed. Increased contrast strengthens the hairline instead
+/// of adding a fill.
+private struct PostInnerSurfaceModifier<S: Shape>: ViewModifier {
+    let shape: S
+    var interactive = false
+    /// Controls sitting on media need a flat dark backing to stay readable;
+    /// surfaces on the canvas get only the hairline.
+    var onMedia = false
+    var tint: Color? = nil
+    var specular = false
+    @Environment(\.modulaFramelessFeedPost) private var frameless
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if frameless {
+            if onMedia {
+                content.foregroundStyle(.white).background(Color.black.opacity(0.58), in: shape)
+            } else {
+                content.overlay {
+                    shape.stroke(Color.primary.opacity(contrast == .increased ? 0.4 : 0.14), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+        } else {
+            content.modulaGlass(in: shape, interactive: interactive, tint: tint, specular: specular)
+        }
+    }
+}
+
+extension View {
+    func modulaPostInnerSurface<S: Shape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
+        modifier(PostInnerSurfaceModifier(shape: shape, interactive: interactive, tint: tint))
+    }
+
+    func modulaPostMediaControl<S: Shape>(in shape: S, interactive: Bool = false, specular: Bool = false) -> some View {
+        modifier(PostInnerSurfaceModifier(shape: shape, interactive: interactive, onMedia: true, specular: specular))
+    }
+
+    /// A hairline in the frameless feed, nothing anywhere else: for flat
+    /// surfaces that already carry their own quiet tint.
+    func modulaFramelessHairline<S: Shape>(in shape: S) -> some View {
+        modifier(FramelessHairlineModifier(shape: shape))
+    }
+}
+
+private struct FramelessHairlineModifier<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.modulaFramelessFeedPost) private var frameless
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if frameless {
+            content.overlay {
+                shape.stroke(Color.primary.opacity(contrast == .increased ? 0.4 : 0.14), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct ImmersiveViewerItem: Identifiable {
     let attachment: ModulaAttachment
     let gallery: [ModulaAttachment]
@@ -230,10 +371,14 @@ struct ImmersivePostCard: View {
         let canonical = ModulaPostMapper.map(post)
         let pages = Self.mediaPages(canonical)
         return Group {
-            if pages.isEmpty {
-                textCard(canonical)
+            if isDetail {
+                if pages.isEmpty {
+                    textCard(canonical)
+                } else {
+                    mediaCard(canonical, pages: pages)
+                }
             } else {
-                mediaCard(canonical, pages: pages)
+                framelessFeed(canonical, pages: pages)
             }
         }
         .coordinateSpace(.named(space))
@@ -245,7 +390,7 @@ struct ImmersivePostCard: View {
             .allowsHitTesting(false)
         }
         .zIndex(showsReactions || !bursts.isEmpty ? 5 : 0)
-        .padding(.vertical, ModulaSpacing.xxs)
+        .padding(.vertical, isDetail ? ModulaSpacing.xxs : 0)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { linkBox.frame = $0 }
         // Tap tracker (see PostCard): the touch point lets a link tap morph
         // out of the actual link. A UIKit simultaneous recognizer, never a
@@ -941,8 +1086,10 @@ struct ImmersivePostCard: View {
 
     @ViewBuilder
     private func heartCount(onMedia: Bool) -> some View {
-        // The summary chip carries the total when it's visible, so the number never shows twice.
-        if !(reactionCount > 0 && !topReactionEmojis.isEmpty), let text = ModulaCountFormat.compact(reactionCount) {
+        // Detail: the summary chip carries the total when it's visible, so the
+        // number never shows twice. Feed: there is no chip, so the one
+        // reaction control always carries the real total.
+        if (!isDetail || !(reactionCount > 0 && !topReactionEmojis.isEmpty)), let text = ModulaCountFormat.compact(reactionCount) {
             Text(text)
                 .font(.system(size: onMedia ? 10 : 12, weight: .semibold, design: font).monospacedDigit())
                 .foregroundStyle(onMedia ? .white.opacity(0.9) : .secondary)
@@ -1394,6 +1541,413 @@ struct ImmersivePostCard: View {
         .accessibilityLabel(title)
         .accessibilityValue(count > 0 ? "\(count)" : "")
     }
+    // MARK: Frameless feed row
+
+    /// The feed post: avatar column, content column, hairline. No card, no
+    /// fill, no stroke around the post, no shadow, glow or blurred halo, and
+    /// no chrome overlaid on the media beyond its own controls. Everything the
+    /// old card carried is still here -- byline, badges, affiliation, menu,
+    /// text, every attachment kind, poll, quote, community note, translation,
+    /// reactions, comments, repost, save and share -- through the same
+    /// renderers, gestures and action closures, so scroll, swipe, paging,
+    /// pinch, double-tap and the reaction picker behave as they did.
+    private func framelessFeed(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: FramelessFeedPostPolicy.columnSpacing) {
+                feedAvatar
+                VStack(alignment: .leading, spacing: 8) {
+                    feedByline
+                    feedContextLine(canonical)
+                    feedContent(canonical, pages: pages)
+                        .postMenuLongPress(enabled: !showsReactions && !suppressHeartTap, previewStyle: .immersive) { menuRequest(anchor: $0) }
+                    feedActions
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, FramelessFeedPostPolicy.horizontalInset)
+            .padding(.top, FramelessFeedPostPolicy.topInset)
+            .padding(.bottom, 4)
+            Divider()
+        }
+        .environment(\.modulaFramelessFeedPost, true)
+    }
+
+    private var feedAvatar: some View {
+        Button(action: onOpenAuthor) {
+            ModulaAvatar(
+                initials: post.author?.initials ?? "M",
+                url: post.author?.avatarURL,
+                size: FramelessFeedPostPolicy.avatarSize,
+                name: post.author?.displayName
+            )
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // One author stop for VoiceOver: the name in the byline, carrying the
+        // handle and the exact date.
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var feedByline: some View {
+        HStack(alignment: .center, spacing: 4) {
+            switch FramelessFeedPostPolicy.byline(isAccessibilitySize: postTypeSize.isAccessibilitySize) {
+            case .singleLine:
+                feedNameRow
+                feedHandleAndTime
+            case .stacked:
+                VStack(alignment: .leading, spacing: 2) {
+                    feedNameRow
+                    feedHandleAndTime
+                }
+            }
+            Spacer(minLength: 4)
+            feedMoreButton
+        }
+    }
+
+    /// Name, verification, identity badges, Page marker and affiliation.
+    /// Siblings, never Buttons nested in the author Button (#675).
+    @ViewBuilder
+    private var feedNameRow: some View {
+        HStack(spacing: 4) {
+            Button(action: onOpenAuthor) {
+                Text(post.author?.displayName ?? "Modula")
+                    .font(.system(.subheadline, design: font, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(postTypeSize.isAccessibilitySize ? 3 : 1)
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(1)
+            .accessibilityLabel(feedAuthorAccessibilityLabel)
+            .accessibilityHint("Opens identity")
+            .accessibilityIdentifier(post.author.map { "home.author.\($0.id)" } ?? "home.author.unknown")
+            if let author = post.author, author.effectiveBadge.isVerified {
+                VerificationBadgeView(badge: author.effectiveBadge, size: 13)
+            }
+            if let author = post.author {
+                ProfileBadgeBylineIcon(badges: author.badges, size: 13)
+                if author.page != nil {
+                    // A page is never mistaken for a person; plain text, no pill.
+                    Text("Page")
+                        .font(.system(.caption2, design: font, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                AffiliationBylineBadge(affiliations: author.affiliations, size: 15)
+            }
+        }
+    }
+
+    private var feedAuthorAccessibilityLabel: String {
+        guard let author = post.author else { return "Modula, \(ModulaPostDateText.posted(post.createdAt))" }
+        var parts = [author.displayName, "@\(author.handle)"]
+        if author.page != nil { parts.append("Page") }
+        parts.append(ModulaPostDateText.posted(post.createdAt))
+        if post.isEdited { parts.append("Edited") }
+        return parts.joined(separator: ", ")
+    }
+
+    @ViewBuilder
+    private var feedHandleAndTime: some View {
+        let time = ActivityRelativeTime.string(from: post.createdAt)
+        Text(post.author.map { "@\($0.handle) · \(time)" } ?? time)
+            .font(.system(.caption, design: font))
+            .foregroundStyle(.secondary)
+            .lineLimit(postTypeSize.isAccessibilitySize ? 2 : 1)
+            .truncationMode(.tail)
+            .help(ModulaPostDateText.complete(post.createdAt))
+            .accessibilityHidden(true)
+    }
+
+    /// Plain ellipsis, full-size target. The old glass disc was chrome the
+    /// row no longer carries.
+    private var feedMoreButton: some View {
+        PostMenuButton(makeRequest: { menuRequest(anchor: $0) }) {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: PostGestureThresholds.minimumHitTarget, height: PostGestureThresholds.minimumHitTarget)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("post.more.\(post.id)")
+    }
+
+    /// Pinned, restricted audience, edited and place -- only what the server
+    /// actually sent, and only when there is something to say.
+    @ViewBuilder
+    private func feedContextLine(_ canonical: ModulaPost) -> some View {
+        let audience = FramelessFeedPostPolicy.audienceLabel(post.visibility)
+        if post.isPinned || audience != nil || post.isEdited || canonical.context.location != nil {
+            HStack(spacing: 10) {
+                if post.isPinned {
+                    Label("Pinned", systemImage: "pin.fill")
+                }
+                if let audience {
+                    Label(audience, systemImage: post.visibility == .private ? "lock.fill" : "person.2.fill")
+                }
+                if post.isEdited {
+                    Text("Edited")
+                }
+                if let location = canonical.context.location {
+                    Button {
+                        app.navigation.push(.search(.section(.posts, location)))
+                    } label: {
+                        Label(location, systemImage: "mappin.and.ellipse")
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Searches posts from this place")
+                }
+            }
+            .font(.system(.caption, design: font))
+            .foregroundStyle(.secondary)
+            .labelStyle(TightLabelStyle())
+        }
+    }
+
+    @ViewBuilder
+    private func feedContent(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> some View {
+        let hasText = post.text?.isEmpty == false
+        VStack(alignment: .leading, spacing: 10) {
+            if post.article != nil {
+                ArticleCard(post: post) { articleReader = post }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAction(named: "Open Article") { articleReader = post }
+            } else if hasText {
+                // Text first, on the canvas, at reading size -- never a caption
+                // over the media. Spoilers, links, collapse and translation
+                // are PostBody's own, unchanged.
+                PostBody(post: post)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onOpenPost)
+                    .accessibilityAction(named: "Open Post", onOpenPost)
+                    .accessibilityIdentifier("post.open.\(post.id)")
+            }
+            translationBlock
+            if !pages.isEmpty {
+                feedMediaStage(pages)
+            }
+            feedRemainingContent(canonical, hasMediaStage: !pages.isEmpty)
+            if post.article != nil
+                || FramelessFeedPostPolicy.showsExtrasSeparately(
+                    hasText: hasText, hasPoll: post.poll != nil, hasQuote: post.quoted != nil
+                ) {
+                PostExtras(post: post)
+            }
+        }
+    }
+
+    /// The media itself, rounded and clipped, with a hairline so a white
+    /// photo still has an edge in light mode. No fades over it, no header or
+    /// caption on it, no rail, and nothing cast around it. Sizing and paging
+    /// are `stageRatio` and `mediaPager` untouched, so the tall-media
+    /// carousel lands in this same stage.
+    @ViewBuilder
+    private func feedMediaStage(_ pages: [ModulaAttachment]) -> some View {
+        let current = min(max(page ?? 0, 0), pages.count - 1)
+        VStack(alignment: .leading, spacing: 6) {
+            Group {
+                if pages.allSatisfy(\.isMissingMedia) {
+                    MediaUnavailableStage(kind: pages.first?.kind ?? .image, count: pages.count)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: ModulaLayout.mediaUnavailableHeight)
+                } else {
+                    Color.black
+                        .aspectRatio(stageRatio(pages.first), contentMode: .fit)
+                        .frame(maxWidth: .infinity)
+                        .overlay { mediaPager(pages) }
+                        .overlay { DoubleTapHeartBurst(trigger: heartBurst) }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: FramelessFeedPostPolicy.mediaCornerRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: FramelessFeedPostPolicy.mediaCornerRadius, style: .continuous)
+                    .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .topTrailing) { feedMediaControls(pages, current: current) }
+            .modulaZoomSource(id: "viewer", namespace: viewerZoom)
+            if pages.count > 1 {
+                HStack(spacing: 5) {
+                    ForEach(0..<pages.count, id: \.self) { index in
+                        Button {
+                            withAnimation(calm ? nil : .snappy) { page = index }
+                            HapticEngine.shared.play(.selection)
+                        } label: {
+                            Capsule()
+                                .fill(index == current ? Color.primary : Color.secondary.opacity(0.45))
+                                .frame(width: index == current ? 18 : 7, height: 7)
+                                .frame(minWidth: 18, minHeight: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Go to item \(index + 1)")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .animation(calm ? nil : .snappy, value: current)
+            }
+        }
+    }
+
+    /// The media's own controls only: position in a set, and full screen for
+    /// video (the rail used to carry that). Flat backing, no glass.
+    @ViewBuilder
+    private func feedMediaControls(_ pages: [ModulaAttachment], current: Int) -> some View {
+        HStack(spacing: 6) {
+            if pages.count > 1 {
+                Text("\(current + 1)/\(pages.count)")
+                    .font(.system(.caption2, design: font, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(Color.black.opacity(0.58), in: Capsule())
+                    .accessibilityLabel("Item \(current + 1) of \(pages.count)")
+            }
+            if pages[current].kind == .video, !pages[current].isMissingMedia {
+                Button {
+                    viewer = ImmersiveViewerItem(attachment: pages[current], gallery: pages)
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.black.opacity(0.58), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open full-screen player")
+            }
+        }
+        .padding(8)
+    }
+
+    /// Audio, PDF, document, file, unknown, processing, link and module --
+    /// including attachments mixed in after photos, which the old media card
+    /// dropped. The canonical renderer keeps its own honest states and its
+    /// "+n attachments" line past the feed limit.
+    @ViewBuilder
+    private func feedRemainingContent(_ canonical: ModulaPost, hasMediaStage: Bool) -> some View {
+        let blocks = FramelessFeedPostPolicy.remainingBlocks(canonical.content, hasMediaStage: hasMediaStage)
+        if FramelessFeedPostPolicy.usesMusicPlayer(blocks, hasMediaStage: hasMediaStage),
+           case .audio(let value) = blocks[0] {
+            ImmersiveMusicPlayer(attachment: value.attachment, onExpand: {
+                viewer = ImmersiveViewerItem(attachment: value.attachment, gallery: [])
+            }, embedded: true, shareGate: .post(post.id))
+            if let module = canonical.context.module {
+                PostModuleChip(module: module) { onOpenModule?(module) }
+            }
+        } else if !blocks.isEmpty || canonical.context.module != nil {
+            ModulaPostContentRenderer(
+                post: feedRemainingPost(canonical, blocks: blocks),
+                presentation: .feed,
+                videoCoordinator: videoCoordinator,
+                onOpenAttachment: { attachment in
+                    if let media = post.media.first(where: { $0.id == attachment.id }) { onOpenMedia?(media) }
+                },
+                onOpenLink: { openURL($0) },
+                onOpenModule: { onOpenModule?($0) },
+                embeddedAttachments: true
+            )
+        }
+    }
+
+    /// The canonical post narrowed to the blocks still to render. Place and
+    /// audio title are cleared because the context line and the player
+    /// already name them; the module stays, so its chip renders once.
+    private func feedRemainingPost(_ canonical: ModulaPost, blocks: [PostContentBlock]) -> ModulaPost {
+        var context = canonical.context
+        context.location = nil
+        context.audioTitle = nil
+        return ModulaPost(
+            id: canonical.id,
+            author: canonical.author,
+            createdAt: canonical.createdAt,
+            editedAt: canonical.editedAt,
+            body: canonical.body,
+            content: blocks,
+            context: context,
+            engagement: canonical.engagement
+        )
+    }
+
+    /// One quiet row. The reaction control carries the total, the comment
+    /// control opens the real comments, and there is no permanent
+    /// "Add a comment…" pill under every post repeating it. No view count:
+    /// the post model carries none, so none is invented.
+    private var feedActions: some View {
+        HStack(spacing: 0) {
+            heartControl(vertical: false)
+            feedReactionCluster
+            if showsCommentAffordances {
+                feedActionButton("Comment", symbol: "bubble.right", count: post.replyCount, active: false, action: onComment)
+                    .accessibilityIdentifier("home.action.comment.\(post.id)")
+            }
+            feedActionButton("Repost", symbol: "arrow.2.squarepath", count: post.repostCount, active: post.reposted, action: onRepost)
+                .accessibilityIdentifier("home.action.repost.\(post.id)")
+            Spacer(minLength: 0)
+            feedActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, action: onSave)
+                .accessibilityIdentifier("home.action.save.\(post.id)")
+            feedActionButton("Share", symbol: "paperplane", count: 0, active: false, action: share)
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Post actions")
+    }
+
+    /// Mixed reactions stay visible as plain emoji beside the heart, with no
+    /// capsule and no second count. A button only when the reactors list is
+    /// real on this server; otherwise it is information, not a dead control.
+    @ViewBuilder
+    private var feedReactionCluster: some View {
+        let emojis = FramelessFeedPostPolicy.reactionCluster(count: reactionCount, topEmojis: topReactionEmojis)
+        if !emojis.isEmpty {
+            let label = Text(emojis.joined())
+                .font(.system(size: 14))
+                .frame(minHeight: 44)
+                .padding(.horizontal, 2)
+                .contentShape(Rectangle())
+            if app.postActions.capabilities.reactionsList || app.postActions.capabilities.reactionsSummary {
+                Button(action: openReactors) { label }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(reactionCount) reactions: \(emojis.joined(separator: " "))")
+                    .accessibilityHint("Shows who reacted")
+                    .accessibilityIdentifier("post.reaction.summary.\(post.id)")
+            } else {
+                label
+                    .accessibilityLabel("\(reactionCount) reactions: \(emojis.joined(separator: " "))")
+                    .accessibilityIdentifier("post.reaction.summary.\(post.id)")
+            }
+        }
+    }
+
+    private func feedActionButton(_ title: String, symbol: String, count: Int, active: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            HapticEngine.shared.play(.selection)
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: calm ? false : active)
+                if let text = ModulaCountFormat.compact(count) {
+                    Text(text).font(.system(size: 12, weight: .semibold, design: font).monospacedDigit())
+                        .contentTransition(.numericText())
+                }
+            }
+            // Active state never uses the accent (no coral): Repost goes green, others primary.
+            .foregroundStyle(active ? (title == "Repost" ? Color.green : Color.primary) : Color.secondary)
+            .frame(minWidth: 44, minHeight: 44)
+            .padding(.horizontal, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
+        .accessibilityLabel(title)
+        .accessibilityValue(count > 0 ? "\(count)" : "")
+    }
 }
 
 // MARK: - Pieces
@@ -1737,6 +2291,7 @@ struct ImmersiveMusicPlayer: View {
     @State private var download = AttachmentDownloadModel()
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.modulaFramelessFeedPost) private var frameless
 
     var body: some View {
         let accent = app.appearance.liveAccent
@@ -1754,7 +2309,8 @@ struct ImmersiveMusicPlayer: View {
             }
             .frame(width: 64, height: 64)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .shadow(color: accent.opacity(0.35), radius: 8, y: 3)
+            // No coloured halo around the artwork in the frameless feed.
+            .shadow(color: frameless ? .clear : accent.opacity(0.35), radius: 8, y: 3)
 
             VStack(alignment: .leading, spacing: 4) {
                 if audio.isPlaying {
@@ -1766,7 +2322,7 @@ struct ImmersiveMusicPlayer: View {
                     }
                     .foregroundStyle(accent)
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .modulaGlass(in: Capsule(), interactive: false, tint: accent)
+                    .modulaPostInnerSurface(in: Capsule(), tint: accent)
                 }
                 Text(attachment.metadata.title ?? attachment.displayName)
                     .font(.system(.subheadline, design: app.appearance.fontDesign, weight: .semibold))
@@ -1808,6 +2364,7 @@ struct ImmersiveMusicPlayer: View {
             Color.primary.opacity(embedded ? 0.04 : 0.045),
             in: RoundedRectangle(cornerRadius: embedded ? 12 : 18, style: .continuous)
         )
+        .modulaFramelessHairline(in: RoundedRectangle(cornerRadius: embedded ? 12 : 18, style: .continuous))
         .onDisappear { audio.release() }
         .task(id: attachment.id) {
             download.prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: app.attachmentDownloads)
@@ -1967,11 +2524,12 @@ struct MediaUnavailableStage: View {
     let kind: AttachmentKind
     var count: Int = 1
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.modulaFramelessFeedPost) private var frameless
 
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: reduceTransparency
+                colors: reduceTransparency || frameless
                     ? [Color(uiColor: .secondarySystemBackground), Color(uiColor: .secondarySystemBackground)]
                     : [ModulaBrandPalette.lavenderDeep.opacity(0.45), Color(uiColor: .secondarySystemBackground)],
                 startPoint: .topLeading,
@@ -1982,7 +2540,7 @@ struct MediaUnavailableStage: View {
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                    .modulaGlass(in: Circle(), interactive: false)
+                    .modulaPostInnerSurface(in: Circle())
                 Text(title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)

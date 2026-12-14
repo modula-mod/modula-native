@@ -453,3 +453,96 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertEqual(HomeView.foldedStorySelection(from: [placeholder]).remainder, 0)
     }
 }
+
+// MARK: - Frameless feed post (2026-12-14)
+
+/// The feed row's pure decisions: byline, reaction deduplication, content
+/// completeness and audience naming. The visual shell itself is phone QA.
+final class FramelessFeedPostPolicyTests: XCTestCase {
+    private func attachment(_ id: String, _ kind: AttachmentKind) -> ModulaAttachment {
+        ModulaAttachment(id: id, kind: kind, remoteURL: URL(string: "https://api.example.test/\(id)"))
+    }
+
+    func testBylineStacksOnlyAtAccessibilitySizes() {
+        XCTAssertEqual(FramelessFeedPostPolicy.byline(isAccessibilitySize: false), .singleLine)
+        XCTAssertEqual(FramelessFeedPostPolicy.byline(isAccessibilitySize: true), .stacked)
+    }
+
+    func testLoneHeartReactionNeedsNoSecondPill() {
+        // The heart already carries the total; repeating it was the clutter
+        // in Andrei's screenshot (heart, then a heart pill with the count).
+        XCTAssertEqual(FramelessFeedPostPolicy.reactionCluster(count: 1, topEmojis: ["❤️"]), [])
+        XCTAssertEqual(FramelessFeedPostPolicy.reactionCluster(count: 0, topEmojis: ["🔥"]), [])
+        XCTAssertEqual(FramelessFeedPostPolicy.reactionCluster(count: 0, topEmojis: []), [])
+    }
+
+    func testMixedReactionsKeepTheirTopEmoji() {
+        XCTAssertEqual(
+            FramelessFeedPostPolicy.reactionCluster(count: 9, topEmojis: ["🔥", "❤️", "😂", "😮"]),
+            ["🔥", "❤️", "😂"]
+        )
+        // A single non-heart reaction is still real information.
+        XCTAssertEqual(FramelessFeedPostPolicy.reactionCluster(count: 2, topEmojis: ["🔥"]), ["🔥"])
+    }
+
+    func testAttachmentsMixedAfterPhotosAreNotDropped() {
+        let content: [PostContentBlock] = [
+            .image(.init(attachment: attachment("i1", .image))),
+            .pdf(.init(attachment: attachment("p1", .pdf))),
+            .audio(.init(attachment: attachment("a1", .audio))),
+            .document(.init(attachment: attachment("d1", .document))),
+            .link(.init(destination: URL(string: "https://example.test"), title: "T", description: nil, domain: "example.test", imageURL: nil, faviconURL: nil)),
+        ]
+        let remaining = FramelessFeedPostPolicy.remainingBlocks(content, hasMediaStage: true)
+        XCTAssertEqual(remaining.map(\.id), Array(content.dropFirst()).map(\.id))
+        // No media stage: everything renders through the remaining path.
+        XCTAssertEqual(
+            FramelessFeedPostPolicy.remainingBlocks(content, hasMediaStage: false).map(\.id),
+            content.map(\.id)
+        )
+        XCTAssertTrue(FramelessFeedPostPolicy.remainingBlocks([], hasMediaStage: true).isEmpty)
+    }
+
+    func testEveryBlockKindSurvivesOnePathOrTheOther() {
+        let kinds: [PostContentBlock] = [
+            .image(.init(attachment: attachment("i", .image))),
+            .imageGallery(.init(attachments: [attachment("g1", .image), attachment("g2", .image)])),
+            .video(.init(attachment: attachment("v", .video))),
+            .pdf(.init(attachment: attachment("p", .pdf))),
+            .document(.init(attachment: attachment("d", .document))),
+            .audio(.init(attachment: attachment("a", .audio))),
+            .link(.init(destination: nil, title: "T", description: nil, domain: nil, imageURL: nil, faviconURL: nil)),
+        ]
+        for block in kinds {
+            let inStage = block.isMediaFirst
+            let remaining = FramelessFeedPostPolicy.remainingBlocks([block], hasMediaStage: inStage)
+            XCTAssertTrue(inStage || remaining.map(\.id) == [block.id], "\(block.id) vanished")
+        }
+    }
+
+    func testExtrasRenderOnceAndNeverVanish() {
+        // PostBody carries poll/quote/note only with text and a poll or quote.
+        XCTAssertFalse(FramelessFeedPostPolicy.showsExtrasSeparately(hasText: true, hasPoll: true, hasQuote: false))
+        XCTAssertFalse(FramelessFeedPostPolicy.showsExtrasSeparately(hasText: true, hasPoll: false, hasQuote: true))
+        // Text with only a shown community note: extras must still render.
+        XCTAssertTrue(FramelessFeedPostPolicy.showsExtrasSeparately(hasText: true, hasPoll: false, hasQuote: false))
+        XCTAssertTrue(FramelessFeedPostPolicy.showsExtrasSeparately(hasText: false, hasPoll: true, hasQuote: true))
+    }
+
+    func testMusicPlayerOnlyForLoneAudio() {
+        let audio = PostContentBlock.audio(.init(attachment: attachment("a", .audio)))
+        let pdf = PostContentBlock.pdf(.init(attachment: attachment("p", .pdf)))
+        XCTAssertTrue(FramelessFeedPostPolicy.usesMusicPlayer([audio], hasMediaStage: false))
+        XCTAssertFalse(FramelessFeedPostPolicy.usesMusicPlayer([audio, pdf], hasMediaStage: false))
+        XCTAssertFalse(FramelessFeedPostPolicy.usesMusicPlayer([audio], hasMediaStage: true))
+        XCTAssertFalse(FramelessFeedPostPolicy.usesMusicPlayer([pdf], hasMediaStage: false))
+        XCTAssertFalse(FramelessFeedPostPolicy.usesMusicPlayer([], hasMediaStage: false))
+    }
+
+    func testAudienceNamedOnlyWhenRestricted() {
+        XCTAssertEqual(FramelessFeedPostPolicy.audienceLabel(.followers), "Followers")
+        XCTAssertEqual(FramelessFeedPostPolicy.audienceLabel(.private), "Private")
+        XCTAssertNil(FramelessFeedPostPolicy.audienceLabel(.public))
+        XCTAssertNil(FramelessFeedPostPolicy.audienceLabel(.unknown))
+    }
+}

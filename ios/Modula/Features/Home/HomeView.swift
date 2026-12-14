@@ -31,9 +31,6 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modulaHeroScope) private var heroScope
     @Environment(\.colorScheme) private var colorScheme
-    /// Ambient colour: the post most on screen tints the page background.
-    /// Isolated in its own observable so ambient changes never re-run this (large) body mid-scroll.
-    @State private var ambient = HomeAmbientModel()
     /// Round 42: read once per screen life, so the divider doesn't jump while you scroll.
     @State private var lastVisitCutoff: Date? = HomeLastVisit.previous()
     /// Comments pulled down collapse into this floating bubble; tap it to reopen.
@@ -215,7 +212,7 @@ struct HomeView: View {
             guard failed || app.home.isOfflineHint else { return }
             Task { await refreshCurrentFeed() }
         }
-        .background { HomeAmbientLayer(model: ambient, update: updateAmbient) }
+        // Clean canvas (2026-12-14): no ambient colour wash behind the feed.
         .modulaCanvas()
         // No .modulaSoftScrollEdge() here: the ScrollView above already applies it, and a
         // second application on the whole page re-anchors the bottom fade away from the
@@ -1019,7 +1016,7 @@ struct HomeView: View {
                     }
                     let resolved = app.posts.resolved(post)
                     // Speed: the card's body only re-runs when this row's inputs change (post state,
-                    // ownership, mode) — not on every unrelated feed body pass (ambient, chips, pills).
+                    // ownership, mode) — not on every unrelated feed body pass (chips, pills).
                     ModulaEquatableRow(key: HomeFeedRowKey(post: resolved, mode: mode, ownID: app.auth.account?.accountId)) {
                         PostCard(
                             post: resolved,
@@ -1078,10 +1075,8 @@ struct HomeView: View {
                         }
                     ))
                     .padding(.horizontal, ModulaLayout.postBleedGutter)
-                    .modulaScrollReveal()
-                    .onScrollVisibilityChange(threshold: 0.55) { visible in
-                        if visible, ambient.postID != resolved.id { ambient.postID = resolved.id }
-                    }
+                    // Frameless rows sit still: no scroll-reveal scale or fade
+                    // bending the hairlines, and no per-row visibility work.
                     .onAppear {
                         ModulaPerf.mark("firstFeedRow")
                         prefetchAhead(from: rowIndex[post.id], in: visiblePosts)
@@ -1456,25 +1451,6 @@ struct HomeView: View {
         }
     }
 
-    // MARK: Ambient colour
-
-    private func updateAmbient() async {
-        // Ambient colour comes from the social feed's posts; a server feed
-        // has no ambient post on screen.
-        guard !isServerFeed, !ModulaEffectGate.reduceMotion(reduceMotion), let id = ambient.postID,
-              let post = app.home.visiblePosts(for: mode).first(where: { $0.id == id }) else { return }
-        // Debounce flings: only settle on posts that stay on screen.
-        try? await Task.sleep(for: .milliseconds(220))
-        guard !Task.isCancelled else { return }
-        let media = app.posts.resolved(post).media.first
-        guard let media, let url = media.thumbnailURL ?? media.previewURL ?? (media.isVideo ? nil : media.url) else {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) { ambient.color = nil }
-            return
-        }
-        let colour = await ModulaImageTint.tint(for: url, cacheKey: "ambient:\(url.path)", client: app.client)
-        guard !Task.isCancelled else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) { ambient.color = colour }
-    }
 
     private func openPost(_ post: SocialPost) {
         app.postActions.ingest(post)
@@ -1985,42 +1961,6 @@ struct CommentsFloatingBubble: View {
         .accessibilityHint("Reopens the comments you were reading")
         .accessibilityAction(named: "Dismiss", onClose)
         .accessibilityIdentifier("home.comments.bubble")
-    }
-}
-
-/// Ambient tint state, observed only by `HomeAmbientLayer`.
-@MainActor @Observable
-final class HomeAmbientModel {
-    var postID: SocialPostID?
-    var color: Color?
-}
-
-/// Soft wash of the on-screen post's dominant colour. Sampled from a tiny thumbnail
-/// through the shared image pipeline and cached (`ModulaImageTint`). Off with Reduce Motion.
-private struct HomeAmbientLayer: View {
-    let model: HomeAmbientModel
-    let update: () async -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        ZStack {
-            if let color = model.color, !ModulaEffectGate.reduceMotion(reduceMotion) {
-                Rectangle()
-                    .fill(color.opacity(colorScheme == .dark ? 0.26 : 0.16))
-                    .mask(
-                        LinearGradient(
-                            stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.45), location: 0.45), .init(color: .clear, location: 1)],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                    )
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .task(id: model.postID) { await update() }
     }
 }
 

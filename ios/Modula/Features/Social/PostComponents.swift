@@ -866,6 +866,7 @@ struct DoubleTapHeartBurst: View {
     /// When set, hearts appear at this point in the view (TikTok-style). Nil = centre.
     var point: CGPoint? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.modulaFramelessFeedPost) private var frameless
     @State private var hearts: [Heart] = []
 
     private struct Heart: Identifiable, Equatable {
@@ -892,7 +893,7 @@ struct DoubleTapHeartBurst: View {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 88, weight: .bold))
                             .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.35), radius: 14, y: 4)
+                            .shadow(color: frameless ? .clear : .black.opacity(0.35), radius: 14, y: 4)
                             .rotationEffect(.degrees(heart.rotation))
                             .scaleEffect(heart.alive ? 1 : (calm ? 1 : 0.35))
                             .opacity(heart.alive ? 1 : 0)

@@ -666,7 +666,7 @@ struct ModulaVideoSurface: View {
                     Label(loadLabel, systemImage: "play.circle.fill")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 14).padding(.vertical, 10)
-                        .modulaGlass(in: Capsule(), interactive: false)
+                        .modulaPostMediaControl(in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.white)
@@ -676,7 +676,7 @@ struct ModulaVideoSurface: View {
                 Label("Video unavailable", systemImage: "video.badge.exclamationmark")
                     .font(.caption.weight(.semibold))
                     .padding(12)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.small))
+                    .modulaPostMediaControl(in: RoundedRectangle(cornerRadius: ModulaRadius.small, style: .continuous))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
@@ -698,7 +698,7 @@ struct ModulaVideoSurface: View {
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 64, height: 64)
-                    .modulaGlass(in: Circle(), interactive: false)
+                    .modulaPostMediaControl(in: Circle())
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -900,6 +900,7 @@ struct ModulaDocumentCard: View {
                 Color.primary.opacity(embedded ? 0.04 : 0.045),
                 in: RoundedRectangle(cornerRadius: embedded ? 12 : ModulaRadius.medium, style: .continuous)
             )
+            .modulaFramelessHairline(in: RoundedRectangle(cornerRadius: embedded ? 12 : ModulaRadius.medium, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(attachment.accessibilityLabel)
@@ -938,6 +939,7 @@ struct ModulaAudioSurface: View {
     @State private var audio = ModulaAudioPlayerState()
     @State private var download = AttachmentDownloadModel()
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.modulaFramelessFeedPost) private var frameless
 
     var body: some View {
         ZStack {
@@ -980,7 +982,7 @@ struct ModulaAudioSurface: View {
                 }
                 .padding(.horizontal, ModulaSpacing.sm)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.regularMaterial)
+                .background(frameless ? AnyShapeStyle(Color(uiColor: .systemBackground)) : AnyShapeStyle(.regularMaterial))
             }
         }
         .padding(embedded ? 10 : ModulaSpacing.sm)
@@ -988,6 +990,7 @@ struct ModulaAudioSurface: View {
             Color.primary.opacity(embedded ? 0.04 : 0.045),
             in: RoundedRectangle(cornerRadius: embedded ? 12 : ModulaRadius.medium, style: .continuous)
         )
+        .modulaFramelessHairline(in: RoundedRectangle(cornerRadius: embedded ? 12 : ModulaRadius.medium, style: .continuous))
         .onDisappear { audio.release() }
         .task(id: attachment.id) {
             download.prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: app.attachmentDownloads)
@@ -1033,6 +1036,7 @@ struct ModulaLinkPreview: View {
                 Color.primary.opacity(embedded ? 0.04 : 0.045),
                 in: RoundedRectangle(cornerRadius: embedded ? 12 : ModulaRadius.medium, style: .continuous)
             )
+            .modulaFramelessHairline(in: RoundedRectangle(cornerRadius: embedded ? 12 : ModulaRadius.medium, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -1060,7 +1064,7 @@ struct ModulaPostMetadataChip: View {
         Label(title, systemImage: systemImage)
             .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
             .padding(.horizontal, 9).padding(.vertical, 6)
-            .modulaGlass(in: Capsule(), interactive: false)
+            .modulaPostInnerSurface(in: Capsule())
             .accessibilityElement(children: .combine)
     }
 }
