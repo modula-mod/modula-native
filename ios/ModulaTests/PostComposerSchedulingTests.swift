@@ -1062,3 +1062,48 @@ final class MediaDescriptionReminderTests: XCTestCase {
         XCTAssertTrue(CreationMedia.descriptionWithinLimit(""))
     }
 }
+
+/// 2026-12-14 composer overhaul: the identity dropdown may never show
+/// one name and post under another, lose a draft, or switch mid-post.
+final class ComposerIdentitySwitchRulesTests: XCTestCase {
+    func testEmptyDraftSwitchesAtOnce() {
+        XCTAssertEqual(ComposerIdentitySwitchRules.decision(
+            draftActorID: nil, currentActorID: nil, targetActorID: "page-1",
+            hasMeaningfulDraft: false, isPublishing: false), .switchNow)
+    }
+    func testDraftWithContentNeedsNamedConfirmation() {
+        XCTAssertEqual(ComposerIdentitySwitchRules.decision(
+            draftActorID: nil, currentActorID: nil, targetActorID: "page-1",
+            hasMeaningfulDraft: true, isPublishing: false), .needsConfirmation)
+        // Even when the screen already shows the target, moving the
+        // draft itself is the person's explicit choice.
+        XCTAssertEqual(ComposerIdentitySwitchRules.decision(
+            draftActorID: nil, currentActorID: "page-1", targetActorID: "page-1",
+            hasMeaningfulDraft: true, isPublishing: false), .needsConfirmation)
+    }
+    func testRealigningToTheDraftsOwnIdentityMovesNothing() {
+        XCTAssertEqual(ComposerIdentitySwitchRules.decision(
+            draftActorID: "page-1", currentActorID: nil, targetActorID: "page-1",
+            hasMeaningfulDraft: true, isPublishing: false), .switchNow)
+    }
+    func testAlreadyCurrentAndEmptyStringIsPrimary() {
+        XCTAssertEqual(ComposerIdentitySwitchRules.decision(
+            draftActorID: "", currentActorID: nil, targetActorID: nil,
+            hasMeaningfulDraft: true, isPublishing: false), .alreadyCurrent)
+    }
+    func testNeverSwitchesWhilePosting() {
+        XCTAssertEqual(ComposerIdentitySwitchRules.decision(
+            draftActorID: nil, currentActorID: nil, targetActorID: "page-1",
+            hasMeaningfulDraft: false, isPublishing: true), .blockedWhilePublishing)
+    }
+    func testMeaningfulDraftCountsScheduleAndPollChoices() {
+        var draft = CreationDraft.fresh(kind: .post, accountID: "a1", audience: .everyone)
+        XCTAssertFalse(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft))
+        draft.scheduledAt = Date().addingTimeInterval(3600)
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft))
+        draft.scheduledAt = nil
+        draft.poll = PollDraft(question: "", options: [.init(id: "1", text: "Yes")],
+                               durationHours: 24, allowsMultiple: false)
+        XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(draft))
+    }
+}

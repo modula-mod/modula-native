@@ -49,6 +49,9 @@ struct CreationStudioView: View {
     /// The composer's real height, so the docked library is measured
     /// against the screen that is there, not a fixed slab.
     @State private var composerHeight: CGFloat = 0
+    @State private var showsIdentityDropdown = false
+    @State private var pendingIdentityChoice: ComposerIdentityChoice?
+    @State private var switchingIdentity = false
 
     init(route: ComposeRoute) {
         self.route = route
@@ -102,21 +105,22 @@ struct CreationStudioView: View {
                 composer(store)
             }
         }
-        .opacity(appeared ? 1 : 0)
-        .scaleEffect(appeared ? 1 : (reduceMotion ? 1 : 0.97))
+        // No entrance scale/opacity: the presenting transition already
+        // animates this screen, and a second transform on the whole
+        // studio made bars ghost against their own presentation
+        // (Andrei's video, 2026-12-14).
         .accessibilityIdentifier("compose.studio")
         .navigationBarBackButtonHidden(true)
         .modulaSoftScrollEdge()
         .navigationTitle("")
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-        .scrollDismissesKeyboard(.interactively)
-        .onAppear {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.42, dampingFraction: 0.86)) {
-                appeared = true
-            }
-        }
+        // Deliberately no systemBackground here: body already applies
+        // modulaCanvas(), and painting pure system black over it was
+        // the composer's black void in dark mode. Keyboard dismissal
+        // is likewise NOT scoped to the whole studio — see the writing
+        // ScrollView, the only scroll allowed to dismiss it.
+        .onAppear { appeared = true }
         .onKeyPress(.escape) {
             exitTapped(store)
             return .handled
@@ -505,6 +509,13 @@ struct CreationStudioView: View {
                 .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.84), value: store.draft.media.count)
             }
             .modulaSoftScrollEdge()
+            // The ONE scroll that may dismiss the keyboard, and only
+            // when the writing area itself is dragged. Scoping this to
+            // the whole studio (as before) let every nested scroll —
+            // including the horizontal format bar — inherit interactive
+            // dismissal, so holding the format bar and swiping down,
+            // even by accident, closed the keyboard.
+            .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded {
                 if mediaStage.isExpanded {
                     withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.84)) {
@@ -554,7 +565,9 @@ struct CreationStudioView: View {
                 )
                 .padding(.leading, mascotShown ? 62 : 10)
                 .padding(.trailing, 10)
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                // Opacity only: a move transition here ran against the
+                // keyboard's own animation and the bar was seen twice.
+                .transition(.opacity)
                 .accessibilityIdentifier("compose.formatting")
             }
             if recorder.isRecording {
@@ -640,7 +653,10 @@ struct CreationStudioView: View {
                     .modulaGlassID("compose.media.stage", in: glassMorph)
                     .padding(.horizontal, ModulaSpacing.xs)
                     .padding(.bottom, 6)
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    // No transition here: ComposeMediaAttachStage owns
+                    // its insertion/removal. Two transitions on one
+                    // stage (move here, scale inside) is what ghosted
+                    // the library and its album menu.
             }
             if mediaPanelActive {
                 composerMediaPanel(store)
@@ -742,7 +758,7 @@ struct CreationStudioView: View {
             },
             onOpenCamera: {
                 editorFocused = false
-                withAnimation(stageMotion) { mediaStage = .collapsed }
+                mediaStage = .collapsed
                 showsFullCamera = true
             }
         )
@@ -873,44 +889,29 @@ struct CreationStudioView: View {
         Task { await store.attachFiles([note.fileURL]) }
     }
 
-    /// Thread-style row: avatar on the left, name + auto-growing text inline beside it.
-    /// Company Pages §3.2: while acting as a saved identity the row
+    /// The writing studio card: who this will be posted as, then the
+    /// words, on one Liquid Glass surface over the theme canvas —
+    /// never bare text floating in a black void (2026-12-14).
+    /// Company Pages §3.2: while acting as a saved identity the card
     /// carries THAT identity's image and name, with the persistent
     /// "Acting as ..." label — nothing is ever posted under an identity
-    /// the composer isn't showing.
+    /// the composer isn't showing. Pressing the identity picture (or
+    /// the name) opens the identity dropdown.
     private func threadRow(_ store: CreationStudioStore) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
-                if let acting = app.actingActor.actingProfile {
-                    ModulaAvatar(
-                        initials: acting.initials,
-                        url: acting.avatarURL,
-                        size: 40,
-                        name: acting.displayName
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                } else {
-                    // The real identity image (2026-12-14): the account
-                    // row carries no avatar, the own profile does — the
-                    // composer simply never asked it, so a person with a
-                    // photo still got initials. Initials stay only as
-                    // the honest fallback when there is no photo.
-                    ModulaAvatar(
-                        initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
-                        url: app.profile.ownProfile?.avatarURL,
-                        size: 40,
-                        name: app.profile.ownProfile?.displayName ?? app.auth.account?.displayName
-                    )
-                }
-                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                    Text(app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    writingCanvas(store)
-                }
-            }
+            identityButton(store)
+            writingCanvas(store)
             if let actingName = app.actingActor.actingIdentityName {
                 ActingAsPill(name: actingName)
+            }
+            if ComposerIdentitySwitchRules.normalised(store.draft.actingActorId)
+                != ComposerIdentitySwitchRules.normalised(app.actingActor.actingActorId) {
+                Label("This draft was written under a different identity. Press the identity picture to choose who it is posted as — it will not go out under the wrong name.",
+                      systemImage: "person.crop.circle.badge.exclamationmark")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("compose.identity.mismatch")
             }
             if let notice = app.actingActor.fallbackNotice {
                 // §8 rule 3: an acting-as refusal dropped the context
@@ -922,9 +923,225 @@ struct CreationStudioView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.top, 6)
-        .contentShape(Rectangle())
-        .onTapGesture { editorFocused = true }
+        .padding(ModulaSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
+                     interactive: false, specular: true)
+        .confirmationDialog(
+            "Post this draft as a different identity?",
+            isPresented: Binding(get: { pendingIdentityChoice != nil },
+                                 set: { if !$0 { pendingIdentityChoice = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingIdentityChoice
+        ) { choice in
+            Button("Switch to \(choice.name)") {
+                pendingIdentityChoice = nil
+                Task { await performIdentitySwitch(choice, store) }
+            }
+            Button("Keep this identity", role: .cancel) { pendingIdentityChoice = nil }
+        } message: { choice in
+            Text("Your words, media and everything else in this draft stay exactly as they are. Only who it is posted as changes, to \(choice.name).")
+        }
+    }
+
+    private func identityButton(_ store: CreationStudioStore) -> some View {
+        Button {
+            showsIdentityDropdown = true
+            Task {
+                await app.identities.loadIfNeeded()
+                await app.actingActor.loadPagesIfNeeded()
+            }
+        } label: {
+            HStack(spacing: ModulaSpacing.sm) {
+                if let acting = app.actingActor.actingProfile {
+                    ModulaAvatar(initials: acting.initials, url: acting.avatarURL,
+                                 size: 44, name: acting.displayName)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else {
+                    // The real identity image; initials only as the
+                    // honest fallback when there is no photo.
+                    ModulaAvatar(
+                        initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
+                        url: app.profile.ownProfile?.avatarURL,
+                        size: 44,
+                        name: app.profile.ownProfile?.displayName ?? app.auth.account?.displayName
+                    )
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(app.actingActor.actingIdentityName.map { "Acting as \($0)" } ?? "Your main identity")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                if switchingIdentity { ProgressView().controlSize(.small) }
+            }
+            .frame(minHeight: ModulaLayout.minimumTouch)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(switchingIdentity || store.draft.isPublishing)
+        .accessibilityLabel("Identity, \(app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? "You")")
+        .accessibilityHint(store.draft.isPublishing ? "The identity cannot change while this is posting" : "Opens the list of identities you can post as")
+        .accessibilityIdentifier("compose.identity")
+        .popover(isPresented: $showsIdentityDropdown, arrowEdge: .top) {
+            identityDropdown(store)
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    /// Real identities only, from the same two sources as the shell
+    /// switcher: the account's identities and role-held pages. No row
+    /// exists for anything the server did not return.
+    private var identityChoices: [ComposerIdentityChoice] {
+        let identities = app.identities.identities
+        guard !identities.isEmpty else {
+            return [ComposerIdentityChoice(actorId: nil, handle: app.auth.account?.primaryHandle ?? "",
+                                           name: app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You",
+                                           detail: "Your main identity")]
+        }
+        var choices = identities.map { identity in
+            ComposerIdentityChoice(
+                actorId: identity.isPrimary ? nil : identity.actorId,
+                handle: identity.handle,
+                name: identity.displayName,
+                detail: identity.isPrimary ? "Your main identity"
+                    : (app.actingActor.pageAccess(actorId: identity.actorId).map { "\($0.accessLabel) page" }
+                       ?? Self.identityKindLabel(identity.kind)))
+        }
+        let owned = Set(identities.map(\.actorId))
+        choices += app.actingActor.pages
+            .filter { !$0.isOwned && !owned.contains($0.actorId) }
+            .map { ComposerIdentityChoice(actorId: $0.actorId, handle: $0.handle,
+                                          name: $0.displayName, detail: "\($0.accessLabel) page") }
+        return choices
+    }
+
+    private static func identityKindLabel(_ kind: String) -> String {
+        switch kind {
+        case "organisation": "Organisation"
+        case "team": "Team"
+        case "service": "Service"
+        default: "Identity"
+        }
+    }
+
+    private func identityDropdown(_ store: CreationStudioStore) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+            Text("Post as")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .padding(.horizontal, ModulaSpacing.sm)
+                .padding(.top, ModulaSpacing.sm)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(identityChoices) { choice in
+                        let isCurrent = ComposerIdentitySwitchRules.normalised(choice.actorId)
+                            == ComposerIdentitySwitchRules.normalised(app.actingActor.actingActorId)
+                        Button {
+                            showsIdentityDropdown = false
+                            chooseIdentity(choice, store)
+                        } label: {
+                            HStack(spacing: ModulaSpacing.sm) {
+                                ModulaAvatar(initials: ModulaAvatar.initials(from: choice.name),
+                                             url: isCurrent ? (app.actingActor.actingProfile?.avatarURL ?? app.profile.ownProfile?.avatarURL) : nil,
+                                             size: 36, name: choice.name)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(choice.name)
+                                        .font(.body.weight(isCurrent ? .semibold : .regular))
+                                        .lineLimit(1)
+                                    Text(isCurrent && choice.actorId != nil ? "Acting as \(choice.name)" : choice.detail)
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: ModulaSpacing.sm)
+                                if isCurrent {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(app.appearance.liveAccent)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .padding(.horizontal, ModulaSpacing.sm)
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isCurrent ? "\(choice.name), \(choice.detail), current identity" : "Post as \(choice.name), \(choice.detail)")
+                        .accessibilityIdentifier("compose.identity.\(choice.actorId ?? "primary")")
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            if app.identities.isLoading || app.actingActor.isLoadingPages {
+                Label("Loading your identities…", systemImage: "hourglass")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, ModulaSpacing.sm)
+            } else if identityChoices.count == 1 {
+                Text("This is your only identity. Pages and other identities you can post as will appear here.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, ModulaSpacing.sm)
+            }
+            if let error = app.identities.lastError ?? app.actingActor.pagesError {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, ModulaSpacing.sm)
+            }
+        }
+        .padding(.bottom, ModulaSpacing.sm)
+        .frame(minWidth: 280, maxWidth: 340)
+        .frame(maxHeight: 420)
+        .accessibilityIdentifier("compose.identity.dropdown")
+    }
+
+    private func chooseIdentity(_ choice: ComposerIdentityChoice, _ store: CreationStudioStore) {
+        switch ComposerIdentitySwitchRules.decision(
+            draftActorID: store.draft.actingActorId,
+            currentActorID: app.actingActor.actingActorId,
+            targetActorID: choice.actorId,
+            hasMeaningfulDraft: ComposerIdentitySwitchRules.hasMeaningfulDraft(store.draft),
+            isPublishing: store.draft.isPublishing
+        ) {
+        case .alreadyCurrent, .blockedWhilePublishing:
+            break
+        case .needsConfirmation:
+            pendingIdentityChoice = choice
+        case .switchNow:
+            Task { await performIdentitySwitch(choice, store) }
+        }
+    }
+
+    /// The store resolves the identity before committing it (and says
+    /// so visibly if it cannot), so the draft is rebound only after the
+    /// acting identity really is the chosen one, and only if this is
+    /// still the same draft on the same account. Text, media, poll,
+    /// schedule and audience are never touched.
+    private func performIdentitySwitch(_ choice: ComposerIdentityChoice, _ store: CreationStudioStore) async {
+        guard !switchingIdentity, !store.draft.isPublishing else { return }
+        switchingIdentity = true
+        defer { switchingIdentity = false }
+        let draftID = store.draft.id
+        let accountID = store.draft.accountID
+        if let actorId = choice.actorId {
+            await app.actingActor.setActingActor(actorId: actorId, handle: choice.handle)
+        } else {
+            app.actingActor.setActingAsPrimary()
+        }
+        guard store.draft.id == draftID, store.draft.accountID == accountID,
+              app.auth.account?.accountId == accountID,
+              ComposerIdentitySwitchRules.normalised(app.actingActor.actingActorId)
+                == ComposerIdentitySwitchRules.normalised(choice.actorId)
+        else { return }
+        store.draft.actingActorId = choice.actorId
+        store.persist(debounce: false)
+        HapticEngine.shared.play(.selection)
     }
 
     /// Compact Liquid Glass bar pinned above the keyboard.
@@ -949,7 +1166,10 @@ struct CreationStudioView: View {
                             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                                 barIcon("camera", "Camera", id: "compose.tool.camera", active: showsFullCamera, accent: accent) {
                                     editorFocused = false
-                                    withAnimation(stageMotion) { mediaStage = .collapsed }
+                                    // Unanimated: animating the stage away
+                                    // while the cover presents showed both
+                                    // chromes at once.
+                                    mediaStage = .collapsed
                                     showsFullCamera = true
                                 }
                             }
@@ -1027,6 +1247,7 @@ struct CreationStudioView: View {
                     .padding(.horizontal, 6)
                 }
                 .modulaHorizontalRail()
+                .scrollDismissesKeyboard(.never)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barScrollWidth = $0 }
                 // Keep icons inside the pill: clip to the capsule and feather both edges.
                 .clipShape(Capsule())
@@ -1131,7 +1352,7 @@ struct CreationStudioView: View {
             maxLines: 40,
             onSelectionChange: { store.refreshSuggestions(for: store.draft.text) }
         )
-        .frame(minHeight: 66, alignment: .topLeading)
+        .frame(minHeight: 110, alignment: .topLeading)
         .overlay(alignment: .topLeading) {
             if store.draft.text.isEmpty {
                 Text(placeholder(store))
@@ -1342,6 +1563,68 @@ struct CreationStudioView: View {
             get: { store.draft.media.first { $0.id == store.altTextMediaID } },
             set: { store.altTextMediaID = $0?.id }
         )
+    }
+}
+
+
+/// One real row of the composer's identity dropdown.
+struct ComposerIdentityChoice: Identifiable, Equatable {
+    var actorId: String?
+    var handle: String
+    var name: String
+    var detail: String
+    var id: String { actorId ?? "primary" }
+}
+
+/// When the composer's identity may change, as a pure rule.
+///
+/// A draft records the identity it was composed under and publishing
+/// sends that recorded identity, so moving only the screen's acting
+/// identity would show one name and post under another. This rule
+/// keeps the two together: an empty draft follows the chosen identity
+/// at once; a draft with anything in it changes identity only after
+/// the person confirms it by name, with the draft kept whole; a draft
+/// already bound to the chosen identity simply realigns the screen to
+/// it; and nothing changes while a post is in flight. It composes
+/// with #749's publish-time wrong-identity guard, which remains the
+/// last line of defence.
+enum ComposerIdentitySwitchRules {
+    enum Decision: Equatable {
+        case alreadyCurrent
+        case switchNow
+        case needsConfirmation
+        case blockedWhilePublishing
+    }
+
+    static func normalised(_ actorID: String?) -> String? {
+        (actorID?.isEmpty == false) ? actorID : nil
+    }
+
+    static func decision(draftActorID: String?, currentActorID: String?,
+                         targetActorID: String?, hasMeaningfulDraft: Bool,
+                         isPublishing: Bool) -> Decision {
+        if isPublishing { return .blockedWhilePublishing }
+        let draft = normalised(draftActorID)
+        let current = normalised(currentActorID)
+        let target = normalised(targetActorID)
+        if target == draft && target == current { return .alreadyCurrent }
+        // Realigning the screen to the identity the draft already
+        // belongs to moves nothing, so it needs no confirmation.
+        if target == draft { return .switchNow }
+        return hasMeaningfulDraft ? .needsConfirmation : .switchNow
+    }
+
+    /// Anything a person would mind losing or seeing posted under a
+    /// name they did not choose — wider than hasContent, which does
+    /// not count a schedule, a place, or poll choices without a
+    /// question yet.
+    static func hasMeaningfulDraft(_ draft: CreationDraft) -> Bool {
+        draft.hasContent
+            || draft.scheduledAt != nil
+            || draft.location != nil
+            || (draft.poll?.options.contains {
+                !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            } ?? false)
     }
 }
 
