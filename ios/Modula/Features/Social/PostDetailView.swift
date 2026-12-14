@@ -81,9 +81,36 @@ enum PostDetailLayoutPolicy {
 
     /// The story sheet laps a still picture, never a player: a video's
     /// progress and controls live at its bottom edge, and an unavailable
-    /// stage has nothing to lap.
-    static func sheetOverlap(variant: PostDetailVariant, isMissingMedia: Bool, containsVideo: Bool = false) -> CGFloat {
-        variant.isMediaHero && variant != .video && !containsVideo && !isMissingMedia ? 28 : 0
+    /// stage has nothing to lap. A wide landscape is already short, with
+    /// the floating bar over its top, so the sheet starts under it
+    /// instead of taking another 28 points of the picture.
+    static func sheetOverlap(
+        variant: PostDetailVariant,
+        isMissingMedia: Bool,
+        containsVideo: Bool = false,
+        aspectRatio: CGFloat? = nil
+    ) -> CGFloat {
+        guard variant.isMediaHero, variant != .video, !containsVideo, !isMissingMedia else { return 0 }
+        if let aspectRatio, aspectRatio >= 1.4 { return 0 }
+        return 28
+    }
+
+    /// Full screen belongs to the page on show, not to the variant: a
+    /// gallery page that is a ready video gets the same door a lone
+    /// video does, and a video that is still processing or has nothing
+    /// to play gets no door to an empty player.
+    static func showsVideoExpand(current: ModulaAttachment?) -> Bool {
+        guard let current else { return false }
+        return current.kind == .video
+            && current.resolvedRemoteState == .ready
+            && !current.isMissingMedia
+    }
+
+    /// Page dots are real buttons, so they keep a real target: the full
+    /// 44 points while eight of them fit, and 36 for the nine or ten a
+    /// hero can hold, which is the widest that still fits a small phone.
+    static func pageDotTargetWidth(count: Int) -> CGFloat {
+        count <= 8 ? 44 : 36
     }
 
     /// Only an established audience is named. Unknown stays unknown,
@@ -113,6 +140,151 @@ enum PostDetailLayoutPolicy {
     /// the only time it takes the dark scheme and the hero's top scrim.
     static func heroUnderChrome(frame: CGRect, topClearance: CGFloat) -> Bool {
         topClearance > 0 && frame.minY < topClearance && frame.maxY > topClearance * 0.45
+    }
+}
+
+/// One piece of an opened post, in the order the sheet renders it.
+/// The sheet draws exactly these slots, so a piece that is in the plan
+/// is on screen and a piece that is not is a test failure, not a
+/// branch somebody forgot.
+enum PostDetailContentSlot: Equatable, Sendable, Identifiable {
+    case article
+    case text
+    /// Shown community note, poll and quote, as one `PostExtras`.
+    case extras
+    case translation
+    case featuredAudio(ModulaAttachment)
+    /// Every canonical block the hero did not claim, through the
+    /// canonical renderer.
+    case sheetBlocks
+    case module(SocialPostModule)
+
+    var id: String {
+        switch self {
+        case .article: "article"
+        case .text: "text"
+        case .extras: "extras"
+        case .translation: "translation"
+        case .featuredAudio(let attachment): "audio:\(attachment.id)"
+        case .sheetBlocks: "blocks"
+        case .module(let module): "module:\(module.id)"
+        }
+    }
+}
+
+/// What an opened post renders, decided once for every variant.
+///
+/// The first version of this screen decided content per variant, and
+/// the variants quietly disagreed: a shown community note vanished
+/// when a captioned photo had no poll or quote, an article dropped
+/// the PDF it carried, a picture dropped its audio and files, and a
+/// lone audio post lost its place and module (PR 758 review). So the
+/// variant now only chooses the hierarchy. Completeness lives here:
+///
+/// - the hero claims its pages by attachment, once each, and every
+///   canonical block it did not claim stays in the sheet, including
+///   media past the hero's ten pages and media behind a file;
+/// - `PostExtras` is one slot in every plan, and the text renders
+///   without its own copy, so the note, poll and quote appear exactly
+///   once whether or not there is writing;
+/// - the module and the place have one owner each, stripped from the
+///   canonical context so the renderer cannot chip them a second
+///   time, and the audio title stays in the player that names it
+///   instead of returning as a duplicate chip.
+struct PostDetailContentPlan: Equatable, Sendable {
+    let heroAttachmentIDs: [AttachmentID]
+    let slots: [PostDetailContentSlot]
+    /// The canonical post the sheet renderer draws: unclaimed blocks
+    /// only, with the module, place and audio title removed above.
+    let sheetPost: ModulaPost
+    /// The place, for the context line's real search.
+    let location: String?
+
+    var sheetBlocks: [PostContentBlock] { sheetPost.content }
+
+    static func resolve(
+        post: ModulaPost,
+        heroPages: [ModulaAttachment],
+        variant: PostDetailVariant,
+        hasArticle: Bool,
+        hasText: Bool
+    ) -> Self {
+        let hero = variant.isMediaHero ? heroPages : []
+        // Claim by occurrence, not by set membership: a payload that
+        // somehow repeats an attachment id still renders the copy the
+        // hero did not take.
+        var unclaimed = Dictionary(grouping: hero, by: \.id).mapValues { $0.count }
+        func claimHero(_ id: AttachmentID) -> Bool {
+            guard let count = unclaimed[id], count > 0 else { return false }
+            unclaimed[id] = count - 1
+            return true
+        }
+
+        var blocks: [PostContentBlock] = []
+        for block in post.content {
+            switch block {
+            case .image(let value):
+                if !claimHero(value.attachment.id) { blocks.append(block) }
+            case .video(let value):
+                if !claimHero(value.attachment.id) { blocks.append(block) }
+            case .imageGallery(let value):
+                let remaining = value.attachments.filter { !claimHero($0.id) }
+                if remaining.count == 1 {
+                    blocks.append(.image(.init(attachment: remaining[0])))
+                } else if !remaining.isEmpty {
+                    blocks.append(.imageGallery(.init(attachments: remaining)))
+                }
+            case .pdf, .document, .audio, .link:
+                blocks.append(block)
+            }
+        }
+
+        // A lone ready audio attachment keeps the music player. One
+        // that is still processing stays a canonical block, because
+        // that renderer is the one that says so honestly.
+        var featuredAudio: ModulaAttachment?
+        if hero.isEmpty, variant != .article, post.content.count == 1,
+           case .audio(let value)? = post.content.first,
+           value.attachment.resolvedRemoteState == .ready {
+            featuredAudio = value.attachment
+            blocks = []
+        }
+
+        var sheetContext = post.context
+        sheetContext.module = nil
+        sheetContext.location = nil
+        sheetContext.audioTitle = nil
+        let sheetPost = ModulaPost(
+            id: post.id,
+            author: post.author,
+            createdAt: post.createdAt,
+            editedAt: post.editedAt,
+            body: post.body,
+            content: blocks,
+            context: sheetContext,
+            engagement: post.engagement)
+
+        // An article post's writing is the article, as it always was;
+        // a picture's caption is still its own text, with the article
+        // card under it.
+        let showsText = hasText && variant != .article
+        var slots: [PostDetailContentSlot] = []
+        if hasArticle, variant == .article { slots.append(.article) }
+        if showsText { slots.append(.text) }
+        slots.append(.extras)
+        if showsText { slots.append(.translation) }
+        if hasArticle, variant != .article { slots.append(.article) }
+        if let featuredAudio { slots.append(.featuredAudio(featuredAudio)) }
+        if !blocks.isEmpty || sheetContext.collection != nil || sheetContext.topic != nil {
+            slots.append(.sheetBlocks)
+        }
+        if let module = post.context.module { slots.append(.module(module)) }
+
+        return Self(
+            heroAttachmentIDs: hero.map(\.id),
+            slots: slots,
+            sheetPost: sheetPost,
+            location: post.context.location)
     }
 }
 
@@ -233,17 +405,20 @@ struct PostDetailView: View {
                         header: AnyView(
                             VStack(alignment: .leading, spacing: 14) {
                                 detailChrome(resolved)
+                                    // The post itself, not the gift row
+                                    // and assistant under it: the compact
+                                    // identity arrives when the identity
+                                    // in the sheet has really left. Bool
+                                    // output only, never per scroll frame.
+                                    .onGeometryChange(for: Bool.self) { [topClearance] proxy in
+                                        PostDetailLayoutPolicy.compactTitleVisible(
+                                            headerMaxY: proxy.frame(in: .global).maxY,
+                                            topClearance: topClearance)
+                                    } action: { compactTitleVisible = $0 }
                                 engagementSummary(resolved)
                                 giftRow(resolved)
                                 InFeedAssistantSection(post: resolved)
                             }
-                            // Bool output only: this flips once when the
-                            // post leaves, never on every scroll frame.
-                            .onGeometryChange(for: Bool.self) { [topClearance] proxy in
-                                PostDetailLayoutPolicy.compactTitleVisible(
-                                    headerMaxY: proxy.frame(in: .global).maxY,
-                                    topClearance: topClearance)
-                            } action: { compactTitleVisible = $0 }
                         ),
                         commentCount: resolved.replyCount,
                         postAuthorID: resolved.author?.id,

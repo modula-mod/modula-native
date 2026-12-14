@@ -1249,3 +1249,245 @@ final class PostDetailLayoutPolicyTests: XCTestCase {
         XCTAssertEqual(PostDetailVariant.document.eyebrow?.title, "File")
     }
 }
+
+/// PR 758 review: the variant was right and the content was not. A
+/// shown community note vanished from a captioned photo with no poll
+/// or quote, an article dropped its PDF, a picture dropped its audio
+/// and files, a lone audio post lost its place and module, and a
+/// video inside a gallery lost full screen. These pin the plan the
+/// sheet actually draws, not just the variant it chooses.
+final class PostDetailContentPlanTests: XCTestCase {
+    private func attachment(
+        _ id: String,
+        _ kind: AttachmentKind,
+        state: AttachmentRemoteState? = .ready,
+        title: String? = nil,
+        hasURL: Bool = true
+    ) -> ModulaAttachment {
+        ModulaAttachment(
+            id: id,
+            kind: kind,
+            remoteURL: hasURL ? URL(string: "https://example.com/\(id)") : nil,
+            metadata: AttachmentMetadata(title: title),
+            remoteState: state)
+    }
+
+    private var module: SocialPostModule {
+        SocialPostModule(id: "notes", name: "Vault Notes", status: nil, publisher: nil)
+    }
+
+    private var link: PostContentBlock {
+        .link(.init(
+            destination: URL(string: "https://example.com/story"),
+            title: "Story", description: nil, domain: "example.com",
+            imageURL: nil, faviconURL: nil))
+    }
+
+    private func post(
+        _ blocks: [PostContentBlock],
+        location: String? = nil,
+        audioTitle: String? = nil,
+        module: SocialPostModule? = nil
+    ) -> ModulaPost {
+        ModulaPost(
+            id: "post",
+            author: nil,
+            createdAt: Date(timeIntervalSince1970: 0),
+            editedAt: nil,
+            body: nil,
+            content: blocks,
+            context: PostContext(
+                feed: nil, location: location, audience: nil, visibility: .public,
+                audioTitle: audioTitle, collection: nil, topic: nil, module: module),
+            engagement: PostEngagement(
+                liked: false, saved: false, reposted: false, viewerReaction: nil,
+                likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0))
+    }
+
+    private func resolve(
+        _ post: ModulaPost,
+        hero: [ModulaAttachment] = [],
+        variant: PostDetailVariant,
+        article: Bool = false,
+        text: Bool = false
+    ) -> PostDetailContentPlan {
+        PostDetailContentPlan.resolve(
+            post: post, heroPages: hero, variant: variant, hasArticle: article, hasText: text)
+    }
+
+    private func attachmentIDs(_ blocks: [PostContentBlock]) -> [String] {
+        blocks.flatMap { block -> [String] in
+            switch block {
+            case .imageGallery(let value): value.attachments.map(\.id)
+            case .link: []
+            default: block.attachment.map { [$0.id] } ?? []
+            }
+        }
+    }
+
+    private func hasLink(_ plan: PostDetailContentPlan) -> Bool {
+        plan.sheetBlocks.contains { if case .link = $0 { true } else { false } }
+    }
+
+    func testExtrasAreOneSlotInEveryVariantWithOrWithoutText() {
+        // The extras slot is PostExtras, the one renderer of the shown
+        // community note, the poll and the quote, and the text slot
+        // renders without its own copy. Text plus a note and no poll
+        // or quote was the shape that lost the note.
+        let photo = attachment("photo", .image)
+        let video = attachment("video", .video)
+        let plans = [
+            resolve(post([.image(.init(attachment: photo))]), hero: [photo], variant: .photo, text: true),
+            resolve(post([.image(.init(attachment: photo))]), hero: [photo], variant: .photo),
+            resolve(post([.video(.init(attachment: video))]), hero: [video], variant: .video, text: true),
+            resolve(post([]), variant: .text, text: true),
+            resolve(post([]), variant: .poll, text: true),
+            resolve(post([]), variant: .quote),
+            resolve(post([]), variant: .article, article: true, text: true),
+            resolve(post([.audio(.init(attachment: attachment("song", .audio)))]), variant: .audio, text: true),
+            resolve(post([.pdf(.init(attachment: attachment("file", .pdf)))]), variant: .document, text: true),
+            resolve(post([link]), variant: .link, text: true),
+            resolve(post([], module: module), variant: .module, text: true),
+        ]
+        for plan in plans {
+            XCTAssertEqual(plan.slots.filter { $0 == .extras }.count, 1)
+            XCTAssertEqual(Set(plan.slots.map(\.id)).count, plan.slots.count)
+        }
+    }
+
+    func testArticleKeepsEveryAttachmentLinkModuleAndPlace() {
+        let plan = resolve(
+            post([
+                .pdf(.init(attachment: attachment("pdf", .pdf))),
+                .audio(.init(attachment: attachment("song", .audio, title: "Song"))),
+                .document(.init(attachment: attachment("doc", .document))),
+                link,
+            ], location: "King's Lynn", audioTitle: "Song", module: module),
+            variant: .article, article: true, text: true)
+        XCTAssertEqual(plan.slots.first, .article)
+        XCTAssertFalse(plan.slots.contains(.text))
+        XCTAssertEqual(attachmentIDs(plan.sheetBlocks), ["pdf", "song", "doc"])
+        XCTAssertTrue(hasLink(plan))
+        XCTAssertTrue(plan.slots.contains(.sheetBlocks))
+        XCTAssertTrue(plan.slots.contains(.module(module)))
+        XCTAssertEqual(plan.location, "King's Lynn")
+        // One owner each: the canonical renderer cannot chip them again.
+        XCTAssertNil(plan.sheetPost.context.module)
+        XCTAssertNil(plan.sheetPost.context.location)
+        XCTAssertNil(plan.sheetPost.context.audioTitle)
+    }
+
+    func testPictureClaimsOnlyItselfAndCarriesTheRestOnce() {
+        let photo = attachment("photo", .image)
+        let plan = resolve(
+            post([
+                .image(.init(attachment: photo)),
+                .audio(.init(attachment: attachment("song", .audio, title: "Song"))),
+                .pdf(.init(attachment: attachment("pdf", .pdf))),
+                .document(.init(attachment: attachment("doc", .unknown))),
+                link,
+            ], location: "King's Lynn", audioTitle: "Song", module: module),
+            hero: [photo], variant: .photo, text: true)
+        XCTAssertEqual(plan.heroAttachmentIDs, ["photo"])
+        XCTAssertEqual(attachmentIDs(plan.sheetBlocks), ["song", "pdf", "doc"])
+        XCTAssertTrue(hasLink(plan))
+        XCTAssertTrue(plan.slots.contains(.module(module)))
+        XCTAssertEqual(plan.location, "King's Lynn")
+        // The audio title is named by its player, not chipped twice.
+        XCTAssertEqual(plan.sheetBlocks.first?.attachment?.metadata.title, "Song")
+        XCTAssertNil(plan.sheetPost.context.audioTitle)
+    }
+
+    func testHeroOverflowAndGalleryRemainderStayInTheSheet() {
+        let photos = (1...10).map { attachment("photo-\($0)", .image) }
+        let video = attachment("video", .video)
+        let overflow = resolve(
+            post(photos.map { .image(.init(attachment: $0)) }
+                + [.video(.init(attachment: video)), .pdf(.init(attachment: attachment("pdf", .pdf)))]),
+            hero: photos, variant: .gallery, text: true)
+        XCTAssertEqual(overflow.heroAttachmentIDs, photos.map(\.id))
+        XCTAssertEqual(attachmentIDs(overflow.sheetBlocks), ["video", "pdf"])
+
+        let gallery = (1...3).map { attachment("still-\($0)", .image) }
+        let remainder = resolve(
+            post([.imageGallery(.init(attachments: gallery))]),
+            hero: Array(gallery.prefix(2)), variant: .gallery)
+        XCTAssertEqual(remainder.sheetBlocks, [.image(.init(attachment: gallery[2]))])
+
+        // Claiming is by occurrence: a repeated id keeps its copy.
+        let repeated = attachment("same", .image)
+        let copy = resolve(
+            post([.image(.init(attachment: repeated)), .image(.init(attachment: repeated))]),
+            hero: [repeated], variant: .photo)
+        XCTAssertEqual(attachmentIDs(copy.sheetBlocks), ["same"])
+    }
+
+    func testMediaBehindAFileIsNotLostWithoutAHero() {
+        let plan = resolve(
+            post([
+                .pdf(.init(attachment: attachment("pdf", .pdf))),
+                .image(.init(attachment: attachment("photo", .image))),
+                .video(.init(attachment: attachment("video", .video))),
+            ]),
+            variant: .document, text: true)
+        XCTAssertTrue(plan.heroAttachmentIDs.isEmpty)
+        XCTAssertEqual(attachmentIDs(plan.sheetBlocks), ["pdf", "photo", "video"])
+    }
+
+    func testLoneAudioKeepsItsPlayerPlaceAndModule() {
+        let song = attachment("song", .audio, title: "Song")
+        let plan = resolve(
+            post([.audio(.init(attachment: song))],
+                 location: "King's Lynn", audioTitle: "Song", module: module),
+            variant: .audio, text: true)
+        XCTAssertTrue(plan.slots.contains(.featuredAudio(song)))
+        XCTAssertTrue(plan.sheetBlocks.isEmpty)
+        XCTAssertTrue(plan.slots.contains(.module(module)))
+        XCTAssertEqual(plan.location, "King's Lynn")
+
+        // Still processing, or carrying a link, it is a canonical
+        // block instead: that renderer says what is happening and
+        // keeps the destination beside it.
+        let processing = attachment("song", .audio, state: .processing)
+        let waiting = resolve(post([.audio(.init(attachment: processing))]), variant: .audio)
+        XCTAssertFalse(waiting.slots.contains(.featuredAudio(processing)))
+        XCTAssertEqual(attachmentIDs(waiting.sheetBlocks), ["song"])
+
+        let withLink = resolve(post([.audio(.init(attachment: song)), link]), variant: .audio)
+        XCTAssertEqual(attachmentIDs(withLink.sheetBlocks), ["song"])
+        XCTAssertTrue(hasLink(withLink))
+    }
+
+    func testPictureWithAnArticleKeepsCaptionArticleAndFiles() {
+        let photo = attachment("photo", .image)
+        let plan = resolve(
+            post([.image(.init(attachment: photo)), .pdf(.init(attachment: attachment("pdf", .pdf)))]),
+            hero: [photo], variant: .photo, article: true, text: true)
+        XCTAssertEqual(plan.slots.map(\.id), ["text", "extras", "translation", "article", "blocks"])
+        XCTAssertEqual(attachmentIDs(plan.sheetBlocks), ["pdf"])
+    }
+
+    func testExpandBelongsToTheReadyVideoPageOnShow() {
+        // A gallery containing a video is still a gallery; the door
+        // follows the current page, and never opens an empty player.
+        XCTAssertTrue(PostDetailLayoutPolicy.showsVideoExpand(current: attachment("video", .video)))
+        XCTAssertFalse(PostDetailLayoutPolicy.showsVideoExpand(current: attachment("photo", .image)))
+        XCTAssertFalse(PostDetailLayoutPolicy.showsVideoExpand(
+            current: attachment("video", .video, state: .processing)))
+        XCTAssertFalse(PostDetailLayoutPolicy.showsVideoExpand(
+            current: attachment("video", .video, hasURL: false)))
+        XCTAssertFalse(PostDetailLayoutPolicy.showsVideoExpand(current: nil))
+    }
+
+    func testShortLandscapeIsNotLappedAndDotsKeepRealTargets() {
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(
+            variant: .photo, isMissingMedia: false, aspectRatio: 16.0 / 9), 0)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(
+            variant: .photo, isMissingMedia: false, aspectRatio: 0.75), 28)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(
+            variant: .gallery, isMissingMedia: false, aspectRatio: 1), 28)
+        XCTAssertEqual(PostDetailLayoutPolicy.pageDotTargetWidth(count: 2), 44)
+        XCTAssertEqual(PostDetailLayoutPolicy.pageDotTargetWidth(count: 8), 44)
+        XCTAssertEqual(PostDetailLayoutPolicy.pageDotTargetWidth(count: 10), 36)
+    }
+}
