@@ -613,7 +613,9 @@ final class AppEnvironment {
             // bank the interval rather than counting time spent elsewhere.
             BoardStore.shared.appResigned()
         case .active:
-            BoardStore.shared.appBecameActive()
+            // Signed-out time belongs to no account; signing in starts
+            // the interval (see the account bind above).
+            if auth.isSignedIn { BoardStore.shared.appBecameActive() }
             appLock.evaluateForeground()
             refreshLaunchState()
             resumePendingSignupIfNeeded()

@@ -17,7 +17,7 @@ struct AppGateHost: View {
             // `onChange(of: scenePhase)` does not fire for the phase the
             // app launches in, so time in Modula starts here as well.
             // Idempotent, so the scene-phase call that follows is a no-op.
-            if scenePhase == .active { BoardStore.shared.appBecameActive() }
+            if scenePhase == .active, app.auth.isSignedIn { BoardStore.shared.appBecameActive() }
             await app.bootstrapLaunch()
             ModulaPerf.mark("bootstrapDone")
             ModulaSignpost.end("Bootstrap")
