@@ -2448,7 +2448,6 @@ struct ProfileView: View {
         .accessibilityIdentifier("profile.link.\(link.id)")
     }
 
-    @ViewBuilder
     /// No posts, in the identity's own words. A company has not
     /// posted yet; it has no story starting here, and only the voice
     /// currently acting as it can post from this spot.
@@ -2490,6 +2489,7 @@ struct ProfileView: View {
         }
     }
 
+    @ViewBuilder
     private func personalEmptyPosts(isOwn: Bool, compact: Bool) -> some View {
         if isOwn {
             ContentUnavailableView {
