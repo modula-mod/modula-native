@@ -100,7 +100,7 @@ final class PostMediaAspectTests: XCTestCase {
 
         // Invalid dimensions are unknown, not a crash or a fake aspect.
         XCTAssertNil(PostMediaAspectItem(dimensions: CGSize(width: 0, height: 100)).ratio)
-        XCTAssertNil(PostMediaAspectItem(dimensions: CGSize(width: .infinity, height: 100)).ratio)
+        XCTAssertNil(PostMediaAspectItem(dimensions: CGSize(width: CGFloat.infinity, height: 100)).ratio)
 
         let mixed = PostMediaAspectPolicy.plan(
             items: [item(630, 3_000), PostMediaAspectItem(dimensions: nil)],

@@ -241,7 +241,7 @@ final class PostSystemTests: XCTestCase {
         XCTAssertEqual(post?.media.first?.altText, "Architecture")
         XCTAssertEqual(post?.media.map(\.status), ["ready", "ready"])
         XCTAssertEqual(post?.media.last?.thumbnailURL?.lastPathComponent, "thumbnail")
-        let canonical = try XCTUnwrap(post.map(ModulaPostMapper.map))
+        let canonical = try XCTUnwrap(post.map { ModulaPostMapper.map($0) })
         XCTAssertEqual(canonical.content.map(PostRendererKind.resolve), [.pdf, .image])
     }
 
