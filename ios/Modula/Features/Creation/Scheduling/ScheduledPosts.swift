@@ -247,6 +247,55 @@ final class ScheduledPostsStore {
     static let discardUncheckedMessage =
         "Modula couldn’t discard this failed post or check whether it changed. Try again."
 
+    /// The Board's own read: pending and failed, fetched by state and
+    /// kept apart from `items`/`filter` above. The Drafts list shows one
+    /// filter at a time, so a widget reading `items` would show Sent or
+    /// Cancelled rows under "Scheduled", and a widget calling `load()`
+    /// or `setFilter` would move the list out from under the person.
+    struct BoardSnapshot: Equatable, Sendable {
+        var pending: [ScheduledPost] = []
+        var failed: [ScheduledPost] = []
+        /// The repository pages at 50: when a cursor came back, the rows
+        /// here are a page, not a total, and the tile must say "50+"
+        /// rather than print the page size as fact.
+        var pendingHasMore = false
+        var failedHasMore = false
+        var next: ScheduledPost? { pending.min { $0.publishAt < $1.publishAt } }
+        var pendingCountText: String { pendingHasMore ? "\(pending.count)+" : "\(pending.count)" }
+        var failedCountText: String { failedHasMore ? "\(failed.count)+" : "\(failed.count)" }
+    }
+
+    private(set) var boardSnapshot: BoardSnapshot?
+    private(set) var boardIsLoading = false
+    private(set) var boardLoadError: String?
+    private var boardLoadedAt: Date?
+    /// Moved by account change, so a snapshot fetched for the departing
+    /// account can never land under the next one.
+    private var boardGeneration = 0
+
+    func loadBoardSnapshotIfNeeded(now: Date = Date()) async {
+        if let boardLoadedAt, boardSnapshot != nil, now.timeIntervalSince(boardLoadedAt) < 300 { return }
+        guard !boardIsLoading else { return }
+        boardIsLoading = true
+        defer { boardIsLoading = false }
+        let generation = boardGeneration
+        do {
+            let pending = try await repository.list(state: .pending, cursor: nil)
+            let failed = try await repository.list(state: .failed, cursor: nil)
+            guard generation == boardGeneration else { return }
+            boardSnapshot = BoardSnapshot(
+                pending: pending.items.sorted { $0.publishAt < $1.publishAt },
+                failed: failed.items.sorted { $0.publishAt > $1.publishAt },
+                pendingHasMore: pending.nextCursor != nil,
+                failedHasMore: failed.nextCursor != nil)
+            boardLoadedAt = now
+            boardLoadError = nil
+        } catch {
+            guard generation == boardGeneration else { return }
+            boardLoadError = (error as? APIError)?.userFacingMessage ?? "Couldn’t load scheduled posts."
+        }
+    }
+
     private let repository: any ScheduledPostRepository
 
     init(repository: any ScheduledPostRepository) {
@@ -265,6 +314,11 @@ final class ScheduledPostsStore {
         loadError = nil
         nextCursor = nil
         filter = .pending
+        boardSnapshot = nil
+        boardIsLoading = false
+        boardLoadError = nil
+        boardLoadedAt = nil
+        boardGeneration += 1
     }
 
     func load() async {
