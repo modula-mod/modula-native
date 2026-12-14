@@ -80,7 +80,7 @@ final class ModulesDockUITests: XCTestCase {
 
     /// Icon launcher (2026-12-11): the one full-body surface shows search
     /// on top, the Modula icon grid (Moliboo, New chat, Games always live,
-    /// Product Hub) and the identity footer with Settings — there is no
+    /// Product Hub), and no identity or Settings footer — there is no
     /// peek, no expand step and no card. The fixture installs zero modules
     /// and has no conversations, so Pinned, Recently used, All and Recent
     /// chats are omitted entirely — no empty shells, no fake Recommended.
@@ -98,10 +98,13 @@ final class ModulesDockUITests: XCTestCase {
             "Games tile missing in the dock"
         )
         XCTAssertTrue(app.buttons["quickaccess.more.modules"].exists, "Product Hub tile missing in the dock")
-        // Settings moved to the identity footer; the grid tile is gone.
+        // Andrei, 2026-12-14: no account name or Settings in Modules,
+        // in any host -- both already have their homes.
         XCTAssertFalse(app.buttons["quickaccess.more.settings"].exists, "Settings tile still in the grid")
-        XCTAssertTrue(app.buttons["accessory.modules.settings"].exists, "Settings gear missing in the footer")
-        XCTAssertTrue(app.buttons["accessory.modules.identity"].exists, "Identity missing in the footer")
+        XCTAssertFalse(app.buttons["accessory.modules.settings"].exists, "Settings gear still in Modules")
+        XCTAssertFalse(app.buttons["accessory.modules.identity"].exists, "Identity footer still in Modules")
+        XCTAssertFalse(app.descendants(matching: .any)["accessory.modules.footer"].firstMatch.exists,
+                       "Modules footer still present")
         XCTAssertTrue(
             app.descendants(matching: .any)["accessory.modules.search"].firstMatch.exists,
             "Search capsule missing in the dock"

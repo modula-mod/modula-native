@@ -236,4 +236,20 @@ final class ModulesDockTests: XCTestCase {
         XCTAssertNil(ModulesDockPrefs.arrange(section: .pinned, dragged: "a", onto: "a",
                                               pins: pins, order: order, installed: order))
     }
+
+    /// 2026-12-14: a downloadable module without registry art was hidden
+    /// outright, so Discover could look empty while something real was
+    /// there. Art first, then the rest, three at most, nothing invented.
+    func testExplorePutsArtFirstAndHidesNoDownloadableModule() {
+        let products = library(5)
+        let art: Set<String> = ["m2", "m4"]
+        XCTAssertEqual(ModulesDockSections.explore(products) { art.contains($0.moduleId) }
+                        .map(\.moduleId),
+                       ["m2", "m4", "m0"])
+        XCTAssertEqual(ModulesDockSections.explore(products) { _ in false }.map(\.moduleId),
+                       ["m0", "m1", "m2"], "No art anywhere still shows what is downloadable")
+        XCTAssertTrue(ModulesDockSections.explore([]) { _ in true }.isEmpty,
+                      "Nothing downloadable, nothing shown")
+        XCTAssertEqual(ModulesDockSections.explore(library(1)) { _ in false }.count, 1)
+    }
 }

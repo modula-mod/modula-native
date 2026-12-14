@@ -157,11 +157,10 @@ struct QuickAccessRecentChats: View {
 /// the Moliboo figure first, then SF Symbols in quiet flat squares, so
 /// they read as Modula's destinations and never as installed modules.
 /// Every tile closes the dock first, then navigates an existing route.
-/// Settings lives in the identity footer when one is present; the
-/// central-sheet host, which has no footer, keeps the tile.
+/// No Settings tile in any host (2026-12-14): Settings and identity
+/// already have their homes, and Modules is for modules.
 struct QuickAccessModulaGrid: View {
     let closePanel: () -> Void
-    var showsSettings = false
     @Environment(AppEnvironment.self) private var app
 
     private struct Tile: Identifiable {
@@ -180,7 +179,7 @@ struct QuickAccessModulaGrid: View {
     /// Product Hub — a Modules tile inside Modules is a riddle — and keeps
     /// its identifier.
     private var tiles: [Tile] {
-        var tiles = [
+        [
             Tile(id: "games", title: "Games", symbol: "gamecontroller",
                  route: .productHub(.gubic)),
             Tile(id: "studio", title: "Developer Studio", symbol: "hammer",
@@ -192,11 +191,6 @@ struct QuickAccessModulaGrid: View {
             Tile(id: "extensions", title: "Extensions", symbol: "puzzlepiece.extension",
                  route: .settings(.chats(.previews))),
         ]
-        if showsSettings {
-            tiles.append(Tile(id: "settings", title: "Settings", symbol: "gearshape",
-                              route: .settings(.root)))
-        }
-        return tiles
     }
 
     var body: some View {
