@@ -572,18 +572,42 @@ struct ActingAsPill: View {
     let name: String
     @Environment(AppEnvironment.self) private var app
 
+    /// The acting identity's own DTO, when it is the one named: its
+    /// silhouette travels with the pill, so a company never wears a
+    /// person glyph in the shell or the composer.
+    private var acting: ModulaProfile? {
+        guard let profile = app.actingActor.actingProfile,
+              profile.displayName == name else { return nil }
+        return profile
+    }
+
     var body: some View {
-        Label("Acting as \(name)", systemImage: "person.crop.circle.badge.checkmark")
-            .font(.caption.weight(.semibold))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(app.appearance.liveAccent.opacity(0.16), in: Capsule())
-            .foregroundStyle(app.appearance.liveAccent)
-            .accessibilityElement(children: .combine)
-            // Truncation is visual only: VoiceOver always hears the whole identity.
-            .accessibilityLabel("Acting as \(name)")
+        HStack(spacing: 6) {
+            if let acting {
+                IdentityMarkView(shape: acting.presentation().markShape,
+                                 name: acting.displayName, handle: acting.handle,
+                                 imageURL: acting.avatarURL, size: 18)
+            } else {
+                Image(systemName: "person.crop.circle.badge.checkmark")
+            }
+            Text("Acting as \(name)")
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if let acting, !acting.presentation().isPersonal {
+                Text("· \(acting.presentation().kindLabel)")
+                    .lineLimit(1)
+                    .foregroundStyle(app.appearance.liveAccent.opacity(0.75))
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(app.appearance.liveAccent.opacity(0.16), in: Capsule())
+        .foregroundStyle(app.appearance.liveAccent)
+        .accessibilityElement(children: .combine)
+        // Truncation is visual only: VoiceOver always hears the whole identity.
+        .accessibilityLabel(acting.map { "Acting as \(name), \($0.presentation().kindLabel)" }
+                            ?? "Acting as \(name)")
     }
 }
 
@@ -1769,7 +1793,10 @@ struct ExpandableTabBar: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             let acting = app.actingActor
-            let identities = app.identities.identities
+            // Only what acting-as can really hold: a bot row tried to
+            // resolve an empty handle, and an unknown kind is not
+            // offered on a guess.
+            let identities = app.identities.identities.filter(\.isActableIdentity)
             if identities.isEmpty {
                 identityRow(name: headerName, detail: "You", isCurrent: acting.actingActorId == nil) {
                     acting.setActingAsPrimary()
@@ -1780,7 +1807,8 @@ struct ExpandableTabBar: View {
                     if identity.isPrimary {
                         identityRow(
                             name: identity.displayName,
-                            detail: "You",
+                            detail: "@\(identity.handle) · You",
+                            shape: .circle, handle: identity.handle,
                             isCurrent: acting.actingActorId == nil
                         ) {
                             acting.setActingAsPrimary()
@@ -1790,6 +1818,8 @@ struct ExpandableTabBar: View {
                         identityRow(
                             name: identity.displayName,
                             detail: switcherDetail(for: identity),
+                            shape: switcherPresentation(for: identity).markShape,
+                            handle: identity.handle,
                             isCurrent: acting.actingActorId == identity.actorId
                         ) {
                             Task { await acting.setActingActor(actorId: identity.actorId, handle: identity.handle) }
@@ -1803,7 +1833,11 @@ struct ExpandableTabBar: View {
                 ForEach(acting.pages.filter { !$0.isOwned && !ownedIds.contains($0.actorId) }) { page in
                     identityRow(
                         name: page.displayName,
-                        detail: "\(page.accessLabel) · \(PageCategory.label(for: page.category)) page",
+                        detail: "@\(page.handle) · \(PageCategory.label(for: page.category)) page · \(page.accessLabel)",
+                        // The pages list carries no underlying kind, so
+                        // the page seal stands rather than a guessed
+                        // cluster.
+                        shape: .seal, handle: page.handle,
                         isCurrent: acting.actingActorId == page.actorId
                     ) {
                         Task { await acting.setActingActor(actorId: page.actorId, handle: page.handle) }
@@ -1821,16 +1855,24 @@ struct ExpandableTabBar: View {
 
     /// An owned identity's switcher detail: its page standing when it
     /// has a page (from `/v1/me/pages`), else its identity kind.
-    private func switcherDetail(for identity: OwnedIdentity) -> String {
-        if let page = app.actingActor.pageAccess(actorId: identity.actorId) {
-            return "\(PageCategory.label(for: page.category)) page · \(page.accessLabel)"
-        }
-        return kindLabel(identity.kind)
+    private func switcherPresentation(for identity: OwnedIdentity) -> IdentityPresentation {
+        .resolve(rawKind: identity.kind,
+                 pageCategory: app.actingActor.pageAccess(actorId: identity.actorId)?.category,
+                 isPrimary: identity.isPrimary)
     }
 
-    private func identityRow(name: String, detail: String, isCurrent: Bool, action: @escaping () -> Void) -> some View {
+    private func switcherDetail(for identity: OwnedIdentity) -> String {
+        if let page = app.actingActor.pageAccess(actorId: identity.actorId) {
+            return "@\(identity.handle) · \(switcherPresentation(for: identity).kindLabel) · \(page.accessLabel)"
+        }
+        return "@\(identity.handle) · \(identity.presentation.kindLabel) · Owner"
+    }
+
+    private func identityRow(name: String, detail: String, shape: IdentityMarkShape = .circle,
+                             handle: String = "", isCurrent: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: ModulaSpacing.sm) {
+                IdentityMarkView(shape: shape, name: name, handle: handle, size: 32)
                 Image(systemName: isCurrent ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isCurrent ? app.appearance.liveAccent : .secondary)
                     .accessibilityHidden(true)
@@ -1847,14 +1889,6 @@ struct ExpandableTabBar: View {
         .accessibilityLabel(isCurrent ? "\(name), \(detail), current identity" : "Act as \(name), \(detail)")
     }
 
-    private func kindLabel(_ kind: String) -> String {
-        switch kind {
-        case "organisation": "Organisation"
-        case "team": "Team"
-        case "service": "Service"
-        default: "Identity"
-        }
-    }
 
     /// "View identity" opens the identity currently being acted as.
     /// Selecting the profile tab always shows the primary identity, so

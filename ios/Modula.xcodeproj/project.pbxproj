@@ -333,6 +333,10 @@
 		C9A700000000000000000013 /* AffiliationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000003 /* AffiliationViews.swift */; };
 		C9A700000000000000000014 /* CompanyPagesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000004 /* CompanyPagesViews.swift */; };
 		C9A700000000000000000015 /* CompanyPagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000005 /* CompanyPagesTests.swift */; };
+		C9D400000000000000000011 /* IdentityPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D400000000000000000001 /* IdentityPresentation.swift */; };
+		C9D400000000000000000012 /* IdentityKindSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D400000000000000000002 /* IdentityKindSurfaces.swift */; };
+		C9D400000000000000000013 /* IdentityFoundingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D400000000000000000003 /* IdentityFoundingView.swift */; };
+		C9D400000000000000000014 /* IdentityPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D400000000000000000004 /* IdentityPresentationTests.swift */; };
 		60A150000000000000000011 /* GreenfieldClient+Goals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000001 /* GreenfieldClient+Goals.swift */; };
 		60A150000000000000000012 /* GoalsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000002 /* GoalsStore.swift */; };
 		60A150000000000000000013 /* GoalsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000003 /* GoalsViews.swift */; };
@@ -1315,6 +1319,10 @@
 		C9A700000000000000000003 /* AffiliationViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "AffiliationViews.swift"; path = "Features/Profile/Identity/AffiliationViews.swift"; sourceTree = "<group>"; };
 		C9A700000000000000000004 /* CompanyPagesViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "CompanyPagesViews.swift"; path = "Features/Profile/Identity/CompanyPagesViews.swift"; sourceTree = "<group>"; };
 		C9A700000000000000000005 /* CompanyPagesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CompanyPagesTests.swift; sourceTree = "<group>"; };
+		C9D400000000000000000001 /* IdentityPresentation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "IdentityPresentation.swift"; path = "Features/Profile/Identity/IdentityPresentation.swift"; sourceTree = "<group>"; };
+		C9D400000000000000000002 /* IdentityKindSurfaces.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "IdentityKindSurfaces.swift"; path = "Features/Profile/Identity/IdentityKindSurfaces.swift"; sourceTree = "<group>"; };
+		C9D400000000000000000003 /* IdentityFoundingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "IdentityFoundingView.swift"; path = "Features/Profile/Identity/IdentityFoundingView.swift"; sourceTree = "<group>"; };
+		C9D400000000000000000004 /* IdentityPresentationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IdentityPresentationTests.swift; sourceTree = "<group>"; };
 		60A150000000000000000001 /* GreenfieldClient+Goals.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Goals.swift"; path = "Core/Networking/GreenfieldClient+Goals.swift"; sourceTree = "<group>"; };
 		60A150000000000000000002 /* GoalsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GoalsStore.swift"; path = "Features/Goals/GoalsStore.swift"; sourceTree = "<group>"; };
 		60A150000000000000000003 /* GoalsViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GoalsViews.swift"; path = "Features/Goals/GoalsViews.swift"; sourceTree = "<group>"; };
@@ -2105,6 +2113,7 @@
 				D40100000000000000000018 /* N4DTests.swift */,
 				F7E100000000000000000003 /* ExpandableTabBarTests.swift */,
 				C9A700000000000000000005 /* CompanyPagesTests.swift */,
+				C9D400000000000000000004 /* IdentityPresentationTests.swift */,
 				60A150000000000000000004 /* GoalsTests.swift */,
 				553B63B742BE664695A48D4F /* Round38Tests.swift */,
 				A40100000000000000000017 /* N4ETests.swift */,
@@ -2793,6 +2802,9 @@
 				C9A700000000000000000002 /* CompanyPagesStore.swift */,
 				C9A700000000000000000003 /* AffiliationViews.swift */,
 				C9A700000000000000000004 /* CompanyPagesViews.swift */,
+				C9D400000000000000000001 /* IdentityPresentation.swift */,
+				C9D400000000000000000002 /* IdentityKindSurfaces.swift */,
+				C9D400000000000000000003 /* IdentityFoundingView.swift */,
 				60A150000000000000000001 /* GreenfieldClient+Goals.swift */,
 				60A150000000000000000002 /* GoalsStore.swift */,
 				60A150000000000000000003 /* GoalsViews.swift */,
@@ -3510,6 +3522,7 @@
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
 				F7E100000000000000000004 /* ExpandableTabBarTests.swift in Sources */,
 				C9A700000000000000000015 /* CompanyPagesTests.swift in Sources */,
+				C9D400000000000000000014 /* IdentityPresentationTests.swift in Sources */,
 				60A150000000000000000014 /* GoalsTests.swift in Sources */,
 				42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */,
 				A50100000000000000000017 /* N4ETests.swift in Sources */,
@@ -4022,6 +4035,9 @@
 				C9A700000000000000000012 /* CompanyPagesStore.swift in Sources */,
 				C9A700000000000000000013 /* AffiliationViews.swift in Sources */,
 				C9A700000000000000000014 /* CompanyPagesViews.swift in Sources */,
+				C9D400000000000000000011 /* IdentityPresentation.swift in Sources */,
+				C9D400000000000000000012 /* IdentityKindSurfaces.swift in Sources */,
+				C9D400000000000000000013 /* IdentityFoundingView.swift in Sources */,
 				60A150000000000000000011 /* GreenfieldClient+Goals.swift in Sources */,
 				60A150000000000000000012 /* GoalsStore.swift in Sources */,
 				60A150000000000000000013 /* GoalsViews.swift in Sources */,

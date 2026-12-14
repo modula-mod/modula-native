@@ -10,14 +10,38 @@ import SwiftUI
 
 // MARK: - Page fields (create / edit / delete)
 
-/// The page fields form for one owned identity: category picker fed
-/// ONLY by the server enum, About, and the links editor (≤8, matching
-/// the server cap). When the identity has no page yet this is the
-/// create flow; deleting the page runs the step-up for `page_delete`.
+/// The identity whose page is being created or edited, and the
+/// caller's standing on it. Page fields are owner or Admin on the
+/// server, so an Admin who owns no record here edits through the same
+/// form; deleting stays the owner's, and an Editor never reaches it.
+struct PageEditorTarget: Equatable, Identifiable {
+    let actorId: String
+    let handle: String
+    let displayName: String
+    let kind: String
+    /// owner | admin
+    let access: String
+    var id: String { actorId }
+}
+
+/// The page fields form: category picker fed ONLY by the server enum,
+/// About, and the links editor (≤8, matching the server cap), under
+/// the masthead the surface will really render. When the identity has
+/// no page yet this is the create flow; deleting the page (owner
+/// only) runs the step-up for `page_delete`.
 struct PageManagementView: View {
-    let identity: OwnedIdentity
+    let identity: PageEditorTarget
+
+    init(identity: OwnedIdentity) {
+        self.identity = PageEditorTarget(
+            actorId: identity.actorId, handle: identity.handle,
+            displayName: identity.displayName, kind: identity.kind, access: "owner")
+    }
+
+    init(target: PageEditorTarget) { identity = target }
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @ModulaLivePalette private var palette
     @State private var category = PageCategory.company.rawValue
     @State private var about = ""
     @State private var links: [PageLinkItem] = []
@@ -39,6 +63,27 @@ struct PageManagementView: View {
                     : "Give \(identity.displayName) a page: a category, an About section and public links. The identity keeps its own handle, followers and posts.",
                 symbol: "building.2"
             )
+
+            if loaded {
+                // The masthead as the surface renders it, following
+                // the category as it is chosen.
+                IdentityKindHeader(
+                    presentation: .page(
+                        kind: identity.kind == "team" ? .team : .organisation,
+                        category: PageCategory(rawValue: category)),
+                    name: identity.displayName,
+                    handle: identity.handle,
+                    verifiedOrganisation: existingPage?.verifiedOrganisation ?? false,
+                    isPreview: true)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
+                            .strokeBorder(palette.separator, lineWidth: 1)
+                    }
+            }
 
             if !loaded {
                 SettingsGroup(title: "Page") {
@@ -126,7 +171,7 @@ struct PageManagementView: View {
                     }
                 }
 
-                if hasPage {
+                if hasPage, identity.access == "owner" {
                     SettingsGroup(title: "Danger zone", subtitle: "Deleting the page removes its category, About, links, team roles and affiliations. The identity itself stays, as a plain identity.") {
                         SettingsToggleCard {
                             Button(role: .destructive) { confirmsDelete = true } label: {
@@ -947,5 +992,60 @@ struct MyAffiliationsView: View {
     private func revoke(_ affiliation: PageAffiliation) async {
         let ok = await store.revokeAffiliation(affiliationId: affiliation.affiliationId, pageActorId: nil)
         HapticEngine.shared.play(ok ? .success : .failure)
+    }
+}
+
+// MARK: - Team and people (Admin entry)
+
+/// Roles and affiliations for a page the caller admins but does not
+/// own -- the same real flows the owned identity detail carries,
+/// reached from the page's own surface. An Editor is never offered it.
+struct PageManageSheet: View {
+    let target: PageEditorTarget
+    @Environment(\.dismiss) private var dismiss
+    @State private var showsTeam = false
+    @State private var showsPeople = false
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: target.displayName,
+                subtitle: "Who can act as this page, and who is shown with it.",
+                symbol: "person.2.badge.gearshape")
+            SettingsGroup(title: "Page") {
+                SettingsTileRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape") {
+                    showsTeam = true
+                }
+                SettingsDivider()
+                SettingsTileRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2") {
+                    showsPeople = true
+                }
+            }
+        }
+        .navigationTitle("Team and People")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+        }
+        .sheet(isPresented: $showsTeam) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PageTeamView(pageActorId: target.actorId, pageName: target.displayName, access: target.access)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsPeople) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PagePeopleView(pageActorId: target.actorId, pageName: target.displayName, access: target.access)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
     }
 }
