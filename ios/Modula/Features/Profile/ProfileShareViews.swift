@@ -9,10 +9,6 @@ import VisionKit
 /// Profile share: the universal Modula share sheet with the profile's own code card.
 struct ProfileShareSheet: View {
     let profile: ModulaProfile
-    var onCopy: () -> Void
-    var onShare: () -> Void
-    var onShowCode: () -> Void
-    var onDismiss: () -> Void
 
     var body: some View {
         ModulaShareSheet(
@@ -143,6 +139,8 @@ struct ModulaCodeSubject: Equatable {
             kind = "Module"; subtitle = publisher
         case .link(let url, _):
             kind = "Link"; subtitle = url.host
+        case .content(let content):
+            kind = content.kind.title; subtitle = content.subtitle; avatar = content.imageURL
         }
         let title = payload.title
         self.init(

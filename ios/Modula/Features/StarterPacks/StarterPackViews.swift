@@ -547,8 +547,11 @@ struct StarterPackShareSection: View {
                     }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("starter-pack.copy-link")
-                    ShareLink(item: url) {
-                        Label("Share link", systemImage: "square.and.arrow.up")
+                    Button {
+                        app.navigation.presented = .universalShare(.content(.init(
+                            kind: .starterPack, title: pack.title, subtitle: pack.description, url: url, access: .link)))
+                    } label: {
+                        Label("Share", systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("starter-pack.share-link")

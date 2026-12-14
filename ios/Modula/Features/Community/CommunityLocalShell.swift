@@ -821,13 +821,9 @@ struct CommunityLocalEventView: View {
                 }
                 HStack(spacing: 10) {
                     CommunityLocalComingSoonButton(title: "Join event")
-                    ShareLink(item: CommunityLocalCopy.eventShareText) {
-                        Image(systemName: "square.and.arrow.up")
-                            .frame(width: 48, height: 48)
-                    }
-                    .buttonStyle(.plain)
-                    .modulaGlass(in: Circle(), interactive: true, specular: true)
-                    .accessibilityLabel("Share")
+                    // No Share door: this event does not exist yet and a
+                    // community has no canonical address, so there is
+                    // nothing honest to share.
                     Button {
                         settings.interestedOnDevice.toggle()
                         settings.save()

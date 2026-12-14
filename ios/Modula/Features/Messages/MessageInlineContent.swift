@@ -666,6 +666,7 @@ struct MessageLinkInspectorSheet: View {
         return host.contains("xn--") || url.user != nil
     }
     @State private var copied = false
+    @State private var shareItem: ShareSheetItem?
 
     private var host: String { url.host(percentEncoded: false) ?? url.absoluteString }
     private var scheme: String { (url.scheme ?? "").lowercased() }
@@ -735,7 +736,9 @@ struct MessageLinkInspectorSheet: View {
                             .modulaGlass(in: Capsule(), interactive: true)
                             .accessibilityIdentifier("messages.link.copy")
 
-                            ShareLink(item: url) {
+                            Button {
+                                shareItem = ShareSheetItem(.webLink(url, title: host))
+                            } label: {
                                 Label("Share", systemImage: "square.and.arrow.up")
                                     .frame(maxWidth: .infinity, minHeight: 46)
                             }
@@ -748,6 +751,7 @@ struct MessageLinkInspectorSheet: View {
                 }
                 .padding(20)
             }
+            .modulaShareSheet(item: $shareItem)
             .navigationTitle("Link")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

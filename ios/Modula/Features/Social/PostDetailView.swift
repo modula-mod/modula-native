@@ -50,7 +50,7 @@ struct PostDetailView: View {
         .sheet(isPresented: $showsShareSheet) {
             Group {
                 // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
+                ModulaSheet(sizing: .content()) {
                     if let post {
                         PostShareSheet(post: post) {
                             showsShareSheet = false
@@ -61,7 +61,7 @@ struct PostDetailView: View {
             .modulaSheetStyle()
         }
         .fullScreenCover(item: $attachmentViewerItem) { item in
-            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText)) { attachmentViewerItem = nil }
+            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText), shareGate: .post(postID)) { attachmentViewerItem = nil }
         }
         .confirmationDialog("Delete this post?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Post", role: .destructive) {
@@ -428,8 +428,8 @@ struct PostDetailView: View {
             app.navigation.presented = .collectionPicker(postID: post.id)
             HapticEngine.shared.play(.contextOpen)
         case "copy-link":
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            HapticEngine.shared.play(.lightImpact)
+            // Server copy first; a cached public visibility is not proof.
+            PostSharing.copyLink(post, app: app)
         case "share":
             app.navigation.presented = .universalShare(.post(
                 id: post.id,
@@ -462,70 +462,17 @@ struct PostDetailView: View {
     }
 }
 
+/// Post detail shares through the one sharing sheet, like everywhere
+/// else. The bespoke copy/system list that lived here is gone.
 struct PostShareSheet: View {
     let post: SocialPost
     var onDismiss: () -> Void
-    @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                    if let author = post.author {
-                        Text(author.displayName)
-                            .font(.headline.weight(.semibold))
-                    }
-                    if let text = post.text, !text.isEmpty {
-                        Text(ModulaRichText.attributed(text, revealSpoilers: false))
-                            .font(.body)
-                            .lineLimit(4)
-                    }
-                    Text(post.shareURL.absoluteString)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-
-                Button {
-                    UIPasteboard.general.string = post.shareURL.absoluteString
-                    HapticEngine.shared.play(.lightImpact)
-                } label: {
-                    Label("Copy Link", systemImage: "doc.on.doc")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(minHeight: 48)
-                        .padding(.horizontal, 14)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                ShareLink(item: PostSharing.shareText(for: post)) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(minHeight: 48)
-                        .padding(.horizontal, 14)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
-                }
-                .simultaneousGesture(TapGesture().onEnded {
-                    Task { await app.postActions.recordShare(post) }
-                    HapticEngine.shared.play(.lightImpact)
-                })
-
-                Spacer()
-            }
-            .padding(20)
-            .modulaSoftScrollEdge()
-            .navigationTitle("Share Post")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done", action: onDismiss)
-                }
-            }
-        }
-        .accessibilityIdentifier("post.share.sheet")
+        ModulaShareSheet(payload: .post(
+            id: post.id, authorName: post.author?.displayName,
+            excerpt: post.text, hasMedia: !post.media.isEmpty))
+            .accessibilityIdentifier("post.share.sheet")
     }
 }
 

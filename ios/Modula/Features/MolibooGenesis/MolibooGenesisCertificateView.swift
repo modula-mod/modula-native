@@ -141,6 +141,7 @@ struct MolibooGenesisCertificateView: View {
     let genesis: MolibooGenesisCompanion
     let certificate: MolibooGenesisCertificate?
 
+    @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
     /// Label of the field copied most recently, for the quiet "Copied" tick.
@@ -389,7 +390,11 @@ struct MolibooGenesisCertificateView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        ShareLink(item: url) {
+                        Button {
+                            app.navigation.presented = .universalShare(.content(.init(
+                                kind: .moliboo, title: "Moliboo certificate",
+                                subtitle: "Registry verification", url: url, access: .link)))
+                        } label: {
                             Label("Share verification link", systemImage: "square.and.arrow.up")
                                 .font(.footnote.weight(.semibold))
                                 .frame(minHeight: 44)

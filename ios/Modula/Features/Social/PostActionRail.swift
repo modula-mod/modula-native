@@ -104,7 +104,7 @@ struct PostActionRail: View {
         if let onContextAction { onContextAction(action); return }
         switch action.id {
         case "share": onShare()
-        case "copy-link": UIPasteboard.general.string = post.shareURL.absoluteString
+        case "copy-link": PostSharing.copyLink(post, app: app)
         case "save": onSave()
         case "save-collection": app.navigation.presented = .collectionPicker(postID: post.id)
         default: break

@@ -43,7 +43,6 @@ struct ProfileView: View {
     /// People-list rows with a follow/unfollow request in flight.
     @State private var followBusyIDs: Set<String> = []
     @State private var copiedBanner = false
-    @State private var activityShare: ActivityShareItem?
     /// Dominant colour of the real avatar image; tints the aurora hero and glow ring.
     @State private var avatarTint: Color?
     @State private var contentTab: ProfileContentTab = .posts
@@ -161,12 +160,7 @@ struct ProfileView: View {
             }
         }
         .fullScreenCover(item: $mediaViewer) { item in
-            ModulaMediaViewer(
-                title: item.title,
-                url: item.url,
-                accessibilityDescription: item.accessibilityDescription,
-                allowsShare: item.allowsShare
-            ) {
+            ModulaMediaViewer(items: [item], initialID: item.id) {
                 mediaViewer = nil
             }
         }
@@ -174,22 +168,10 @@ struct ProfileView: View {
             Group {
                 // Shared-sheet step 3 (F1): ModulaShareSheet no longer sets its
                 // own detents, so this non-central host owns the sizing —
-                // .form opens the share sheet at half, like the central path.
-                ModulaSheet(sizing: .form) {
+                // Measured content, like the central path.
+                ModulaSheet(sizing: .content()) {
                     if let profile {
-                        ProfileShareSheet(
-                            profile: profile,
-                            onCopy: { copyProfileLink(profile) },
-                            onShare: {
-                                showsShareSheet = false
-                                activityShare = ActivityShareItem(url: profile.shareURL)
-                            },
-                            onShowCode: {
-                                showsShareSheet = false
-                                showsModulaCode = true
-                            },
-                            onDismiss: { showsShareSheet = false }
-                        )
+                        ProfileShareSheet(profile: profile)
                     }
                 }
             }
@@ -231,14 +213,6 @@ struct ProfileView: View {
             }
             .modulaSheetStyle()
             }
-        }
-        .sheet(item: $activityShare) { item in
-            Group {
-                ProfileActivityShareView(url: item.url) {
-                    activityShare = nil
-                }
-            }
-            .modulaSheetStyle()
         }
         .sheet(isPresented: $showsProfiles) {
             Group {
@@ -2139,7 +2113,9 @@ struct ProfileView: View {
                 }
             },
             onShare: {
-                activityShare = ActivityShareItem(url: resolved.shareURL)
+                // The shared sheet, checked; never the system sheet with
+                // an unchecked post address.
+                PostSharing.share(resolved, app: app)
             },
             onContextAction: { handlePostContextAction($0, post: resolved) },
             onOpenMedia: { _ in
@@ -2440,7 +2416,9 @@ struct ProfileView: View {
         mediaViewer = ModulaMediaViewerItem(
             title: "Identity image",
             url: profile.avatarURL,
-            accessibilityDescription: "\(profile.displayName)'s identity image"
+            accessibilityDescription: "\(profile.displayName)'s identity image",
+            shareGate: .established,
+            sharePayload: profile.mediaSharePayload(title: "Identity image", imageURL: profile.avatarURL)
         )
     }
 
@@ -2449,7 +2427,9 @@ struct ProfileView: View {
         mediaViewer = ModulaMediaViewerItem(
             title: "Cover photo",
             url: profile.coverURL,
-            accessibilityDescription: "\(profile.displayName)'s cover photo"
+            accessibilityDescription: "\(profile.displayName)'s cover photo",
+            shareGate: .established,
+            sharePayload: profile.mediaSharePayload(title: "Cover photo", imageURL: profile.coverURL)
         )
     }
 
@@ -2609,9 +2589,7 @@ struct ProfileView: View {
         case "save-collection":
             app.navigation.presented = .collectionPicker(postID: post.id)
         case "copy-link":
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            HapticEngine.shared.play(.confirmation)
-            app.navigation.flash("Link copied", symbol: "link")
+            PostSharing.copyLink(post, app: app)
         case "share":
             app.navigation.presented = .universalShare(.post(
                 id: post.id,
@@ -2648,25 +2626,6 @@ struct ProfileView: View {
     }
 }
 
-private struct ActivityShareItem: Identifiable {
-    let id = UUID()
-    let url: URL
-}
-
-private struct ProfileActivityShareView: UIViewControllerRepresentable {
-    let url: URL
-    var onDismiss: () -> Void
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        controller.completionWithItemsHandler = { _, _, _, _ in
-            onDismiss()
-        }
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
 
 /// Sticky profile shelf tabs. Posts / Media / Modules are real data; Saved (own) opens
 /// the Saved library. Replies and Likes need API support that doesn't exist yet.

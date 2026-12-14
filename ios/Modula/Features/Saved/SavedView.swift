@@ -437,14 +437,12 @@ private struct SavedPostRow: View {
                     Button("Remove from Folder", systemImage: "folder.badge.minus") { onMove(nil) }
                 }
             }
-            // Round 51: share or copy the post's link from Saved.
-            ShareLink(item: ModulaShareLink.post(post.id)) {
-                Label("Share", systemImage: "square.and.arrow.up")
-            }
-            Button("Copy Link", systemImage: "link") {
-                UIPasteboard.general.string = ModulaShareLink.post(post.id).absoluteString
-                HapticEngine.shared.play(.success)
-                app.navigation.flash("Link copied", symbol: "link")
+            // The one sharing sheet; it re-checks the audience, so a
+            // saved followers-only post cannot leave as a link from here.
+            Button("Share", systemImage: "square.and.arrow.up") {
+                app.navigation.presented = .universalShare(.post(
+                    id: post.id, authorName: post.author?.displayName,
+                    excerpt: post.text, hasMedia: !post.media.isEmpty))
             }
             Button("Unsave", systemImage: "bookmark.slash", role: .destructive, action: onUnsave)
         }

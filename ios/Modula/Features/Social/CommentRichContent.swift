@@ -1,12 +1,14 @@
 import AVFoundation
 import CoreLocation
 import MapKit
-import QuickLook
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// Everything a posted comment can carry beyond text.
 struct CommentMediaContent: View {
     let media: [SocialCommentMedia]
+    /// A comment inherits its post's audience, so its files carry it.
+    let postID: SocialPostID
     var onVote: ((Int?) -> Void)? = nil
 
     var body: some View {
@@ -23,7 +25,7 @@ struct CommentMediaContent: View {
                 case .voice:
                     CommentVoicePlayer(url: item.url, durationMs: item.durationMs ?? 0, waveform: item.waveform)
                 case .file:
-                    CommentFileRow(url: item.url, name: item.fileName ?? "File", byteSize: item.byteSize, mimeType: item.mimeType)
+                    CommentFileRow(url: item.url, name: item.fileName ?? "File", byteSize: item.byteSize, mimeType: item.mimeType, postID: postID)
                 case .location:
                     if let lat = item.latitude, let lng = item.longitude {
                         CommentLocationCard(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng), name: item.label)
@@ -253,6 +255,7 @@ struct CommentFileRow: View {
     let name: String
     let byteSize: Int?
     let mimeType: String?
+    let postID: SocialPostID
     @State private var localURL: URL?
     @State private var loading = false
     @Environment(AppEnvironment.self) private var app
@@ -283,7 +286,19 @@ struct CommentFileRow: View {
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
         }
         .buttonStyle(.plain)
-        .quickLookPreview($localURL)
+        // Modula's own preview, never QuickLook: the system preview's
+        // share door would export a private post's comment file with
+        // no audience check. Share here is the post's checked gate.
+        .sheet(isPresented: Binding(
+            get: { localURL != nil },
+            set: { if !$0 { discardLocalCopy() } }
+        )) {
+            if let localURL {
+                ModulaLocalFilePreviewSheet(url: localURL, title: name, shareGate: .post(postID)) {
+                    discardLocalCopy()
+                }
+            }
+        }
         .accessibilityLabel("File \(name)")
         .accessibilityHint("Opens a preview")
     }
@@ -292,9 +307,31 @@ struct CommentFileRow: View {
         loading = true
         defer { loading = false }
         guard let data = try? await app.client.mediaData(from: url, maximumBytes: 50_000_000) else { return }
-        let destination = FileManager.default.temporaryDirectory.appendingPathComponent(name.replacingOccurrences(of: "/", with: "-"))
-        try? data.write(to: destination, options: .atomic)
+        // A fresh private directory per open, never the shared temp
+        // root under the file's own name: two posts' files can share a
+        // name, and the copy goes when the preview closes.
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("comment-file-\(UUID().uuidString)", isDirectory: true)
+        var filename = (name as NSString).lastPathComponent
+        if filename.isEmpty || filename == "." || filename == ".." { filename = "File" }
+        if (filename as NSString).pathExtension.isEmpty,
+           let ext = mimeType.flatMap({ UTType(mimeType: $0)?.preferredFilenameExtension }) {
+            filename += ".\(ext)"
+        }
+        let destination = directory.appendingPathComponent(filename)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            return
+        }
         localURL = destination
+    }
+
+    private func discardLocalCopy() {
+        if let localURL { try? FileManager.default.removeItem(at: localURL.deletingLastPathComponent()) }
+        localURL = nil
     }
 }
 

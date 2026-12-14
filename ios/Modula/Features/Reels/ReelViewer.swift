@@ -263,7 +263,7 @@ struct ReelFeedView: View {
             }
         }
         .fullScreenCover(item: $expandedVideo) { attachment in
-            AttachmentViewerRouter(attachment: attachment, onDismiss: { expandedVideo = nil })
+            AttachmentViewerRouter(attachment: attachment, shareGate: current?.postID.map(ShareGate.post) ?? .blocked, onDismiss: { expandedVideo = nil })
         }
         // The segmented control used to write `feedTab` and nothing read
         // it; the store now reloads the feed with the selected scope.
@@ -517,12 +517,20 @@ struct ReelPageView: View {
                         isPlaying: playback.state == .playing && isActive,
                         onComment: onComment,
                         onShare: {
-                            app.navigation.presented = .universalShare(.post(
-                                id: resolved.id,
-                                authorName: resolved.author?.displayName,
-                                excerpt: resolved.text,
-                                hasMedia: true
-                            ))
+                            // A reel with no post has no audience to
+                            // re-check, so it mints no link.
+                            if reel.postID != nil {
+                                app.navigation.presented = .universalShare(.post(
+                                    id: resolved.id,
+                                    authorName: resolved.author?.displayName,
+                                    excerpt: resolved.text,
+                                    hasMedia: true
+                                ))
+                            } else {
+                                app.navigation.presented = .universalShare(.content(.init(
+                                    kind: .reel, title: "Reel", url: ModulaShareLink.reel(reel.id),
+                                    access: .unavailable("Modula could not check who can see this reel, so no link was made."))))
+                            }
                         },
                         onReactionsRequested: { frame in
                             withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
@@ -610,9 +618,7 @@ struct ReelPageView: View {
                         app.navigation.flash(autoScroll ? "Auto-scroll on" : "Auto-scroll off", symbol: "arrow.down.to.line.circle")
                     },
                     onCopyLink: reel.postID == nil ? nil : {
-                        UIPasteboard.general.url = ModulaShareLink.post(resolved.id)
-                        HapticEngine.shared.play(.success)
-                        app.navigation.flash("Link copied", symbol: "link")
+                        PostSharing.copyLink(resolved, app: app)
                     },
                     onMiniPlayer: playback.player == nil ? nil : {
                         ModulaVideoDock.shared.dock(from: playback, title: reel.caption ?? "Reel by \(reel.creator.displayName)",
@@ -621,17 +627,22 @@ struct ReelPageView: View {
                     onPictureInPicture: (playback.player == nil || !ModulaPiP.isSupported) ? nil : {
                         ModulaPiP.shared.start(playback.player)
                     },
-                    onCopyCaption: (reel.caption?.isEmpty ?? true) ? nil : {
-                        UIPasteboard.general.string = reel.caption
-                        HapticEngine.shared.play(.success)
-                        app.navigation.flash("Caption copied", symbol: "text.quote")
+                    // Caption and rendered card are content exports: a
+                    // reel with no post to re-check offers neither, and a
+                    // post reel exports only when the server copy is public.
+                    onCopyCaption: (reel.postID == nil || (reel.caption?.isEmpty ?? true)) ? nil : {
+                        PostSharing.ifPublic(resolved, app: app) { server in
+                            UIPasteboard.general.string = server.text ?? reel.caption
+                            HapticEngine.shared.play(.success)
+                            app.navigation.flash("Caption copied", symbol: "text.quote")
+                        }
                     },
-                    onShareCard: {
-                        guard let image = ReelShareCard.render(reel) else { return }
-                        HapticEngine.shared.play(.success)
-                        var items: [Any] = [image]
-                        if reel.postID != nil { items.append(ModulaShareLink.post(resolved.id)) }
-                        PostSharing.presentSystemSheet(items: items)
+                    onShareCard: reel.postID == nil ? nil : {
+                        PostSharing.ifPublic(resolved, app: app) { server in
+                            guard let image = ReelShareCard.render(reel) else { return }
+                            HapticEngine.shared.play(.success)
+                            PostSharing.presentSystemSheet(items: [image, server.shareURL])
+                        }
                     },
                     onRemix: {
                         HapticEngine.shared.play(.navigation)

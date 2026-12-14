@@ -222,11 +222,11 @@ struct ModulaPostContentRenderer: View {
             case .video(let value):
                 ModulaVideoSurface(attachment: value.attachment, coordinator: videoCoordinator) { onOpenAttachment(value.attachment) }
             case .pdf(let value):
-                ModulaPDFSurface(attachment: value.attachment, onOpen: { onOpenAttachment(value.attachment) }, embedded: embeddedAttachments)
+                ModulaPDFSurface(attachment: value.attachment, onOpen: { onOpenAttachment(value.attachment) }, embedded: embeddedAttachments, shareGate: .post(post.id))
             case .document(let value):
                 ModulaDocumentCard(attachment: value.attachment, onOpen: { onOpenAttachment(value.attachment) }, embedded: embeddedAttachments)
             case .audio(let value):
-                ModulaAudioSurface(attachment: value.attachment, onExpand: { onOpenAttachment(value.attachment) }, embedded: embeddedAttachments)
+                ModulaAudioSurface(attachment: value.attachment, onExpand: { onOpenAttachment(value.attachment) }, embedded: embeddedAttachments, shareGate: .post(post.id))
             case .link(let value):
                 ModulaLinkPreview(content: value, onOpen: onOpenLink, embedded: embeddedAttachments)
             }
@@ -799,6 +799,7 @@ struct ModulaPDFSurface: View {
     var onOpen: () -> Void
     /// When true, sits flush inside a parent card (no second-card chrome).
     var embedded = false
+    var shareGate: ShareGate = .blocked
     @Environment(AppEnvironment.self) private var app
     @State private var download = AttachmentDownloadModel()
     @State private var reader: PDFReaderLaunch?
@@ -827,10 +828,11 @@ struct ModulaPDFSurface: View {
             onRetry: {
                 Task {
                     try? await app.attachmentDownloads.remove(attachment)
-                    download.retry(attachment, manager: app.attachmentDownloads)
+                    download.retry(attachment, shareGate: shareGate, manager: app.attachmentDownloads)
                 }
             },
             readingVersion: readingVersion,
+            shareGate: shareGate,
             onOpen: { page in
                 // Open our own immersive reader (zoom morph from the card); fall back to the host viewer.
                 if let fileURL { reader = PDFReaderLaunch(url: fileURL, page: page) }
@@ -846,11 +848,11 @@ struct ModulaPDFSurface: View {
         }
         .matchedTransitionSource(id: attachment.id, in: zoomNamespace)
         .task(id: attachment.id) {
-            download.prepare(attachment, downloadsRemote: true, manager: app.attachmentDownloads)
+            download.prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: app.attachmentDownloads)
         }
         .onDisappear { if reader == nil { download.cancel(attachment.id) } }
         .fullScreenCover(item: $reader, onDismiss: { readingVersion &+= 1 }) { launch in
-            let content = ModulaPDFImmersiveReader(url: launch.url, key: attachment.id, title: attachment.displayName, startPage: launch.page) { reader = nil }
+            let content = ModulaPDFImmersiveReader(url: launch.url, key: attachment.id, title: attachment.displayName, startPage: launch.page, shareGate: shareGate) { reader = nil }
             if reduceMotion {
                 content
             } else {
@@ -931,6 +933,8 @@ struct ModulaAudioSurface: View {
     let attachment: ModulaAttachment
     var onExpand: () -> Void
     var embedded = false
+    /// Where the audio came from, recorded with its download.
+    var shareGate: ShareGate = .blocked
     @State private var audio = ModulaAudioPlayerState()
     @State private var download = AttachmentDownloadModel()
     @Environment(AppEnvironment.self) private var app
@@ -970,7 +974,7 @@ struct ModulaAudioSurface: View {
                         .font(.caption.weight(.semibold))
                     Spacer()
                     Button("Retry", systemImage: "arrow.clockwise") {
-                        download.retry(attachment, manager: app.attachmentDownloads)
+                        download.retry(attachment, shareGate: shareGate, manager: app.attachmentDownloads)
                     }
                     .labelStyle(.iconOnly)
                 }
@@ -986,7 +990,7 @@ struct ModulaAudioSurface: View {
         )
         .onDisappear { audio.release() }
         .task(id: attachment.id) {
-            download.prepare(attachment, downloadsRemote: true, manager: app.attachmentDownloads)
+            download.prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: app.attachmentDownloads)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(attachment.accessibilityLabel)

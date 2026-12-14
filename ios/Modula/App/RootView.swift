@@ -649,10 +649,10 @@ struct PresentationView: View {
         switch presentation {
         case .composer(let route): CreationStudioView(route: route)
         case .share(let route):
-            // Straight to the system share sheet (was a lone "Share" button in an empty sheet).
-            // No detents/chrome here: the outer ModulaSheet owns them (shared-sheet step 3).
-            ModulaActivityShareView(items: [shareURL(for: route)]) { app.navigation.presented = nil }
-                .ignoresSafeArea()
+            // The one sharing sheet, for shell routes too. A conversation
+            // or a screen with no address says so there, instead of the
+            // system sheet handing out a chat URL or the home page.
+            ModulaShareSheet(payload: .route(route, ownIdentity: app.ownIdentitySharePayload))
                 .accessibilityIdentifier("share.sheet")
         case .appearancePicker(let route): AppearanceSettingsView(focus: route)
         case .activitySummary: ActivitySummarySheet()
@@ -705,9 +705,6 @@ struct PresentationView: View {
         }
     }
 
-    private func shareURL(for route: AppRoute) -> URL {
-        ModulaShareLink.url(for: route)
-    }
 }
 
 struct DevelopmentRouteView: View {
@@ -747,6 +744,9 @@ extension AppPresentation {
         switch self {
         // Measured: a short prompt (~180 pt) that hugs its content.
         case .draftRestore: .card
+        // The sharing sheet hugs its measured content: one detent, no
+        // clipped half and no void to pull up into (2026-12-13).
+        case .share, .universalShare: .content()
         // Scrollable lists and option sheets: open at half, pull to full.
         // Named v1 panel exemptions (Andrei, 2026-12-12): Command Centre
         // (.commandCenter) and Feeds (.homeFeeds) stay .form task sheets
@@ -756,8 +756,7 @@ extension AppPresentation {
         // (`.installedModules` is the step-2 panel: a greedy ScrollView, so
         // `.content()` would fall back to half with no large option — `.form`
         // is the honest sizing for a launcher whose content runs 200–2000 pt.)
-        case .share, .universalShare,
-             .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
+        case .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
              .activitySummary, .activityFilter,
              .installedModules, .commandCenter, .collectionPicker, .createPicker,
              .communityNoteComposer: .form
@@ -768,21 +767,6 @@ extension AppPresentation {
         }
     }
 }
-
-/// UIActivityViewController for SwiftUI presentations.
-struct ModulaActivityShareView: UIViewControllerRepresentable {
-    let items: [Any]
-    var onDismiss: () -> Void
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        controller.completionWithItemsHandler = { _, _, _, _ in onDismiss() }
-        return controller
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}
-
 
 /// True for a tab's root screen (not a pushed page). Screens that normally hide the tab bar
 /// (Messages) keep it when they are a Custom navigation tab root.

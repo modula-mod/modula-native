@@ -1,5 +1,43 @@
 import SwiftUI
 
+/// The one product sharing decision. Only a loaded, published registry
+/// record shares: loading, not-found, local-development, planned and
+/// placeholder records (no published version, no real name) mint no
+/// address, and the kind word is the Hub's own normaliser and titles.
+enum ProductShare {
+    static func payload(_ product: CatalogueProduct?) -> SharePayload? {
+        guard let product,
+              let version = product.latestVersion,
+              !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              product.betaClassification != "local-development",
+              !product.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !product.moduleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        let status = product.status.lowercased()
+        guard status != "planned", !status.contains("coming") else { return nil }
+        let normalized = ProductHubKinds.normalize(product.productKind)
+        let kind: ShareKind = switch normalized {
+        case "game": .game
+        case "panel": .panel
+        case "theme": .theme
+        case "tool": .tool
+        case "plugin": .plugin
+        case "extension": .browserExtension
+        case "widget": .widget
+        case "connector": .connector
+        case "addon": .addon
+        default: .module
+        }
+        return .content(.init(
+            kind: kind, title: product.name,
+            subtitle: product.publisherName.isEmpty ? nil : product.publisherName,
+            url: ModulaShareLink.module(product.moduleId),
+            imageURL: product.presentation?.icon?.source ?? product.presentation?.cover?.source,
+            kindTitle: ProductHubKinds.singular(normalized),
+            access: .link))
+    }
+}
+
 /// One product, in the Hub's continuous flow: the cell you tapped zooms
 /// into this header, install / versions / permissions are answered here,
 /// and back returns to the exact shelf. Kind-aware over one skeleton —
@@ -53,6 +91,14 @@ struct ModuleDetailV2View: View {
         return product.latestVersion != nil && product.betaClassification != "local-development"
     }
 
+    /// The one sharing sheet, kind-true (module, game, panel, theme)
+    /// with the registry art the listing already carries.
+    private func shareProduct() {
+        guard let payload = ProductShare.payload(product) else { return }
+        app.navigation.presented = .universalShare(payload)
+        HapticEngine.shared.play(.selection)
+    }
+
     var body: some View {
         Group {
             if let product {
@@ -96,10 +142,12 @@ struct ModuleDetailV2View: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 ModulaHeaderActionGroup {
-                    ShareLink(item: ModulaShareLink.module(moduleID)) {
-                        Image(systemName: "square.and.arrow.up")
+                    if ProductShare.payload(product) != nil {
+                        Button { shareProduct() } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Share")
                     }
-                    .accessibilityLabel("Share")
                     Menu {
                         if let product { moreMenu(product) }
                     } label: {

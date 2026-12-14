@@ -422,7 +422,7 @@ enum CommandRegistry {
                 category: .share,
                 availability: capabilities.signedIn ? .available : .requiresSignIn,
                 action: .shareStart(.profile("me")),
-                accessibilityHint: "Shares your profile"
+                accessibilityHint: "Shares your identity"
             )
         ]
     }

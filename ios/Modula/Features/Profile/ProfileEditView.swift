@@ -151,12 +151,7 @@ struct ProfileEditView: View {
             openViewer(kind)
         }
         .fullScreenCover(item: $mediaViewer) { item in
-            ModulaMediaViewer(
-                title: item.title,
-                url: item.url,
-                accessibilityDescription: item.accessibilityDescription,
-                allowsShare: item.allowsShare
-            ) {
+            ModulaMediaViewer(items: [item], initialID: item.id) {
                 mediaViewer = nil
             }
         }
@@ -868,14 +863,18 @@ struct ProfileEditView: View {
             mediaViewer = ModulaMediaViewerItem(
                 title: "Identity image",
                 url: liveProfile.avatarURL,
-                accessibilityDescription: "\(liveProfile.displayName)'s identity image"
+                accessibilityDescription: "\(liveProfile.displayName)'s identity image",
+                shareGate: .established,
+                sharePayload: liveProfile.mediaSharePayload(title: "Identity image", imageURL: liveProfile.avatarURL)
             )
         case .cover:
             guard liveProfile.coverURL != nil else { return }
             mediaViewer = ModulaMediaViewerItem(
                 title: "Cover photo",
                 url: liveProfile.coverURL,
-                accessibilityDescription: "\(liveProfile.displayName)'s cover photo"
+                accessibilityDescription: "\(liveProfile.displayName)'s cover photo",
+                shareGate: .established,
+                sharePayload: liveProfile.mediaSharePayload(title: "Cover photo", imageURL: liveProfile.coverURL)
             )
         }
     }

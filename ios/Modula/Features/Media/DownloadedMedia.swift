@@ -1,7 +1,54 @@
 import Foundation
-import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// Where a downloaded file came from, recorded with the file so
+/// Downloads can never become a detour around a post's audience.
+/// A post file is re-checked against that post before it leaves the
+/// device; `ownFile` is only the person's own mail; anything else
+/// — a legacy download with no provenance, or one file claimed by two
+/// different sources — is blocked for export. Viewing and deleting
+/// your own device copy stay available either way.
+enum DownloadProvenance: Codable, Hashable, Sendable {
+    case post(String)
+    case ownFile
+    /// The same on-disk file was claimed by two different sources, so
+    /// neither can be trusted to speak for it. Sticky: a later open
+    /// does not quietly re-establish it.
+    case conflicting
+
+    /// The download-time gate as provenance. A blocked gate records
+    /// nothing, an empty post id establishes nothing, and a merely
+    /// established gate (an everyone story) records nothing either:
+    /// it was safe on that screen, not for ever.
+    init?(gate: ShareGate) {
+        switch gate {
+        case .post(let id):
+            let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else { return nil }
+            self = .post(id)
+        case .ownFile: self = .ownFile
+        case .established, .blocked: return nil
+        }
+    }
+
+    var shareGate: ShareGate {
+        switch self {
+        case .post(let id): .post(id)
+        case .ownFile: .ownFile
+        case .conflicting: .blocked
+        }
+    }
+
+    /// One source may claim an unprovenanced file (opening a legacy
+    /// download from its post is how it gets one); the same source
+    /// again changes nothing; a different source is a conflict.
+    static func merged(_ existing: DownloadProvenance?, _ new: DownloadProvenance?) -> DownloadProvenance? {
+        guard let new else { return existing }
+        guard let existing else { return new }
+        return existing == new ? existing : .conflicting
+    }
+}
 
 struct DownloadedMedia: Identifiable, Hashable, Sendable {
     var id: String { filename }
@@ -11,6 +58,12 @@ struct DownloadedMedia: Identifiable, Hashable, Sendable {
     let kind: String
     let bytes: Int64
     let savedAt: Date
+    /// Nil for a legacy download recorded before provenance existed.
+    var provenance: DownloadProvenance? = nil
+
+    /// What must be established before this file may leave the device.
+    /// No provenance, no door.
+    var shareGate: ShareGate { provenance?.shareGate ?? .blocked }
 
     var symbol: String {
         switch kind {
@@ -27,6 +80,12 @@ struct DownloadedMedia: Identifiable, Hashable, Sendable {
     /// so they can never drift apart. Delete is destructive and last.
     static let menuActions: [DownloadedMediaAction] = [.share, .delete]
 
+    /// This file's actions, in that one order: Share exists only when
+    /// a source can be checked, Delete always does.
+    var availableMenuActions: [DownloadedMediaAction] {
+        Self.menuActions.filter { $0 != .share || shareGate != .blocked }
+    }
+
     var kindLabel: String {
         switch kind {
         case "image": "Photo"
@@ -39,7 +98,7 @@ struct DownloadedMedia: Identifiable, Hashable, Sendable {
 
     /// Metadata only, for the long-press preview: never the file's
     /// contents, its on-disk filename or its path. The file itself opens
-    /// only on an explicit tap (QuickLook).
+    /// only on an explicit tap, in Modula's own preview.
     var previewMetadata: DownloadedMediaPreviewMetadata {
         DownloadedMediaPreviewMetadata(
             title: title,
@@ -63,9 +122,17 @@ struct DownloadedMediaPreviewMetadata: Equatable, Sendable {
 }
 
 /// Small JSON index beside the downloaded files so the Downloads page can show a
-/// real name and kind. Files without an entry (older downloads) are still listed.
+/// real name and kind, and so every file carries where it came from. Files
+/// without an entry (older downloads) are still listed, blocked for export.
+/// The index lives in the downloads domain itself, so the account-change
+/// purge that removes the files removes their provenance with them — no
+/// previous identity's sources can speak for the next identity's files.
 struct DownloadedMediaIndex: Sendable {
-    struct Entry: Codable, Sendable { var title: String?; var kind: String; var mimeType: String?; var savedAt: Date }
+    struct Entry: Codable, Sendable {
+        var title: String?; var kind: String; var mimeType: String?; var savedAt: Date
+        /// Absent in every index written before provenance existed.
+        var provenance: DownloadProvenance? = nil
+    }
     static let indexFilename = "downloads-index.json"
 
     let store: PrivateFileStore
@@ -80,9 +147,19 @@ struct DownloadedMediaIndex: Sendable {
         try? store.saveData(data, filename: Self.indexFilename)
     }
 
-    func record(filename: String, title: String?, kind: String, mimeType: String?, at date: Date = Date()) {
+    /// Records a download, or the source of one already on disk. A
+    /// re-record keeps the original saved date and merges provenance
+    /// fail-closed (`DownloadProvenance.merged`): it can give a legacy
+    /// file its source, never swap one source for another.
+    func record(filename: String, title: String?, kind: String, mimeType: String?,
+                provenance: DownloadProvenance? = nil, at date: Date = Date()) {
         var index = read()
-        index[filename] = Entry(title: title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfBlank, kind: kind, mimeType: mimeType, savedAt: date)
+        let existing = index[filename]
+        index[filename] = Entry(
+            title: title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfBlank ?? existing?.title,
+            kind: kind, mimeType: mimeType ?? existing?.mimeType,
+            savedAt: existing?.savedAt ?? date,
+            provenance: DownloadProvenance.merged(existing?.provenance, provenance))
         write(index)
     }
 
@@ -102,7 +179,8 @@ struct DownloadedMediaIndex: Sendable {
                 title: entry?.title ?? Self.fallbackTitle(kind: kind, ext: url.pathExtension),
                 kind: kind,
                 bytes: Int64(values.fileSize ?? 0),
-                savedAt: entry?.savedAt ?? values.contentModificationDate ?? .distantPast
+                savedAt: entry?.savedAt ?? values.contentModificationDate ?? .distantPast,
+                provenance: entry?.provenance
             )
         }
         .sorted { $0.savedAt > $1.savedAt }
@@ -118,8 +196,17 @@ struct DownloadedMediaIndex: Sendable {
 
     func removeAll() throws -> Int64 {
         let items = list()
-        for item in items { try store.remove(filename: item.filename) }
+        var firstError: Error?
+        for item in items {
+            do { try store.remove(filename: item.filename) }
+            catch { if firstError == nil { firstError = error } }
+        }
+        // The index goes even when a file would not: this is also the
+        // account-change purge, and a surviving index would hand the
+        // next identity the previous one's titles and sources. A file
+        // left behind is then unprovenanced, so blocked for export.
         try store.remove(filename: Self.indexFilename)
+        if let firstError { throw firstError }
         return items.reduce(0) { $0 + $1.bytes }
     }
 
@@ -155,7 +242,8 @@ struct MediaDownloadsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var items: [DownloadedMedia] = []
     @State private var loaded = false
-    @State private var preview: URL?
+    @State private var preview: DownloadedMedia?
+    @State private var shareItem: ShareSheetItem?
     @State private var confirmClear = false
     @State private var message: String?
 
@@ -171,14 +259,14 @@ struct MediaDownloadsView: View {
                     LabeledContent("On this iPhone", value: ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))
                     LabeledContent("Items", value: items.count.formatted())
                 } footer: {
-                    Text("Downloads are private to Modula, excluded from iCloud backup, and re-download when you open them again.")
+                    Text("Downloads are private to Modula, excluded from iCloud backup, and re-download when you open them again. A post's file is shared only after Modula re-checks who can see that post; a file with no recorded source can be viewed and deleted, not shared.")
                 }
                 Section("Files") {
                     ForEach(items) { item in
-                        // The ellipsis is a sibling of the QuickLook button, not
+                        // The ellipsis is a sibling of the preview button, not
                         // inside it, so the two never fight for the same touch.
                         HStack(spacing: 0) {
-                            Button { preview = item.url } label: { row(item) }
+                            Button { preview = item } label: { row(item) }
                                 .buttonStyle(.plain)
                                 .contextMenu {
                                     downloadActions(item)
@@ -215,7 +303,13 @@ struct MediaDownloadsView: View {
         .modulaSoftScrollEdge()
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.inline)
-        .quickLookPreview($preview)
+        // Modula's own preview, never QuickLook: the system preview
+        // carries its own share door, which would hand a private post's
+        // file to the iOS sheet with no audience check at all.
+        .sheet(item: $preview) { item in
+            ModulaLocalFilePreviewSheet(url: item.url, title: item.title, shareGate: item.shareGate) { preview = nil }
+        }
+        .modulaShareSheet(item: $shareItem)
         .task { await reload() }
         .modulaRefreshable { await reload() }
         .confirmationDialog("Delete all downloads?", isPresented: $confirmClear, titleVisibility: .visible) {
@@ -226,14 +320,21 @@ struct MediaDownloadsView: View {
     }
 
     /// Identical in the visible menu and the long-press menu: both call
-    /// this, and it iterates `DownloadedMedia.menuActions` (Share first,
-    /// Delete destructive and last).
+    /// this, and it iterates the file's actions in the one order (Share
+    /// first when a source can be checked, Delete destructive and last).
+    /// Share is the same checked gate as every viewer: a post's file
+    /// leaves only when the server post is established public, and a
+    /// refusal explains itself in the shared sheet.
     @ViewBuilder
     private func downloadActions(_ item: DownloadedMedia) -> some View {
-        ForEach(DownloadedMedia.menuActions, id: \.self) { action in
+        ForEach(item.availableMenuActions, id: \.self) { action in
             switch action {
             case .share:
-                ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
+                Button {
+                    PostSharing.run(item.shareGate, app: app, otherwise: { _ in
+                        shareItem = PostSharing.explanation(for: item.shareGate).map(ShareSheetItem.init)
+                    }) { _ = PostSharing.presentSystemSheet(items: [item.url]) }
+                } label: { Label("Share", systemImage: "square.and.arrow.up") }
             case .delete:
                 Button("Delete", systemImage: "trash", role: .destructive) { Task { await delete(item) } }
             }
@@ -241,7 +342,7 @@ struct MediaDownloadsView: View {
     }
 
     /// Long-press preview: what the file is, never what is in it. No
-    /// QuickLook, no thumbnail, no filename or path — a private download
+    /// file preview, no thumbnail, no filename or path — a private download
     /// is not shown to whoever is holding the phone by a long press.
     private func metadataPreview(_ item: DownloadedMedia) -> some View {
         let metadata = item.previewMetadata

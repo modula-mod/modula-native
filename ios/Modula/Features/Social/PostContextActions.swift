@@ -857,8 +857,7 @@ enum PostMenuExecutor {
         case "share":
             hooks.onShare()
         case "copy-link":
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            app.navigation.flash("Link copied", symbol: "link")
+            PostSharing.copyLink(post, app: app)
         case let value where value.hasPrefix("react:"):
             let reaction = SocialReaction(parsing: String(value.dropFirst("react:".count)))
             let current = app.posts.resolved(post)
@@ -876,20 +875,19 @@ enum PostMenuExecutor {
             // First web link in the post, in the Modula browser (or natively for Modula links).
             if let url = PostFirstLink.find(in: post.text) { ModulaLinkRouter.open(url, source: nil) }
         case "copy-text":
-            if let text = post.text, !text.isEmpty {
+            // Content export takes the same checked gate as a link, and
+            // copies the server copy, not a stale local one.
+            PostSharing.ifPublic(post, app: app) { server in
+                guard let text = server.text, !text.isEmpty else { return }
                 UIPasteboard.general.string = text
                 HapticEngine.shared.play(.success)
                 app.navigation.flash("Text copied", symbol: "doc.on.doc")
             }
         case "send-message":
-            // No "attach post to DM" endpoint yet: copy the link and open a new message.
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            if app.messaging.capabilities.send {
-                app.navigation.push(.messages(.new))
-                app.navigation.flash("Link copied — paste it into your message", symbol: "paperplane")
-            } else {
-                app.navigation.flash("Link copied", symbol: "link")
-            }
+            // The shared sheet is the real send path (people, In-Mail,
+            // copy) and it checks the audience first; no link is copied
+            // into a draft on trust.
+            PostSharing.presentSheet(postID: post.id, known: post, app: app)
         case "save":
             hooks.onSave()
         case "save-collection":

@@ -1198,6 +1198,7 @@ struct PostCommentsView: View {
     @State private var translating: String?
     @State private var dropTargeted = false
     @State private var menuComment: SocialComment?
+    @State private var shareItem: ShareSheetItem?
     @State private var assistantDraft: MascotAssistantDraft?
     @State private var assistantHandled: Set<String> = []
     @State private var assistantBrain = MascotBrain()
@@ -1305,6 +1306,7 @@ struct PostCommentsView: View {
             }
         }
         .modulaCanvas()
+        .modulaShareSheet(item: $shareItem)
         // Never presented at zero capacity; the 1 is only the dismissed
         // modifier's placeholder count, not an item anyone can pick.
         .photosPicker(isPresented: Binding(get: { showsPhotoPicker && store?.mediaPickerMaxSelectionCount != nil }, set: { showsPhotoPicker = $0 }), selection: $photoSelection, maxSelectionCount: store?.mediaPickerMaxSelectionCount ?? 1, matching: .any(of: [.images, .videos]))
@@ -2091,12 +2093,12 @@ struct PostCommentsView: View {
                     }
                 }
                 if !comment.media.isEmpty {
-                    CommentMediaContent(media: comment.media) { option in
+                    CommentMediaContent(media: comment.media, postID: postID) { option in
                         Task { await store.vote(comment, option: option) }
                     }
                 }
                 if let url = ModulaLinkDetector.firstWebURL(in: ModulaRichText.redactingHiddenContent(in: comment.text)), comment.media.isEmpty {
-                    ModulaRichLinkCard(url: url, compact: true)
+                    ModulaRichLinkCard(url: url, compact: true, shareGate: .post(postID))
                 }
                 if !comment.reactions.isEmpty {
                     CommentReactionChips(reactions: comment.reactions, viewerReaction: comment.viewerReaction) { type in
@@ -2200,16 +2202,20 @@ struct PostCommentsView: View {
                 HapticEngine.shared.play(.confirmation)
             } label: { Label(comment.viewerReaction == "like" ? "Unlike" : "Like", systemImage: comment.viewerReaction == "like" ? "heart.slash" : "heart") }
             Button {
-                UIPasteboard.general.string = comment.text
-                HapticEngine.shared.play(.lightImpact)
+                menuComment = nil
+                // A comment inherits its post's audience: no copy out of
+                // a followers-only or private thread.
+                PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { _ in
+                    UIPasteboard.general.string = comment.text
+                    HapticEngine.shared.play(.lightImpact)
+                }
             } label: { Label("Copy", systemImage: "doc.on.doc") }
             Button {
                 menuComment = nil
-                // Comments don't have a stable public URL yet — share the post link instead.
-                UIPasteboard.general.string = ModulaShareLink.post(postID).absoluteString
-                HapticEngine.shared.play(.lightImpact)
-                app.navigation.flash("Post link copied", symbol: "link")
-            } label: { Label("Copy post link", systemImage: "link") }
+                // Comments have no stable public address, so the post is
+                // the shareable thing — through the one checked sheet.
+                explainShare()
+            } label: { Label("Share post", systemImage: "square.and.arrow.up") }
             if !comment.text.isEmpty {
                 Button { menuComment = nil; translating = comment.text } label: { Label("Translate", systemImage: "translate") }
             }
@@ -2593,7 +2599,10 @@ struct PostCommentsView: View {
         case "contact": showsContactPicker = true
         case "event": showsEventSheet = true
         case "audio": showsAudioImporter = true
-        case "quote": insertIntoDraft("🔁 " + ModulaShareLink.post(postID).absoluteString)
+        case "quote":
+            PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { server in
+                insertIntoDraft("🔁 " + server.shareURL.absoluteString)
+            }
         case "link": insertIntoDraft("[link](https://)")
         case "code": insertIntoDraft("```\n\n```")
         case "poll": showsPollCreator = true
@@ -2626,11 +2635,17 @@ struct PostCommentsView: View {
         if isSheet { onClose?() }
     }
 
+    private func explainShare() {
+        shareItem = ShareSheetItem(.post(id: postID, authorName: nil, excerpt: nil, hasMedia: false))
+    }
+
     private func handleCommentAction(_ action: ModulaContextAction, comment: SocialComment, store: PostCommentsStore) {
         switch action.id {
         case "copy":
-            UIPasteboard.general.string = comment.text
-            HapticEngine.shared.play(.lightImpact)
+            PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { _ in
+                UIPasteboard.general.string = comment.text
+                HapticEngine.shared.play(.lightImpact)
+            }
         case "delete":
             Task { await store.delete(comment) }
         case "mute-author":
