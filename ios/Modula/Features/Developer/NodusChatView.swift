@@ -35,6 +35,10 @@ struct NodusChatView: View {
     @FocusState private var composerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingConversations = false
+    /// Developer evaluation export, resolved in the task below: reading
+    /// the lazy store in the toolbar would construct it (synchronous
+    /// file work) during body evaluation.
+    @State private var evaluationExportURL: URL?
     @State private var showingKnowledge = false
     @State private var showingRename = false
     @State private var confirmingSearchEnable = false
@@ -187,10 +191,12 @@ struct NodusChatView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 ModulaHeaderActionGroup {
                     if presentation.showsDeveloperDiagnostics {
-                        ShareLink(item: app.nodusEvaluationStore.exportURL) {
-                            Image(systemName: "square.and.arrow.up")
+                        if let evaluationExportURL {
+                            ShareLink(item: evaluationExportURL) {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            .accessibilityLabel("Export Nodus evaluations")
                         }
-                        .accessibilityLabel("Export Nodus evaluations")
                     } else {
                         ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
                     }
@@ -212,6 +218,9 @@ struct NodusChatView: View {
             }
         }
         .task {
+            if presentation.showsDeveloperDiagnostics {
+                evaluationExportURL = app.nodusEvaluationStore.exportURL
+            }
             pathMonitor.start()
             await model.configure(using: app)
             if genesisStore == nil, let accountID = app.auth.account?.accountId {
