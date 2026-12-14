@@ -271,6 +271,12 @@ struct ChatMediaAttempt: Sendable {
 struct E2EEMediaPayload: Codable, Equatable, Sendable {
     struct Item: Codable, Equatable, Sendable {
         var attachmentID: String
+        /// Wire compatibility only, never fetched: a URL inside the
+        /// sender ciphertext is sender-chosen, and following it would
+        /// hand that host the recipient address and timing in an
+        /// encrypted chat (PR 751 review blocker). The blob is fetched
+        /// by id from the configured origin, or not at all. This build
+        /// sends nil here.
         var url: String?
         var fileKey: String // base64, 32 bytes
         var kind: String
@@ -313,6 +319,10 @@ struct E2EEMediaPayload: Codable, Equatable, Sendable {
 
     static let marker = E2EEVoicePayload.marker
     static let maxItems = 4
+    /// The largest attachment any chat policy admits. A descriptor
+    /// declaring more is not a media message this build sent or can
+    /// fetch; the real byte count is cross-checked after decryption.
+    static let maxDeclaredBytes = 100 * 1_024 * 1_024
 
     func encodedText() -> String {
         let encoder = JSONEncoder()
@@ -323,9 +333,11 @@ struct E2EEMediaPayload: Codable, Equatable, Sendable {
     }
 
     /// Strict: a payload that does not parse, carries no items or too
-    /// many, names a kind chat does not render, or carries a key that
-    /// is not 32 bytes is not a media message at all. Nothing partial
-    /// is rendered from it.
+    /// many, names a blob id that is not a server UUID, a kind chat
+    /// does not render or one its mime type does not stage as, an
+    /// implausible declared size, or a key that is not 32 bytes is not
+    /// a media message at all. Nothing partial is rendered from it,
+    /// and the sender-supplied url is never carried into the thread.
     static func decode(from text: String?) -> E2EEMediaPayload? {
         guard let text, text.hasPrefix(marker) else { return nil }
         let json = String(text.dropFirst(marker.count))
@@ -333,11 +345,12 @@ struct E2EEMediaPayload: Codable, Equatable, Sendable {
               let payload = try? JSONDecoder().decode(E2EEMediaPayload.self, from: data),
               (1...maxItems).contains(payload.items.count),
               payload.items.allSatisfy({ item in
-                  !item.attachmentID.isEmpty
-                      && MessageAttachmentKind(rawValue: item.kind) != nil
-                      && MessageAttachmentKind(rawValue: item.kind) != .unknown
+                  UUID(uuidString: item.attachmentID) != nil
+                      && MessageAttachmentKind(rawValue: item.kind).map {
+                          $0 != .unknown && ChatAttachmentPolicy.kind(mimeType: item.mimeType) == $0
+                      } ?? false
                       && Data(base64Encoded: item.fileKey)?.count == 32
-                      && item.byteSize > 0
+                      && (1...maxDeclaredBytes).contains(item.byteSize)
               }) else { return nil }
         return payload
     }
@@ -355,8 +368,7 @@ struct E2EEMediaPayload: Codable, Equatable, Sendable {
                 width: item.width, height: item.height, url: nil,
                 filename: item.filename.isEmpty ? nil : item.filename,
                 encrypted: MessageAttachment.EncryptedRef(
-                    blobID: item.attachmentID, blobURL: item.url.flatMap(URL.init(string:)),
-                    fileKey: item.fileKey
+                    blobID: item.attachmentID, fileKey: item.fileKey
                 )
             )
         }

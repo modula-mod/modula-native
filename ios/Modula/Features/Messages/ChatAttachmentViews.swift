@@ -467,8 +467,12 @@ struct ChatAttachmentStage: View {
                 cameraModes: [.photo, .video],
                 onPhotosPicked: { items in pick(items) },
                 onCameraPhoto: { image in
-                    guard let row = app.messaging.reserveChatAttachment(kind: .image, conversation: conversationID),
-                          let data = image.jpegData(compressionQuality: 0.92) else { return }
+                    guard let row = app.messaging.reserveChatAttachment(kind: .image, conversation: conversationID) else { return }
+                    guard let data = image.jpegData(compressionQuality: 0.92) else {
+                        app.messaging.removeStagedAttachment(row, conversation: conversationID)
+                        app.messaging.noteChatMediaRefusal("That photo couldn't be read.")
+                        return
+                    }
                     Task { await app.messaging.prepareChatPhoto(data: data, reservedID: row, conversation: conversationID) }
                 },
                 onCameraVideo: { url in

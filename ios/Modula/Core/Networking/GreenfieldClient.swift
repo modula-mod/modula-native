@@ -1194,8 +1194,12 @@ actor GreenfieldClient {
         var request = try await mediaRequest(for: url)
         if let allowsCellularAccess { request.allowsCellularAccess = allowsCellularAccess }
         let (data, response) = try await transport.data(for: request)
-        guard let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        // A blocked or revoked attachment is a refusal, not a broken
+        // response: callers can say it is unavailable rather than
+        // inviting a retry that will never work.
+        if http.statusCode == 403 { throw APIError.rejected(403, "FORBIDDEN") }
+        guard (200...299).contains(http.statusCode),
               data.count <= maximumBytes else { throw APIError.invalidResponse }
         return data
     }
@@ -1203,7 +1207,15 @@ actor GreenfieldClient {
     func downloadMedia(from url: URL) async throws -> URL {
         let request = try await mediaRequest(for: url)
         let (temporaryURL, response) = try await transport.download(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+        guard let http = response as? HTTPURLResponse else {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw APIError.invalidResponse
+        }
+        if http.statusCode == 403 {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw APIError.rejected(403, "FORBIDDEN")
+        }
+        guard (200...299).contains(http.statusCode) else {
             try? FileManager.default.removeItem(at: temporaryURL)
             throw APIError.invalidResponse
         }

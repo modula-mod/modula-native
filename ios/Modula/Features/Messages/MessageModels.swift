@@ -814,8 +814,10 @@ struct MessageAttachment: Hashable, Sendable, Identifiable {
     var encrypted: EncryptedRef? = nil
 
     struct EncryptedRef: Hashable, Sendable {
+        /// The server blob UUID, and nothing else to fetch by: no
+        /// sender-chosen URL is kept, so no caller can be talked into
+        /// fetching an external host (PR 751 review blocker).
         var blobID: String
-        var blobURL: URL?
         var fileKey: String // base64, from inside the ratchet envelope
     }
 

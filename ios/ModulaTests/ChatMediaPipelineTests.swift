@@ -9,6 +9,9 @@ import XCTest
 @MainActor
 final class ChatMediaPipelineTests: XCTestCase {
 
+    /// A server-shaped blob id: descriptors are held to UUIDs.
+    private let blobID = "123E4567-E89B-12D3-A456-426614174000"
+
     private func decode(_ raw: String) throws -> JSONValue {
         try JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8))
     }
@@ -268,7 +271,7 @@ final class ChatMediaPipelineTests: XCTestCase {
         let payload = E2EEMediaPayload(
             caption: "the lake",
             items: [.init(
-                attachmentID: "blob-1", url: nil, fileKey: key.base64EncodedString(),
+                attachmentID: blobID, url: nil, fileKey: key.base64EncodedString(),
                 kind: "image", mimeType: "image/jpeg", filename: "Photo.jpg",
                 byteSize: 11, width: 100, height: 80, durationMs: nil
             )],
@@ -281,7 +284,7 @@ final class ChatMediaPipelineTests: XCTestCase {
         let attachments = decoded.messageAttachments(envelopeID: "env-1")
         XCTAssertEqual(attachments.count, 1)
         XCTAssertNil(attachments[0].url, "nothing is fetched by the merge")
-        XCTAssertEqual(attachments[0].encrypted?.blobID, "blob-1")
+        XCTAssertEqual(attachments[0].encrypted?.blobID, blobID)
         XCTAssertEqual(attachments[0].filename, "Photo.jpg")
     }
 
@@ -309,7 +312,7 @@ final class ChatMediaPipelineTests: XCTestCase {
         let payload = E2EEMediaPayload(
             caption: "cap",
             items: [.init(
-                attachmentID: "blob-1", url: nil, fileKey: key.base64EncodedString(),
+                attachmentID: blobID, url: nil, fileKey: key.base64EncodedString(),
                 kind: "pdf", mimeType: "application/pdf", filename: "report.pdf",
                 byteSize: 99, width: nil, height: nil, durationMs: nil
             )]
@@ -358,7 +361,7 @@ final class ChatMediaPipelineTests: XCTestCase {
         let payload = E2EEMediaPayload(
             caption: "cap",
             items: [.init(
-                attachmentID: "blob-1", url: nil, fileKey: key.base64EncodedString(),
+                attachmentID: blobID, url: nil, fileKey: key.base64EncodedString(),
                 kind: "image", mimeType: "image/jpeg", filename: "Photo.jpg",
                 byteSize: 99, width: nil, height: nil, durationMs: nil
             )]
@@ -370,7 +373,77 @@ final class ChatMediaPipelineTests: XCTestCase {
         XCTAssertNil(oldView.url)
         XCTAssertNotEqual(oldView.fileKey, key.base64EncodedString())
         // And this build still reads the real contents.
-        XCTAssertEqual(E2EEMediaPayload.decode(from: payload.encodedText())?.items.first?.attachmentID, "blob-1")
+        XCTAssertEqual(E2EEMediaPayload.decode(from: payload.encodedText())?.items.first?.attachmentID, blobID)
+    }
+
+    func testSealedDescriptorRefusesSenderChosenURLAndBadShapes() throws {
+        let (key, _) = try E2EEFileCrypto.encrypt(Data("x".utf8))
+        func payload(id: String, url: String? = nil, kind: String = "image",
+                     mime: String = "image/jpeg", size: Int = 99) -> E2EEMediaPayload {
+            E2EEMediaPayload(caption: "", items: [.init(
+                attachmentID: id, url: url, fileKey: key.base64EncodedString(),
+                kind: kind, mimeType: mime, filename: "Photo.jpg",
+                byteSize: size, width: nil, height: nil, durationMs: nil
+            )])
+        }
+        // The crafted descriptor from the review: an id outside the
+        // server shape plus an external url is not a media message.
+        XCTAssertNil(E2EEMediaPayload.decode(from: payload(
+            id: "not/a/uuid", url: "https://tracker.example/blob").encodedText()))
+        XCTAssertNil(E2EEMediaPayload.decode(from: payload(id: "blob-1").encodedText()),
+                     "server blob ids are UUIDs")
+        XCTAssertNil(E2EEMediaPayload.decode(from: payload(
+            id: blobID, kind: "image", mime: "application/pdf").encodedText()),
+            "mime and kind must agree")
+        XCTAssertNil(E2EEMediaPayload.decode(from: payload(
+            id: blobID, kind: "document", mime: "application/x-msdownload").encodedText()))
+        XCTAssertNil(E2EEMediaPayload.decode(from: payload(
+            id: blobID, size: E2EEMediaPayload.maxDeclaredBytes + 1).encodedText()))
+        // A valid id with an external url decodes, but the url goes
+        // nowhere: the thread attachment carries no remote URL at all,
+        // only the blob id the configured origin is asked for.
+        let decoded = try XCTUnwrap(E2EEMediaPayload.decode(from: payload(
+            id: blobID, url: "https://tracker.example/blob").encodedText()))
+        let attachment = try XCTUnwrap(decoded.messageAttachments(envelopeID: "env-1").first)
+        XCTAssertNil(attachment.url)
+        XCTAssertEqual(attachment.encrypted?.blobID, blobID)
+    }
+
+    func testAccountSwitchRefusesChatMediaLandings() throws {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let previous = store.accountGeneration
+        store.resetForAccountChange()
+
+        // A download or decrypt that finishes after the purge writes
+        // nothing back, and its temporary is deleted, not moved.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-media-751-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let decrypted = dir.appendingPathComponent("photo.jpg")
+        XCTAssertFalse(try store.landChatAttachmentData(Data("plain".utf8), to: decrypted, generation: previous))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: decrypted.path))
+
+        let temporary = dir.appendingPathComponent("download.tmp")
+        try Data("plain".utf8).write(to: temporary)
+        let downloaded = dir.appendingPathComponent("file.pdf")
+        XCTAssertFalse(try store.landDownloadedChatAttachment(from: temporary, to: downloaded, generation: previous))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: downloaded.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path),
+                       "the previous account temporary is deleted, not left behind")
+
+        // Nor is a cancelled attempt, sealed keys included, restored.
+        let attempt = ChatMediaAttempt(
+            conversationID: "c1", text: "", replyTo: nil, clientMessageId: nil,
+            clientEnvelopeId: UUID().uuidString, items: []
+        )
+        XCTAssertFalse(store.landChatMediaAttempt(attempt, localID: "local-1", generation: previous))
+
+        // The current account landings still work.
+        let current = store.accountGeneration
+        XCTAssertTrue(try store.landChatAttachmentData(Data("plain".utf8), to: decrypted, generation: current))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: decrypted.path))
+        XCTAssertTrue(store.landChatMediaAttempt(attempt, localID: "local-1", generation: current))
     }
 
     func testTrayGates() throws {
