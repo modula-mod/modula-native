@@ -29,7 +29,6 @@ struct HomeView: View {
     /// back to a feed restores where you left it; a new feed opens at the top.
     @State private var scrollPosition = ScrollPosition()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.modulaHeroScope) private var heroScope
     @Environment(\.colorScheme) private var colorScheme
     /// Round 42: read once per screen life, so the divider doesn't jump while you scroll.

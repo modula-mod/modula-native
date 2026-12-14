@@ -583,7 +583,7 @@ struct ChannelDetailView: View {
                         Task { await store.retryPendingPoll(channelID: channelID) }
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.modulaPrimary)
                 .accessibilityIdentifier("channels.poll.retry")
                 Button("Keep as text") {
                     store.keepPendingPollAsText(channelID: channelID)
