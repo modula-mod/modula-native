@@ -965,6 +965,8 @@ final class ModulaFrameBox {
 /// The one post shell for every list outside Home (Discover, Search, shelves): the Home
 /// immersive card wired to the canonical PostActionController, so reactions, repost,
 /// bookmark, share, double-tap and the "…" menu behave exactly like Home.
+/// The frameless row owns its hairline and its Pinned context line: hosts add
+/// no Divider, no Pinned label and no scroll-reveal fade or scale around it.
 struct SharedFeedPostCard: View {
     let post: SocialPost
     var videoCoordinator: FeedVideoCoordinator? = nil

@@ -116,6 +116,12 @@ enum FramelessFeedPostPolicy {
     static let mediaCornerRadius: CGFloat = 16
     static let horizontalInset: CGFloat = 8
     static let topInset: CGFloat = 8
+    /// The media's own controls: a flat dark backing so white time, track
+    /// and mute stay readable on bright video, and the same small inset on
+    /// every side. No glass, no fade, no shadow, and no clearance for the
+    /// action rail the frameless feed no longer has.
+    static let mediaControlBackingOpacity = 0.58
+    static let videoProgressInset: CGFloat = 8
 
     enum Byline: Equatable { case singleLine, stacked }
 
@@ -193,7 +199,7 @@ private struct PostInnerSurfaceModifier<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         if frameless {
             if onMedia {
-                content.foregroundStyle(.white).background(Color.black.opacity(0.58), in: shape)
+                content.foregroundStyle(.white).background(Color.black.opacity(FramelessFeedPostPolicy.mediaControlBackingOpacity), in: shape)
             } else {
                 content.overlay {
                     shape.stroke(Color.primary.opacity(contrast == .increased ? 0.4 : 0.14), lineWidth: 1)
@@ -2339,7 +2345,7 @@ struct ImmersiveMusicPlayer: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain)
-            .modulaPrimaryCTA(in: Circle())
+            .modulaPrimaryCTA(in: Circle(), castsShadow: !frameless)
             .disabled(playableURL == nil)
             .accessibilityLabel(audio.isPlaying ? "Pause" : "Play")
             Button(action: onExpand) {
@@ -2399,7 +2405,11 @@ extension Color {
     }
 }
 
-/// Thin progress bar + elapsed/total time for immersive video (sits left of the action rail).
+/// Thin progress bar + elapsed/total time for immersive video. Detail keeps
+/// its overlaid chrome (bottom fade, clearance left of the action rail); the
+/// frameless feed has neither, so the controls carry their own flat dark
+/// backing and run to a small inset on both sides instead of stopping short
+/// of a rail that is not there.
 /// Drag to scrub; long-press the time label to cycle 1× / 1.5× / 2×.
 struct ImmersiveVideoProgress: View {
     let controller: ModulaVideoPlaybackController
@@ -2407,6 +2417,7 @@ struct ImmersiveVideoProgress: View {
     @State private var scrubProgress: Double = 0
     @State private var rateFlash: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.modulaFramelessFeedPost) private var frameless
 
     var body: some View {
         HStack(spacing: 8) {
@@ -2429,7 +2440,7 @@ struct ImmersiveVideoProgress: View {
                 .accessibilityLabel("Playback speed \(controller.rate == 1 ? "1x" : controller.rate == 1.5 ? "1.5x" : "2x"). Long-press to change.")
             GeometryReader { geo in
                 let shown = scrubbing ? scrubProgress : controller.progress
-                Capsule().fill(.white.opacity(0.28))
+                Capsule().fill(.white.opacity(frameless ? 0.4 : 0.28))
                     .overlay(alignment: .leading) {
                         Capsule().fill(.white).frame(width: max(2, geo.size.width * shown))
                     }
@@ -2478,9 +2489,15 @@ struct ImmersiveVideoProgress: View {
             .buttonStyle(.plain)
             .accessibilityLabel(controller.isMuted ? "Unmute video" : "Mute video")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 66)
-        .padding(.bottom, 2)
+        .padding(.leading, frameless ? 10 : 14)
+        .padding(.trailing, frameless ? 4 : 66)
+        .padding(.vertical, frameless ? 2 : 0)
+        .background(
+            frameless ? Color.black.opacity(FramelessFeedPostPolicy.mediaControlBackingOpacity) : Color.clear,
+            in: Capsule()
+        )
+        .padding(.horizontal, frameless ? FramelessFeedPostPolicy.videoProgressInset : 0)
+        .padding(.bottom, frameless ? FramelessFeedPostPolicy.videoProgressInset : 2)
     }
 
     private var label: String {

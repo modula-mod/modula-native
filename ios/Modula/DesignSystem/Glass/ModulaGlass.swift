@@ -477,6 +477,8 @@ extension ButtonStyle where Self == ModulaSecondaryButtonStyle {
 /// inverted foreground. Disabled = neutral outline (never washed-out, never accent).
 private struct ModulaPrimaryCTAModifier<S: Shape>: ViewModifier {
     let shape: S
+    /// Frameless surfaces pass false: the fill alone, no drop shadow.
+    var castsShadow = true
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -492,7 +494,7 @@ private struct ModulaPrimaryCTAModifier<S: Shape>: ViewModifier {
                 .foregroundStyle(Color.modulaOnPrimary)
                 .tint(Color.modulaOnPrimary)
                 .background(shape.fill(Color.modulaPrimaryFill))
-                .shadow(color: .black.opacity(0.12), radius: GeneratedDesignContract.Elevation.medium.radius, y: GeneratedDesignContract.Elevation.medium.y)
+                .shadow(color: castsShadow ? .black.opacity(0.12) : .clear, radius: GeneratedDesignContract.Elevation.medium.radius, y: GeneratedDesignContract.Elevation.medium.y)
         }
     }
 }
@@ -500,7 +502,7 @@ private struct ModulaPrimaryCTAModifier<S: Shape>: ViewModifier {
 extension View {
     /// The one filled primary CTA (black / white). Replaces the retired accent CTA.
     func modulaPrimaryCTA() -> some View { modifier(ModulaPrimaryCTAModifier(shape: Capsule())) }
-    func modulaPrimaryCTA<S: Shape>(in shape: S) -> some View { modifier(ModulaPrimaryCTAModifier(shape: shape)) }
+    func modulaPrimaryCTA<S: Shape>(in shape: S, castsShadow: Bool = true) -> some View { modifier(ModulaPrimaryCTAModifier(shape: shape, castsShadow: castsShadow)) }
 }
 
 

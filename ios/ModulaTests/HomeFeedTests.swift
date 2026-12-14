@@ -545,4 +545,14 @@ final class FramelessFeedPostPolicyTests: XCTestCase {
         XCTAssertNil(FramelessFeedPostPolicy.audienceLabel(.public))
         XCTAssertNil(FramelessFeedPostPolicy.audienceLabel(.unknown))
     }
+
+    func testVideoProgressHasBackingAndNoRailClearance() {
+        // No bottom fade in the feed, so the white time, track and mute need
+        // a backing dark enough to read on bright video; and no action rail,
+        // so the scrubber keeps only the small media inset, never the 66 pt
+        // the detail rail still reserves.
+        XCTAssertGreaterThanOrEqual(FramelessFeedPostPolicy.mediaControlBackingOpacity, 0.5)
+        XCTAssertEqual(FramelessFeedPostPolicy.videoProgressInset, 8)
+        XCTAssertLessThan(FramelessFeedPostPolicy.videoProgressInset, 66)
+    }
 }

@@ -504,7 +504,6 @@ struct CommunityHomeRedesignView: View {
             LazyVStack(spacing: 12) {
                 ForEach(feedPosts) { post in
                     SharedFeedPostCard(post: post.asSocialPost(), identifierPrefix: "community.home")
-                    Divider()
                     if post.id == feedPosts.last?.id, app.discover.posts.nextCursor != nil {
                         ProgressView().task { await app.discover.loadMore(.posts) }
                     }
