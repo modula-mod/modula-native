@@ -445,21 +445,17 @@ final class ExpandableTabBarTests: XCTestCase {
 
     // MARK: Accessories blurred region (2026-12-13)
 
-    func testAccessoriesRegionIsContentSizedNeverFullScreen() {
-        // A compact page keeps its own height: no screen fraction, so
-        // no dead air for a flexible frame to centre it in (the old
-        // card's 60% maxHeight always took the full 60%).
-        XCTAssertEqual(
-            AccessoriesRegionLayout.visibleContentHeight(
-                measured: 300, containerHeight: 800, bottomClearance: 74), 300)
+    func testAccessoriesRegionIsNeverFullScreen() {
         // Accessibility type scrolls inside the blur instead: the cap
         // leaves the fade and a strip of sharp app above the content.
         let cap = AccessoriesRegionLayout.contentCap(containerHeight: 800, bottomClearance: 74)
         XCTAssertEqual(cap, 800 - 74 - AccessoriesRegionLayout.fadeHeight
                        - AccessoriesRegionLayout.minimumSharpApp)
         XCTAssertEqual(
-            AccessoriesRegionLayout.visibleContentHeight(
-                measured: 2000, containerHeight: 800, bottomClearance: 74), cap)
+            AccessoriesRegionLayout.stableContentHeight(
+                pages: [.init(itemCount: 40)], contextCount: 3, typeSize: .large,
+                compactHeight: false, containerHeight: 800, bottomClearance: 74), cap,
+            "A page longer than the region scrolls; the region never grows past the cap")
         XCTAssertLessThan(
             AccessoriesRegionLayout.regionHeight(
                 contentHeight: cap, bottomClearance: 74, bottomInset: 34),
@@ -475,6 +471,197 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(stops.last?.location, 1)
     }
 
+    func testAccessoriesOneStableHeightAcrossTabs() {
+        // Andrei's video, as pages: Modules with a known catalogue
+        // (Product Hub, the installed count, Up to date -- a detail
+        // line in both rows -- and the installed rail), Quick with a
+        // draft (two prominent, Saved, Drafts with its count), Tools
+        // (three plain tiles). The current tab is not an input, so
+        // the order the pages arrive in cannot change the height.
+        let modules = AccessoriesRegionLayout.Page(
+            itemCount: 3, detailedItemIndices: [1, 2], includesInstalledRail: true)
+        let quick = AccessoriesRegionLayout.Page(
+            itemCount: 4, leadingProminentCount: 2, detailedItemIndices: [3])
+        let tools = AccessoriesRegionLayout.Page(itemCount: 3)
+        func height(_ pages: [AccessoriesRegionLayout.Page],
+                    typeSize: DynamicTypeSize = .large, compact: Bool = false,
+                    container: CGFloat = 800) -> CGFloat {
+            AccessoriesRegionLayout.stableContentHeight(
+                pages: pages, contextCount: pages.count, typeSize: typeSize,
+                compactHeight: compact, containerHeight: container, bottomClearance: 74)
+        }
+        let stable = height([modules, quick, tools])
+        XCTAssertEqual(height([quick, tools, modules]), stable)
+        XCTAssertEqual(height([tools, modules, quick]), stable)
+        // Literal points, not the code agreeing with itself. A
+        // detailed ordinary tile at default type is 12 padding + 38
+        // chip + 8 + 21 callout + 1 + 16 caption + 12 = 108, so
+        // Modules is 108 + 108 + 87 rail (52 + 5 + 14 name + 16) +
+        // 24 spacing = 327, and the region is 8 + 44 header + 12 +
+        // 327 + 8 = 399. The estimate that ignored the detail lines
+        // said 303 and 375, and the rail's name sat under the bottom
+        // fade at rest in uncapped portrait.
+        XCTAssertEqual(AccessoriesRegionLayout.pageHeight(modules, typeSize: .large), 327)
+        XCTAssertEqual(AccessoriesRegionLayout.pageHeight(quick, typeSize: .large), 228,
+                       "108 prominent row + 12 + 108 for the Drafts detail row")
+        XCTAssertEqual(AccessoriesRegionLayout.pageHeight(tools, typeSize: .large), 204)
+        XCTAssertEqual(stable, 399)
+        XCTAssertLessThan(stable, AccessoriesRegionLayout.contentCap(
+            containerHeight: 800, bottomClearance: 74),
+            "Content that fits under the cap fits at rest, no scroll")
+        XCTAssertGreaterThan(AccessoriesRegionLayout.pageHeight(modules, typeSize: .large),
+                             AccessoriesRegionLayout.pageHeight(quick, typeSize: .large))
+        XCTAssertGreaterThan(AccessoriesRegionLayout.pageHeight(quick, typeSize: .large),
+                             AccessoriesRegionLayout.pageHeight(tools, typeSize: .large))
+        // Without the rail, Quick is tallest and the region is shorter:
+        // the height follows the enabled pages, never a fixed detent.
+        let noRail = height([.init(itemCount: 3), quick, tools])
+        XCTAssertLessThan(noRail, stable)
+        XCTAssertEqual(noRail, 300, "8 + 44 + 12 + 228 Quick + 8")
+        // Larger type gets a taller region until the cap, then scrolls.
+        XCTAssertGreaterThan(height([modules, quick, tools], typeSize: .xxxLarge), stable)
+        XCTAssertEqual(height([modules, quick, tools], typeSize: .accessibility3),
+                       AccessoriesRegionLayout.contentCap(containerHeight: 800,
+                                                          bottomClearance: 74),
+                       "Accessibility sizes cap and scroll inside the one height")
+        // Landscape: capped, sharp app kept, and the header stays a row
+        // so the capped region still has room to scroll under it.
+        let landscape = height([modules, quick, tools], typeSize: .accessibility3,
+                               compact: true, container: 380)
+        XCTAssertEqual(landscape, AccessoriesRegionLayout.contentCap(
+            containerHeight: 380, bottomClearance: 74))
+        XCTAssertLessThan(
+            AccessoriesRegionLayout.headerHeight(contextCount: 3,
+                                                 typeSize: .accessibility3,
+                                                 compactHeight: true),
+            AccessoriesRegionLayout.headerHeight(contextCount: 3,
+                                                 typeSize: .accessibility3,
+                                                 compactHeight: false))
+        XCTAssertGreaterThan(landscape
+                             - AccessoriesRegionLayout.headerHeight(
+                                contextCount: 3, typeSize: .accessibility3,
+                                compactHeight: true), 80,
+                             "A pinned landscape header still leaves a scroll")
+        // One enabled context is its own tallest page.
+        XCTAssertEqual(height([tools]), 276, "8 + 44 + 12 + 204 Tools + 8")
+    }
+
+    func testAccessoriesDetailLinesCountAtEveryTypeSize() {
+        // The detailed ordinary tile as drawn at every Dynamic Type
+        // size (12 + 38 + 8 + title + 1 + caption + 12; two title
+        // lines at accessibility sizes), and the plain tile's 96 pt
+        // floor holding until the text itself passes it.
+        let detailed: [(DynamicTypeSize, CGFloat)] = [
+            (.xSmall, 102), (.small, 103), (.medium, 104), (.large, 108),
+            (.xLarge, 113), (.xxLarge, 117), (.xxxLarge, 122),
+            (.accessibility1, 163), (.accessibility2, 181),
+            (.accessibility3, 202), (.accessibility4, 219), (.accessibility5, 242),
+        ]
+        for (size, points) in detailed {
+            XCTAssertEqual(AccessoriesRegionLayout.tileHeight(
+                prominent: false, includesDetail: true, typeSize: size), points,
+                "Detailed tile at \(size)")
+            XCTAssertGreaterThan(points, AccessoriesRegionLayout.tileHeight(
+                prominent: false, typeSize: size),
+                "A detail line is never free at \(size)")
+        }
+        XCTAssertEqual(AccessoriesRegionLayout.tileHeight(
+            prominent: false, typeSize: .large), 96, "Plain tile keeps its minimum")
+        XCTAssertEqual(AccessoriesRegionLayout.tileHeight(
+            prominent: true, typeSize: .large), 108, "Prominent tile keeps its minimum")
+        XCTAssertEqual(AccessoriesRegionLayout.tileHeight(
+            prominent: false, typeSize: .xxxLarge), 98,
+            "70 of chrome + a 28 pt callout line passes the minimum")
+        // Andrei's Modules page, rail name included, at the sizes the
+        // old estimate was short: every one fits uncapped portrait
+        // (cap 590 for an 800 pt container) and must fit at rest.
+        let modules = AccessoriesRegionLayout.Page(
+            itemCount: 3, detailedItemIndices: [1, 2], includesInstalledRail: true)
+        let pages: [(DynamicTypeSize, CGFloat, CGFloat)] = [
+            (.large, 327, 399), (.xLarge, 342, 414),
+            (.xxLarge, 352, 424), (.xxxLarge, 364, 436),
+        ]
+        for (size, page, stable) in pages {
+            XCTAssertEqual(AccessoriesRegionLayout.pageHeight(modules, typeSize: size), page,
+                           "Modules with details at \(size)")
+            XCTAssertEqual(AccessoriesRegionLayout.stableContentHeight(
+                pages: [modules], contextCount: 3, typeSize: size, compactHeight: false,
+                containerHeight: 800, bottomClearance: 74), stable,
+                "One stable height at \(size), under the 590 cap")
+        }
+        // A detail on either tile makes its whole row that tall, and
+        // an index past the items changes nothing.
+        XCTAssertEqual(AccessoriesRegionLayout.pageHeight(
+            .init(itemCount: 2, detailedItemIndices: [0]), typeSize: .large), 108)
+        XCTAssertEqual(AccessoriesRegionLayout.pageHeight(
+            .init(itemCount: 2, detailedItemIndices: [1]), typeSize: .large), 108)
+        XCTAssertEqual(AccessoriesRegionLayout.pageHeight(
+            .init(itemCount: 2, detailedItemIndices: [7]), typeSize: .large), 96)
+    }
+
+    func testAccessoriesFrozenPagesBelongToOneOpen() {
+        // The quick-reopen fault: the panel stays mounted for its
+        // 700 ms close, a tile collapses and navigates, and the host
+        // replaces the snapshot under the same identity. Pages are
+        // tagged with the open's generation, so the previous open
+        // can never size the new one.
+        let firstOpen = [AccessoriesRegionLayout.Page(itemCount: 3)]
+        let frozen = AccessoriesRegionLayout.freeze(generation: 1, live: firstOpen)
+        let landedMidOpen = [AccessoriesRegionLayout.Page(
+            itemCount: 3, detailedItemIndices: [1, 2], includesInstalledRail: true)]
+        XCTAssertEqual(AccessoriesRegionLayout.pages(
+            frozen: frozen, generation: 1, live: landedMidOpen), firstOpen,
+            "Data landing mid-open scrolls; it never moves the header")
+        let reopenedElsewhere = [
+            AccessoriesRegionLayout.Page(itemCount: 4, leadingProminentCount: 2,
+                                         detailedItemIndices: [3]),
+            AccessoriesRegionLayout.Page(itemCount: 3),
+        ]
+        XCTAssertEqual(AccessoriesRegionLayout.pages(
+            frozen: frozen, generation: 2, live: reopenedElsewhere), reopenedElsewhere,
+            "A quick reopen is sized by its own route and contexts, "
+            + "even before the panel refreezes")
+        let refrozen = AccessoriesRegionLayout.freeze(
+            generation: 2, live: reopenedElsewhere)
+        XCTAssertEqual(AccessoriesRegionLayout.pages(
+            frozen: refrozen, generation: 2, live: firstOpen), reopenedElsewhere,
+            "The new open is then frozen in its own right")
+        XCTAssertEqual(AccessoriesRegionLayout.pages(
+            frozen: nil, generation: 1, live: firstOpen), firstOpen,
+            "Nothing frozen yet reads the live pages")
+    }
+
+    func testPanelEdgeFadesShowOnlyWhereContentIsHidden() {
+        // A little blur, and only at an edge that still hides rows: the
+        // first and last rows rest fully readable, with no added inset.
+        XCTAssertEqual(FullBodyPanelEdgeFadeMetrics.height, 28)
+        XCTAssertFalse(FullBodyPanelEdgeFadeMetrics.showsTop(
+            contentOffsetY: 0, contentInsetTop: 0))
+        XCTAssertFalse(FullBodyPanelEdgeFadeMetrics.showsTop(
+            contentOffsetY: -59, contentInsetTop: 59),
+            "Resting under a safe-area inset is still the top")
+        XCTAssertTrue(FullBodyPanelEdgeFadeMetrics.showsTop(
+            contentOffsetY: 40, contentInsetTop: 0))
+        // Content longer than the frame: the bottom fade shows at rest
+        // (the sidebar's Builder row dissolves instead of clipping)
+        // and leaves at the end, bottom inset included.
+        XCTAssertTrue(FullBodyPanelEdgeFadeMetrics.showsBottom(
+            contentOffsetY: 0, containerHeight: 500,
+            contentHeight: 800, contentInsetBottom: 24))
+        XCTAssertFalse(FullBodyPanelEdgeFadeMetrics.showsBottom(
+            contentOffsetY: 324, containerHeight: 500,
+            contentHeight: 800, contentInsetBottom: 24))
+        XCTAssertFalse(FullBodyPanelEdgeFadeMetrics.showsBottom(
+            contentOffsetY: 0, containerHeight: 500,
+            contentHeight: 300, contentInsetBottom: 0),
+            "A list that fits is never washed")
+        // The shared ramp the fade masks with: full frost at the edge,
+        // nothing where it meets the rows, so there is no band or seam.
+        let stops = ModulaEdgeBlurRamp.materialStops()
+        XCTAssertEqual(stops.first?.opacity, 1)
+        XCTAssertEqual(stops.last?.opacity, 0)
+        XCTAssertEqual(stops.last?.location, 1)
+    }
     func testAccessoriesPagingHonoursEnabledContextsAndOrder() {
         XCTAssertEqual(AccessoriesRegionLayout.selected(.quick, in: [.quick, .modules]), .quick)
         XCTAssertEqual(AccessoriesRegionLayout.selected(nil, in: [.quick, .modules]), .quick,

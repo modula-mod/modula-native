@@ -193,3 +193,131 @@ private struct ModulaCustomScrollEdgeModifier: ViewModifier {
         }
     }
 }
+
+// MARK: - Full-body panel edge fades
+
+/// Pure metrics for the little progressive blur at a full-body panel's
+/// scroll edges (Andrei, 2026-12-13, on the sidebar: "it could have a
+/// little bit of progressive blur top-bottom").
+///
+/// A fade shows only while content is actually hidden beyond that edge.
+/// At the top there is nothing above the first row to dissolve, and at
+/// the bottom the last row must rest fully readable -- so no inset is
+/// added, no content is lost, and a list that fits is never washed.
+enum FullBodyPanelEdgeFadeMetrics {
+    /// A little, on purpose: long enough for a row to melt into the
+    /// frost instead of hard-clipping behind the fixed header or
+    /// footer, short enough that it never reads as a band.
+    static let height: CGFloat = 28
+
+    static func showsTop(contentOffsetY: CGFloat, contentInsetTop: CGFloat) -> Bool {
+        contentOffsetY + contentInsetTop > 1
+    }
+
+    static func showsBottom(contentOffsetY: CGFloat, containerHeight: CGFloat,
+                            contentHeight: CGFloat, contentInsetBottom: CGFloat) -> Bool {
+        contentOffsetY + containerHeight < contentHeight + contentInsetBottom - 2
+    }
+}
+
+/// One edge of that fade. The material is the panel's own
+/// `FullBodyPanelBackdrop` -- system material by Glass Intensity with
+/// the exact-theme canvas wash (Light, Paper, Standard, Dim, OLED,
+/// Midnight, Forest and Plum alike), thicker under increased contrast,
+/// opaque exact-theme canvas under Reduce Transparency -- masked by
+/// the shared `ModulaEdgeBlurRamp`, the same construction the
+/// Accessories region melts its top with. Never `ModulaEdgeBlur` over
+/// frost: that settles to near-opaque canvas, which over a frosted
+/// panel is a visible slab, worst on OLED and Paper.
+struct FullBodyPanelEdgeFade: View {
+    let edge: VerticalEdge
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+
+    var body: some View {
+        let accessibility = ModulaGlassAccessibility.resolve(
+            systemReduceTransparency: systemReduceTransparency,
+            systemContrast: systemContrast,
+            inApp: inAppContrastTransparency)
+        let stops = ModulaEdgeBlurRamp.materialStops()
+        FullBodyPanelBackdrop(reduceTransparency: accessibility.opaque)
+            .frame(height: FullBodyPanelEdgeFadeMetrics.height)
+            .mask {
+                LinearGradient(
+                    stops: stops.map { Gradient.Stop(color: .black.opacity($0.opacity), location: $0.location) },
+                    startPoint: edge == .top ? .top : .bottom,
+                    endPoint: edge == .top ? .bottom : .top)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct FullBodyPanelEdgeFadesModifier: ViewModifier {
+    let edges: Edge.Set
+    let enabled: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = Shown()
+
+    private struct Shown: Equatable {
+        var top = false
+        var bottom = false
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                // This scroll view draws its own theme-matched fade, so
+                // the untintable iOS 26 system soft edge is hidden on
+                // those edges rather than blurring the same rows twice.
+                .modulaCustomScrollEdge(edges)
+                .onScrollGeometryChange(for: Shown.self) { geometry in
+                    Shown(
+                        top: FullBodyPanelEdgeFadeMetrics.showsTop(
+                            contentOffsetY: geometry.contentOffset.y,
+                            contentInsetTop: geometry.contentInsets.top),
+                        bottom: FullBodyPanelEdgeFadeMetrics.showsBottom(
+                            contentOffsetY: geometry.contentOffset.y,
+                            containerHeight: geometry.containerSize.height,
+                            contentHeight: geometry.contentSize.height,
+                            contentInsetBottom: geometry.contentInsets.bottom))
+                } action: { _, value in
+                    if value != shown { shown = value }
+                }
+                .overlay(alignment: .top) {
+                    if edges.contains(.top) {
+                        FullBodyPanelEdgeFade(edge: .top).opacity(shown.top ? 1 : 0)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.18),
+                                       value: shown.top)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if edges.contains(.bottom) {
+                        FullBodyPanelEdgeFade(edge: .bottom).opacity(shown.bottom ? 1 : 0)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.18),
+                                       value: shown.bottom)
+                    }
+                }
+                // Opacity only, on the fades themselves: the scroll
+                // frame, header and footer never move.
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// A frosted full-body panel's scroll view: a little shared
+    /// progressive blur at each edge that still hides content, so rows
+    /// dissolve under the fixed header and footer instead of
+    /// hard-clipping (the sidebar's Builder row, cut in half behind
+    /// the footer in Andrei's video). `enabled: false` is the same
+    /// screen outside a panel -- pushed Search, the central Modules
+    /// sheet -- left exactly as it was.
+    func fullBodyPanelEdgeFades(_ edges: Edge.Set = [.top, .bottom],
+                                enabled: Bool = true) -> some View {
+        modifier(FullBodyPanelEdgeFadesModifier(edges: edges, enabled: enabled))
+    }
+}
