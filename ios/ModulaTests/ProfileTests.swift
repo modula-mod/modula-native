@@ -584,7 +584,7 @@ final class VideoFaults1213Tests: XCTestCase {
     func testSharePeopleRowReservesLoadedHeight() {
         // One height empty or loaded, growing with type, never shrinking.
         let sizes: [DynamicTypeSize] = [.large, .xLarge, .xxLarge, .xxxLarge, .accessibility1, .accessibility5]
-        let heights = sizes.map { ShareSheetLayout.peopleHeight(dynamicTypeSize: $0) }
+        let heights = sizes.map { ShareSheetLayout.peopleHeight($0) }
         XCTAssertEqual(heights, heights.sorted())
         XCTAssertGreaterThanOrEqual(heights[0], 58 + 6 + 32)
     }
