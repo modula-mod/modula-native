@@ -824,3 +824,144 @@ final class Finds376379387Tests: XCTestCase {
         XCTAssertNotNil(InboxPullStage.search.releaseTitle)
     }
 }
+
+
+/// Find 431: mid-stream safety policies. Pure state only; the server
+/// enforcement (PATCH while live, sendChat modes, moderator routes) is
+/// pinned in the server suite, and no simulator run is claimed here.
+final class LiveSafetyPolicyTests: XCTestCase {
+    private func stream(id: String = "live-1", title: String = "Old", mode: LiveChatMode = .slow,
+                        context: LiveViewerContext? = nil, updatedAt: Date? = nil) -> LiveStream {
+        LiveStream(id: id, host: LiveHost(actorId: "host-1", handle: "ana"), title: title,
+                   status: .live, audience: "public", scheduledFor: nil, startedAt: nil,
+                   endedAt: nil, viewerCount: 0, peakViewers: 0, chatMode: mode,
+                   recordingURL: nil, replayReelId: nil, createdAt: nil, updatedAt: updatedAt,
+                   viewerContext: context)
+    }
+
+    private func context(host: Bool = false, moderator: Bool = false,
+                         muted: Bool = false, banned: Bool = false) -> LiveViewerContext {
+        LiveViewerContext(isHost: host, isModerator: moderator, isMuted: muted, isBanned: banned)
+    }
+
+    func testPauseRemembersAndResumeRestoresTheInterruptedMode() {
+        var control = LiveControlState(stream: stream(mode: .followers))
+        XCTAssertTrue(control.confirm(stream(mode: .off)))
+        XCTAssertEqual(control.stream.chatMode, .off)
+        XCTAssertEqual(control.resumeMode, .followers,
+                       "resuming must not silently reopen a followers-only room")
+        XCTAssertTrue(control.confirm(stream(mode: .followers)))
+        XCTAssertEqual(control.resumeMode, .open, "a later pause starts from the then-current mode")
+        XCTAssertTrue(control.confirm(stream(mode: .off)))
+        XCTAssertEqual(control.resumeMode, .followers)
+    }
+
+    func testOnlyTheSameStreamsConfirmedResponseIsAdopted() {
+        var control = LiveControlState(stream: stream())
+        XCTAssertFalse(control.confirm(stream(id: "live-2", title: "Other", mode: .off)))
+        XCTAssertEqual(control.stream.title, "Old")
+        XCTAssertEqual(control.stream.chatMode, .slow)
+        XCTAssertTrue(control.confirm(stream(title: "Corrected", mode: .slow)))
+        XCTAssertEqual(control.stream.title, "Corrected")
+    }
+
+    func testViewerPollAdoptsTitleAndPauseNotOnlyTheEnd() {
+        let current = stream()
+        let fresh = stream(title: "Corrected", mode: .off)
+        XCTAssertEqual(LiveSafetyPolicy.adopted(fresh: fresh, current: current), fresh)
+        XCTAssertEqual(LiveSafetyPolicy.adopted(fresh: stream(id: "live-2"), current: current), current)
+    }
+
+    func testTitleBoundsMatchTheServer() {
+        XCTAssertNil(LiveSafetyPolicy.validatedTitle("   "))
+        XCTAssertEqual(LiveSafetyPolicy.validatedTitle("  Hello  "), "Hello")
+        XCTAssertNotNil(LiveSafetyPolicy.validatedTitle(String(repeating: "a", count: 140)))
+        XCTAssertNil(LiveSafetyPolicy.validatedTitle(String(repeating: "a", count: 141)))
+        XCTAssertEqual(LiveSafetyPolicy.modes, [.open, .slow, .followers, .off])
+    }
+
+    func testModeratorsDecodeTheServerShapeAndDropIdlessEntries() throws {
+        let raw = #"{"moderators":[{"actorId":"a1","handle":"bea","displayName":"Bea","grantedBy":"host-1"},{"handle":"ghost"},{"actorId":"","handle":"empty"}]}"#
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8))
+        XCTAssertEqual(LivePayloadDecoder.moderators(from: value),
+                       [LiveModerator(actorId: "a1", handle: "bea", displayName: "Bea")])
+        XCTAssertTrue(LivePayloadDecoder.moderators(from: nil).isEmpty)
+    }
+
+    func testViewerContextDecodesFromGetStreamAndStaysAbsentInListShape() throws {
+        // GET one stream (service getStream) carries the context;
+        // list/PATCH/go-live DTOs omit it entirely.
+        let full = #"{"id":"live-1","host":{"actorId":"host-1","handle":"ana"},"title":"T","status":"live","chatMode":"off","isHost":false,"isModerator":true,"isMuted":false,"isBanned":false}"#
+        let decoded = LivePayloadDecoder.stream(
+            from: try JSONDecoder().decode(JSONValue.self, from: Data(full.utf8)))
+        XCTAssertEqual(decoded?.viewerContext, context(moderator: true))
+        XCTAssertEqual(decoded?.isModerator, true)
+        let bare = #"{"id":"live-1","host":{"actorId":"host-1","handle":"ana"},"title":"T","status":"live","chatMode":"off"}"#
+        let listShape = LivePayloadDecoder.stream(
+            from: try JSONDecoder().decode(JSONValue.self, from: Data(bare.utf8)))
+        XCTAssertNil(listShape?.viewerContext, "absent is not an all-false role")
+        XCTAssertEqual(listShape?.isModerator, false)
+    }
+
+    func testModeratorPostsDuringPauseAndMuteOrBanStillStops() {
+        // Server sendChat order: ban, mute, then the off exemption.
+        XCTAssertFalse(LiveSafetyPolicy.canComment(stream(mode: .off, context: context())))
+        XCTAssertFalse(LiveSafetyPolicy.canComment(stream(mode: .off)), "no context, no exemption")
+        XCTAssertTrue(LiveSafetyPolicy.canComment(stream(mode: .off, context: context(moderator: true))),
+                      "the banner promise: moderators post during the pause")
+        XCTAssertTrue(LiveSafetyPolicy.canComment(stream(mode: .off, context: context(host: true, moderator: true))))
+        XCTAssertFalse(LiveSafetyPolicy.canComment(stream(mode: .off, context: context(moderator: true, muted: true))))
+        XCTAssertFalse(LiveSafetyPolicy.canComment(stream(mode: .open, context: context(muted: true))))
+        XCTAssertFalse(LiveSafetyPolicy.canComment(stream(mode: .open, context: context(moderator: true, banned: true))))
+        XCTAssertTrue(LiveSafetyPolicy.canComment(stream(mode: .open, context: context())))
+        XCTAssertTrue(LiveSafetyPolicy.canComment(stream(mode: .followers, context: context(moderator: true))))
+    }
+
+    func testOnlyHostOrModeratorModeratesAndBanRemovesIt() {
+        XCTAssertFalse(LiveSafetyPolicy.canModerate(stream(context: context())))
+        XCTAssertFalse(LiveSafetyPolicy.canModerate(stream()))
+        XCTAssertTrue(LiveSafetyPolicy.canModerate(stream(context: context(moderator: true))))
+        XCTAssertTrue(LiveSafetyPolicy.canModerate(stream(context: context(host: true, moderator: true))))
+        XCTAssertTrue(LiveSafetyPolicy.canModerate(stream(context: context(moderator: true, muted: true))),
+                      "requireHostOrMod does not check mutes")
+        XCTAssertFalse(LiveSafetyPolicy.canModerate(stream(context: context(moderator: true, banned: true))))
+    }
+
+    func testHostPollReconcilesUnknownOutcomeAndStaleResponseIsRefused() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let t1 = Date(timeIntervalSince1970: 1_015)
+        // Resume PATCH landed, its answer was lost: the 15-second
+        // poll adopts the server's open comments, no indefinite
+        // paused banner over an open room.
+        var control = LiveControlState(stream: stream(mode: .off, context: context(host: true, moderator: true), updatedAt: t0))
+        XCTAssertTrue(control.confirm(stream(title: "New", mode: .open,
+                                              context: context(host: true, moderator: true), updatedAt: t1)))
+        XCTAssertEqual(control.stream.chatMode, .open)
+        XCTAssertEqual(control.stream.title, "New")
+        // A GET that raced that PATCH (older stamp) cannot undo it.
+        XCTAssertFalse(control.confirm(stream(mode: .off, updatedAt: t0)))
+        XCTAssertEqual(control.stream.chatMode, .open)
+        // Equal stamps adopt, so reconciliation never wedges.
+        XCTAssertTrue(control.confirm(stream(mode: .slow, updatedAt: t1)))
+        XCTAssertEqual(control.stream.chatMode, .slow)
+        XCTAssertTrue(control.stream.isHost, "a context-free PATCH shape keeps the known role")
+        // Viewer adoption has the same stale guard.
+        let current = stream(mode: .off, context: context(moderator: true), updatedAt: t1)
+        XCTAssertEqual(LiveSafetyPolicy.adopted(fresh: stream(mode: .open, updatedAt: t0), current: current), current)
+    }
+
+    func testSafetyErrorCopyIsNotChatCopyAndUnknownIsUnknown() {
+        XCTAssertEqual(LiveError.chatForbidden.nonChatUserFacingMessage(),
+                       "You don't have permission to do that in this live.")
+        XCTAssertFalse(LiveError.chatForbidden.outcomeUnknown)
+        XCTAssertTrue(LiveError.underlying(.invalidResponse).outcomeUnknown)
+        XCTAssertEqual(LiveError.underlying(.invalidResponse).nonChatUserFacingMessage(),
+                       "Couldn't confirm that change. It may have taken effect.")
+    }
+
+    func testModeratorPathsEscapeBothIds() {
+        XCTAssertEqual(LiveRepository.Paths.moderators("live-1"), "/v1/live/streams/live-1/moderators")
+        XCTAssertEqual(LiveRepository.Paths.moderator("live-1", actorId: "a/b"),
+                       "/v1/live/streams/live-1/moderators/a%2Fb")
+    }
+}
