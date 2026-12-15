@@ -10,6 +10,17 @@ protocol ActivityRepository: Sendable {
     func markAllRead(mode: ActivityMode?) async throws
     func acceptRequest(event: ActivityEvent) async throws
     func declineRequest(event: ActivityEvent) async throws
+    /// Find 488 tray moves. Defaulted so test fakes keep working; the
+    /// Greenfield repository is the real implementation.
+    func dismissNotification(_ id: ActivityEventID) async throws
+    func restoreNotification(_ id: ActivityEventID) async throws
+    func snoozeNotification(_ id: ActivityEventID, hours: Int) async throws
+}
+
+extension ActivityRepository {
+    func dismissNotification(_ id: ActivityEventID) async throws {}
+    func restoreNotification(_ id: ActivityEventID) async throws {}
+    func snoozeNotification(_ id: ActivityEventID, hours: Int) async throws {}
 }
 
 /// Thrown by batched mark-read when some events could not be marked read.
@@ -212,6 +223,28 @@ actor GreenfieldActivityRepository: ActivityRepository {
             body: nil
         )
         removeFromCache(id: event.id, mode: .requests)
+    }
+
+    func dismissNotification(_ id: ActivityEventID) async throws {
+        try await trayMove(id, action: "dismiss", body: .object([:]))
+    }
+
+    func restoreNotification(_ id: ActivityEventID) async throws {
+        try await trayMove(id, action: "restore", body: .object([:]))
+    }
+
+    func snoozeNotification(_ id: ActivityEventID, hours: Int) async throws {
+        try await trayMove(id, action: "snooze", body: .object(["hours": .number(Double(hours))]))
+    }
+
+    private func trayMove(_ id: ActivityEventID, action: String, body: JSONValue) async throws {
+        let _: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/notifications/\(Self.pathEscaped(id))/\(action)",
+            body: body
+        )
+        // A cleared or snoozed row must not come back from a cached page.
+        for mode in ActivityMode.allCases { removeFromCache(id: id, mode: mode) }
     }
 
     // MARK: - Private

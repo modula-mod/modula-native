@@ -674,6 +674,7 @@ struct ActivityClusterFeed: View {
     var onLoadMore: () -> Void; var hasMore: Bool; var loadingMore: Bool
     var busyEventID: ActivityEventID? = nil
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Namespace private var rotorNamespace
     @State private var expanded: Set<String> = []
     @State private var foldedSections: Set<ActivityTimelineSection> = []
     /// Timeline (default) or grouped by notification type. Persisted; purely a client-side view of the same feed.
@@ -704,6 +705,16 @@ struct ActivityClusterFeed: View {
         }
         .modulaSurfaceAnimation(value: groupByType)
         .modulaSurfaceAnimation(value: unreadOnly)
+        // Find 490: rotors over the clusters actually on screen.
+        .modifier(ActivityRotorModifier(clusters: displayedClusters, namespace: rotorNamespace))
+    }
+
+    /// Exactly the rows the current grouping shows: a folded section
+    /// and an unloaded page contribute no rotor entries.
+    private var displayedClusters: [ActivityCluster] {
+        if unreadOnly && feedEvents.isEmpty { return [] }
+        if groupByType { return typeGroups.flatMap(\.clusters) }
+        return sections.filter { !foldedSections.contains($0.section) }.flatMap(\.clusters)
     }
 
     /// Chunking (Miller): one header per type turns a long mixed feed into a few scannable groups.
@@ -914,6 +925,7 @@ struct ActivityClusterFeed: View {
             .accessibilityHint(cluster.expandsInline ? (isOpen ? "Collapses the list" : "Shows all \(cluster.actors.count) people") : "")
         }
         .contextMenu { contextMenu(cluster) }
+        .accessibilityRotorEntry(id: cluster.id, in: rotorNamespace)
         // Sibling of the row Button, never nested in it: the row still opens
         // the lead event exactly as before, and this visible 44pt control is
         // the only route the second layer needs (no pull, no hidden gesture —
@@ -1038,6 +1050,11 @@ struct ActivityClusterFeed: View {
             Button("Snooze Like This for a Day", systemImage: "moon.zzz") { correct(cluster.lead, action: "snooze") }
             Button("Less Like This", systemImage: "tray.full") { correct(cluster.lead, action: "less_like_this") }
             Button("Always Interrupt", systemImage: "bell.badge") { correct(cluster.lead, action: "always_interrupt") }
+        }
+        if cluster.lead.kind != .followRequest {
+            Button("Snooze for a Day", systemImage: "moon.zzz") {
+                Task { await app.activity.snooze(cluster.events, mode: mode) }
+            }
         }
         Button("Remove Notification", systemImage: "trash", role: .destructive) { onDelete(cluster.events) }
         Divider()

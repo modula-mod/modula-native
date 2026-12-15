@@ -368,6 +368,7 @@
 		67A5698FD3DAF53049D07C73 /* IntelligenceExecutionKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9835AA81D7D5E62C87948FE5 /* IntelligenceExecutionKind.swift */; };
 		72C4D78F9C1D0E3C2FD3BB95 /* ActivityComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDA1C8662B298F425D5FC310 /* ActivityComponents.swift */; };
 		E79A781ECF6B4DBD88C72C5B /* ActivityRedesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD60DAFD3B7F4EEEB33301B9 /* ActivityRedesign.swift */; };
+		A40152BD4F1BC0E26679AEC3 /* NotificationTray.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F4CA3BC091436809B854C0D /* NotificationTray.swift */; };
 		7D7AABC4EB1C0A2313444D79 /* ModuleEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 435419F8D75EB3FA37353703 /* ModuleEnvironment.swift */; };
 		7F0E4764560ACE3663B3525E /* IntelligenceCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E0C1CE1DD2D90E75B3DF62 /* IntelligenceCapability.swift */; };
 		82685269B61760190FAE127E /* NodusMemoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F03524A18CE8AF15E324949F /* NodusMemoryView.swift */; };
@@ -767,6 +768,7 @@
 		N50100000000000000000005 /* MessagingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000005 /* MessagingStore.swift */; };
 		N50100000000000000000006 /* MessageContextActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000006 /* MessageContextActions.swift */; };
 		N50100000000000000000007 /* MessagesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000007 /* MessagesViews.swift */; };
+		DFAF8E43D9E1DB125C2DDEF8 /* ChatAutoScroll.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2AA4EFCD814E752829098EC /* ChatAutoScroll.swift */; };
 		89690A9149D0B10B7F464F3C /* ChatComposerStickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8B586613CD3936AD9FD1F12 /* ChatComposerStickers.swift */; };
 		4489F8B3C99E86ABE7231101 /* MolibooComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5D94A8D4442A9109EF4D0A9 /* MolibooComposer.swift */; };
 		07378936D8E649ADA30D764F /* CommunicationShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6A90A3F5C58423E9576AD00 /* CommunicationShell.swift */; };
@@ -840,6 +842,7 @@
 		45E0DF53B613B84ED554655E /* Round60Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC042F5F45E0DF53B613B84E /* Round60Tests.swift */; };
 		455CEA9CC6689501E170955A /* Round61Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B1383CD455CEA9CC6689501 /* Round61Tests.swift */; };
 		01D8C218C30C420EAA8E97A7 /* Round62Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */; };
+		013352F4198607B3551B1A55 /* TrayRotorsChatPauseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0395622B305DEED9F05FC3AB /* TrayRotorsChatPauseTests.swift */; };
 		CB1214000000000000000004 /* ComposerWritingDeskTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1214000000000000000003 /* ComposerWritingDeskTests.swift */; };
 		C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */; };
 		D51C00010000000000000001 /* DraftFamilySyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51C00010000000000000002 /* DraftFamilySyncTests.swift */; };
@@ -1449,6 +1452,7 @@
 		BC3695AE2813EB68FE1AE272 /* NodusKnowledgeModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusKnowledgeModels.swift; path = Core/Intelligence/Nodus/Knowledge/NodusKnowledgeModels.swift; sourceTree = "<group>"; };
 		BDA1C8662B298F425D5FC310 /* ActivityComponents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ActivityComponents.swift; path = Features/Activity/ActivityComponents.swift; sourceTree = "<group>"; };
 		DD60DAFD3B7F4EEEB33301B9 /* ActivityRedesign.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ActivityRedesign.swift; path = Features/Activity/ActivityRedesign.swift; sourceTree = "<group>"; };
+		5F4CA3BC091436809B854C0D /* NotificationTray.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NotificationTray.swift; path = Features/Activity/NotificationTray.swift; sourceTree = "<group>"; };
 		BEF0F5DFEB2FC30D2769C391 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		C086A4FED95A41F19B257A39 /* N1FixtureCredentials.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = N1FixtureCredentials.swift; path = Core/Authentication/N1FixtureCredentials.swift; sourceTree = "<group>"; };
 		C3C0363819593AB6B8477B79 /* Pods-Modula.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Modula.release.xcconfig"; path = "Target Support Files/Pods-Modula/Pods-Modula.release.xcconfig"; sourceTree = "<group>"; };
@@ -1744,6 +1748,7 @@
 		N40100000000000000000005 /* MessagingStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingStore.swift; path = Features/Messages/MessagingStore.swift; sourceTree = "<group>"; };
 		N40100000000000000000006 /* MessageContextActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageContextActions.swift; path = Features/Messages/MessageContextActions.swift; sourceTree = "<group>"; };
 		N40100000000000000000007 /* MessagesViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagesViews.swift; path = Features/Messages/MessagesViews.swift; sourceTree = "<group>"; };
+		D2AA4EFCD814E752829098EC /* ChatAutoScroll.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChatAutoScroll.swift; path = Features/Messages/ChatAutoScroll.swift; sourceTree = "<group>"; };
 		C8B586613CD3936AD9FD1F12 /* ChatComposerStickers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChatComposerStickers.swift; path = Features/Messages/ChatComposerStickers.swift; sourceTree = "<group>"; };
 		C5D94A8D4442A9109EF4D0A9 /* MolibooComposer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooComposer.swift; path = Features/Messages/MolibooComposer.swift; sourceTree = "<group>"; };
 		B6A90A3F5C58423E9576AD00 /* CommunicationShell.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunicationShell.swift; path = Features/Communication/CommunicationShell.swift; sourceTree = "<group>"; };
@@ -1817,6 +1822,7 @@
 		CC042F5F45E0DF53B613B84E /* Round60Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round60Tests.swift; path = Round60Tests.swift; sourceTree = "<group>"; };
 		6B1383CD455CEA9CC6689501 /* Round61Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round61Tests.swift; path = Round61Tests.swift; sourceTree = "<group>"; };
 		2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round62Tests.swift; path = Round62Tests.swift; sourceTree = "<group>"; };
+		0395622B305DEED9F05FC3AB /* TrayRotorsChatPauseTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TrayRotorsChatPauseTests.swift; path = TrayRotorsChatPauseTests.swift; sourceTree = "<group>"; };
 		CB1214000000000000000003 /* ComposerWritingDeskTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerWritingDeskTests.swift; path = ComposerWritingDeskTests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionDraftSyncTests.swift; sourceTree = "<group>"; };
 		D51C00010000000000000002 /* DraftFamilySyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DraftFamilySyncTests.swift; sourceTree = "<group>"; };
@@ -2087,6 +2093,7 @@
 				6B1383CD455CEA9CC6689501 /* Round61Tests.swift */,
 				N40100000000000000000015 /* ReelRemixModelsTests.swift */,
 				2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */,
+				0395622B305DEED9F05FC3AB /* TrayRotorsChatPauseTests.swift */,
 				CB1214000000000000000003 /* ComposerWritingDeskTests.swift */,
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
 				D51C00010000000000000002 /* DraftFamilySyncTests.swift */,
@@ -2390,6 +2397,7 @@
 				E2EE000000000000000005 /* E2EEComposer.swift */,
 				N40100000000000000000006 /* MessageContextActions.swift */,
 				N40100000000000000000007 /* MessagesViews.swift */,
+				D2AA4EFCD814E752829098EC /* ChatAutoScroll.swift */,
 				C8B586613CD3936AD9FD1F12 /* ChatComposerStickers.swift */,
 				C5D94A8D4442A9109EF4D0A9 /* MolibooComposer.swift */,
 				B6A90A3F5C58423E9576AD00 /* CommunicationShell.swift */,
@@ -2903,6 +2911,7 @@
 				BDA1C8662B298F425D5FC310 /* ActivityComponents.swift */,
 
 				DD60DAFD3B7F4EEEB33301B9 /* ActivityRedesign.swift */,
+				5F4CA3BC091436809B854C0D /* NotificationTray.swift */,
 				A5E0D5A04B04831431C46FFA /* ActivityScreen.swift */,
 				EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */,
 				F7E100000000000000000001 /* ExpandableTabBar.swift */,
@@ -3453,6 +3462,7 @@
 				455CEA9CC6689501E170955A /* Round61Tests.swift in Sources */,
 				N50100000000000000000015 /* ReelRemixModelsTests.swift in Sources */,
 				01D8C218C30C420EAA8E97A7 /* Round62Tests.swift in Sources */,
+				013352F4198607B3551B1A55 /* TrayRotorsChatPauseTests.swift in Sources */,
 				CB1214000000000000000004 /* ComposerWritingDeskTests.swift in Sources */,
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
 				D51C00010000000000000001 /* DraftFamilySyncTests.swift in Sources */,
@@ -3712,6 +3722,7 @@
 				E2EE000000000000000015 /* E2EEComposer.swift in Sources */,
 				N50100000000000000000006 /* MessageContextActions.swift in Sources */,
 				N50100000000000000000007 /* MessagesViews.swift in Sources */,
+				DFAF8E43D9E1DB125C2DDEF8 /* ChatAutoScroll.swift in Sources */,
 				89690A9149D0B10B7F464F3C /* ChatComposerStickers.swift in Sources */,
 				4489F8B3C99E86ABE7231101 /* MolibooComposer.swift in Sources */,
 				07378936D8E649ADA30D764F /* CommunicationShell.swift in Sources */,
@@ -4132,6 +4143,7 @@
 				72C4D78F9C1D0E3C2FD3BB95 /* ActivityComponents.swift in Sources */,
 
 				E79A781ECF6B4DBD88C72C5B /* ActivityRedesign.swift in Sources */,
+				A40152BD4F1BC0E26679AEC3 /* NotificationTray.swift in Sources */,
 				22CC6AB6F1DCAECE01085714 /* ActivityScreen.swift in Sources */,
 				B7E661790BD11DE3A721C204 /* ShellAccessory.swift in Sources */,
 				F7E100000000000000000002 /* ExpandableTabBar.swift in Sources */,

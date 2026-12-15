@@ -56,6 +56,8 @@ struct DiscoverSearchState: Equatable {
     var nextCursor: String?
     var loadState: DiscoverLoadState = .idle
     var lastError: String?
+    /// Find 489 recovery for exactly this request; see SearchPage.
+    var recovery: [SearchRecoveryOption]?
 
     /// True only when this state is the answer to exactly that request.
     /// The screen asks before showing rows or an empty state, so a debounced
@@ -592,6 +594,7 @@ final class DiscoverStore {
             search.results = []
             search.nextCursor = nil
             search.lastError = nil
+            search.recovery = nil
         }
         search.query = trimmed
         search.section = section
@@ -620,6 +623,7 @@ final class DiscoverStore {
             guard generation == searchGeneration else { return }
             search.results = page.results
             search.nextCursor = page.nextCursor
+            search.recovery = page.recovery
             search.loadState = .loaded
         } catch let api as APIError {
             guard generation == searchGeneration else { return }
