@@ -173,6 +173,11 @@ final class MessagingStore {
     /// Local unmute deadlines for timed mute. The server mute flag is still boolean.
     private var muteUntil: [ConversationID: Date] = MessagingDateStore.load("messages.muteUntil.v1")
     private(set) var sendingIDs: Set<MessageID> = []
+    /// Find 492: opt-in undo-send grace. Held text lives only in the
+    /// Keychain outbox on this iPhone until dispatch; an entry found
+    /// dispatching after a relaunch is uncertain, never auto-resent.
+    private(set) var graceOutbox: [ChatGraceOutboxEntry] = ChatGraceOutboxEntry.recovered(ChatGraceOutboxStore.load())
+    @ObservationIgnored private var graceTasks: [String: Task<Void, Never>] = [:]
     /// Attachments waiting in each composer (2026-12-14). In memory
     /// plus account-scoped files, never in the draft store: a draft's
     /// words survive relaunch, a staged photo honestly does not, and
@@ -740,6 +745,7 @@ final class MessagingStore {
             conversationCursor = page.nextCursor
             conversationHasMore = page.hasMore
             conversationState = .loaded
+            resumeGraceOutbox()
             await refreshUnreadSummary()
         } catch let api as APIError {
             if hasContent {
@@ -2181,6 +2187,7 @@ final class MessagingStore {
         // view's parting or debounced write under the old generation is
         // refused, whatever order SwiftUI unmounts it in.
         accountGeneration += 1
+        clearGraceOutboxForAccountChange()
         livePostIDs = []
         pinnedMessages = [:]
         scheduledByConversation = [:]
@@ -4394,5 +4401,278 @@ enum E2EEEnvelopeMerger {
             }
         }
         return Result(items: items, added: added, changed: changed, readableEnvelopeIDs: readable, newlyAppliedControlEnvelopeIDs: newlyAppliedControl)
+    }
+}
+
+
+// MARK: - Find 492: opt-in undo-send grace (real local outbox)
+
+/// Off by default. Text chats only: staged media files are in memory
+/// plus account-scoped files with their own attempt pipeline, voice has
+/// no durable local attempt, and In-Mail send is a server call with no
+/// authenticated server-held cancellation, so none of those is held
+/// here and the picker copy says so. No recall is ever pretended: once
+/// dispatch starts the entry can no longer be undone.
+enum UndoSendGrace {
+    static let key = "messages.undoSendGrace.seconds.v1"
+    static let choices = [0, 5, 10, 30]
+
+    static func seconds(_ defaults: UserDefaults = .standard) -> Int {
+        let raw = defaults.integer(forKey: key)
+        return choices.contains(raw) ? raw : 0
+    }
+
+    static func title(_ seconds: Int) -> String {
+        seconds == 0 ? "Off" : "\(seconds) seconds"
+    }
+}
+
+struct ChatGraceOutboxEntry: Codable, Identifiable, Equatable, Sendable {
+    enum State: String, Codable, Sendable { case held, dispatching, uncertain }
+
+    let id: String
+    let conversationID: ConversationID
+    let text: String
+    let replyID: String?
+    let replySenderName: String?
+    let replyBody: String?
+    let replyDeleted: Bool
+    /// The attempt identity minted when the draft changed hands. The
+    /// plain route sends it as clientMessageId, so an explicit resend
+    /// of an uncertain plain entry is the same logical message. The
+    /// encrypted text route is deliberately NOT given a reused
+    /// clientEnvelopeId: re-encrypting advances the ratchet and makes
+    /// a different payload, which the relay rightly rejects under the
+    /// same id (see E2EEService.prepareText). Uncertain entries are
+    /// therefore never auto-resent on either route.
+    let clientMessageId: String?
+    let dispatchAt: Date
+    let viewerID: String
+    let viewerHandle: String
+    let viewerName: String
+    var state: State
+
+    var attempt: ChatSendAttempt {
+        ChatSendAttempt(
+            text: text,
+            replyTo: replyID.map {
+                MessageReplyPreview(id: $0, senderName: replySenderName ?? "",
+                                    body: replyBody ?? "", deleted: replyDeleted)
+            },
+            clientMessageId: clientMessageId)
+    }
+
+    var viewer: ConversationParticipant {
+        ConversationParticipant(id: viewerID, handle: viewerHandle,
+                                displayName: viewerName, avatarURL: nil)
+    }
+
+    /// Never "Sent": a held message has not left this iPhone.
+    func label(now: Date) -> String {
+        switch state {
+        case .held:
+            let remaining = Int(dispatchAt.timeIntervalSince(now).rounded(.up))
+            return remaining > 0 ? "Sending in \(remaining)s" : "Sending now"
+        case .dispatching:
+            return "Sending"
+        case .uncertain:
+            return "A send did not finish. Check this chat before sending it again."
+        }
+    }
+
+    /// A dispatch interrupted by termination has an unknown outcome.
+    static func recovered(_ entries: [ChatGraceOutboxEntry]) -> [ChatGraceOutboxEntry] {
+        entries.map { entry in
+            guard entry.state == .dispatching else { return entry }
+            var copy = entry
+            copy.state = .uncertain
+            return copy
+        }
+    }
+
+    /// Undo restores the words without clobbering anything typed since.
+    static func restoredDraft(held: String, current: String) -> String {
+        let current = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        return current.isEmpty ? held : held + "\n" + current
+    }
+}
+
+/// Keychain, when-unlocked-this-device-only (KeychainStore), not
+/// UserDefaults: a held encrypted-chat message is plaintext until
+/// dispatch, when the existing router encrypts it or fails closed.
+enum ChatGraceOutboxStore {
+    private static let namespace = "messages.graceOutbox.v1"
+
+    static func load() -> [ChatGraceOutboxEntry] {
+        guard let data = try? KeychainStore(namespace: namespace).load(),
+              let decoded = try? JSONDecoder().decode([ChatGraceOutboxEntry].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    @discardableResult
+    static func save(_ entries: [ChatGraceOutboxEntry]) -> Bool {
+        if entries.isEmpty { return (try? KeychainStore(namespace: namespace).clear()) != nil }
+        guard let data = try? JSONEncoder().encode(entries) else { return false }
+        return (try? KeychainStore(namespace: namespace).save(data)) != nil
+    }
+}
+
+extension MessagingStore {
+    func graceEntries(for id: ConversationID) -> [ChatGraceOutboxEntry] {
+        graceOutbox.filter { $0.conversationID == id }
+    }
+
+    /// Persist first, show second: if the Keychain write fails nothing
+    /// is held and the caller puts the words back in the composer.
+    @discardableResult
+    func enqueueGrace(_ attempt: ChatSendAttempt, conversation id: ConversationID,
+                      viewer: ConversationParticipant, seconds: Int,
+                      now: Date = Date()) -> Bool {
+        guard seconds > 0, UndoSendGrace.choices.contains(seconds), !attempt.text.isEmpty else { return false }
+        let entry = ChatGraceOutboxEntry(
+            id: UUID().uuidString, conversationID: id, text: attempt.text,
+            replyID: attempt.replyTo?.id, replySenderName: attempt.replyTo?.senderName,
+            replyBody: attempt.replyTo?.body, replyDeleted: attempt.replyTo?.deleted ?? false,
+            clientMessageId: attempt.clientMessageId,
+            dispatchAt: now.addingTimeInterval(TimeInterval(seconds)),
+            viewerID: viewer.id, viewerHandle: viewer.handle, viewerName: viewer.displayName,
+            state: .held)
+        let next = graceOutbox + [entry]
+        guard ChatGraceOutboxStore.save(next) else {
+            actionError = "Could not hold that message on this iPhone, so it was not sent."
+            return false
+        }
+        graceOutbox = next
+        scheduleGrace(entry)
+        return true
+    }
+
+    /// After relaunch or an inbox load: held entries get their timers
+    /// back (due ones dispatch once the conversation is known, so the
+    /// encryption router has its remote; unknown ones stay held).
+    func resumeGraceOutbox() {
+        ChatGraceOutboxStore.save(graceOutbox)
+        for entry in graceOutbox where entry.state == .held { scheduleGrace(entry) }
+    }
+
+    private func scheduleGrace(_ entry: ChatGraceOutboxEntry) {
+        graceTasks[entry.id]?.cancel()
+        let delay = max(0, entry.dispatchAt.timeIntervalSinceNow)
+        graceTasks[entry.id] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.dispatchGrace(entry.id)
+        }
+    }
+
+    /// Only a held entry can be undone. Dispatching is already leaving
+    /// the phone and uncertain may already have arrived; neither gets
+    /// a pretend recall.
+    @discardableResult
+    func undoGrace(_ id: String) -> Bool {
+        guard let entry = graceOutbox.first(where: { $0.id == id }), entry.state == .held else { return false }
+        let next = graceOutbox.filter { $0.id != id }
+        guard ChatGraceOutboxStore.save(next) else { return false }
+        graceTasks[id]?.cancel()
+        graceTasks[id] = nil
+        graceOutbox = next
+        drafts[entry.conversationID] = ChatGraceOutboxEntry.restoredDraft(
+            held: entry.text, current: drafts[entry.conversationID] ?? "")
+        return true
+    }
+
+    func discardGrace(_ id: String) {
+        guard let entry = graceOutbox.first(where: { $0.id == id }), entry.state == .uncertain else { return }
+        let next = graceOutbox.filter { $0.id != id }
+        guard ChatGraceOutboxStore.save(next) else { return }
+        graceOutbox = next
+    }
+
+    func dispatchGrace(_ id: String, explicit: Bool = false) async {
+        guard let index = graceOutbox.firstIndex(where: { $0.id == id }) else { return }
+        let entry = graceOutbox[index]
+        guard entry.state == .held || (explicit && entry.state == .uncertain) else { return }
+        // Not loaded yet, or sending unavailable: stay held. Sending
+        // without the conversation could strip the encrypted route of
+        // its remote, and a refused send must not eat the words.
+        guard capabilities.send, conversation(id: entry.conversationID) != nil else { return }
+        var next = graceOutbox
+        next[index].state = .dispatching
+        guard ChatGraceOutboxStore.save(next) else { return }
+        graceOutbox = next
+        graceTasks[id]?.cancel()
+        graceTasks[id] = nil
+        let generation = accountGeneration
+        // The existing send path, unchanged: plain idempotency key,
+        // encrypted chats encrypt here and only here, fail closed,
+        // and a failure leaves its failed bubble with the words.
+        _ = await send(entry.attempt, conversation: entry.conversationID, viewer: entry.viewer)
+        guard isCurrentAccountGeneration(generation) else { return }
+        graceOutbox = graceOutbox.filter { $0.id != id }
+        ChatGraceOutboxStore.save(graceOutbox)
+    }
+
+    func clearGraceOutboxForAccountChange() {
+        for task in graceTasks.values { task.cancel() }
+        graceTasks = [:]
+        graceOutbox = []
+        ChatGraceOutboxStore.save([])
+    }
+}
+
+struct ChatGraceOutboxBar: View {
+    let conversationID: ConversationID
+    @Environment(AppEnvironment.self) private var app
+    @State private var now = Date()
+
+    private var entries: [ChatGraceOutboxEntry] { app.messaging.graceEntries(for: conversationID) }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(entries) { entry in
+                HStack(spacing: 12) {
+                    Text(entry.label(now: now)).font(.footnote)
+                    Spacer(minLength: 8)
+                    if entry.state == .held {
+                        Button("Undo") { app.messaging.undoGrace(entry.id) }
+                        Button("Send now") { Task { await app.messaging.dispatchGrace(entry.id, explicit: true) } }
+                    } else if entry.state == .uncertain {
+                        Button("Discard", role: .destructive) { app.messaging.discardGrace(entry.id) }
+                        Button("Send again") { Task { await app.messaging.dispatchGrace(entry.id, explicit: true) } }
+                    }
+                }
+                .font(.footnote)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+            }
+        }
+        .task(id: entries.map(\.id).joined(separator: ",")) {
+            app.messaging.resumeGraceOutbox()
+            guard !entries.isEmpty else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                now = Date()
+            }
+        }
+    }
+}
+
+struct UndoSendGracePicker: View {
+    @AppStorage(UndoSendGrace.key) private var seconds = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Undo send", selection: $seconds) {
+                ForEach(UndoSendGrace.choices, id: \.self) { choice in
+                    Text(UndoSendGrace.title(choice)).tag(choice)
+                }
+            }
+            Text("Holds text messages in chats on this iPhone for that long, labelled with the countdown, so you can undo before anything is sent. Encrypted chats stay on this iPhone until the countdown ends. Photos, files, voice notes and In-Mail are not held. Once sending starts there is no recall.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 6)
+        .accessibilityIdentifier("messages.undoSendGrace")
     }
 }

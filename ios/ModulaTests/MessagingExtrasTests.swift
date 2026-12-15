@@ -1015,3 +1015,54 @@ final class ChatGifStickerTests: XCTestCase {
                        "> q\n{{sticker:anim:party}}\nwords")
     }
 }
+
+
+/// Find 492: pure grace-outbox decisions. No Keychain, no network.
+final class UndoSendGraceTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_784_000_000)
+
+    private func entry(state: ChatGraceOutboxEntry.State = .held, in seconds: TimeInterval = 10) -> ChatGraceOutboxEntry {
+        ChatGraceOutboxEntry(
+            id: "e1", conversationID: "c1", text: "hello", replyID: "m1",
+            replySenderName: "Sam", replyBody: "hi", replyDeleted: false,
+            clientMessageId: "client-1234", dispatchAt: now.addingTimeInterval(seconds),
+            viewerID: "me", viewerHandle: "me", viewerName: "You", state: state)
+    }
+
+    func testOffByDefaultAndOnlyOfferedChoices() {
+        let suite = "UndoSendGraceTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(UndoSendGrace.seconds(defaults), 0)
+        defaults.set(10, forKey: UndoSendGrace.key)
+        XCTAssertEqual(UndoSendGrace.seconds(defaults), 10)
+        defaults.set(7, forKey: UndoSendGrace.key)
+        XCTAssertEqual(UndoSendGrace.seconds(defaults), 0)
+    }
+
+    func testHeldIsNeverCalledSent() {
+        XCTAssertEqual(entry().label(now: now), "Sending in 10s")
+        XCTAssertEqual(entry().label(now: now.addingTimeInterval(9.2)), "Sending in 1s")
+        XCTAssertEqual(entry().label(now: now.addingTimeInterval(11)), "Sending now")
+        XCTAssertFalse(entry(state: .dispatching).label(now: now).contains("Sent"))
+    }
+
+    func testInterruptedDispatchIsUncertainNotResent() {
+        let recovered = ChatGraceOutboxEntry.recovered([entry(state: .dispatching), entry()])
+        XCTAssertEqual(recovered[0].state, .uncertain)
+        XCTAssertEqual(recovered[1].state, .held)
+        XCTAssertTrue(recovered[0].label(now: now).contains("did not finish"))
+    }
+
+    func testAttemptKeepsWordsReplyAndIdempotencyKey() {
+        let attempt = entry().attempt
+        XCTAssertEqual(attempt.text, "hello")
+        XCTAssertEqual(attempt.replyTo?.id, "m1")
+        XCTAssertEqual(attempt.clientMessageId, "client-1234")
+    }
+
+    func testUndoDoesNotClobberNewDraft() {
+        XCTAssertEqual(ChatGraceOutboxEntry.restoredDraft(held: "old", current: ""), "old")
+        XCTAssertEqual(ChatGraceOutboxEntry.restoredDraft(held: "old", current: "new"), "old\nnew")
+    }
+}
