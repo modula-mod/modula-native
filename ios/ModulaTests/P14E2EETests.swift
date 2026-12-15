@@ -895,3 +895,21 @@ final class Find168SignalPolicyTests: XCTestCase {
             privacyControls: false, privacyLoaded: false, privacy: MessagingPrivacy()))
     }
 }
+
+
+/// Find 493: the safety-number section stays dormant until the
+/// two-phone proof is recorded. Pure decision, no Keychain.
+final class SafetyNumberGateTests: XCTestCase {
+    func testGateIsClosedToday() {
+        XCTAssertFalse(SafetyNumberGate.twoPhoneProofRecorded)
+        XCTAssertFalse(SafetyNumberGate.canShowHere(encryptionOn: true))
+        XCTAssertFalse(SafetyNumberGate.canShowHere(encryptionOn: false))
+    }
+
+    func testProofAloneIsNotEnough() {
+        XCTAssertFalse(SafetyNumberGate.canShow(proofRecorded: true, isDirect: false, encryptionOn: true))
+        XCTAssertFalse(SafetyNumberGate.canShow(proofRecorded: true, isDirect: true, encryptionOn: false))
+        XCTAssertFalse(SafetyNumberGate.canShow(proofRecorded: false, isDirect: true, encryptionOn: true))
+        XCTAssertTrue(SafetyNumberGate.canShow(proofRecorded: true, isDirect: true, encryptionOn: true))
+    }
+}
