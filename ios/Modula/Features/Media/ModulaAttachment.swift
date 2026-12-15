@@ -324,7 +324,10 @@ enum ModulaImagePrefetcher {
     /// Round 11 speed: how many prefetches may run at once. Fast scrolls used to queue dozens,
     /// all competing with the images actually on screen; metered links / Low Power get fewer and
     /// Data Saver on a metered link gets none (on-screen images still load).
-    nonisolated static func budget(dataSaver: Bool, expensive: Bool, lowPower: Bool) -> Int {
+    nonisolated static func budget(dataSaver: Bool, expensive: Bool, lowPower: Bool, preload: Bool = true) -> Int {
+        // Find 421: the preload switch governed video and stories but
+        // never image prefetch, so "off" still warmed the image cache.
+        if !preload { return 0 }
         if dataSaver && expensive { return 0 }
         if expensive || lowPower { return 2 }
         return 6
@@ -337,7 +340,8 @@ enum ModulaImagePrefetcher {
               ModulaRemoteImageCache.shared.image(for: cacheKey, atLeast: maximumPixelSize) == nil else { return }
         let limit = budget(dataSaver: ModulaPreferences.dataSaver,
                            expensive: NetworkConditions.shared.isExpensive,
-                           lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+                           lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                           preload: ModulaPreferences.preloadMedia)
         // Over budget: skip without marking it requested, so a later pass can still fetch it.
         guard inFlight < limit else { return }
         requested.insert(cacheKey)

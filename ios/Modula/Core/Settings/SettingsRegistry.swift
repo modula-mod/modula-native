@@ -420,7 +420,7 @@ enum SettingsRegistry {
             item(.media(.images), "Images", "Upload preferences", "photo", .implemented, terms: ["images", "upload", "high-resolution uploads", "keep original file data", "photo metadata"]),
             item(.media(.downloads), "Media Downloads", "Offline media", "arrow.down.circle", .implemented, terms: ["downloads"]),
             item(.feed(.root), "Feed", "Home defaults for this device", "rectangle.stack", .implemented, terms: ["feed", "home", "following", "for you", "media only by default", "hide module posts", "expand reply threads"]),
-            item(.battery(.root), "Battery & Data", "Data saver and Low Power", "battery.100.bolt", .implemented, terms: ["battery", "data saver", "low power", "autoplay", "cellular", "autoplay on cellular"]),
+            item(.battery(.root), "Battery & Data", "Data saver and Low Power", "battery.100.bolt", .implemented, terms: ["battery", "data saver", "data usage", "low power", "autoplay", "autoplay feed videos", "cellular", "autoplay on cellular", "downloads on wifi only", "wifi only", "video quality", "preload", "prefetch", "metered"]),
             item(.safety(.root), "Safety", "Reporting and sensitive content", "shield.checkered", .implemented, terms: ["safety", "report", "mute"]),
             item(.safety(.reporting), "Reporting", "Your reports and their status", "exclamationmark.bubble", .implemented, terms: ["report"]),
             item(.safety(.muted), "Muted", "Accounts you’ve muted", "speaker.slash", .implemented, terms: ["mute"]),

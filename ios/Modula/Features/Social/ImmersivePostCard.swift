@@ -655,7 +655,8 @@ struct ImmersivePostCard: View {
                     height: nil,
                     cornerRadius: isDetail && fillsFrame ? 0 : 16,
                     immersive: true,
-                    preservesAspect: true
+                    preservesAspect: true,
+                    disclosures: post.disclosures
                 )
                 .frame(width: size.width, height: size.height)
             } else {

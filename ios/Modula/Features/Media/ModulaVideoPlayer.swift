@@ -334,6 +334,20 @@ final class ModulaVideoPlaybackController {
     @ObservationIgnored var remembersRate = false
     /// Whether the current video has a captions track (nil until known).
     var hasCaptions: Bool?
+    /// Find 418: a quality choice for this adaptive stream only; nil
+    /// follows Settings. Reset on release, never a hidden global.
+    var streamQuality: ModulaPreferences.VideoQuality?
+
+    var isAdaptiveStream: Bool { ModulaVideoStreamLogic.isAdaptiveStream(lastURL) }
+
+    func setStreamQuality(_ quality: ModulaPreferences.VideoQuality) {
+        guard isAdaptiveStream, let item = player?.currentItem else { return }
+        streamQuality = quality
+        // Data saver still wins inside peakBitRate (find 421).
+        item.preferredPeakBitRate = ModulaPlayerPool.peakBitRate(
+            quality: quality, expensiveNetwork: NetworkConditions.shared.isExpensive,
+            dataSaver: ModulaPreferences.dataSaver)
+    }
     private var pendingScrub: Double?
     var isScrubbing: Bool { scrubWasPlaying != nil }
 
@@ -427,6 +441,7 @@ final class ModulaVideoPlaybackController {
         buffered = 0   // bug fix: the next video showed the previous one's buffer bar
         preferencesApplied = false
         hasCaptions = nil
+        streamQuality = nil
         scrubWasPlaying = nil
         pendingScrub = nil
         scrubInFlight = false
@@ -546,10 +561,26 @@ struct ModulaVideoPlayer: View {
                                 Label("Speed · \(ModulaVideoRateMemory.label(controller.rate))", systemImage: "gauge.with.needle")
                             }
                             .pickerStyle(.menu)
-                            if controller.hasCaptions != false {
-                                Toggle(isOn: Binding(get: { ModulaVideoCaptions.choice ?? false }, set: { controller.setCaptions($0) })) {
+                            if ModulaVideoStreamLogic.showsCaptionsControl(hasCaptions: controller.hasCaptions) {
+                                Toggle(isOn: Binding(get: { ModulaVideoCaptions.effective }, set: { controller.setCaptions($0) })) {
                                     Label("Captions", systemImage: "captions.bubble")
                                 }
+                            }
+                            // Find 418: only an adaptive (HLS) stream has
+                            // variants to choose between, and Data saver
+                            // caps it regardless, so the picker appears
+                            // exactly where it can change the bytes.
+                            if controller.isAdaptiveStream, !ModulaPreferences.dataSaver {
+                                Picker(selection: Binding(
+                                    get: { controller.streamQuality ?? ModulaPreferences.videoQuality },
+                                    set: { controller.setStreamQuality($0) })) {
+                                    Text("Auto").tag(ModulaPreferences.VideoQuality.auto)
+                                    Text("Data saver").tag(ModulaPreferences.VideoQuality.saver)
+                                    Text("High").tag(ModulaPreferences.VideoQuality.high)
+                                } label: {
+                                    Label("Quality", systemImage: "film")
+                                }
+                                .pickerStyle(.menu)
                             }
                             Divider()
                             Button("Mini player", systemImage: "rectangle.inset.bottomright.filled") {

@@ -27,12 +27,15 @@ enum AttachmentDownloadError: LocalizedError, Equatable {
     case unavailable
     case invalidResponse
     case cancelled
+    /// Find 421: downloads are set to Wi-Fi only and this link is metered.
+    case waitingForWiFi
 
     var errorDescription: String? {
         switch self {
         case .unavailable: "This attachment is unavailable."
         case .invalidResponse: "The attachment could not be downloaded."
         case .cancelled: "The download was cancelled."
+        case .waitingForWiFi: "Downloads are set to Wi-Fi only, and this connection is metered. Connect to Wi-Fi, or change it in Settings, Battery & Data."
         }
     }
 }
@@ -83,6 +86,12 @@ actor AttachmentDownloadManager {
     func download(_ attachment: ModulaAttachment, provenance: DownloadProvenance? = nil) async throws -> URL {
         if let cached = cachedURL(for: attachment, provenance: provenance) { return cached }
         guard let remoteURL = attachment.remoteURL else { throw AttachmentDownloadError.unavailable }
+        // Find 421: enforced here, the one download path, after the cache
+        // check -- a file already on disk never waits for a network.
+        guard ModulaPreferences.downloadAllowed(
+            wifiOnly: ModulaPreferences.downloadsWiFiOnly,
+            expensiveNetwork: NetworkConditions.shared.isExpensive)
+        else { throw AttachmentDownloadError.waitingForWiFi }
         if let existing = inFlight[attachment.id] {
             // Another surface is already fetching this file; its source
             // was recorded by that fetch, and this caller's merges in

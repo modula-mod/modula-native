@@ -221,6 +221,42 @@ struct PostEngagement: Hashable, Sendable {
     var reactionSummary: ReactionSummary? = nil
 }
 
+/// Find 418: the author's own declarations (server #502 `disclosures`),
+/// two separate facts, never one combined badge and never a trust or
+/// verification signal. Absent means the server did not say (older
+/// payloads, the reply projection) -- it is never read as "both false",
+/// and a half-sent object is dropped whole rather than half-believed.
+struct PostDisclosures: Hashable, Sendable {
+    let aiMade: Bool
+    let paidPartnership: Bool
+
+    init?(json value: JSONValue) {
+        guard let aiMade = value["aiMade"]?.bool,
+              let paidPartnership = value["paidPartnership"]?.bool else { return nil }
+        self.aiMade = aiMade
+        self.paidPartnership = paidPartnership
+    }
+
+    init(aiMade: Bool, paidPartnership: Bool) {
+        self.aiMade = aiMade
+        self.paidPartnership = paidPartnership
+    }
+
+    /// The labels to show, in words, each declaration on its own.
+    /// Self-declared is part of the wording: Modula carries the author's
+    /// declaration, it does not verify it.
+    var labels: [String] {
+        var out: [String] = []
+        if aiMade { out.append("Made with AI") }
+        if paidPartnership { out.append("Paid partnership") }
+        return out
+    }
+
+    var spoken: String? {
+        labels.isEmpty ? nil : "Author declares: " + labels.joined(separator: ", ")
+    }
+}
+
 struct SocialPost: Identifiable, Hashable, Sendable {
     let id: SocialPostID
     let author: SocialAuthor?
@@ -254,6 +290,8 @@ struct SocialPost: Identifiable, Hashable, Sendable {
     /// (`communityNote`). Rendered only when the server marks it shown — the
     /// bridging decision is server-side.
     var communityNote: CommunityNote? = nil
+    /// Find 418: author declarations, only when the server sent both.
+    var disclosures: PostDisclosures? = nil
 
     var liked: Bool {
         get { engagement.liked }
@@ -620,7 +658,8 @@ enum SocialPayloadDecoder {
             poll: value["poll"].flatMap(SocialPostPoll.init(json:)),
             quoted: (value["quotedPost"] ?? value["quoted_post"] ?? value["quote"]).flatMap(SocialQuotedPost.init(json:)),
             article: article,
-            communityNote: (value["communityNote"] ?? value["community_note"]).flatMap(CommunityNote.init(json:))
+            communityNote: (value["communityNote"] ?? value["community_note"]).flatMap(CommunityNote.init(json:)),
+            disclosures: value["disclosures"].flatMap(PostDisclosures.init(json:))
         )
     }
 
