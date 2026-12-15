@@ -58,6 +58,38 @@ for p in (root / 'ios/Modula').rglob('*'):
         for m in re.finditer(pattern, code, re.IGNORECASE):
             line = code.count('\n', 0, m.start()) + 1
             violations.append(f'iOS settings honesty: {label}: {p.relative_to(root)}:{line}')
+# RN host v1 (docs/architecture/rn-host-v1.md): bundled module source gets
+# no ambient network or native escape hatch. This is a first-party source
+# lint, NOT a sandbox -- RN still provides these globals at runtime, which
+# is why only trusted bundled code may ship. The one Linking call is the
+# Vault link-preview block, whose URL is scheme-checked in blocks.ts
+# (safeLink) and opened only on a user tap; any other file fails.
+rn_forbidden = [
+    (r'\bfetch\s*\(', 'fetch'),
+    (r'\bXMLHttpRequest\b', 'XMLHttpRequest'),
+    (r'\bWebSocket\b', 'WebSocket'),
+    (r'\bNativeModules\b', 'NativeModules'),
+    (r'\bTurboModuleRegistry\b', 'TurboModuleRegistry'),
+    (r'\brequireNativeComponent\b', 'requireNativeComponent'),
+    (r'\beval\s*\(', 'eval'),
+    (r'\bnew\s+Function\s*\(', 'new Function'),
+    (r'\bLinking\b', 'Linking'),
+]
+rn_allowed = {
+    ('runtime/src/ui/components.tsx', 'Linking'),
+    ('packages/host-bridge/src/specs/NativeModulaHost.ts', 'TurboModuleRegistry'),
+}
+for base in (root / 'runtime/src', root / 'packages'):
+    for p in base.rglob('*'):
+        if p.suffix not in {'.ts', '.tsx'}: continue
+        rel = p.relative_to(root).as_posix()
+        code = '\n'.join('' if line.lstrip().startswith('//') else line for line in p.read_text().split('\n'))
+        for pattern, label in rn_forbidden:
+            if (rel, label) in rn_allowed: continue
+            for m in re.finditer(pattern, code):
+                line = code.count('\n', 0, m.start()) + 1
+                violations.append(f'RN ambient {label} outside the governed bridge: {rel}:{line}')
+
 # Shared bottom sheet, step 0 (plan: ~/workspace/modules-bottom-sheet/PLAN.md §4):
 # report-only sheet-boundary rules. These collect into `sheet_violations`
 # and are PRINTED, never added to `violations`, so they cannot fail the
