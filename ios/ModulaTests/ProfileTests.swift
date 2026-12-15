@@ -1132,3 +1132,99 @@ final class IdentityShelfViewTests: XCTestCase {
                        "Rows already on screen are not reloaded away")
     }
 }
+
+// Identity text tabs (2026-12-15): one row of words, shelves then
+// the real custom tabs, one selection, and a posts layout that
+// belongs to one account, one identity and one tab.
+final class IdentityTextTabTests: XCTestCase {
+    private func custom(_ id: String, kind: String = "collection", title: String? = nil) -> ProfileTabDto {
+        ProfileTabDto(id: id, kind: kind, builtinKey: nil, title: title ?? id, icon: nil,
+                      target: ProfileTabTarget(), position: 0, hidden: false,
+                      version: 1, createdAt: nil, updatedAt: nil)
+    }
+
+    func testOneRowShelvesThenRealCustomsAlwaysNamed() {
+        let entries = IdentityTextTabs.entries(
+            shelves: [.posts, .media, .saved, .posts],
+            shelfTitle: { $0 == .media ? "Photos" : $0.title },
+            customs: [custom("notes", kind: "module", title: "Notes"),
+                      custom("site", kind: "link", title: "Site"),
+                      custom("notes", kind: "module", title: "Notes again")])
+        XCTAssertEqual(entries.map(\.title), ["Posts", "Photos", "Saved", "Notes", "Site"],
+                       "Shelves as the policy sent them (the view's name kept), customs in DTO order, no repeat, nothing hardcoded")
+        XCTAssertEqual(entries.map(\.accessibilityIdentifier),
+                       ["profile.tab.posts", "profile.tab.media", "profile.tab.saved",
+                        "profile.tab.custom.notes", "profile.tab.custom.site"])
+        XCTAssertEqual(entries.map(\.isLink), [false, false, false, false, true])
+        XCTAssertTrue(IdentityTextTabs.entries(shelves: [], shelfTitle: \.title, customs: []).isEmpty)
+    }
+
+    func testSameNamedCustomCarriesItsTargetAndNothingIsDropped() {
+        let saved = ProfileTabDto(id: "hello", kind: "collection", builtinKey: nil,
+                                  title: "Saved", icon: nil,
+                                  target: ProfileTabTarget(collectionId: "c1", collectionName: "Hello"),
+                                  position: 0, hidden: false, version: 1,
+                                  createdAt: nil, updatedAt: nil)
+        let entries = IdentityTextTabs.entries(
+            shelves: [.posts, .saved], shelfTitle: \.title, customs: [saved])
+        XCTAssertEqual(entries.map(\.title), ["Posts", "Saved", "Saved \u00b7 Hello"],
+                       "A different destination is never deduped away; it is told apart")
+        let video = ProfileTabDto(id: "v", kind: "builtin", builtinKey: "video",
+                                  title: "Video", icon: nil, target: ProfileTabTarget(),
+                                  position: 0, hidden: false, version: 1,
+                                  createdAt: nil, updatedAt: nil)
+        XCTAssertEqual(video.identityDisplayTitle, "Reels",
+                       "The editor names the shelf the row shows")
+    }
+
+    func testExactlyOneSelectionAndTheHiddenTransientIsNone() {
+        let shelves: [ProfileShelfTab] = [.posts, .media]
+        let customs = [custom("notes")]
+        XCTAssertEqual(IdentityTextTabs.selected(shelf: .posts, shelves: shelves,
+                                                 customID: "notes", customs: customs),
+                       .custom("notes"),
+                       "A custom tab on show deselects the shelf under it")
+        XCTAssertEqual(IdentityTextTabs.selected(shelf: .media, shelves: shelves,
+                                                 customID: "gone", customs: customs),
+                       .shelf(.media),
+                       "A deleted or hidden custom tab selects nothing of its own")
+        XCTAssertNil(IdentityTextTabs.selected(shelf: .modules, shelves: shelves,
+                                               customID: nil, customs: customs),
+                     "The owner's hidden built-in never rejoins the bar")
+    }
+
+    func testLayoutIsPerAccountIdentityAndTabWithTheGlobalOnlyAsAStart() {
+        let name = "identity-tab-layout-tests"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .posts,
+                                                   defaults: defaults), .grid)
+        // A legacy circles experiment never becomes an unchosen
+        // slot's opening canvas (2026-12-15 video)...
+        defaults.set(ProfilePostLayout.circles.rawValue, forKey: IdentityTabLayoutStore.legacyKey)
+        XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .posts,
+                                                   defaults: defaults), .grid)
+        // ...and choosing writes the scoped slot alone.
+        IdentityTabLayoutStore.save(.list, account: "Me", handle: "Ada", tab: .posts, defaults: defaults)
+        XCTAssertEqual(defaults.string(forKey: IdentityTabLayoutStore.legacyKey),
+                       ProfilePostLayout.circles.rawValue, "The global is never rewritten")
+        XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .posts,
+                                                   defaults: defaults), .list)
+        XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "bo", tab: .posts,
+                                                   defaults: defaults), .grid,
+                       "One identity's list never rearranges another")
+        XCTAssertEqual(IdentityTabLayoutStore.load(account: "other", handle: "ada", tab: .posts,
+                                                   defaults: defaults), .grid,
+                       "No layout crosses accounts")
+        XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .media,
+                                                   defaults: defaults), .grid,
+                       "The slot is the tab's own")
+        // Circles chosen for this tab itself still stand.
+        IdentityTabLayoutStore.save(.circles, account: "me", handle: "ada", tab: .media, defaults: defaults)
+        XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .media,
+                                                   defaults: defaults), .circles)
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains {
+            IdentityTabLayoutStore.key(account: "me", handle: "ada", tab: .posts).hasPrefix($0)
+        }, "The purge family must cover the real key, not a copy of it")
+    }
+}

@@ -189,3 +189,28 @@ final class ComposerWritingDeskTests: XCTestCase {
         XCTAssertTrue(ComposerDeskAction.proofread.instructions.contains("language"))
     }
 }
+
+/// Find 560: what Writing Tools may never rewrite.
+final class WritingToolsPolicyTests: XCTestCase {
+    func testProtectedRangesCoverCodeQuotesLinksAndReferences() {
+        let text = "Hello `let x = 1` and @andrei see https://modula.digital\n> quoted words\nPlain."
+        let ns = text as NSString
+        let covered = ModulaWritingToolsPolicy.protectedRanges(in: text).map { ns.substring(with: $0) }
+        XCTAssertTrue(covered.contains("`let x = 1`"), "\(covered)")
+        XCTAssertTrue(covered.contains("@andrei"), "\(covered)")
+        XCTAssertTrue(covered.contains("https://modula.digital"), "\(covered)")
+        XCTAssertTrue(covered.contains("> quoted words"), "\(covered)")
+        XCTAssertFalse(covered.contains { $0.contains("Plain") })
+    }
+
+    func testLongFormFailsClosedAndPlainTextOptsIn() {
+        XCTAssertEqual(ModulaWritingToolsPolicy.longForm(text: "Just words."), .complete)
+        XCTAssertEqual(ModulaWritingToolsPolicy.longForm(text: "Use `code` here."), .disabled)
+        XCTAssertEqual(ModulaWritingToolsPolicy.longForm(text: "> somebody else"), .disabled)
+    }
+
+    func testOverlappingRangesMerge() {
+        let ranges = ModulaWritingToolsPolicy.protectedRanges(in: "`@andrei`")
+        XCTAssertEqual(ranges.count, 1)
+    }
+}

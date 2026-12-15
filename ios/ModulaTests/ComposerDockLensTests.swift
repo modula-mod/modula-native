@@ -164,3 +164,29 @@ final class ComposerDockLensTests: XCTestCase {
         XCTAssertFalse(ComposerPrivacyPreflight.privateTextKinds("the password is hunter2").isEmpty)
     }
 }
+
+/// Regression guard for the 2026-12-15 Create crash: as opaque
+/// `some View` helpers the creation studio was one nested generic
+/// type (8,327-character mangled name), and an unoptimised build
+/// overflowed the phone's main-thread stack evaluating its body
+/// (EXC_BAD_ACCESS in Swift metadata decoding, in `threadRow` and
+/// the composer's scroll content). The real proof is the composer
+/// opening on a phone; this keeps the erased boundaries from being
+/// tidied away in the meantime.
+final class CreationStudioStackGuardTests: XCTestCase {
+    func testStudioPiecesStayTypeErased() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Modula/Features/Creation/Composer/CreationStudioView.swift"))
+        for piece in ["studioBase", "studio", "header", "composerScroll", "composer",
+                      "mediaAttachStage", "composerMediaPanel", "threadRow",
+                      "identityButton", "identityDropdown", "dockTool",
+                      "accessoryBar", "writingCanvas", "unavailable"] {
+            let signature = try XCTUnwrap(
+                source.components(separatedBy: "\n").first { $0.contains("func \(piece)(") },
+                piece)
+            XCTAssertTrue(signature.contains("-> AnyView"),
+                          "\(piece) must stay type-erased: \(signature)")
+        }
+    }
+}

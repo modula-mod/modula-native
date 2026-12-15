@@ -2592,6 +2592,9 @@ struct PostCommentsView: View {
                     hashtagSuggestions: store?.hashtagSuggestions ?? [],
                     onHashtagQuery: { store?.updateHashtagQuery($0) },
                     showsFormatting: true,
+                    // Public comments opt in (find 560); the rich editor
+                    // protects code, quotes, links and typed references.
+                    writingTools: .complete,
                     onVoiceNote: { note in Task { await store?.addVoiceNote(note) } },
                     mascot: .comments,
                     // One stable bar docked to the keyboard (the collapsed pill + docked bar read as two inputs).
@@ -2613,6 +2616,7 @@ struct PostCommentsView: View {
                         onComposingChange?(composerActive)
                     },
                     editorController: editor,
+                    modulaKeyboardSurface: true,
                     onSend: {
                         // I01: no success island, haptic or wording until the
                         // server acknowledged this exact send. The composer

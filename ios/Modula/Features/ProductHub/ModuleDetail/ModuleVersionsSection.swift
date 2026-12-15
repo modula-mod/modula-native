@@ -84,6 +84,17 @@ struct ModuleVersionsSection: View {
                     }
                 }
             }
+            // Find 724: this card both resizes and inserts rows during
+            // that resize (show all / show fewer, animated above unless
+            // Reduce Motion). Grouping its geometry makes the card
+            // resolve and animate its own frame first, so inserted
+            // version rows start inside the frame the card actually
+            // has, not the final one. Grouping stays on under Reduce
+            // Motion so layout never forks; only the resize animation
+            // is dropped, at the toggle. One card only -- not lists,
+            // not the feed, and no claim about the release-notes text
+            // expanding inside a row.
+            .geometryGroup()
         } else if failed {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)

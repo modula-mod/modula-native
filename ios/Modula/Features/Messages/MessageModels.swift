@@ -110,11 +110,13 @@ struct Conversation: Identifiable, Hashable, Sendable {
     var disappearingTtlSeconds: Int? = nil
     /// Shared chat theme preset id (`chatThemes`); nil = default.
     var theme: String? = nil
-    /// Server-surfaced per-conversation encryption state (audit R1):
-    /// "e2ee" when the server has the conversation marked encrypted,
-    /// anything else (including nil on older servers) is not. The
-    /// client treats a conversation as encrypted when EITHER this
-    /// server state or the local E2EEEnabledStore record says so.
+    /// Server-surfaced per-conversation encryption state: "e2ee" or
+    /// "plaintext". A recognised value from a fresh DTO is
+    /// authoritative over the on-device records in both directions
+    /// (either participant can switch a direct chat); nil on older
+    /// servers leaves the records to answer, fail closed. Cached
+    /// payloads are adjusted from the records by MessagingStore
+    /// before they reach this list.
     var encryption: String? = nil
 
     var title: String {
@@ -257,6 +259,15 @@ struct MessagingBackendCapabilities: Sendable, Equatable {
     /// Off unless the e2ee capability block says media, so an encrypted
     /// chat never falls back to the plain pipeline.
     var e2eeMedia = false
+    /// The e2ee block's own enabled flag. Switching back to standard
+    /// and reading switch history answer even when this is false, so
+    /// it is kept apart from modeSwitch below.
+    var e2eeEnabled = false
+    /// `e2ee.modeSwitch` (server #536): key-guarded enable, explicit
+    /// disable and the durable switch history. Absent on an older
+    /// server, where no switch control is offered at all — a one-way
+    /// enable there could trap the chat.
+    var e2eeModeSwitch = false
     var e2eeMaxBlobBytes = 0
     var e2eeMaxAttachmentsPerMessage = 0
     var reactionDetails = false
@@ -602,6 +613,8 @@ enum MessagingPayloadDecoder {
         }
         if let e2ee = value["e2ee"] {
             caps.e2eeMedia = (e2ee["enabled"]?.bool ?? true) && (e2ee["media"]?.bool ?? false)
+            caps.e2eeEnabled = e2ee["enabled"]?.bool ?? false
+            caps.e2eeModeSwitch = e2ee["modeSwitch"]?.bool ?? false
             caps.e2eeMaxBlobBytes = e2ee["maxBlobBytes"]?.int ?? 0
             caps.e2eeMaxAttachmentsPerMessage = e2ee["maxAttachmentsPerMessage"]?.int ?? 0
         }

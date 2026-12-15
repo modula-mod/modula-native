@@ -702,6 +702,18 @@ struct ModulaVideoSurface: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityHint("Plays this video. Data saver is on.")
+            } else if playableURL != nil, attachment.bestPreviewURL == nil, decodedPoster == nil, controller.player == nil {
+                // No poster and no player yet: an honest typed card with
+                // the file's name, never a blank black rectangle.
+                VStack(spacing: 8) {
+                    Image(systemName: "play.rectangle.fill").font(.title2)
+                    Text(attachment.displayName).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.secondary)
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.primary.opacity(0.06))
+                .allowsHitTesting(false)
             } else if playableURL == nil {
                 Label("Video unavailable", systemImage: "video.badge.exclamationmark")
                     .font(.caption.weight(.semibold))
@@ -877,7 +889,10 @@ struct ModulaPDFSurface: View {
             attachment: attachment,
             fileURL: fileURL,
             failed: failed,
-            height: embedded ? 400 : 420,
+            // Bounded in a feed card: at 400 pt plus its footer a PDF
+            // after a media carousel took most of the screen and ran
+            // under the bottom bars. The reader is one tap away.
+            height: embedded ? 320 : 420,
             onRetry: {
                 Task {
                     try? await app.attachmentDownloads.remove(attachment)

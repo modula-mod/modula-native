@@ -310,7 +310,7 @@ struct SafetySettingsHost: View {
                 SettingsHeroBanner(
                     title: "Safety",
                     subtitle: "Reporting, muting, and sensitive content controls.",
-                    symbol: "shield.checkered", showsTitle: false)
+                    symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), showsTitle: false)
                 SettingsGroup(title: "Tools") {
                     VStack(spacing: 0) {
                         SettingsNavigationRow(title: "Reporting", subtitle: "How reports work", symbol: "exclamationmark.bubble") {

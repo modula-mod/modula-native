@@ -210,6 +210,47 @@ extension View {
     }
 }
 
+
+/// Find 593: artwork mirrored under chrome instead of cropped by it,
+/// only where that is real. Modula has exactly one NavigationSplitView
+/// (Messages, regular width), so the system background extension is
+/// used there and nowhere it would be decoration pretending to be a
+/// sidebar. The identity cover has no sidebar; on a larger window it
+/// instead stops cropping the person's banner and shows the whole
+/// image over a mirrored, heavily blurred extension of itself. A
+/// phone identity cover is unchanged, portrait or landscape: it
+/// stays the edge-to-edge crop Andrei approved. A regular-width
+/// thread is a real split view wherever it occurs, and
+/// Reduce Transparency gets no mirrored art under text at all.
+/// Moliboo home scenes already carry their own measured mirrored
+/// extension (MolibooHomeSceneGeometry, tested at iPad size) and are
+/// deliberately not reworked here.
+enum ModulaArtworkExtensionPolicy {
+    static let largerWindowMinimumWidth: CGFloat = 700
+    /// Heavy enough that mirrored faces or baked-in words in the
+    /// extension are colour, never a second readable banner.
+    static let identityExtensionBlur: CGFloat = 28
+
+    static func identityCover(regularWidth: Bool, width: CGFloat, isPhone: Bool,
+                              reduceTransparency: Bool) -> Bool {
+        regularWidth && width >= largerWindowMinimumWidth && !isPhone && !reduceTransparency
+    }
+
+    /// The system effect only for a real photo in the real split view:
+    /// procedural wallpapers already fill the window, and mirroring an
+    /// animated shader would buy blur cost for nothing.
+    static func splitPhoto(regularWidth: Bool, isPhoto: Bool, reduceTransparency: Bool) -> Bool {
+        regularWidth && isPhoto && !reduceTransparency
+    }
+
+    /// The uncropped size: the whole image inside the box, aspect kept.
+    static func fittedSize(image: CGSize, in box: CGSize) -> CGSize {
+        guard image.width > 0, image.height > 0, box.width > 0, box.height > 0 else { return .zero }
+        let scale = min(box.width / image.width, box.height / image.height)
+        return CGSize(width: image.width * scale, height: image.height * scale)
+    }
+}
+
 struct ProfileCover: View {
     let coverURL: URL?
     let coverColour: String?
@@ -231,6 +272,7 @@ struct ProfileCover: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var retryID = 0
 
@@ -244,6 +286,52 @@ struct ProfileCover: View {
 
     private var dissolve: CGFloat {
         ModulaScrollProgress.clamp(scrollProgress)
+    }
+
+    // Extracted so the compiler type-checks the cover branches apart from body.
+    @ViewBuilder
+    private func coverSuccess(_ image: UIImage, width: CGFloat, stretch: CGFloat) -> some View {
+        Group {
+        if ModulaArtworkExtensionPolicy.identityCover(
+            regularWidth: sizeClass == .regular, width: width,
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+            reduceTransparency: reduceTransparency) {
+            // Find 593, larger windows only: the whole
+            // banner, uncropped, over its own mirrored
+            // and heavily blurred extension, so the
+            // glass chrome sits on the art's colour
+            // and no baked-in word is cut off a side.
+            ZStack {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .scaleEffect(x: -1, y: 1)
+                    .frame(width: width, height: coverHeight + stretch)
+                    .clipped()
+                    .blur(radius: ModulaArtworkExtensionPolicy.identityExtensionBlur, opaque: true)
+                    .accessibilityHidden(true)
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: width, height: coverHeight + stretch)
+            }
+            .frame(width: width, height: coverHeight + stretch)
+            .clipped()
+        } else {
+            // Edge to edge, aspect-fill, sharp (no
+            // letterbox / blurred side fill): the phone
+            // cover, exactly as it was.
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                // Round 8: the cover drifts a few points as you tilt (Full effects only).
+                .modulaMotionTilt(parallax: 8)
+                .frame(width: width, height: coverHeight + stretch)
+                .clipped()
+        }
+        }
+        // Banner softens as the page scrolls (and a touch while stretching).
+        .blur(radius: coverBlur(stretch: stretch), opaque: true)
     }
 
     var body: some View {
@@ -263,19 +351,7 @@ struct ProfileCover: View {
                     ) { phase in
                         switch phase {
                         case .success(let image):
-                            // The whole banner stays readable: it's shown at full width below the
-                            // status bar (aspect fit), over a blurred fill of itself, so baked-in
-                            // text is never cropped off the sides or hidden behind the nav bar.
-                            // Edge to edge, aspect-fill, sharp (no letterbox / blurred side fill).
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFill()
-                                // Round 8: the cover drifts a few points as you tilt (Full effects only).
-                                .modulaMotionTilt(parallax: 8)
-                                .frame(width: width, height: coverHeight + stretch)
-                                .clipped()
-                            // Banner softens as the page scrolls (and a touch while stretching).
-                            .blur(radius: coverBlur(stretch: stretch), opaque: true)
+                            coverSuccess(image, width: width, stretch: stretch)
                         case .failure:
                             fallbackComposition.overlay(alignment: .topTrailing) {
                                 Button("Retry cover", systemImage: "arrow.clockwise") { retryID += 1 }
@@ -3849,15 +3925,26 @@ struct ProfileBuildingStatusLine: View {
     let text: String
     var onEdit: (() -> Void)? = nil
 
+    /// The line already says "Building", so a status the owner
+    /// typed starting with the same word never reads "Building
+    /// Building modula…" (2026-12-15 video). Display only; the
+    /// stored text is untouched, and nothing else is trimmed.
+    private var displayText: String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("building ") else { return trimmed }
+        return String(trimmed.dropFirst("building ".count))
+    }
+
     var body: some View {
         Button {
             onEdit?()
         } label: {
             HStack(spacing: 8) {
                 ProfileLiveDot(color: .green)
-                (Text("Building ").foregroundStyle(.secondary) + Text(text).fontWeight(.semibold))
+                (Text("Building ").foregroundStyle(.secondary) + Text(displayText).fontWeight(.semibold))
                     .font(.subheadline)
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
             }

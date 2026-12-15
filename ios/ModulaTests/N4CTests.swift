@@ -5694,6 +5694,22 @@ final class ModulaComponentUnificationTests: XCTestCase {
         XCTAssertEqual(ModulaSegmentedControl<Int>.maxFixedSegments, 5)
     }
 
+    /// Home's text tabs are top-level navigation: their floor is a
+    /// full touch target plus the underline, never the 36 pt chrome
+    /// height the capsule rests at.
+    func testTextTabsKeepAFullTouchTarget() {
+        XCTAssertGreaterThanOrEqual(ModulaSegmentedControl<Int>.textTabMinimumHeight, 44)
+        XCTAssertGreaterThan(ModulaSegmentedControl<Int>.textTabMinimumHeight,
+                             ModulaSegmentedControl<Int>.minimumHeight(compact: false, accessibilitySize: false))
+    }
+
+    /// The Filters menu offers exactly the filters the lower bar did,
+    /// All first, so clearing is always the first row.
+    func testHomeFeedFiltersKeepTheirCasesAndOrder() {
+        XCTAssertEqual(HomeFeedFilter.allCases.map(\.title),
+                       ["All", "Photos", "Videos", "Links", "Modules", "Thoughts"])
+    }
+
     @MainActor
     func testPrimaryButtonColoursAreNeutralNotAccent() {
         let light = UITraitCollection(userInterfaceStyle: .light)

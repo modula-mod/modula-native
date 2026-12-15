@@ -892,9 +892,11 @@ final class SpatialSearchTests: XCTestCase {
         let navigation = NavigationCoordinator()
         navigation.spatialEnabledOverride = true
         navigation.presented = .commandCenter
+        navigation.presentationDidAppear()
         navigation.openWhenPresentationClears(.search(.root("vault")))
         XCTAssertFalse(navigation.spatial.isSearchOpen)
-        navigation.presented = nil
+        XCTAssertNil(navigation.presented, "The transition owns the dismissal")
+        navigation.presentationDidDismiss()
         XCTAssertTrue(navigation.spatial.isSearchOpen)
         XCTAssertEqual(navigation.spatialSearchRoute, .root("vault"))
     }
@@ -903,15 +905,115 @@ final class SpatialSearchTests: XCTestCase {
         let navigation = NavigationCoordinator()
         navigation.spatialEnabledOverride = true
         navigation.presented = .commandCenter
+        navigation.presentationDidAppear()
         navigation.openWhenPresentationClears(.search(.root("old")))
         navigation.openWhenPresentationClears(.search(.root("new")))
-        navigation.presented = nil
+        navigation.presentationDidDismiss()
         XCTAssertEqual(navigation.spatialSearchRoute, .root("new"))
         navigation.presented = .commandCenter
+        navigation.presentationDidAppear()
         navigation.openWhenPresentationClears(.search(.root("departing")))
         navigation.resetAllForSignOut()
         XCTAssertFalse(navigation.spatial.isSearchOpen)
         XCTAssertEqual(navigation.spatialSearchRoute, .root(nil))
+        // No presentationDidDismiss: sign-out can replace RootView
+        // mid-dismissal, so that callback may never fire. The reset
+        // itself must clear the sheet-on-screen flag, or the next
+        // account queues every present for a dismissal never coming.
+        navigation.present(.createPicker)
+        XCTAssertEqual(navigation.presented, .createPicker, "Fresh present after sign-out reset is delivered in place, not queued")
+    }
+
+    func testPresentationTransitionWaitsForSheetDismissalAndRunsOnce() {
+        let navigation = NavigationCoordinator()
+        navigation.presented = .createPicker
+        navigation.presentationDidAppear()
+        navigation.present(.composer(.post))
+        XCTAssertNil(navigation.presented, "Never a non-nil to non-nil sheet swap")
+        navigation.presentationDidDismiss()
+        XCTAssertEqual(navigation.presented, .composer(.post))
+        navigation.presentationDidDismiss()
+        XCTAssertEqual(navigation.presented, .composer(.post), "Exactly once")
+    }
+
+    func testManualDismissalFiresNothingAndCancelDropsTheQueue() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        navigation.presented = .createPicker
+        navigation.presentationDidAppear()
+        navigation.presented = nil
+        navigation.presentationDidDismiss()
+        XCTAssertNil(navigation.presented)
+        XCTAssertTrue(navigation.path(for: .home).isEmpty)
+
+        navigation.presented = .createPicker
+        navigation.presentationDidAppear()
+        navigation.present(.composer(.post))
+        navigation.cancelPendingPresentationTransition()
+        navigation.presentationDidDismiss()
+        XCTAssertNil(navigation.presented, "Lock/sign-out drops the queued destination")
+    }
+
+    func testNewerTransitionReplacesOlderAcrossKinds() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        navigation.presented = .createPicker
+        navigation.presentationDidAppear()
+        navigation.present(.composer(.post))
+        navigation.openWhenPresentationClears(.post("p1", .root))
+        navigation.presentationDidDismiss()
+        XCTAssertNil(navigation.presented)
+        XCTAssertEqual(navigation.path(for: .home).last, .post("p1", .root))
+    }
+
+    func testPendingPlusNewerDirectAssignmentStillDismissesThatSheet() {
+        // Review 6353715559: the pending-first return replaced the queue
+        // without clearing a sheet a direct assignment had put up, so
+        // the request fired late on a manual dismissal or was dropped.
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        navigation.presented = .createPicker
+        navigation.presentationDidAppear()
+        navigation.present(.composer(.post))
+        XCTAssertNil(navigation.presented, "Composer queued, picker dismissing")
+        navigation.presented = .installedModules
+        navigation.openWhenPresentationClears(.post("p1", .root))
+        XCTAssertNil(navigation.presented, "The direct sheet is actually dismissed")
+        XCTAssertTrue(navigation.path(for: .home).isEmpty, "Nothing opens under it")
+        navigation.presentationDidDismiss()
+        XCTAssertNil(navigation.presented)
+        XCTAssertEqual(navigation.path(for: .home).last, .post("p1", .root))
+    }
+
+    func testNoSheetCommittedDeliversInPlaceInsteadOfQueueing() {
+        // present(A) then present(B) in one turn: A never appeared, so
+        // no onDismiss is coming and B must not sit pending swallowing
+        // every later request.
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        navigation.present(.createPicker)
+        navigation.present(.composer(.post))
+        XCTAssertEqual(navigation.presented, .composer(.post), "Delivered in place, not queued")
+        navigation.openWhenPresentationClears(.post("p1", .root))
+        XCTAssertNil(navigation.presented)
+        XCTAssertEqual(navigation.path(for: .home).last, .post("p1", .root),
+                       "A model-only sheet never blocks a route either")
+        navigation.present(.createPicker)
+        XCTAssertEqual(navigation.presented, .createPicker, "Later requests are not swallowed")
+    }
+
+    func testRequestDuringAManualDismissalQueuesForItsOnDismiss() {
+        // SwiftUI clears the item when a manual dismissal starts; the
+        // sheet is still on screen until onDismiss, so a request in
+        // between queues against that dismissal, never presents into it.
+        let navigation = NavigationCoordinator()
+        navigation.presented = .createPicker
+        navigation.presentationDidAppear()
+        navigation.presented = nil
+        navigation.present(.composer(.post))
+        XCTAssertNil(navigation.presented, "Queued for the dismissal in flight")
+        navigation.presentationDidDismiss()
+        XCTAssertEqual(navigation.presented, .composer(.post))
     }
 
     func testRecentCommandDoesNotMatchUnrelatedQuery() {

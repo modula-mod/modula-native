@@ -13,17 +13,24 @@ final class NavigationCoordinator {
     }
     private(set) var roots: [AppTab: AppRoute] = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, $0.defaultRoute) })
     private(set) var paths: [AppTab: [AppRoute]] = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, []) })
-    var presented: AppPresentation? {
-        didSet {
-            // A route queued from inside a sheet (Command Centre -> Search)
-            // opens exactly when that sheet's binding clears: deterministic,
-            // no timed sleep, and never underneath a still-presented sheet.
-            guard presented == nil, let pending = pendingRouteAfterPresentation else { return }
-            pendingRouteAfterPresentation = nil
-            open(pending)
-        }
+    /// The one central sheet (RootView's `.sheet(item:)`). Never swap it
+    /// non-nil to non-nil and never push under it: `present(_:)` and
+    /// `openWhenPresentationClears(_:)` queue the destination, clear this,
+    /// and RootView's `onDismiss` runs it exactly once, after the old
+    /// sheet has actually gone.
+    var presented: AppPresentation?
+    private enum PendingPresentationTransition {
+        case presentation(AppPresentation)
+        case route(AppRoute)
     }
-    @ObservationIgnored private var pendingRouteAfterPresentation: AppRoute?
+    @ObservationIgnored private var pendingPresentationTransition: PendingPresentationTransition?
+    /// True from the central sheet content's `onAppear` to its
+    /// `onDismiss`: the one proof a sheet actually committed and a
+    /// dismissal callback is coming. `presented` alone cannot say that
+    /// (set and cleared in one turn, SwiftUI only ever commits nil), and
+    /// queueing against the model alone armed a pending transition no
+    /// `onDismiss` would ever run, swallowing every later request.
+    @ObservationIgnored private var presentationSheetOnScreen = false
     /// The route the spatial Search panel must show. The layer used to be
     /// payload-free, so every query/section hand-off opened blank Search.
     private(set) var spatialSearchRoute: SearchRoute = .root(nil)
@@ -108,7 +115,7 @@ final class NavigationCoordinator {
         // Accessories is a pseudo-tab (tab-bar DESIGN §1.2a): its tap opens
         // the Modules Dock; it never becomes the selected tab.
         if tab == .accessories {
-            if spatialEnabled { spatial.openDock() } else { presented = .installedModules }
+            if spatialEnabled { spatial.openDock() } else { present(.installedModules) }
             return
         }
         // Profile is a sheet from the right, not a tab root swap, when spatial navigation is on.
@@ -139,12 +146,100 @@ final class NavigationCoordinator {
     }
 
     func presentSidebar() { sidebarPresented = true }
-    /// Open now when no sheet is up; otherwise queue the one route to open
-    /// when the caller dismisses its sheet. A newer request replaces an
-    /// older queued one, so a sheet can never fire a stale destination.
+    /// Present now when no sheet is up; otherwise dismiss the sheet that
+    /// is up and present this from its `onDismiss`. Swapping the sheet
+    /// item in place (Create picker -> composer) left SwiftUI to guess
+    /// whether the old sheet, the new content or the caller's `dismiss()`
+    /// won, and the composer flickered or never opened. A request made
+    /// while a dismissal is already in flight replaces the queued one,
+    /// so a stale destination can never fire. Callers must not also call
+    /// `dismiss()`: this transition owns the dismissal.
+    func present(_ presentation: AppPresentation) {
+        requestPresentationTransition(.presentation(presentation))
+    }
+
+    /// Open now when no sheet is up; otherwise dismiss the sheet and open
+    /// the route from its `onDismiss`, never underneath a still-presented
+    /// or still-dismissing sheet (the doubled In-Mail ghost). Newer
+    /// replaces older, exactly as `present(_:)`.
     func openWhenPresentationClears(_ route: AppRoute) {
-        guard presented != nil else { open(route); return }
-        pendingRouteAfterPresentation = route
+        requestPresentationTransition(.route(route))
+    }
+
+    /// The one state machine behind both requests. A transition queues
+    /// only against a sheet that actually appeared, because only that
+    /// sheet guarantees an `onDismiss` to run it:
+    /// - sheet on screen, item up: queue and clear the item, even when a
+    ///   transition was already pending and a newer direct assignment
+    ///   put another sheet up over it (the pending-first return never
+    ///   dismissed that sheet, so the request fired late by surprise or
+    ///   was dropped);
+    /// - sheet on screen, item nil: a dismissal is in flight, so queue
+    ///   (newer replaces older) and let its `onDismiss` deliver;
+    /// - no sheet on screen: nothing is coming to dismiss, whether the
+    ///   item is model-only (present then present again in one turn) or
+    ///   nil, so any pending value is stranded and the destination is
+    ///   delivered in place now instead of being swallowed.
+    private func requestPresentationTransition(_ transition: PendingPresentationTransition) {
+        guard presentationSheetOnScreen else {
+            pendingPresentationTransition = nil
+            deliver(transition)
+            return
+        }
+        if case .presentation(let presentation) = transition, presented == presentation {
+            // Already up: it wins over anything queued behind it.
+            pendingPresentationTransition = nil
+            return
+        }
+        pendingPresentationTransition = transition
+        presented = nil
+    }
+
+    private func deliver(_ transition: PendingPresentationTransition) {
+        switch transition {
+        case .presentation(let presentation): presented = presentation
+        case .route(let route):
+            presented = nil
+            open(route)
+        }
+    }
+
+    /// RootView's central sheet content `onAppear`. Tests call this to
+    /// say the sheet committed; without it a sheet is model-only.
+    func presentationDidAppear() {
+        presentationSheetOnScreen = true
+    }
+
+    /// RootView's central sheet `onDismiss`, the one place a queued
+    /// transition runs. A manual dismissal queues nothing, so it fires
+    /// nothing. Tests call this directly: no sheet exists there.
+    func presentationDidDismiss() {
+        presentationSheetOnScreen = false
+        guard let pending = pendingPresentationTransition else { return }
+        pendingPresentationTransition = nil
+        // A newer direct assignment already put a sheet up; it wins over
+        // the queued destination rather than being swapped out from
+        // under the person. Its own onAppear re-arms the sheet state.
+        guard presented == nil else { return }
+        deliver(pending)
+    }
+
+    /// Takes a pushed Command Centre (the `.command` route, not the
+    /// sheet) off the selected stack before a route it chose opens, so
+    /// the destination replaces it in one deterministic path. Calling
+    /// `dismiss()` after opening instead popped the destination just
+    /// opened, or desynced from the path binding. A no-op when Command
+    /// Centre is not the pushed top, so no other screen can be removed.
+    func removePushedCommandRoute() {
+        guard paths[selectedTab]?.last == .command else { return }
+        paths[selectedTab]?.removeLast()
+    }
+
+    /// Drops a queued transition without running it (lock, sign-out, a
+    /// full-body panel taking the screen): the dismissal in flight must
+    /// not deliver a destination into the state that replaced it.
+    func cancelPendingPresentationTransition() {
+        pendingPresentationTransition = nil
     }
     func dismissSidebar() { sidebarPresented = false }
     func open(path: String) -> Bool {
@@ -285,6 +380,7 @@ final class NavigationCoordinator {
     /// so nothing stands behind the panel.
     func openDownloadedPanel(_ id: String) {
         spatial.close()
+        cancelPendingPresentationTransition()
         presented = nil
         downloadedPanelID = id
     }
@@ -371,9 +467,17 @@ final class NavigationCoordinator {
     /// spatial layers (sidebar / profile sheet / dock), any presented sheet, and the
     /// pending auth-return route. Called from the shared `hadAccount` branch of `auth.onAccountChange` in AppEnvironment, so every exit route gets it.
     func resetAllForSignOut() {
-        // Before presented clears, or its didSet would open the departing
+        // Before presented clears, or onDismiss would deliver the departing
         // account's queued route for the next one.
-        pendingRouteAfterPresentation = nil
+        cancelPendingPresentationTransition()
+        // Sign-out can replace RootView mid-dismissal, so the sheet
+        // onDismiss that normally clears this is not guaranteed to
+        // fire. Clear it here, or the next account inherits a sheet
+        // supposedly on screen with presented nil and every present
+        // queues for a dismissal that is never coming. (Lock and the
+        // downloaded panel keep RootView mounted, so
+        // cancelPendingPresentationTransition itself must not clear it.)
+        presentationSheetOnScreen = false
         spatialSearchRoute = .root(nil)
         spatialSearchRequest &+= 1
         spatial.close()
@@ -390,7 +494,9 @@ final class NavigationCoordinator {
     /// Authenticated destinations call this instead of opening login ad-hoc.
     func requestAuthentication(returningTo route: AppRoute) {
         pendingReturnRoute = route
-        open(.auth(.login))
+        // Visible, not pushed under the sheet that asked (a composer or
+        // command sheet needing sign-in dismisses first).
+        openWhenPresentationClears(.auth(.login))
     }
 
     func completeAuthenticationReturn() {
@@ -427,13 +533,17 @@ enum AppPresentation: Identifiable, Hashable {
     case universalShare(SharePayload)
     case collectionPicker(postID: String)
     case communityNoteComposer(postID: String)
+    case postTextSelection(postID: String)
     case draftRestore
     var id: String { String(describing: self) }
 }
 struct ModulaBanner: Identifiable, Hashable { let id = UUID(); var message: String; var symbol: String }
 @MainActor enum PresentationCoordinator {
-    static func present(_ presentation: AppPresentation, in navigation: NavigationCoordinator) { navigation.presented = presentation }
-    static func dismiss(in navigation: NavigationCoordinator) { navigation.presented = nil }
+    static func present(_ presentation: AppPresentation, in navigation: NavigationCoordinator) { navigation.present(presentation) }
+    static func dismiss(in navigation: NavigationCoordinator) {
+        navigation.cancelPendingPresentationTransition()
+        navigation.presented = nil
+    }
 }
 
 /// Board edit-mode state, shared between BoardView (which owns the mode)

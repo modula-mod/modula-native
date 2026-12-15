@@ -580,6 +580,10 @@ private struct ModuleLibraryRow: View {
     let line: String
     let action: () -> Void
 
+    private var kind: String {
+        ProductHubKinds.singular(ProductHubKinds.normalize(product.productKind))
+    }
+
     var body: some View {
         Button {
             ModulaFeedback.play(.tick)
@@ -589,7 +593,7 @@ private struct ModuleLibraryRow: View {
                 ProductArtwork(product: product, size: 48)
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(product.name).font(.headline).foregroundStyle(.primary)
-                    Text("\(ProductHubKinds.singular(ProductHubKinds.normalize(product.productKind))) · \(line)")
+                    Text("\(kind) · \(line)")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -603,7 +607,19 @@ private struct ModuleLibraryRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(product.name), \(line)")
+        // Find 668, reusing find 563's card details rather than a second
+        // contract: the label was name and state only, so the kind the
+        // row shows was never spoken. Name, kind and the decisive state
+        // come first; publisher and the published description are the
+        // same loaded fields the product page shows, read on demand.
+        // Absent fields stay absent, and no trust is claimed beyond the
+        // server trust level the Hub card already uses.
+        .accessibilityLabel("\(product.name), \(kind), \(line)")
+        .modifier(ModulaAccessibleCardDetails(
+            publisher: product.publisherName.isEmpty ? nil
+                : product.publisherName
+                    + (ProductHubHonesty.isVerified(trust: product.trustLevel) ? ", verified publisher" : ""),
+            summary: product.displayDescription.isEmpty ? nil : product.displayDescription))
     }
 }
 
@@ -2417,6 +2433,8 @@ enum DeviceSettingsBackup {
         Field(key: K.gesturesSwipeReply, title: "Swipe to Reply", kind: .bool),
         Field(key: K.keyboardCapsLock, title: "Auto‑Capitalise", kind: .bool),
         Field(key: K.keyboardPeriodShortcut, title: "Autocorrect", kind: .bool),
+        Field(key: K.modulaKeyboard, title: "modula Keyboard", kind: .bool),
+        Field(key: K.keyboardLanguage, title: "Keyboard Language", kind: .choice(["en", "ro"])),
         Field(key: K.languageTranslationHints, title: "Translation Hints", kind: .bool),
         Field(key: K.translateShowButton, title: "Show Translate Button", kind: .bool),
         Field(key: K.translateAutoDetect, title: "Detect Language", kind: .bool),

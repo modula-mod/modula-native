@@ -209,6 +209,9 @@ enum AccountScopedDefaultsPurge {
         // a composer next opens. ComposerDockStore is reset in memory
         // first in AppEnvironment, so a later save cannot rewrite it.
         "composer.dock.v1",
+        // modula keyboard learned words: the departing account's words,
+        // per identity inside one blob. Purged whole on the switch.
+        "keyboard.learnedWords.v1",
         // Find 403: the pre-403 global comment order, now only a
         // one-way inheritance for the primary identity.
         "comments.sort",
@@ -265,6 +268,10 @@ enum AccountScopedDefaultsPurge {
         // handle and visited identity: the keys themselves name the
         // departing account and every identity it browsed.
         "identity.shelf-choice.v1.",
+        // Identity tab layouts, one slot per account handle, visited
+        // identity and tab: the keys name the departing account and
+        // every identity it rearranged.
+        "identity.tab-layout.v1.",
     ]
 
     // MARK: Widget App-Group suite (Lab30WidgetSnapshot.appGroup)

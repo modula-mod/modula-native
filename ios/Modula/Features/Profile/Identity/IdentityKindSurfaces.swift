@@ -758,8 +758,7 @@ struct IdentityKindSurface<Posts: View>: View {
                 sectionBlock("Channels") {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(channels) { channel in
-                            plainRow(symbol: "megaphone.fill", title: channel.title,
-                                     detail: channel.description)
+                            channelRow(channel)
                         }
                     }
                 }
@@ -767,8 +766,48 @@ struct IdentityKindSurface<Posts: View>: View {
         }
     }
 
+    /// A page-owned channel carries its real channel id, so the row opens
+    /// the real channel page — with the same generated art it has there,
+    /// seeded by that id. No counts are shown: this DTO does not send any.
+    private func channelRow(_ channel: PageChannelRef) -> some View {
+        Button {
+            app.navigation.open(.channel(.channel(channel.channelId)))
+        } label: {
+            HStack(spacing: 12) {
+                ChannelArtTile(
+                    identity: ChannelArtIdentity.make(id: channel.channelId, title: channel.title),
+                    side: 44
+                )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(channel.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let detail = channel.description, !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.forward")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(channel.title)
+        .accessibilityHint("Opens the channel")
+        .accessibilityIdentifier("identity.kind.channel.\(channel.channelId)")
+    }
+
     /// A plain row, never a dead button: no route to a page-owned
-    /// community or channel is proven from this DTO.
+    /// community is proven from this DTO.
     private func plainRow(symbol: String, title: String, detail: String?) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)

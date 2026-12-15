@@ -407,11 +407,25 @@ struct GubicGameArt: View {
 
 struct GubicGameTile: View {
     let game: GubicGame
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Find 888: a rail reserves the same two title lines for every tile,
+    /// so a long real title wraps instead of truncating and the genres
+    /// stay on one line across the rail. Accessibility sizes reserve
+    /// nothing and truncate nothing.
+    static func titleLines(isAccessibilitySize: Bool) -> Int? { isAccessibilitySize ? nil : 2 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             GubicGameArt(url: game.coverURL ?? game.iconURL, size: 140)
-            Text(game.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-            Text(game.genre).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if let titleLines = Self.titleLines(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize) {
+                Text(game.title).font(.subheadline.weight(.semibold))
+                    .lineLimit(titleLines, reservesSpace: true)
+            } else {
+                Text(game.title).font(.subheadline.weight(.semibold))
+            }
+            Text(game.genre).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         }
         .frame(width: 140, alignment: .leading)
         .accessibilityElement(children: .combine)

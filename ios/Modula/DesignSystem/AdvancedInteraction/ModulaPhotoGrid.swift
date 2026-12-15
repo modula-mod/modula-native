@@ -103,6 +103,231 @@ enum ModulaPhotoPickerRules {
     }
 }
 
+
+/// Find 590: the system picker, embedded in the composer panel instead
+/// of presented over it. Compact is one out-of-process row; Expand
+/// switches the same picker to the full inline browser in place, with
+/// continuous ordered selection feeding Modula's own tray below -- no
+/// second custom library browser is built for this, and the authorised
+/// in-app grid Andrei asked for on 2026-12-14 stays exactly as it was
+/// beside it. No photo library is configured, so this needs no
+/// authorisation, yields no asset identifiers, and the system keeps
+/// its own onboarding. Selection actions and the staging area are the
+/// system's bars we turn off, because the tray and Add below are the
+/// composer's; search and album navigation stay the system's.
+enum ModulaEmbeddedPickerPolicy {
+    static let compactHeight: CGFloat = 128
+    static let expandedMinimumHeight: CGFloat = 160
+
+    static func clampedMaxSelection(_ count: Int) -> Int { max(1, count) }
+
+    static func canAdd(count: Int, maxSelection: Int) -> Bool {
+        count > 0 && count <= clampedMaxSelection(maxSelection)
+    }
+
+    /// The person's own metadata choice, honoured at the picker where
+    /// iOS 27 offers it: "Keep original file data" on means the picker
+    /// is told to remove nothing; off (the default) asks it to remove
+    /// location before Modula ever sees the bytes. Captions are the
+    /// person's words, not location, and are never stripped here.
+    /// Older systems keep the existing doors: stills are re-encoded by
+    /// the destinations (GIFs and videos named in Settings as they
+    /// are), so no stripping is claimed there that does not happen.
+    static func stripsLocation(keepOriginalPhotoData: Bool) -> Bool {
+        !keepOriginalPhotoData
+    }
+}
+
+private struct ModulaEmbeddedPickerMetadata: ViewModifier {
+    var stripsLocation: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *) {
+            content.photosPickerMetadataOptions(stripsLocation ? [.removeLocation] : [])
+        } else {
+            content
+        }
+    }
+}
+
+/// One embedded system picker with its live tray. The limit is the
+/// caller's remaining-slots limit, never invented here; Add hands the
+/// items to the same destination handlers the modal picker used, which
+/// own real upload, load failures and server limits. A tray preview
+/// that cannot be decoded says so and blocks nothing: the destination
+/// is the one that fails closed on bytes it cannot read. Encoding is
+/// left automatic, so HDR transcoding stays whatever the system and
+/// the existing upload doors already did -- not silently changed here.
+struct ModulaEmbeddedSystemPicker: View {
+    var maxSelection: Int
+    var filter: PHPickerFilter
+    var title: String
+    var accent: Color
+    var idPrefix: String = "photogrid.embedded"
+    var onAdd: ([PhotosPickerItem]) -> Void
+    var onClose: (() -> Void)? = nil
+
+    @State private var items: [PhotosPickerItem] = []
+    @State private var expanded = false
+    @State private var previews: [PhotosPickerItem: UIImage] = [:]
+    @State private var previewFailed: Set<PhotosPickerItem> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motion: Animation? {
+        reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.38, dampingFraction: 0.85)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(motion) { expanded.toggle() }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.footnote.weight(.bold))
+                        .frame(width: 34, height: 34)
+                        .modulaGlass(in: Circle(), interactive: true)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "Show one row of photos" : "Expand photo picker")
+                .accessibilityIdentifier("\(idPrefix).expand")
+                if let onClose {
+                    Button { onClose() } label: {
+                        Image(systemName: "xmark").font(.footnote.weight(.bold))
+                            .frame(width: 34, height: 34)
+                            .modulaGlass(in: Circle(), interactive: true)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close system picker")
+                    .accessibilityIdentifier("\(idPrefix).close")
+                }
+            }
+            PhotosPicker(
+                selection: $items,
+                maxSelectionCount: ModulaEmbeddedPickerPolicy.clampedMaxSelection(maxSelection),
+                selectionBehavior: .continuousAndOrdered,
+                matching: filter
+            ) {
+                Text(title)
+            }
+            .photosPickerStyle(expanded ? .inline : .compact)
+            .photosPickerDisabledCapabilities([.selectionActions, .stagingArea])
+            .photosPickerAccessoryVisibility(.hidden, edges: .bottom)
+            .modifier(ModulaEmbeddedPickerMetadata(
+                stripsLocation: ModulaEmbeddedPickerPolicy.stripsLocation(
+                    keepOriginalPhotoData: ModulaPreferences.keepOriginalPhotoData)))
+            .frame(minHeight: expanded ? ModulaEmbeddedPickerPolicy.expandedMinimumHeight
+                   : ModulaEmbeddedPickerPolicy.compactHeight,
+                   maxHeight: expanded ? .infinity : ModulaEmbeddedPickerPolicy.compactHeight)
+            .accessibilityIdentifier("\(idPrefix).picker")
+            bottomRow
+        }
+        .task(id: items) { await loadPreviews() }
+    }
+
+    @ViewBuilder
+    private var bottomRow: some View {
+        HStack(spacing: 8) {
+            if items.isEmpty {
+                Text("modula only sees what you choose. No library access needed.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(items.enumerated()), id: \.element) { index, item in
+                            trayTile(item, index: index)
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .accessibilityIdentifier("\(idPrefix).tray")
+            }
+            Spacer(minLength: 0)
+            Button {
+                let chosen = items
+                items = []
+                onAdd(chosen)
+            } label: {
+                Text(items.isEmpty ? "Add" : "Add \(items.count)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(items.isEmpty ? Color.primary.opacity(0.75) : Color.modulaOnPrimary)
+                    .contentTransition(.numericText())
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+                    .background { if !items.isEmpty { Capsule().fill(Color.modulaPrimaryFill) } }
+                    .modulaGlass(in: Capsule(), interactive: !items.isEmpty, prominent: !items.isEmpty)
+            }
+            .buttonStyle(.plain)
+            .disabled(!ModulaEmbeddedPickerPolicy.canAdd(count: items.count, maxSelection: maxSelection))
+            .accessibilityValue("\(items.count) of \(ModulaEmbeddedPickerPolicy.clampedMaxSelection(maxSelection)) selected")
+            .accessibilityIdentifier("\(idPrefix).add")
+        }
+    }
+
+    private func trayTile(_ item: PhotosPickerItem, index: Int) -> some View {
+        let isVideo = ModulaPhotoPickerRules.isVideo(item.supportedContentTypes)
+        return ZStack(alignment: .topTrailing) {
+            Group {
+                if let preview = previews[item] {
+                    Image(uiImage: preview).resizable().scaledToFill()
+                } else if isVideo {
+                    Image(systemName: "play.rectangle.fill").font(.title3).foregroundStyle(accent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.primary.opacity(0.06))
+                } else if previewFailed.contains(item) {
+                    Image(systemName: "photo.badge.exclamationmark").font(.body).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.primary.opacity(0.06))
+                } else {
+                    ProgressView().controlSize(.small)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.primary.opacity(0.06))
+                }
+            }
+            .frame(width: 52, height: 52)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text("\(index + 1)").font(.caption2.weight(.bold)).monospacedDigit()
+                .padding(.horizontal, 5).frame(minHeight: 18)
+                .background(Color.modulaPrimaryFill, in: Capsule())
+                .foregroundStyle(Color.modulaOnPrimary)
+                .offset(x: 4, y: -4)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(motion) { items.removeAll { $0 == item } }
+            HapticEngine.shared.play(.selection)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isVideo ? "Video \(index + 1)" : "Photo \(index + 1)")
+        .accessibilityValue(previewFailed.contains(item) ? "Preview unavailable" : "Selected")
+        .accessibilityHint("Removes it from the selection")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("\(idPrefix).tray.\(index)")
+    }
+
+    /// Tray previews only, downsampled off the main thread. Videos are
+    /// never copied just to draw a tile.
+    private func loadPreviews() async {
+        previews = previews.filter { items.contains($0.key) }
+        previewFailed.formIntersection(Set(items))
+        for item in items where previews[item] == nil && !previewFailed.contains(item) {
+            guard !ModulaPhotoPickerRules.isVideo(item.supportedContentTypes) else { continue }
+            let data = try? await item.loadTransferable(type: Data.self)
+            guard items.contains(item) else { continue }
+            guard let data else { previewFailed.insert(item); continue }
+            let image = await Task.detached(priority: .userInitiated) {
+                ModulaRemoteImageDecoder.downsample(data: data, maximumPixelSize: 176)
+            }.value
+            guard items.contains(item) else { continue }
+            if let image { previews[item] = image } else { previewFailed.insert(item) }
+        }
+    }
+}
+
 @MainActor
 final class ModulaPhotoLibraryModel: ObservableObject {
     @Published private(set) var status: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -339,8 +564,7 @@ struct ModulaPhotoGrid: View {
     var systemPickerCanHandleVideos = false
     var onAdd: () -> Void
 
-    @State private var showsSystemPicker = false
-    @State private var systemPickerItems: [PhotosPickerItem] = []
+    @State private var showsEmbeddedPicker = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
@@ -359,6 +583,22 @@ struct ModulaPhotoGrid: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            if showsEmbeddedPicker, let onSystemPickerItems {
+                // Find 590: in the panel, never a sheet over it. Closing
+                // returns to whichever surface opened it, selection in
+                // the authorised grid untouched.
+                ModulaEmbeddedSystemPicker(
+                    maxSelection: maxSelection,
+                    filter: systemPickerIncludesVideos ? .any(of: [.images, .videos]) : .images,
+                    title: chooseTitle,
+                    accent: accent,
+                    onAdd: { items in
+                        showsEmbeddedPicker = false
+                        onSystemPickerItems(items)
+                    },
+                    onClose: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { showsEmbeddedPicker = false } }
+                )
+            } else {
             switch ModulaPhotoLibrarySurface.resolve(model.status) {
             case .grid:
                 toolbar
@@ -376,25 +616,13 @@ struct ModulaPhotoGrid: View {
             case .pickerAndSettings:
                 ScrollView { deniedCard }
             }
+            }
         }
         .task { await model.prepare() }
         .onChange(of: scenePhase) { _, phase in
             // A grant or revocation made in Settings is real when the
             // person comes back; re-reading the status never prompts.
             if phase == .active { Task { await model.prepare() } }
-        }
-        // No photo library is configured, so this needs no authorisation
-        // and hands back data, not identifiers. Same limit as the grid.
-        .photosPicker(
-            isPresented: $showsSystemPicker,
-            selection: $systemPickerItems,
-            maxSelectionCount: maxSelection,
-            matching: systemPickerIncludesVideos ? .any(of: [.images, .videos]) : .images
-        )
-        .onChange(of: systemPickerItems) { _, items in
-            guard !items.isEmpty else { return }
-            systemPickerItems = []
-            onSystemPickerItems?(items)
         }
     }
 
@@ -404,7 +632,7 @@ struct ModulaPhotoGrid: View {
             Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundStyle(accent)
             if onSystemPickerItems != nil {
                 pickerButton
-                Text("Modula only sees what you choose. No library access needed.")
+                Text("modula only sees what you choose. No library access needed.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -432,7 +660,7 @@ struct ModulaPhotoGrid: View {
 
     private var pickerButton: some View {
         Button {
-            showsSystemPicker = true
+            showsEmbeddedPicker = true
             HapticEngine.shared.play(.selection)
         } label: {
             Text(chooseTitle)
@@ -512,7 +740,7 @@ struct ModulaPhotoGrid: View {
             Spacer(minLength: 0)
             if onSystemPickerItems != nil {
                 Button {
-                    showsSystemPicker = true
+                    showsEmbeddedPicker = true
                     HapticEngine.shared.play(.selection)
                 } label: {
                     Image(systemName: "photo.stack")
@@ -525,7 +753,7 @@ struct ModulaPhotoGrid: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(chooseTitle)
-                .accessibilityHint("Opens the system picker. Modula only sees what you choose")
+                .accessibilityHint("Shows the system picker in this panel. modula only sees what you choose")
                 .accessibilityIdentifier("photogrid.system-picker.toolbar")
             }
             if let onExpand {
@@ -639,7 +867,7 @@ struct ModulaPhotoGrid: View {
                 .foregroundStyle(.secondary)
             if onSystemPickerItems != nil {
                 pickerButton
-                Text("Modula only sees what you choose. No library access needed.")
+                Text("modula only sees what you choose. No library access needed.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

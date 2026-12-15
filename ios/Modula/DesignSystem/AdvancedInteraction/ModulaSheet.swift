@@ -240,7 +240,20 @@ struct ModulaSheet<Content: View>: View {
     var title: String?
     var subtitle: String?
     var primaryAction: ModulaSheetAction?
-    @Binding var selectedDetent: ModulaSheetDetent
+    /// The caller's detent binding, when one was given. Without one the
+    /// sheet owns its detent in `internalDetent`: the old `.constant`
+    /// default silently dropped every detent SwiftUI wrote back, so a
+    /// sheet dragged to large was re-presented at its first detent on
+    /// the next render.
+    private let externalDetent: Binding<ModulaSheetDetent>?
+    @State private var internalDetent: ModulaSheetDetent
+    private var selectedDetent: ModulaSheetDetent {
+        get { externalDetent?.wrappedValue ?? internalDetent }
+        nonmutating set {
+            if let externalDetent { externalDetent.wrappedValue = newValue }
+            else { internalDetent = newValue }
+        }
+    }
     var dismissible = true
     var dragEnabled = true
     var background: ModulaSheetBackground = .automatic
@@ -281,7 +294,8 @@ struct ModulaSheet<Content: View>: View {
         self.title = title
         self.subtitle = subtitle
         self.primaryAction = primaryAction
-        self._selectedDetent = selectedDetent ?? .constant(sizing.detents.first ?? .large)
+        self.externalDetent = selectedDetent
+        self._internalDetent = State(initialValue: selectedDetent?.wrappedValue ?? sizing.detents.first ?? .large)
         self.dismissible = dismissible
         self.dragEnabled = dragEnabled
         self.background = background

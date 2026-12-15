@@ -259,6 +259,201 @@ final class ChannelsTests: XCTestCase {
         XCTAssertTrue(ChannelsClientError.actingAsNonPrimary.message.contains("primary identity"))
     }
 
+
+    // MARK: - Generated art, loaded filter, reaction chips (2026-12-15)
+
+    func testGeneratedArtIsDeterministicAndSeededByIdNotTitle() {
+        let first = ChannelArtIdentity.make(id: "chan-1", title: "Studio News")
+        XCTAssertEqual(first, ChannelArtIdentity.make(id: "chan-1", title: "Studio News"))
+        // A rename changes the initials, never the painting.
+        let renamed = ChannelArtIdentity.make(id: "chan-1", title: "Completely Different")
+        XCTAssertEqual(first.paletteIndex, renamed.paletteIndex)
+        XCTAssertEqual(first.patternIndex, renamed.patternIndex)
+        XCTAssertEqual(first.phase, renamed.phase)
+        XCTAssertEqual(first.initials, "SN")
+        XCTAssertEqual(renamed.initials, "CD")
+        XCTAssertTrue((0..<ChannelArtIdentity.paletteCount).contains(first.paletteIndex))
+        XCTAssertTrue((0..<ChannelArtIdentity.patternCount).contains(first.patternIndex))
+        // Different ids really do spread across the palettes and patterns.
+        let many = (0..<60).map { ChannelArtIdentity.make(id: "chan-\($0)", title: "News") }
+        XCTAssertGreaterThan(Set(many.map(\.paletteIndex)).count, 4)
+        XCTAssertGreaterThan(Set(many.map(\.patternIndex)).count, 2)
+        // FNV-1a, pinned: a per-launch hasher would repaint every channel.
+        XCTAssertEqual(ChannelArtIdentity.fnv1a(""), 0xcbf2_9ce4_8422_2325)
+    }
+
+    func testArtInitialsHandlePunctuationAndEmptyTitles() {
+        XCTAssertEqual(ChannelArtIdentity.initials(for: "modula Changelog"), "MC")
+        XCTAssertEqual(ChannelArtIdentity.initials(for: "  solo  "), "S")
+        XCTAssertEqual(ChannelArtIdentity.initials(for: "42 answers"), "4A")
+        XCTAssertEqual(ChannelArtIdentity.initials(for: "!!!"), "")
+        // The create preview has no id, so the name seeds it.
+        XCTAssertEqual(
+            ChannelArtIdentity.make(id: "", title: "News"),
+            ChannelArtIdentity.make(id: "  ", title: "news")
+        )
+    }
+
+    func testOpaqueIconIsDecodedButNeverGivenAMeaning() {
+        let channel = BroadcastChannel(json: .object([
+            "id": .string("c9"), "title": .string("News"),
+            "icon": .string("  https://example.invalid/icon.png  "), "version": .number(1),
+        ]))
+        // Kept raw so the DTO is not lossy; nothing in the client renders
+        // or fetches it, and edits omit the field entirely.
+        XCTAssertEqual(channel?.icon, "https://example.invalid/icon.png")
+        let overlong = BroadcastChannel(json: .object([
+            "id": .string("c10"), "title": .string("News"),
+            "icon": .string(String(repeating: "x", count: 201)), "version": .number(1),
+        ]))
+        XCTAssertNil(overlong?.icon)
+        XCTAssertNil(BroadcastChannel(json: channelValue())?.icon)
+    }
+
+    func testLoadedFilterOnlyFiltersWhatIsLoadedInServerOrder() {
+        let channels = [
+            BroadcastChannel(id: "a", title: "Café News", description: "Morning notes",
+                             ownerHandle: "studio", version: 1),
+            BroadcastChannel(id: "b", title: "Games", description: "Patch notes",
+                             ownerHandle: "gubic", version: 1),
+            BroadcastChannel(id: "c", title: "Newsroom", version: 1),
+        ]
+        XCTAssertEqual(ChannelLoadedFilter.apply(channels, query: "  ").map(\.id), ["a", "b", "c"])
+        XCTAssertFalse(ChannelLoadedFilter.isActive("  "))
+        // Case and diacritics fold; server order survives.
+        XCTAssertEqual(ChannelLoadedFilter.apply(channels, query: "cafe").map(\.id), ["a"])
+        XCTAssertEqual(ChannelLoadedFilter.apply(channels, query: "NEWS").map(\.id), ["a", "c"])
+        XCTAssertEqual(ChannelLoadedFilter.apply(channels, query: "@gubic").map(\.id), ["b"])
+        XCTAssertEqual(ChannelLoadedFilter.apply(channels, query: "patch notes").map(\.id), ["b"])
+        XCTAssertTrue(ChannelLoadedFilter.apply(channels, query: "absent").isEmpty)
+    }
+
+    func testReactionChipsShowOnlyWhatExistsPlusYourOwn() {
+        let quiet = ChannelPost(id: "p1", channelID: "chan-1", text: "Hello")
+        XCTAssertTrue(ChannelReactionPresentation.chips(for: quiet).isEmpty)
+        let post = ChannelPost(
+            id: "p2", channelID: "chan-1", text: "Hello",
+            reactions: [
+                ChannelReactionCount(type: "fire", count: 4, viewerReacted: false),
+                ChannelReactionCount(type: "love", count: 2, viewerReacted: true),
+                ChannelReactionCount(type: "like", count: 0, viewerReacted: false),
+            ],
+            viewerReaction: "love"
+        )
+        let chips = ChannelReactionPresentation.chips(for: post)
+        // Canonical order, no empty circles.
+        XCTAssertEqual(chips.map(\.reaction), [.love, .fire])
+        XCTAssertEqual(chips.map(\.count), [2, 4])
+        XCTAssertEqual(chips.map(\.selected), [true, false])
+        // Your own reaction shows even against a stale zero, so it can go.
+        let stale = ChannelPost(id: "p3", channelID: "chan-1", viewerReaction: "curious")
+        XCTAssertEqual(ChannelReactionPresentation.chips(for: stale).map(\.reaction), [.curious])
+    }
+
+    func testPollMetadataSurvivesDecoding() {
+        var value = pollValue()
+        guard case .object(var fields) = value else { return XCTFail("poll fixture") }
+        fields["status"] = .string("open")
+        fields["resultsVisibility"] = .string("afterClose")
+        fields["allowVoteChanges"] = .bool(false)
+        fields["version"] = .number(7)
+        value = .object(fields)
+        let post = ChannelPost(json: .object([
+            "id": .string("p7"), "text": .string("Which one?"), "poll": value,
+        ]))
+        XCTAssertEqual(post?.pollVersion, 7)
+        XCTAssertEqual(post?.pollStatus, "open")
+        XCTAssertEqual(post?.pollResultsVisibility, .afterClose)
+        XCTAssertEqual(post?.pollAllowsVoteChanges, false)
+        // Draft defaults are the server's, so old callers keep their meaning.
+        let draft = ChannelPollDraft(question: "Q?", options: ["A", "B"],
+                                     closesAt: Date().addingTimeInterval(3600))
+        XCTAssertEqual(draft.resultsVisibility, .afterVote)
+        XCTAssertTrue(draft.allowsVoteChanges)
+    }
+
+    func testPollFooterNeverPromisesHiddenResultsAfterVotingEnds() {
+        func parts(
+            visible: Bool = false,
+            totalVotes: Int = 0,
+            visibility: ChannelPollResultsVisibility? = .afterVote,
+            voted: Bool = false,
+            closed: Bool = false,
+            cancelled: Bool = false,
+            closesLabel: String? = nil
+        ) -> [String] {
+            ChannelPollFooterPresentation.parts(
+                resultsVisible: visible,
+                totalVotes: totalVotes,
+                visibility: visibility,
+                viewerHasVoted: voted,
+                isClosed: closed,
+                isCancelled: cancelled,
+                closesLabel: closesLabel
+            )
+        }
+
+        // Production keeps after-vote tallies null for a non-voter after
+        // the poll ends, and the shared decoder reads that null as zero
+        // votes locally. The footer states who can see the results
+        // instead of promising a vote that can no longer happen, and
+        // never renders the hidden tallies as zero. The cancelled case
+        // is also the owner who ended the poll without voting: the
+        // server sends them the same hidden tallies, with no exception.
+        let closedHidden = parts(closed: true)
+        XCTAssertEqual(closedHidden, ["Results are shown only to people who voted", "Closed"])
+        let cancelledHidden = parts(closed: true, cancelled: true)
+        XCTAssertEqual(
+            cancelledHidden,
+            ["Results are shown only to people who voted", "Ended by the owner"]
+        )
+        for ended in [closedHidden, cancelledHidden] {
+            let footer = ended.joined(separator: " · ")
+            XCTAssertFalse(footer.contains("after you vote"), footer)
+            XCTAssertFalse(footer.contains("0"), footer)
+        }
+        // No other hidden ended state promises a route to the results.
+        XCTAssertEqual(
+            parts(visibility: .afterClose, closed: true),
+            ["Results are not available to you", "Closed"]
+        )
+        XCTAssertEqual(
+            parts(visibility: nil, closed: true, cancelled: true),
+            ["Results are not available to you", "Ended by the owner"]
+        )
+        XCTAssertEqual(
+            parts(voted: true, closed: true),
+            ["Results are not available to you", "Closed"]
+        )
+
+        // While voting is still possible the rule itself is the truth.
+        XCTAssertEqual(
+            parts(closesLabel: "Closes Friday"),
+            ["Results after you vote", "Closes Friday"]
+        )
+        XCTAssertEqual(
+            parts(visibility: .afterClose, closesLabel: "Closes Friday"),
+            ["Results when it closes", "Closes Friday"]
+        )
+        XCTAssertEqual(parts(visibility: .always), ["Results are hidden for now"])
+
+        // Visible tallies are the server's count, open or ended — a
+        // real zero included, because the server actually showed it.
+        XCTAssertEqual(
+            parts(visible: true, totalVotes: 4, voted: true, closesLabel: "Closes Friday"),
+            ["4 votes", "Closes Friday"]
+        )
+        XCTAssertEqual(
+            parts(visible: true, totalVotes: 1, voted: true, closed: true),
+            ["1 vote", "Final results"]
+        )
+        XCTAssertEqual(
+            parts(visible: true, totalVotes: 4, voted: true, closed: true, cancelled: true),
+            ["4 votes", "Ended by the owner"]
+        )
+        XCTAssertEqual(parts(visible: true, totalVotes: 0, visibility: .always), ["0 votes"])
+    }
+
     // MARK: - Store, against a fake repository
 
     @MainActor
@@ -494,6 +689,69 @@ final class ChannelsTests: XCTestCase {
         XCTAssertNil(store.actionError)
         XCTAssertNil(store.channel(id: "chan-1"))
     }
+    @MainActor
+    func testCancelPollSendsTheRealVersionAndKeepsTheAnnouncement() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        let poll = SocialPostPoll(
+            id: "poll-1", question: "Which one?",
+            options: [.init(id: "a", text: "First", votes: 3), .init(id: "b", text: "Second", votes: 1)],
+            closesAt: Date().addingTimeInterval(3600)
+        )
+        let post = ChannelPost(
+            id: "p1", channelID: "chan-1", text: "Which one?", kind: .poll, poll: poll,
+            pollVersion: 7, pollStatus: "open", pollResultsVisibility: .afterClose
+        )
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [post], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+
+        // A conflict leaves the poll exactly as it was.
+        fake.cancelError = .rejected(409, "CONFLICT")
+        let conflicted = await store.cancelPoll(channelID: "chan-1", postID: "p1")
+        XCTAssertFalse(conflicted)
+        XCTAssertEqual(fake.lastCancelVersion, 7)
+        XCTAssertEqual(store.postsState(for: "chan-1").posts.first?.pollStatus, "open")
+        XCTAssertNotNil(store.actionError)
+
+        fake.cancelError = nil
+        fake.cancelResult = ChannelPollUpdate(
+            poll: poll, resultsVisible: true, version: 8, status: "cancelled",
+            resultsVisibility: .afterClose
+        )
+        let ended = await store.cancelPoll(channelID: "chan-1", postID: "p1")
+        XCTAssertTrue(ended)
+        let after = store.postsState(for: "chan-1").posts.first
+        XCTAssertEqual(after?.pollStatus, "cancelled")
+        XCTAssertEqual(after?.pollVersion, 8)
+        XCTAssertEqual(after?.text, "Which one?")
+        XCTAssertEqual(after?.poll?.totalVotes, 4)
+    }
+
+    @MainActor
+    func testLockedPollNeverFlashesAVoteTheServerWillRefuse() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        var poll = SocialPostPoll(
+            id: "poll-1", question: "Which one?",
+            options: [.init(id: "a", text: "First", votes: 3), .init(id: "b", text: "Second", votes: 1)],
+            closesAt: Date().addingTimeInterval(3600)
+        )
+        poll.viewerVotes = ["a"]
+        let post = ChannelPost(
+            id: "p1", channelID: "chan-1", text: "Which one?", kind: .poll, poll: poll,
+            pollVersion: 2, pollStatus: "open", pollAllowsVoteChanges: false
+        )
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [post], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+        fake.voteError = .rejected(409, "CONFLICT")
+        await store.vote(channelID: "chan-1", postID: "p1", optionID: "b")
+        XCTAssertEqual(fake.voteCalls, 0)
+        XCTAssertEqual(store.postsState(for: "chan-1").posts.first?.poll?.viewerVotes, ["a"])
+        XCTAssertNil(store.actionError)
+    }
+
 }
 
 /// Scripted repository: pages by `filter|cursor`, one result or error per
@@ -518,6 +776,10 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
     var reactionError: APIError?
     var voteResult: ChannelPollUpdate?
     var voteError: APIError?
+    var voteCalls = 0
+    var cancelResult: ChannelPollUpdate?
+    var cancelError: APIError?
+    var lastCancelVersion: Int?
 
     func listChannels(filter: ChannelListFilter, cursor: String?) async throws -> ChannelPage {
         listCalls += 1
@@ -581,8 +843,16 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
     }
 
     func vote(channelID: String, postID: String, optionID: String) async throws -> ChannelPollUpdate {
+        voteCalls += 1
         if let voteError { throw voteError }
         guard let voteResult else { throw APIError.invalidResponse }
         return voteResult
+    }
+
+    func cancelPoll(channelID: String, postID: String, expectedVersion: Int) async throws -> ChannelPollUpdate {
+        lastCancelVersion = expectedVersion
+        if let cancelError { throw cancelError }
+        guard let cancelResult else { throw APIError.invalidResponse }
+        return cancelResult
     }
 }

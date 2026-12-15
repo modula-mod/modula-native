@@ -185,7 +185,7 @@ struct ArchivedChatsView: View {
                         Button {
                             Task { await app.messaging.unarchive(conversation.id) }
                         } label: { Label("Unarchive", systemImage: "arrow.uturn.backward") }
-                        .tint(.primary)
+                        .tint(ModulaSwipeTint.indigo.color)
                     }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: ModulaLayout.contentInset, bottom: 6, trailing: ModulaLayout.contentInset))
@@ -228,6 +228,7 @@ struct HiddenChatsView: View {
                                 }
                             }
                         } label: { Label("Unhide", systemImage: "eye") }
+                        .tint(ModulaSwipeTint.blue.color)
                     }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: ModulaLayout.contentInset, bottom: 6, trailing: ModulaLayout.contentInset))

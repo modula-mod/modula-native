@@ -235,7 +235,7 @@ enum CommandRegistry {
             items.append(.init(
                 id: "create.poll",
                 title: "Create Poll",
-                icon: .init("chart.bar.doc.horizontal"),
+                icon: .init(ModulaSystemSymbol.validated("chart.bar.doc.horizontal", fallback: "chart.bar")),
                 category: .create,
                 availability: capabilities.signedIn ? .available : .requiresSignIn,
                 action: .composeStart(.poll),

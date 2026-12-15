@@ -1132,6 +1132,435 @@ final class PostGestureArbitrationTests: XCTestCase {
         XCTAssertFalse(PostGestureArbitration.commits(translationX: 0, velocityX: 0, threshold: 92))
     }
 
+    /// Andrei, 2026-12-15 (cc4e9219): Save/Share revealed and
+    /// the feed still scrolled under the same finger. The old
+    /// hold only flipped `isScrollEnabled`, which neither
+    /// cancels a pan that already recognised nor survives
+    /// SwiftUI rewriting `.scrollDisabled(false)` mid-swipe.
+    @MainActor
+    func testSwipeLockCancelsScrollPansAndSurvivesSwiftUIReenabling() {
+        let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        feed.contentOffset = CGPoint(x: 0, y: 900)
+        let pager = UIScrollView(frame: feed.frame)
+        pager.contentSize = CGSize(width: 1179, height: 800)
+        pager.contentOffset = CGPoint(x: 393, y: 0)
+        let lock = PostSwipeScrollLock()
+        lock.lock([feed, pager])
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+        XCTAssertFalse(pager.panGestureRecognizer.isEnabled)
+        XCTAssertFalse(feed.isScrollEnabled)
+
+        // SwiftUI re-renders the sliding card and writes its own
+        // scroll state back; a cancelled scroll tries to drift.
+        feed.isScrollEnabled = true
+        feed.panGestureRecognizer.isEnabled = true
+        feed.contentOffset = CGPoint(x: 0, y: 1250)
+        pager.contentOffset = CGPoint(x: 500, y: 0)
+        lock.reassert()
+        XCTAssertFalse(feed.isScrollEnabled)
+        XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+        XCTAssertEqual(feed.contentOffset, CGPoint(x: 0, y: 900))
+        XCTAssertEqual(pager.contentOffset, CGPoint(x: 393, y: 0))
+
+        lock.unlock()
+        XCTAssertFalse(lock.isLocked)
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+        XCTAssertTrue(pager.panGestureRecognizer.isEnabled)
+    }
+
+    @MainActor
+    func testSwipeLockNeverWritesAListSomebodyElseDisabled() {
+        // Picker up: the feed is scroll-disabled when the swipe
+        // wins, then the takeover closes the picker and SwiftUI
+        // re-enables it mid-finger. Unlock must not write the
+        // stale false back -- that latched the feed in review.
+        let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        feed.contentOffset = CGPoint(x: 0, y: 900)
+        feed.isScrollEnabled = false
+        let lock = PostSwipeScrollLock()
+        lock.lock([feed])
+        lock.lock([feed]) // repeated track calls change nothing
+        feed.isScrollEnabled = true // picker closed under the finger
+        feed.contentOffset = CGPoint(x: 0, y: 1250)
+        lock.reassert()
+        XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+        XCTAssertEqual(feed.contentOffset, CGPoint(x: 0, y: 900))
+        lock.unlock()
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+        lock.unlock() // terminal paths can overlap; never a trap
+
+        // And a list whose owner never re-enabled it stays theirs.
+        feed.isScrollEnabled = false
+        lock.lock([feed])
+        lock.unlock()
+        XCTAssertFalse(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+    }
+
+    @MainActor
+    func testSwipeLockIsRestoredOnTeardownWithoutACancelledFinger() {
+        // Review of #805: the recognizer is only installed while
+        // armed and its representable has no dismantle hook, so a
+        // card removed or a branch flipped mid-swipe may get no
+        // cancelled finger and no `isEnabled` flip -- and the
+        // display link retained the lock, which retained the
+        // link, pinning the feed forever. Teardown must unlock:
+        // the anchor's dismantle in the UI, and these two
+        // deinitializers behind it.
+        let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        feed.contentOffset = CGPoint(x: 0, y: 900)
+
+        // The gesture coordinator goes away while the card's lock
+        // is still alive and holding the feed.
+        let lock = PostSwipeScrollLock()
+        lock.lock([feed])
+        do {
+            let coordinator = PostSwipePan.Coordinator(scrollLock: lock)
+            XCTAssertFalse(feed.isScrollEnabled)
+            XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+            withExtendedLifetime(coordinator) {}
+        }
+        XCTAssertFalse(lock.isLocked)
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+
+        // And the lock itself can die while locked: the display
+        // link's target is weak, so there is no cycle to keep it
+        // pinning the feed, and its deinitializer unlocks.
+        weak var weakLock: PostSwipeScrollLock?
+        do {
+            let dying = PostSwipeScrollLock()
+            weakLock = dying
+            dying.lock([feed])
+            XCTAssertFalse(feed.isScrollEnabled)
+            XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+            withExtendedLifetime(dying) {}
+        }
+        XCTAssertNil(weakLock)
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+    }
+
+    @MainActor
+    func testOffMainTeardownUnlocksButNeverALaterSwipe() async {
+        // A deinitializer can run wherever the last reference was
+        // released. Off the main thread the teardown must hop to
+        // the main actor, not give up -- and the hop must name
+        // the engagement it was asked to end, or it would unlock
+        // whatever swipe took the lock while it was on its way.
+        let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        feed.contentOffset = CGPoint(x: 0, y: 900)
+        let lock = PostSwipeScrollLock()
+        lock.lock([feed])
+        DispatchQueue.global().sync { lock.unlockFromTeardown() }
+        for _ in 0..<100 where lock.isLocked {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(lock.isLocked)
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+
+        // Stale teardown: scheduled for one engagement, then that
+        // engagement ends and a later swipe locks again before
+        // the main actor can run it. The later swipe keeps the feed.
+        lock.lock([feed])
+        DispatchQueue.global().sync { lock.unlockFromTeardown() }
+        lock.unlock()
+        lock.lock([feed])
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertFalse(feed.isScrollEnabled)
+        XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+        lock.unlock()
+    }
+
+    /// A window, a horizontal pager around a vertical feed, a
+    /// card in the feed with its anchor, a gallery inside the
+    /// card and plain card content beside it. Modula's shell has
+    /// no pager today; one is built here anyway, because the
+    /// gallery rule has to tell the two apart if it ever gets one.
+    @MainActor
+    private func swipeHierarchy() -> (window: UIWindow, pager: UIScrollView, feed: UIScrollView,
+                                      anchor: UIView, gallery: UIScrollView,
+                                      inGallery: UIView, inCard: UIView) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        let pager = UIScrollView(frame: window.bounds)
+        pager.contentSize = CGSize(width: 1179, height: 800)
+        let feed = UIScrollView(frame: window.bounds)
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        let card = UIView(frame: CGRect(x: 0, y: 100, width: 393, height: 400))
+        let anchor = UIView(frame: CGRect(x: 196.5, y: 200, width: 0, height: 0))
+        let gallery = UIScrollView(frame: CGRect(x: 0, y: 50, width: 393, height: 200))
+        gallery.contentSize = CGSize(width: 1200, height: 200)
+        let inGallery = UIView(frame: CGRect(x: 0, y: 0, width: 393, height: 200))
+        let inCard = UIView(frame: CGRect(x: 0, y: 300, width: 393, height: 60))
+        window.addSubview(pager)
+        pager.addSubview(feed)
+        feed.addSubview(card)
+        card.addSubview(anchor)
+        card.addSubview(gallery)
+        gallery.addSubview(inGallery)
+        card.addSubview(inCard)
+        return (window, pager, feed, anchor, gallery, inGallery, inCard)
+    }
+
+    /// Andrei, 2026-12-15 (b2f86f37): swiping a post left or
+    /// right still moved the feed up and down. #805's lock was
+    /// sound and was handed nothing, because discovery walked up
+    /// from a `UIGestureRecognizerRepresentable`'s view, which
+    /// Apple does not promise is in the hierarchy at all. These
+    /// pin the routes that replace it.
+    @MainActor
+    func testSwipeDiscoveryFindsFeedAndPagerFromTheCardAnchor() {
+        let h = swipeHierarchy()
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollViews(anchor: h.anchor, hit: h.inCard),
+                       [h.feed, h.pager])
+        // Either route alone: no hit view, and no anchor.
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollViews(anchor: h.anchor, hit: nil),
+                       [h.feed, h.pager])
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollViews(anchor: nil, hit: h.inCard),
+                       [h.feed, h.pager])
+        // A detached view -- the recognizer's, in the build that
+        // failed -- finds nothing, which is why it is not asked.
+        XCTAssertTrue(PostSwipeScrollDiscovery.scrollViews(anchor: UIView(), hit: nil).isEmpty)
+        XCTAssertTrue(PostSwipeScrollDiscovery.scrollViews(anchor: nil, hit: nil).isEmpty)
+    }
+
+    @MainActor
+    func testSwipeDiscoveryDeduplicatesAndCountsAScrollViewItself() {
+        let h = swipeHierarchy()
+        // Anchor and hit share both scroll views; each is held once.
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollViews(anchor: h.anchor, hit: h.inCard).count, 2)
+        // A hit test can land on the scroll view rather than in it.
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollAncestors(of: h.feed), [h.feed, h.pager])
+    }
+
+    @MainActor
+    func testGalleryInsideTheCardIsNotThePagerAroundIt() {
+        let h = swipeHierarchy()
+        let inGallery = CGPoint(x: 196, y: 250) // gallery spans 150...350 in the window
+        let inCard = CGPoint(x: 196, y: 430)
+        // The finger is in the gallery, hit test and all.
+        XCTAssertTrue(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            inGallery, anchor: h.anchor, hit: h.inGallery, fallbackRoot: nil))
+        // Page dots over the carousel are what the window
+        // hit-tests, so the gallery is no ancestor of the hit
+        // view; the geometric scan of the list still finds it.
+        XCTAssertTrue(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            inGallery, anchor: h.anchor, hit: h.inCard, fallbackRoot: nil))
+        // Plain card: the horizontal pager around the feed is an
+        // ancestor of the anchor, so it is held, never deferred to.
+        XCTAssertFalse(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            inCard, anchor: h.anchor, hit: h.inCard, fallbackRoot: nil))
+    }
+
+    @MainActor
+    func testGalleryRuleWithoutAnAnchorFallsBackToSize() {
+        let h = swipeHierarchy()
+        XCTAssertTrue(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            CGPoint(x: 196, y: 250), anchor: nil, hit: h.inGallery, fallbackRoot: nil))
+        // The full-window pager is not a gallery, so a plain card
+        // still swipes with no anchor to ask.
+        XCTAssertFalse(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            CGPoint(x: 196, y: 430), anchor: nil, hit: h.inCard, fallbackRoot: nil))
+    }
+
+    func testLiquidMetalProgressIsSignedAndCapped() {
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: 0, threshold: 92), 0)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: 92, threshold: 92), 1)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: -46, threshold: 92), -0.5)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: 400, threshold: 92),
+                       PostSwipeLiquidMetalMetrics.maximumProgress)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: -400, threshold: 92),
+                       -PostSwipeLiquidMetalMetrics.maximumProgress)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: 50, threshold: 0), 0)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: .nan, threshold: 92), 0)
+    }
+
+    /// The yellow placeholder on Andrei's phone (2026-12-15): a
+    /// mounted-but-disabled layer effect still asked the native
+    /// Menu to draw into a filtered layer at rest. Rest therefore
+    /// mounts nothing, whatever the card and whatever the budget.
+    func testLiquidMetalIsAbsentAtRestForEveryCard() {
+        for treatment in [PostSwipeWarpPolicy.Treatment.liquidMetal, .slideOnly] {
+            for effects in [true, false] {
+                XCTAssertFalse(PostSwipeWarpPolicy.isWarpMounted(
+                    phase: .rest, treatment: treatment,
+                    effectsAllowed: effects, pickerPresented: false))
+            }
+        }
+    }
+
+    func testLiquidMetalCoversTheFingerAndTheWholeSpring() {
+        // Dragging and settling both mount, so the metal cannot snap
+        // flat on the first settle frame when the offset state is
+        // already zero; the settle completion is what rests it.
+        for phase in [PostSwipeWarpPolicy.Phase.dragging, .settling] {
+            XCTAssertTrue(PostSwipeWarpPolicy.isWarpMounted(
+                phase: phase, treatment: .liquidMetal,
+                effectsAllowed: true, pickerPresented: false), "\(phase)")
+            // Effects Off, Low Power and Reduce Motion all arrive
+            // here as a budget that does not animate.
+            XCTAssertFalse(PostSwipeWarpPolicy.isWarpMounted(
+                phase: phase, treatment: .liquidMetal,
+                effectsAllowed: false, pickerPresented: false), "\(phase)")
+            XCTAssertFalse(PostSwipeWarpPolicy.isWarpMounted(
+                phase: phase, treatment: .liquidMetal,
+                effectsAllowed: true, pickerPresented: true), "\(phase)")
+            XCTAssertFalse(PostSwipeWarpPolicy.isWarpMounted(
+                phase: phase, treatment: .slideOnly,
+                effectsAllowed: true, pickerPresented: false), "\(phase)")
+        }
+    }
+
+    func testOnlyTextAndOneReadyPhotoMayBend() {
+        typealias Content = PostSwipeWarpPolicy.Content
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content()), .liquidMetal)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [.image])),
+                       .liquidMetal)
+        // A processing photo is a ProgressView stage.
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(
+            Content(mediaKinds: [.image], singleMediaReady: false)), .slideOnly)
+        // UIKit-backed or scroll/player surfaces, one by one: the
+        // AVPlayerLayer video, the PDF page scroll, audio, documents
+        // and anything unclassified.
+        for kind in [AttachmentKind.video, .pdf, .audio, .document, .unknown] {
+            XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [kind])),
+                           .slideOnly, "\(kind)")
+        }
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [.image, .image])),
+                       .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [.image, .video])),
+                       .slideOnly)
+        // The canonical renderer and live local state stay out too,
+        // even on an otherwise plain text or photo card.
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(hasStructuredLink: true)), .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(hasWebLinkCard: true)), .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [.image], hasModule: true)),
+                       .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(hasArticle: true)), .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(hasPoll: true)), .slideOnly)
+    }
+
+    /// The policy read from a real post, through the card's own
+    /// attachment mapping: MIME decides the kind, a processing
+    /// status is not ready, and a free-text link is the rich card
+    /// PostBody would draw.
+    func testWarpTreatmentFromARealPost() {
+        func post(text: String? = "Hello", media: [SocialPostMedia] = []) -> SocialPost {
+            SocialPost(id: "p", author: nil, createdAt: Date(), editedAt: nil, feed: nil,
+                       text: text, kind: .text, visibility: .public, audience: nil,
+                       media: media, link: nil, module: nil, glowColour: nil,
+                       engagement: PostEngagement(liked: false, saved: false, reposted: false,
+                                                  viewerReaction: nil, likeCount: 0, replyCount: 0,
+                                                  repostCount: 0, quoteCount: 0, reactionCount: 0))
+        }
+        func medium(_ mime: String, status: String? = nil) -> SocialPostMedia {
+            SocialPostMedia(id: mime, url: URL(string: "https://example.invalid/file"),
+                            altText: nil, kind: "", aspectRatio: nil,
+                            mimeType: mime, status: status)
+        }
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(for: post()), .liquidMetal)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(for: post(media: [medium("image/jpeg")])),
+                       .liquidMetal)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(
+            for: post(media: [medium("image/jpeg", status: "processing")])), .slideOnly)
+        for mime in ["video/mp4", "application/pdf", "audio/wav", "text/plain"] {
+            XCTAssertEqual(PostSwipeWarpPolicy.treatment(for: post(media: [medium(mime)])),
+                           .slideOnly, mime)
+        }
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(
+            for: post(text: "Read https://example.com/story")), .slideOnly)
+        // Wider than PostBody on purpose, and only in the safe
+        // direction: the policy scans the raw text, PostBody redacts
+        // hidden content first, so a link inside a spoiler -- which
+        // draws no link card -- still slides rather than bends.
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(
+            for: post(text: "The ending is ||https://example.com/ending|| honestly")), .slideOnly)
+    }
+
+    /// Review 6354604566: mounting the liquid metal is a
+    /// conditional around the card, so the card is rebuilt twice per
+    /// swipe and anything durable inside it would collapse under
+    /// the finger. The durable choices therefore live in the one
+    /// box the modifier owns above the branch. A unit test cannot
+    /// mount the branch -- identity is a view-tree fact, and the
+    /// phone check is still owed -- but it can hold the box to what
+    /// the card reads back from it: every choice kept, a translation
+    /// never read back for different words, and one photo's retry
+    /// never another's.
+    @MainActor
+    func testHoistedCardStateKeepsEveryDurableChoice() {
+        let state = PostCardSwipeState()
+        XCTAssertFalse(state.bodyExpanded(for: "post-1"))
+        XCTAssertFalse(state.showsTranslation(for: "post-1"))
+        XCTAssertFalse(state.spoilerRevealed(for: "post-1"))
+        XCTAssertNil(state.communityNotesByID["note-1"])
+        XCTAssertTrue(state.communityNoteRatingsInFlight.isEmpty)
+        XCTAssertEqual(state.photoRetryID(for: "photo-1"), 0)
+
+        state.bodyExpandedByPost["post-1"] = true
+        state.showsTranslationByPost["post-1"] = true
+        state.spoilerRevealedByPost["post-1"] = true
+        let bonjourKey = PostTranslationPolicy.stateKey(text: "Bonjour le monde", target: "system")
+        state.translationsByKey[bonjourKey] = PostCardSwipeState.Translation(
+            key: bonjourKey, translated: "Hello world", sourceName: "French")
+        state.communityNotesByID["note-1"] = CommunityNote(
+            id: "note-1", text: "Context", status: .helpful,
+            helpfulCount: 3, viewerRating: .helpful)
+        state.communityNoteRatingsInFlight.insert("note-1")
+        state.photoRetryIDs["photo-1"] = 2
+
+        // The same box both arms of the conditional are handed.
+        XCTAssertTrue(state.bodyExpanded(for: "post-1"), "an expanded post keeps its height")
+        XCTAssertTrue(state.showsTranslation(for: "post-1"))
+        XCTAssertTrue(state.spoilerRevealed(for: "post-1"))
+        // A different post handed the same row -- a pinned or
+        // searched card can be -- inherits none of it.
+        XCTAssertFalse(state.bodyExpanded(for: "post-2"))
+        XCTAssertFalse(state.showsTranslation(for: "post-2"))
+        XCTAssertFalse(state.spoilerRevealed(for: "post-2"))
+        XCTAssertEqual(state.communityNotesByID["note-1"]?.viewerRating, .helpful)
+        XCTAssertNil(state.communityNotesByID["note-2"], "a reused row inherits no other note")
+        XCTAssertTrue(state.communityNoteRatingsInFlight.contains("note-1"),
+                      "a rating still out is not tappable again after a remount")
+        XCTAssertFalse(state.communityNoteRatingsInFlight.contains("note-2"),
+                       "one note in flight never disables another on a reused row")
+        XCTAssertEqual(state.photoRetryID(for: "photo-1"), 2)
+        XCTAssertEqual(state.photoRetryID(for: "photo-2"), 0,
+                       "retrying one picture never reloads another")
+
+        let key = PostTranslationPolicy.stateKey(text: "Bonjour le monde", target: "system")
+        XCTAssertEqual(state.translation(for: key).translated, "Hello world")
+        XCTAssertEqual(state.translation(for: key).sourceName, "French")
+        XCTAssertFalse(state.translation(for: key).showsOriginal)
+        // Edited in place, or a new target language: no translation,
+        // never the old words under the new text.
+        for other in [PostTranslationPolicy.stateKey(text: "Bonsoir le monde", target: "system"),
+                      PostTranslationPolicy.stateKey(text: "Bonjour le monde", target: "ro")] {
+            XCTAssertNil(state.translation(for: other).translated)
+            XCTAssertNil(state.translation(for: other).failure)
+            XCTAssertEqual(state.translation(for: other).key, other)
+        }
+        // A failure is durable too, so a remount cannot quietly ask
+        // Apple for the declined download again.
+        state.translationsByKey[key] = PostCardSwipeState.Translation(
+            key: key, failure: .downloadDidNotFinish, requested: true)
+        XCTAssertEqual(state.translation(for: key).failure, .downloadDidNotFinish)
+        XCTAssertTrue(state.translation(for: key).requested,
+                      "auto-start is spent: a remount never asks Apple again")
+        XCTAssertFalse(state.translation(
+            for: PostTranslationPolicy.stateKey(text: "Bonsoir le monde", target: "system")).requested,
+            "different words have made no request")
+    }
+
     func testClosedPanelShieldNeverOutlivesThePanel() {
         XCTAssertTrue(PostGestureArbitration.panelShouldHide(isOpen: false, isSummonTracking: false))
         XCTAssertFalse(PostGestureArbitration.panelShouldHide(isOpen: true, isSummonTracking: false))
@@ -1599,5 +2028,59 @@ final class PostDetailContentPlanTests: XCTestCase {
         XCTAssertFalse(PostMenuTranslationPolicy.isOffered(
             text: "Bonjour tout le monde, ceci est un long message en francais",
             alreadyShowing: true))
+    }
+}
+
+// MARK: - Find 607: select one word, copy the whole body
+
+final class Find607608SelectableBodyTests: XCTestCase {
+    /// The gesture conflict, in code: a card and a bubble each keep
+    /// the long press they already had, and selection owns a long
+    /// press only inside the explicit mode. No surface has two.
+    func testOneLongPressOwnerPerSurface() {
+        XCTAssertEqual(ModulaSelectableBody.longPressOwner(for: .postCard), .postContextMenu)
+        XCTAssertEqual(ModulaSelectableBody.longPressOwner(for: .messageBubble), .messageMenu)
+        XCTAssertEqual(ModulaSelectableBody.longPressOwner(for: .explicitSelection), .textSelection)
+        XCTAssertFalse(ModulaSelectableBody.allowsInlineSelection(.postCard))
+        XCTAssertFalse(ModulaSelectableBody.allowsInlineSelection(.messageBubble))
+        XCTAssertTrue(ModulaSelectableBody.allowsInlineSelection(.explicitSelection))
+    }
+
+    func testPostBodyIsTheWordsAlone() {
+        XCTAssertEqual(
+            ModulaSelectableBody.post("  **Harbour** lights, ||the keeper did it|| honestly  "),
+            "Harbour lights, Spoiler hidden honestly")
+        // A markdown link contributes its visible words; its address
+        // has its own doors and is not smuggled into the body.
+        XCTAssertEqual(
+            ModulaSelectableBody.post("Read [the timetable](https://example.com/t) first"),
+            "Read the timetable first")
+        XCTAssertNil(ModulaSelectableBody.post(nil))
+        XCTAssertNil(ModulaSelectableBody.post("   \n  "))
+        // One region, internal shape kept: paragraphs are not flattened.
+        XCTAssertEqual(ModulaSelectableBody.post("one\n\ntwo"), "one\n\ntwo")
+    }
+
+    func testMessageBodyLeavesTheQuoteBehind() {
+        XCTAssertEqual(
+            ModulaSelectableBody.message("> your old words\n> and more of them\nmy answer"),
+            "my answer")
+        XCTAssertEqual(ModulaSelectableBody.message("just this"), "just this")
+        XCTAssertEqual(ModulaSelectableBody.message("> only a quote"), "")
+    }
+
+    /// The sheet's refusals name the audience, never a link or a QR
+    /// code, and an unchecked post is never treated as public.
+    func testSelectionRefusals() {
+        XCTAssertTrue(PostTextSelectionSheet.refusal(
+            access: .restricted("x"), visibility: .followers).contains("followers only"))
+        XCTAssertTrue(PostTextSelectionSheet.refusal(
+            access: .restricted("x"), visibility: .private).contains("private"))
+        XCTAssertTrue(PostTextSelectionSheet.refusal(
+            access: .unavailable("x"), visibility: nil).contains("could not check"))
+        XCTAssertTrue(PostTextSelectionSheet.refusal(
+            access: .unavailable("x"), visibility: .unknown).contains("could not check"))
+        XCTAssertEqual(PostTextSelectionSheet.refusal(access: .link, visibility: .public),
+                       "This post has no text to select.")
     }
 }

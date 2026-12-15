@@ -353,13 +353,13 @@ struct InMailInboxView: View {
                     HapticEngine.shared.play(.selection)
                     Task { await app.inMail.moveThread(thread.id, to: .system(.inbox), category: .primary) }
                 } label: { Label("Unarchive", systemImage: "tray") }
-                .tint(.accentColor)
+                .tint(ModulaSwipeTint.blue.color)
             } else {
                 Button {
                     HapticEngine.shared.play(.selection)
                     Task { await app.inMail.moveThread(thread.id, to: .system(.archive)) }
                 } label: { Label("Archive", systemImage: "archivebox") }
-                .tint(.accentColor)
+                .tint(ModulaSwipeTint.blue.color)
             }
             Button {
                 HapticEngine.shared.play(.selection)
@@ -371,17 +371,18 @@ struct InMailInboxView: View {
                     }
                 }
             } label: { Label(thread.unread ? "Mark read" : "Mark unread", systemImage: thread.unread ? "envelope.open" : "envelope.badge") }
-            .tint(Color(uiColor: .darkGray))
+            .tint(ModulaSwipeTint.neutralDark.color)
             Button {
                 HapticEngine.shared.play(.selection)
                 moveRequest = InMailMoveRequest(threadID: thread.id)
             } label: { Label("Move", systemImage: "folder") }
-            .tint(Color(uiColor: .systemGray))
+            .tint(ModulaSwipeTint.neutral.color)
             if thread.folder != "trash" {
                 Button(role: .destructive) {
                     HapticEngine.shared.play(.selection)
                     Task { await app.inMail.moveThread(thread.id, to: .system(.trash)) }
                 } label: { Label("Trash", systemImage: "trash") }
+                .tint(ModulaSwipeTint.red.color)
                 .accessibilityIdentifier("inmail.row.trash")
             }
         }
@@ -390,11 +391,11 @@ struct InMailInboxView: View {
                 HapticEngine.shared.play(.selection)
                 Task { await app.inMail.setImportant(thread.id, important: !thread.important) }
             } label: { Label(thread.important ? "Unmark" : "Important", systemImage: thread.important ? "star.slash" : "star") }
-            .tint(Color(uiColor: .darkGray))
+            .tint(ModulaSwipeTint.neutralDark.color)
             Button {
                 app.inMail.togglePin(thread.id)
             } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
-            .tint(.accentColor)
+            .tint(ModulaSwipeTint.blue.color)
         }
     }
 
@@ -940,6 +941,7 @@ struct InMailThreadView: View {
                 enabled: app.inMail.capabilities.reply,
                 sending: app.inMail.isReplying(to: threadID),
                 showsAttachmentButton: false,
+                modulaKeyboardSurface: true,
                 onSend: {
                     Task {
                         let before = threadMessages.count
@@ -1535,10 +1537,11 @@ struct InMailFoldersView: View {
             Button {
                 editor = InMailFolderEditorRequest(folder: folder)
             } label: { Label("Edit", systemImage: "pencil") }
-            .tint(.accentColor)
+            .tint(ModulaSwipeTint.blue.color)
             Button(role: .destructive) {
                 deleteTarget = folder
             } label: { Label("Delete", systemImage: "trash") }
+            .tint(ModulaSwipeTint.red.color)
         }
         .accessibilityIdentifier("inmail.folder.row.\(folder.id)")
     }
@@ -1746,6 +1749,7 @@ struct InMailPreferencesView: View {
 
 struct InMailComposer: View {
     @Environment(AppEnvironment.self) private var app
+    @AppStorage(ModulaPreferences.Key.modulaKeyboard) private var modulaKeyboard = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -1822,10 +1826,18 @@ struct InMailComposer: View {
                         .accessibilityIdentifier("inmail.compose.subject")
                 }
                 field(title: "Message") {
-                    TextField("Message", text: $mail.draft.body, axis: .vertical)
-                        .lineLimit(6...16)
-                        .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 140, alignment: .topLeading)
-                        .accessibilityIdentifier("inmail.compose.body")
+                    if modulaKeyboard {
+                        ModulaKeyboardEditor(
+                            prompt: "Message", text: $mail.draft.body,
+                            identity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId))
+                            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 140, alignment: .topLeading)
+                            .accessibilityIdentifier("inmail.compose.body")
+                    } else {
+                        TextField("Message", text: $mail.draft.body, axis: .vertical)
+                            .lineLimit(6...16)
+                            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 140, alignment: .topLeading)
+                            .accessibilityIdentifier("inmail.compose.body")
+                    }
                 }
                 if let error = mail.sendError {
                     Text(error)

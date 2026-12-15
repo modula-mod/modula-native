@@ -34,6 +34,9 @@ protocol ChannelsRepository: Sendable {
     /// full updated message, which is the source of truth for the counts.
     func setReaction(channelID: String, postID: String, type: String?) async throws -> ChannelPost
     func vote(channelID: String, postID: String, optionID: String) async throws -> ChannelPollUpdate
+    /// The owner's real cancel: PATCH { status: "cancelled", expectedVersion }.
+    /// Voting stops; the announcement and its stored results rule stay.
+    func cancelPoll(channelID: String, postID: String, expectedVersion: Int) async throws -> ChannelPollUpdate
 }
 
 actor GreenfieldChannelsRepository: ChannelsRepository {
@@ -76,7 +79,8 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
     func updateChannel(id: String, title: String, description: String, expectedVersion: Int) async throws -> BroadcastChannel {
         try await requirePrimarySession()
         // Description is always sent, empty included: clearing it is a real
-        // edit. Icon is never sent, so whatever the server holds survives.
+        // edit. Icon is never sent: it is an opaque string with no defined
+        // semantics, and omitting it preserves whatever the server holds.
         let value = try await client.authenticatedJSON(
             "PATCH",
             path: "/v1/channels/\(Self.pathEscaped(id))",
@@ -160,6 +164,8 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
                     "question": .string(draft.trimmedQuestion),
                     "options": .array(draft.trimmedOptions.map(JSONValue.string)),
                     "closesAt": .string(Self.isoString(draft.closesAt)),
+                    "allowVoteChanges": .bool(draft.allowsVoteChanges),
+                    "resultsVisibility": .string(draft.resultsVisibility.rawValue),
                 ])
             )
             guard let update = ChannelPollUpdate(json: value) else { throw APIError.invalidResponse }
@@ -200,6 +206,20 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
             "POST",
             path: "/v1/channels/\(Self.pathEscaped(channelID))/messages/\(Self.pathEscaped(postID))/poll/vote",
             body: .object(["optionId": .string(optionID)])
+        )
+        guard let update = ChannelPollUpdate(json: value) else { throw APIError.invalidResponse }
+        return update
+    }
+
+    func cancelPoll(channelID: String, postID: String, expectedVersion: Int) async throws -> ChannelPollUpdate {
+        try await requirePrimarySession()
+        let value = try await client.authenticatedJSON(
+            "PATCH",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/messages/\(Self.pathEscaped(postID))/poll",
+            body: .object([
+                "status": .string("cancelled"),
+                "expectedVersion": .number(Double(expectedVersion)),
+            ])
         )
         guard let update = ChannelPollUpdate(json: value) else { throw APIError.invalidResponse }
         return update

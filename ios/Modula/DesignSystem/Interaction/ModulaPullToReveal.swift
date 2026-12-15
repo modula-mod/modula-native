@@ -163,13 +163,26 @@ struct ModulaPeelRevealCard<Content: View>: View {
     var title: String
     var revealLabel = "Reveal"
     var hideLabel = "Hide"
+    /// Where the revealed choice lives, when the caller owns it --
+    /// a post card hoists it above its swipe, whose liquid-metal
+    /// conditional remounts this card twice per finger. Nil keeps
+    /// it here, as before. The peel drag itself is always local:
+    /// it cannot be standing when anything else takes the finger.
+    var revealed: Binding<Bool>? = nil
     @ViewBuilder var content: () -> Content
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(AppEnvironment.self) private var app: AppEnvironment?
     @ModulaLivePalette private var palette
     @Environment(\.layoutDirection) private var layoutDirection
-    @State private var isRevealed = false
+    @State private var localIsRevealed = false
+    private var isRevealed: Bool {
+        get { revealed?.wrappedValue ?? localIsRevealed }
+        nonmutating set {
+            if let revealed { revealed.wrappedValue = newValue }
+            else { localIsRevealed = newValue }
+        }
+    }
     @State private var drag: CGSize?
 
     private var reduced: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }

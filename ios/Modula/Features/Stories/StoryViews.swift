@@ -2443,6 +2443,17 @@ struct StoryDrawingCanvas: View {
     }
 }
 
+/// A layer still loading shows a spinner only on the live canvas.
+/// Baking -- the published image, a saved photo, a video overlay --
+/// must never flatten a ProgressView into the file: an unloaded GIF
+/// or cutout is omitted until its image exists, and a loaded GIF
+/// bakes its first frame.
+enum StoryLayerLoadingPolicy {
+    static func showsSpinner(isBaking: Bool, hasImage: Bool) -> Bool {
+        !isBaking && !hasImage
+    }
+}
+
 struct StoryLayerView: View {
     let layer: StoryLayer
     var gif: UIImage?
@@ -2474,8 +2485,12 @@ struct StoryLayerView: View {
                     } else {
                         StoryAnimatedImageView(image: gif)
                     }
-                } else {
+                } else if StoryLayerLoadingPolicy.showsSpinner(isBaking: isBaking, hasImage: false) {
                     ProgressView().tint(.white)
+                } else {
+                    // Baking an unloaded GIF omits it; the frame
+                    // below keeps the layer's place and size.
+                    Color.clear
                 }
             }
             .frame(width: 160, height: 160 * ((gif?.size.height ?? 160) / max(gif?.size.width ?? 160, 1)))
@@ -2591,9 +2606,10 @@ struct StoryLayerView: View {
                     .shadow(color: .white, radius: 0, x: 0, y: 2)
                     .shadow(color: .white, radius: 0, x: 0, y: -2)
                     .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
-            } else {
+            } else if StoryLayerLoadingPolicy.showsSpinner(isBaking: isBaking, hasImage: false) {
                 ProgressView().tint(.white)
             }
+            // Baking an unloaded cutout omits it, spinner and all.
         case .slider(let prompt, let emoji):
             VStack(spacing: 12) {
                 Text(prompt.isEmpty ? "How much?" : prompt)

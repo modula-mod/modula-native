@@ -48,8 +48,11 @@ struct ModulaTabBadge: View {
 }
 
 /// THE segmented control. Every tab row, scope picker, filter strip and `Picker(.segmented)` in the app
-/// renders through this (enforced by `scripts/verify-boundaries.py` and `ModulaComponentUnificationTests`).
-/// - Apple-like: neutral glass track, raised neutral thumb that slides between segments (no accent).
+/// renders through this (enforced by `scripts/verify-boundaries.py` and `ModulaComponentUnificationTests`),
+/// in one of its presentations below -- never as a bespoke row beside it.
+/// - Default, Apple-like: neutral glass track, raised neutral thumb that slides between segments (no accent).
+/// - `textTabs()`: plain text tabs with a travelling underline, for a page's own top-level
+///   navigation (Home's feeds, Andrei 2026-12-15) rather than a picker inside a page.
 /// - Up to 5 segments share the width; more scroll horizontally and the selection auto-scrolls into view.
 /// - Selection haptic, VoiceOver traits/values, Reduce Motion (no slide) and Reduce Transparency (opaque track).
 struct ModulaSegmentedControl<ID: Hashable>: View {
@@ -127,7 +130,26 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     var animatesSelection = true
     func withoutSelectionAnimation() -> Self { var copy = self; copy.animatesSelection = false; return copy }
 
+    /// Plain text tabs instead of a segmented capsule (Andrei,
+    /// 2026-12-15, Home's feeds: "I don't want them to be segmented
+    /// controls"). No track, no thumb, no icons, no glass and no edge
+    /// fade: the selected title is bold in the palette's primary text
+    /// with a short accent underline travelling under it, the rest are
+    /// muted, and the caller draws the hairline the underline sits on
+    /// (the caller's row may hold buttons beside the tabs, and the line
+    /// belongs under the whole row). Selection is weight plus a shape,
+    /// never colour alone. The row shares the width while every title
+    /// fits and scrolls -- clipped to its own frame, so it can never
+    /// run under a button beside it -- when one does not, through the
+    /// same ViewThatFits every fixed row uses. Opt-in -- every other
+    /// caller keeps the glass capsule.
+    var isTextTabs = false
+    func textTabs() -> Self { var copy = self; copy.isTextTabs = true; return copy }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ModulaLivePalette private var palette
+    /// The underline grows with the titles it sits under, within reason.
+    @ScaledMetric(relativeTo: .callout) private var underlineHeight: CGFloat = 3
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var thumb
@@ -145,6 +167,12 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     static func minimumHeight(compact: Bool, accessibilitySize: Bool, fillsWidth: Bool = false) -> CGFloat {
         accessibilitySize || fillsWidth ? 44 : (compact ? 32 : 36)
     }
+
+    /// Text tabs are a page's top-level navigation, not chrome beside
+    /// content: a full touch target with room for the underline under
+    /// the title, at every text size. The titles themselves grow past
+    /// it at accessibility sizes -- this is a floor, never a cap.
+    static var textTabMinimumHeight: CGFloat { 48 }
 
     init(segments: [Segment], selection: Binding<ID>, forceScroll: Bool = false, compact: Bool = false,
          accessibilityLabel: String = "Tabs", identifier: ((ID) -> String)? = nil, onSelection: ((ID) -> Void)? = nil) {
@@ -194,9 +222,71 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         .accessibilityIdentifier("modula.segmented")
     }
 
+    /// Text tabs scrolling: clipped to the frame the caller gave them,
+    /// with no bleed and no edge fade. The capsule row below bleeds to
+    /// the screen edges and fades where content hides; a text row can
+    /// have buttons beside it (Home's Filters and +), and a bleed
+    /// measured from the screen edge would run the titles under them,
+    /// while a fade would soften a row whose whole point is plain
+    /// text on the canvas. The selection still scrolls into view.
+    private var textScrollingRow: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                segmentsRow(scrolling: true)
+            }
+            // The rail hygiene every horizontal rail needs: without it
+            // the tab shell's bottom scroll content margin (the whole
+            // accessory strip plus tab capsule) leaked into this row,
+            // inflating it by that height -- tabs at the top, a large
+            // empty gap, and Home's Filters and + alone at the bottom
+            // of the row (2026-12-15 video).
+            .modulaHorizontalRail()
+            .onScrollGeometryChange(for: ModulaRailFade.self) { geo in
+                let start = -geo.contentInsets.leading
+                let end = geo.contentSize.width + geo.contentInsets.trailing - geo.containerSize.width
+                return ModulaRailFade(leading: geo.contentOffset.x > start + 1,
+                                      trailing: end > start + 1 && geo.contentOffset.x < end - 1)
+            } action: { _, value in
+                if value != fade { fade = value }
+            }
+            // Edge affordance only where tabs are actually hidden, so a
+            // selection scrolled off-screen is never a silent mystery.
+            // Not hit-testable: the finger scrolling the tabs wins.
+            .overlay(alignment: .leading) { textTabEdgeChevron("chevron.left", shown: fade.leading) }
+            .overlay(alignment: .trailing) { textTabEdgeChevron("chevron.right", shown: fade.trailing) }
+            .onAppear { proxy.scrollTo(selection, anchor: .center) }
+            .onChange(of: selection) { _, value in
+                withAnimation(reduceMotion || !animatesSelection ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func textTabEdgeChevron(_ symbol: String, shown: Bool) -> some View {
+        if shown {
+            Image(systemName: symbol)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(palette.secondary)
+                .frame(width: 18, height: 18)
+                .background(palette.elevated, in: Circle())
+                .overlay(Circle().strokeBorder(palette.separator, lineWidth: 1))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
     /// Full-bleed scrolling row: spans the screen edge to edge, first/last segment still line up
     /// with the page margin at rest, soft fades on the sides only where more content is hidden.
+    @ViewBuilder
     private var scrollingRow: some View {
+        if isTextTabs {
+            textScrollingRow
+        } else {
+            capsuleScrollingRow
+        }
+    }
+
+    private var capsuleScrollingRow: some View {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         row(scrolling: true).padding(.horizontal, ModulaSpacing.hairline)
@@ -240,7 +330,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
 
     private func row(scrolling: Bool) -> some View {
         Group {
-            if showsTrack {
+            if showsTrack, !isTextTabs {
                 ModulaSegmentGlassContainer {
                     segmentsRow(scrolling: scrolling)
                         .padding(3)
@@ -299,38 +389,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             if playsSelectionHaptic { HapticEngine.shared.play(.selection) }
             onSelection?(segment.id)
         } label: {
-            HStack(spacing: 6) {
-                if let image = segment.systemImage {
-                    Image(systemName: image)
-                        .symbolVariant(selected ? .fill : .none)
-                        // A full-width icon bar is the panel's main navigation,
-                        // not chrome beside a label: title3 symbols, still
-                        // Dynamic Type, so they grow with the text size.
-                        .font(fillsWidth ? Font.title3.weight(.semibold) : Font.footnote.weight(.semibold))
-                        .accessibilityHidden(true)
-                }
-                if !compact || segment.systemImage == nil {
-                    Text(segment.title).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                }
-                ModulaTabBadge(count: segment.badgeCount, showsNotificationDot: segment.showsNotificationDot, selected: selected)
-            }
-            .font(.subheadline.weight(selected ? .semibold : .medium))
-            .foregroundStyle(segment.isEnabled ? Color.primary : Color.secondary)
-            // Compact tabs are icon-only rails on narrow phones: 5 pt keeps
-            // five icons inside the ~199 pt slot beside the Posts toggle on a
-            // 375 pt phone (measured SE: 202 pt of content at 10 pt, Saved cut
-            // off past the slot edge; ~152 pt at 5 pt). Wider tabs keep 14 pt.
-            .padding(.horizontal, fillsWidth ? 0 : (compact ? 5 : 14))
-            .frame(maxWidth: scrolling ? nil : .infinity,
-                   minHeight: Self.minimumHeight(compact: compact, accessibilitySize: dynamicTypeSize.isAccessibilitySize, fillsWidth: fillsWidth),
-                   alignment: isStacked ? .leading : .center)
-            .background {
-                if selected {
-                    ModulaSegmentThumb(dark: scheme == .dark)
-                        .matchedGeometryEffect(id: "modula.segmented.thumb", in: thumb)
-                }
-            }
-            .contentShape(Capsule())
+            segmentLabel(segment, selected: selected, scrolling: scrolling)
         }
         .buttonStyle(.plain)
         .disabled(!segment.isEnabled)
@@ -341,6 +400,91 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             if let image = segment.systemImage { Label(segment.title, systemImage: image) } else { Text(segment.title) }
         }
         .accessibilityIdentifier(identifier?(segment.id) ?? "modula.segmented.\(segment.title)")
+    }
+
+    @ViewBuilder
+    private func segmentLabel(_ segment: Segment, selected: Bool, scrolling: Bool) -> some View {
+        if isTextTabs {
+            textTabLabel(segment, selected: selected, scrolling: scrolling)
+        } else {
+            capsuleLabel(segment, selected: selected, scrolling: scrolling)
+        }
+    }
+
+    /// One text tab: the title alone, bold and primary when selected,
+    /// muted otherwise, with the accent underline under the selected
+    /// title -- as wide as the title, not the whole cell, so a short
+    /// feed never carries a long bar. The underline is one shape
+    /// travelling between titles; under Reduce Motion it is withheld
+    /// from the matched geometry and simply lands on the new title.
+    /// Titles never truncate: a row that cannot fit them scrolls.
+    private func textTabLabel(_ segment: Segment, selected: Bool, scrolling: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(segment.title).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            ModulaTabBadge(count: segment.badgeCount, showsNotificationDot: segment.showsNotificationDot, selected: selected)
+        }
+        .font(.callout.weight(selected ? .bold : .semibold))
+        .foregroundStyle(!segment.isEnabled ? palette.tertiary : selected ? palette.primary : palette.secondary)
+        // The underline spans the title plus this much air each side;
+        // the wider padding below is the touch target, not the bar.
+        .padding(.horizontal, 2)
+        .frame(minHeight: Self.textTabMinimumHeight)
+        .overlay(alignment: .bottom) {
+            if selected {
+                Group {
+                    if reduceMotion {
+                        underline
+                    } else {
+                        underline.matchedGeometryEffect(id: "modula.segmented.underline", in: thumb)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: scrolling ? nil : .infinity)
+        .contentShape(Rectangle())
+    }
+
+    private var underline: some View {
+        Capsule(style: .continuous)
+            .fill(palette.accent)
+            .frame(height: underlineHeight)
+            .accessibilityHidden(true)
+    }
+
+    private func capsuleLabel(_ segment: Segment, selected: Bool, scrolling: Bool) -> some View {
+        HStack(spacing: 6) {
+            if let image = segment.systemImage {
+                Image(systemName: image)
+                    .symbolVariant(selected ? .fill : .none)
+                    // A full-width icon bar is the panel's main navigation,
+                    // not chrome beside a label: title3 symbols, still
+                    // Dynamic Type, so they grow with the text size.
+                    .font(fillsWidth ? Font.title3.weight(.semibold) : Font.footnote.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            if !compact || segment.systemImage == nil {
+                Text(segment.title).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            }
+            ModulaTabBadge(count: segment.badgeCount, showsNotificationDot: segment.showsNotificationDot, selected: selected)
+        }
+        .font(.subheadline.weight(selected ? .semibold : .medium))
+        .foregroundStyle(segment.isEnabled ? Color.primary : Color.secondary)
+        // Compact tabs are icon-only rails on narrow phones: 5 pt keeps
+        // five icons inside the ~199 pt slot beside the Posts toggle on a
+        // 375 pt phone (measured SE: 202 pt of content at 10 pt, Saved cut
+        // off past the slot edge; ~152 pt at 5 pt). Wider tabs keep 14 pt.
+        .padding(.horizontal, fillsWidth ? 0 : (compact ? 5 : 14))
+        .frame(maxWidth: scrolling ? nil : .infinity,
+               minHeight: Self.minimumHeight(compact: compact, accessibilitySize: dynamicTypeSize.isAccessibilitySize, fillsWidth: fillsWidth),
+               alignment: isStacked ? .leading : .center)
+        .background {
+            if selected {
+                ModulaSegmentThumb(dark: scheme == .dark)
+                    .matchedGeometryEffect(id: "modula.segmented.thumb", in: thumb)
+            }
+        }
+        .contentShape(Capsule())
     }
 }
 

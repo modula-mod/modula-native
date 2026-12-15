@@ -1145,7 +1145,9 @@ struct ProductUINode: View {
         case "divider":
             Divider()
         case "icon":
-            Image(systemName: node["icon"]?.string ?? "square.stack.3d.up").foregroundStyle(app.appearance.liveAccent)
+            // A module can name a symbol this iOS does not have;
+            // that is the module mark, never a blank slot.
+            Image(systemName: ModulaSystemSymbol.validated(node["icon"]?.string, fallback: "square.stack.3d.up")).foregroundStyle(app.appearance.liveAccent)
         case "image", "media":
             if node["recordMedia"] != nil {
                 // Governed record media v1, validated whole at parse and
@@ -1308,7 +1310,10 @@ struct ProductUINode: View {
         let isPrimaryRoute = ["new", "create", "edit"].contains(route.split(separator: "/").last.map(String.init) ?? "")
         let isSecondaryNavigation = action?["family"]?.string == "route.open" && !isPrimaryRoute
         let symbol = node["icon"]?.string ?? action?["icon"]?.string
-        let systemSymbol = symbol.flatMap { $0.hasPrefix("system.") ? String($0.dropFirst("system.".count)) : nil }
+        // An undrawable declared symbol leaves the button its
+        // label alone, rather than a blank slot beside it.
+        let systemSymbol = ModulaSystemSymbol.existing(
+            symbol.flatMap { $0.hasPrefix("system.") ? String($0.dropFirst("system.".count)) : nil })
         let button = Button {
             guard let actionId else { return }
             if runtime.document.action(id: actionId)?["confirm"]?.bool == true {

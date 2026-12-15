@@ -450,6 +450,7 @@ struct CollectionDetailView: View {
                     app.collections.remove(postID: id, from: collectionID)
                     HapticEngine.shared.play(.warning)
                 }
+                .tint(ModulaSwipeTint.red.color)
             }
         } else if unavailable.contains(id) {
             // No retained text or author: access was revoked or the post

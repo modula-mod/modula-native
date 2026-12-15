@@ -331,6 +331,12 @@ enum E2EEKeyStore {
         E2EEEnabledStore.purgeAll()
         E2EEServerEncryptionStore.purgeAll()
         E2EEAppliedControlStore.purgeAll()
+        // Chat P0: the enrolment binding, the own-actor cache and the
+        // durable queued text are this account's too. Queued words in
+        // particular must never survive into the next account.
+        E2EEEnrolmentStore.purgeAll()
+        E2EEOwnActorStore.purgeAll()
+        E2EEQueuedTextStore.purgeAll()
     }
 }
 

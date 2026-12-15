@@ -368,7 +368,18 @@ struct ImmersivePostCard: View {
     @State private var pinchScale: CGFloat = 1
     @State private var pinchBase: CGFloat = 1
     @State private var saveBounce = 0
-    @State private var showsTranslation = false
+    @State private var localShowsTranslation = false
+    /// Hoisted above the swipe's conditional where a swipe modifier
+    /// stands there, so a finger cannot collapse the translation
+    /// block by remounting the card (see `PostCardSwipeState`).
+    @Environment(\.modulaPostCardSwipeState) private var swipeState
+    private var showsTranslation: Bool {
+        get { swipeState?.showsTranslation(for: post.id) ?? localShowsTranslation }
+        nonmutating set {
+            if let swipeState { swipeState.showsTranslationByPost[post.id] = newValue }
+            else { localShowsTranslation = newValue }
+        }
+    }
     /// Finger position (card space) while the reaction picker is open — drives dock magnification.
     /// Round 62: a reference box, not @State: the finger moving no longer re-renders the card.
     @State private var fingerBox = ModulaFrameBox()
@@ -1656,16 +1667,30 @@ struct ImmersivePostCard: View {
         return parts.joined(separator: ", ")
     }
 
-    @ViewBuilder
+    /// The handle is the one thing here that may give way. As a single
+    /// tail-truncated text, a long handle ate the time first -- the
+    /// part a reader scans for -- and crowded the menu. Now the
+    /// handle truncates in its own slot and the time keeps its whole
+    /// width, at every Dynamic Type size; the author stop still
+    /// speaks the full handle and date.
     private var feedHandleAndTime: some View {
         let time = ActivityRelativeTime.string(from: post.createdAt)
-        Text(post.author.map { "@\($0.handle) · \(time)" } ?? time)
-            .font(.system(.caption, design: font))
-            .foregroundStyle(.secondary)
-            .lineLimit(postTypeSize.isAccessibilitySize ? 2 : 1)
-            .truncationMode(.tail)
-            .help(ModulaPostDateText.complete(post.createdAt))
-            .accessibilityHidden(true)
+        return HStack(spacing: 4) {
+            if let author = post.author {
+                Text("@\(author.handle)")
+                    .lineLimit(postTypeSize.isAccessibilitySize ? 2 : 1)
+                    .truncationMode(.tail)
+                Text("· \(time)")
+                    .fixedSize()
+            } else {
+                Text(time)
+                    .fixedSize()
+            }
+        }
+        .font(.system(.caption, design: font))
+        .foregroundStyle(.secondary)
+        .help(ModulaPostDateText.complete(post.createdAt))
+        .accessibilityHidden(true)
     }
 
     /// Plain ellipsis, full-size target. The old glass disc was chrome the
@@ -1678,6 +1703,9 @@ struct ImmersivePostCard: View {
                 .frame(width: PostGestureThresholds.minimumHitTarget, height: PostGestureThresholds.minimumHitTarget)
                 .contentShape(Rectangle())
         }
+        // The full 44 pt target is never the byline's to compress: a
+        // long name and handle truncate before this slot narrows.
+        .fixedSize()
         .accessibilityIdentifier("post.more.\(post.id)")
     }
 
@@ -1724,9 +1752,14 @@ struct ImmersivePostCard: View {
                     .accessibilityAction(named: "Open Article") { articleReader = post }
             } else if hasText {
                 // Text first, on the canvas, at reading size -- never a caption
-                // over the media. Spoilers, links, collapse and translation
-                // are PostBody's own, unchanged.
-                PostBody(post: post)
+                // over the media. Spoilers, links and collapse are
+                // PostBody's own. Translation is one control per card,
+                // exactly as in detail: the inline row until the menu's
+                // block below is asked for, then the block alone. Under
+                // a swipe both read the one hoisted record, so mounting
+                // both would draw a finished translation -- or its
+                // failure -- twice.
+                PostBody(post: post, includesInlineTranslation: !showsTranslation)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onOpenPost)

@@ -36,10 +36,16 @@ enum PDFCarouselMath {
         return Double(clamped) / Double(pageCount)
     }
 
+    /// "1 page", "8 pages" -- one rule for the counter, the cover
+    /// detail and VoiceOver.
+    static func pageCountText(_ pageCount: Int) -> String {
+        pageCount == 1 ? "1 page" : "\(pageCount) pages"
+    }
+
     /// Counter label for the glass capsule.
     static func counterText(slide: Int, pageCount: Int) -> String {
         guard let page = pageIndex(forSlide: slide), pageCount > 0 else {
-            return pageCount > 0 ? "\(pageCount) pages" : "PDF"
+            return pageCount > 0 ? pageCountText(pageCount) : "PDF"
         }
         return "\(min(page + 1, pageCount)) / \(pageCount)"
     }
@@ -346,7 +352,7 @@ struct ModulaPDFInlineCarousel: View {
 
     private var coverDetail: String {
         var parts: [String] = []
-        if knownPages > 0 { parts.append("\(knownPages) pages") }
+        if knownPages > 0 { parts.append(PDFCarouselMath.pageCountText(knownPages)) }
         if let bytes = attachment.byteSize { parts.append(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) }
         if failed { parts.append("Preview unavailable") }
         return parts.isEmpty ? "PDF document" : parts.joined(separator: " · ")

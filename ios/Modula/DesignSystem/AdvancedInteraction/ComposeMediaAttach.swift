@@ -144,7 +144,6 @@ struct ComposeMediaAttachStage: View {
     /// When set, the Camera tab opens the full-screen camera instead of the inline card.
     var onOpenCamera: (() -> Void)? = nil
 
-    @State private var pickerItems: [PhotosPickerItem] = []
     @State private var gridSelection: [String] = []
     @State private var gridExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -217,12 +216,6 @@ struct ComposeMediaAttachStage: View {
             }
             .modulaSheetStyle()
             }
-        }
-        .onChange(of: pickerItems) { _, items in
-            guard !items.isEmpty else { return }
-            onPhotosPicked(items)
-            pickerItems = []
-            withAnimation(motion) { stage = .collapsed }
         }
     }
 
@@ -375,22 +368,22 @@ struct ComposeMediaAttachStage: View {
     }
 
     private var legacyLibrarySurface: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            Text("Pick photos or videos. Modula only sees what you choose.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            PhotosPicker(
-                selection: $pickerItems,
-                maxSelectionCount: maxSelectionCount,
-                matching: matching
-            ) {
-                ComposeMediaLibraryPickerLabel(accent: accent, maxSelectionCount: maxSelectionCount)
+        // Find 590: a destination with no in-app library gets the
+        // embedded system picker itself, not a button to a sheet.
+        // Add goes to the same onPhotosPicked door the modal picker
+        // used, videos included, so no destination semantics change.
+        ModulaEmbeddedSystemPicker(
+            maxSelection: maxSelectionCount,
+            filter: matching,
+            title: "Choose from Library",
+            accent: accent,
+            idPrefix: "\(idPrefix).library.embedded",
+            onAdd: { items in
+                onPhotosPicked(items)
+                withAnimation(motion) { stage = .collapsed }
             }
-            .accessibilityIdentifier("\(idPrefix).library.picker")
-        }
-        .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+        )
+        .frame(height: height)
     }
 
     private func modeFilter(_ mode: ComposeMediaAttachMode) -> Bool {
@@ -402,36 +395,6 @@ struct ComposeMediaAttachStage: View {
 
     private var motion: Animation {
         reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.38, dampingFraction: 0.82)
-    }
-}
-
-private struct ComposeMediaLibraryPickerLabel: View {
-    var accent: Color
-    var maxSelectionCount: Int
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "photo.stack.fill")
-                .font(.title3.weight(.semibold))
-            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                Text("Choose from Library")
-                    .font(.body.weight(.semibold))
-                Text(maxSelectionCount > 1 ? "Up to \(maxSelectionCount) items" : "One item")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.tertiary)
-        }
-        .foregroundStyle(Color.primary)
-        .padding(14)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
-        }
     }
 }
 
