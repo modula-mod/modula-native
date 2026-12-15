@@ -596,7 +596,7 @@ struct ProfileTabsEditorView: View {
 
     private func row(_ tab: ProfileTabDto) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: tab.icon ?? "rectangle.stack")
+            Image(systemName: ModulaSystemSymbol.validated(tab.icon, fallback: "rectangle.stack"))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text(tab.title).lineLimit(1)

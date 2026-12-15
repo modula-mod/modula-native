@@ -1097,7 +1097,7 @@ struct PrivacySafetySettingsPage: View {
             SettingsGroup(title: "Privacy", subtitle: "Your email and phone number are never shown on your identity.", anchor: "privacy.privacy") {
                 SettingsTileRow(title: "Blocked Accounts", symbol: "nosign") { app.navigation.open(.settings(.privacy(.blocked))) }
                 SettingsDivider()
-                SettingsTileRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: "shield.checkered") { app.navigation.open(.settings(.safety(.root))) }
+                SettingsTileRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield")) { app.navigation.open(.settings(.safety(.root))) }
                 SettingsDivider()
                 SettingsTileRow(title: "Export Your Data", symbol: "square.and.arrow.up") { app.navigation.open(.settings(.dataStorage(.export))) }
                 SettingsDivider()

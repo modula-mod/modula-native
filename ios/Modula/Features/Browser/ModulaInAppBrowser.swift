@@ -1496,7 +1496,7 @@ struct ModulaInAppBrowserView: View {
                 Section("Extensions") {
                     ForEach(ModulaBrowserExtensions.shared.pageActions(for: page.url)) { action in
                         Button { runPageAction(action) } label: {
-                            Label(action.title, systemImage: action.symbol ?? "puzzlepiece.extension")
+                            Label(action.title, systemImage: ModulaSystemSymbol.validated(action.symbol, fallback: "puzzlepiece.extension"))
                         }
                     }
                     Button { showExtensions = true } label: { Label("Extensions…", systemImage: "puzzlepiece.extension") }

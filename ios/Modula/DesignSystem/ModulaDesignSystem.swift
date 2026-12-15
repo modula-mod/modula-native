@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreHaptics
+import os
 
 enum ModulaSpacing { static let hairline = GeneratedDesignContract.Spacing.hairline; static let xxs = GeneratedDesignContract.Spacing.xxs; static let xs = GeneratedDesignContract.Spacing.xs; static let sm = GeneratedDesignContract.Spacing.sm; static let md = GeneratedDesignContract.Spacing.md; static let lg = GeneratedDesignContract.Spacing.lg; static let xl = GeneratedDesignContract.Spacing.xl }
 enum ModulaRadius {
@@ -41,6 +42,41 @@ enum ModulaLayout {
     static let ctaHeight = GeneratedDesignContract.Layout.ctaHeight
     /// Stage height for a post whose media is missing or has no declared size.
     static let mediaUnavailableHeight = GeneratedDesignContract.Layout.mediaUnavailableHeight
+}
+/// The one check for a system symbol name Modula cannot guarantee:
+/// a server, module, extension or package can name a symbol this
+/// iOS does not have (a few local literals are just as unproven),
+/// and SwiftUI draws an unknown
+/// name as nothing at all -- a blank slot where a control should be.
+/// A name is drawable only when UIImage(systemName:) resolves it on
+/// this device; anything else takes the caller's local fallback.
+/// Results are cached (bounded), because rails and registries ask
+/// for the same names on every render.
+enum ModulaSystemSymbol {
+    private static let cache = OSAllocatedUnfairLock(initialState: [String: Bool]())
+
+    /// The trimmed name when this iOS can draw it, nil otherwise.
+    /// For a caller whose honest fallback is no icon, or a symbol
+    /// chosen from local state.
+    static func existing(_ candidate: String?) -> String? {
+        guard let name = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, isDrawable(name) else { return nil }
+        return name
+    }
+
+    /// The candidate when drawable, else the local fallback. A
+    /// fallback this iOS cannot draw either still never leaves a
+    /// blank slot.
+    static func validated(_ candidate: String?, fallback: String) -> String {
+        existing(candidate) ?? existing(fallback) ?? "square"
+    }
+
+    private static func isDrawable(_ name: String) -> Bool {
+        if let cached = cache.withLock({ $0[name] }) { return cached }
+        let drawable = UIImage(systemName: name) != nil
+        cache.withLock { if $0.count < 512 || $0[name] != nil { $0[name] = drawable } }
+        return drawable
+    }
 }
 /// Named brand colours from the design contract (soft lavender behind Premium glass).
 enum ModulaBrandPalette {

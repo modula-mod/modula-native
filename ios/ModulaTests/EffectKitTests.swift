@@ -314,31 +314,64 @@ final class Finds377And381Tests: XCTestCase {
                        "navigation goes both ways, so it is neither")
     }
 
-    func testScrollEdgeWarpIsCappedAndGated() {
-        XCTAssertLessThanOrEqual(ModulaScrollEdgeWarpMetrics.pull, 6, "a caption stays legible")
-        XCTAssertLessThanOrEqual(ModulaScrollEdgeWarpMetrics.band, 32)
+    func testScrollEdgeFadeIsCappedAndGated() {
+        XCTAssertLessThanOrEqual(ModulaScrollEdgeFadeMetrics.band, 32)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.band, ModulaRailFade.width,
+                       "rails agree on the fade band")
         let full = ModulaEffectsBudget.resolve(intensity: .full, reduceMotion: false, lowPower: false)
-        XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: false, reduceTransparency: false, budget: full), .warp)
-        XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: true, reduceTransparency: false, budget: full), .plain,
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: false, reduceTransparency: false, budget: full), .softFade)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: true, reduceTransparency: false, budget: full), .plain,
                        "Reduce Motion is plain scroll")
-        XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: true, reduceTransparency: true, budget: full), .plain)
-        XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: false, reduceTransparency: true, budget: full), .solidFade)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: true, reduceTransparency: true, budget: full), .plain)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: false, reduceTransparency: true, budget: full), .solidFade)
         for budget in [ModulaEffectsBudget.resolve(intensity: .off, reduceMotion: false, lowPower: false),
                        ModulaEffectsBudget.resolve(intensity: .full, reduceMotion: false, lowPower: true)] {
-            XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: false, reduceTransparency: false, budget: budget), .plain,
-                           "Effects Off and Low Power remove the warp")
+            XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: false, reduceTransparency: false, budget: budget), .plain,
+                           "Effects Off and Low Power remove the cue")
         }
+        // Plain draws no overlay at all; the fades are overlays of a
+        // known width, never a filter around the scroll view.
+        XCTAssertNil(ModulaScrollEdgeFadeMetrics.Treatment.plain.width)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.Treatment.softFade.width, ModulaScrollEdgeFadeMetrics.band)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.Treatment.solidFade.width, ModulaScrollEdgeFadeMetrics.solidFadeWidth)
     }
 
-    func testScrollEdgeWarpOnlyTouchesEdgesThatHideContent() {
+    func testScrollEdgeFadeOnlyTouchesEdgesThatHideContent() {
         func hidden(_ x: CGFloat, content: CGFloat = 900) -> ModulaRailFade {
-            ModulaScrollEdgeWarpMetrics.hidden(contentOffsetX: x, containerWidth: 300,
+            ModulaScrollEdgeFadeMetrics.hidden(contentOffsetX: x, containerWidth: 300,
                                                contentWidth: content, insetLeading: 16, insetTrailing: 16)
         }
         XCTAssertEqual(hidden(-16), ModulaRailFade(leading: false, trailing: true), "at rest, the first card is still")
         XCTAssertEqual(hidden(300), ModulaRailFade(leading: true, trailing: true))
         XCTAssertEqual(hidden(616), ModulaRailFade(leading: true, trailing: false))
-        XCTAssertEqual(hidden(0, content: 200), ModulaRailFade(), "a rail that fits is never warped")
+        XCTAssertEqual(hidden(0, content: 200), ModulaRailFade(), "a rail that fits is never faded")
+    }
+
+    func testSystemSymbolValidationNeverLeavesABlankSlot() {
+        XCTAssertEqual(ModulaSystemSymbol.existing("photo"), "photo")
+        XCTAssertEqual(ModulaSystemSymbol.existing("  photo  "), "photo", "server whitespace is not a different symbol")
+        XCTAssertNil(ModulaSystemSymbol.existing(nil))
+        XCTAssertNil(ModulaSystemSymbol.existing(""))
+        XCTAssertNil(ModulaSystemSymbol.existing("modula.no.such.symbol.814"))
+        XCTAssertEqual(ModulaSystemSymbol.validated("photo", fallback: "rectangle.stack"), "photo",
+                       "a drawable declared symbol is kept")
+        XCTAssertEqual(ModulaSystemSymbol.validated("modula.no.such.symbol.814", fallback: "rectangle.stack"),
+                       "rectangle.stack")
+        XCTAssertEqual(ModulaSystemSymbol.validated(nil, fallback: "puzzlepiece.extension"),
+                       "puzzlepiece.extension")
+        XCTAssertNotNil(UIImage(systemName: ModulaSystemSymbol.validated("modula.no.such.symbol.814",
+                                                                          fallback: "modula.also.absent.814")),
+                        "even a bad fallback draws something")
+        // The catalog-absent literals from the audit: whichever name
+        // this iOS answers with, it must be drawable here.
+        for (name, fallback) in [("doc.badge.clock", "clock"), ("shield.checkered", "shield"),
+                                 ("dot.radiowaves.left.and.right.slash", "dot.radiowaves.left.and.right"),
+                                 ("doc.questionmark", "doc"), ("chart.bar.doc.horizontal", "chart.bar"),
+                                 ("rectangle.roundedtop", "rectangle")] {
+            let resolved = ModulaSystemSymbol.validated(name, fallback: fallback)
+            XCTAssertTrue([name, fallback].contains(resolved), name)
+            XCTAssertNotNil(UIImage(systemName: resolved), name)
+        }
     }
 
     func testThemeTravelModeAndGeometry() {

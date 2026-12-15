@@ -65,7 +65,7 @@ enum CreateActionRegistry {
             items.append(.init(
                 id: "poll",
                 title: "Poll",
-                icon: .init("chart.bar.doc.horizontal"),
+                icon: .init(ModulaSystemSymbol.validated("chart.bar.doc.horizontal", fallback: "chart.bar")),
                 availability: capabilities.signedIn ? .available : .requiresSignIn,
                 action: .composeStart(.poll)
             ))

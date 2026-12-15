@@ -439,7 +439,7 @@ struct MolibooGenesisCertificateView: View {
 struct MolibooGenesisCertificatePendingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            Image(systemName: "doc.badge.clock")
+            Image(systemName: ModulaSystemSymbol.validated("doc.badge.clock", fallback: "clock"))
                 .font(.title2)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)

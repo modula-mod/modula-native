@@ -268,7 +268,7 @@ struct ProfileProfilesView: View {
                 ForEach(tabs) { entry in
                     let unresolved = entry.target.unresolved
                     HStack(spacing: 12) {
-                        SettingsIconTile(symbol: entry.icon ?? "rectangle.stack")
+                        SettingsIconTile(symbol: ModulaSystemSymbol.validated(entry.icon, fallback: "rectangle.stack"))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
                             Text(unresolved ? "Not linked — pick a target" : entry.kind.capitalized)

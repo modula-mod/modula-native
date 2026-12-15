@@ -69,7 +69,9 @@ struct ModulaFeed: Identifiable, Hashable, Sendable {
 
     /// The server sends no icon for built-ins; the symbol comes from the
     /// feed id first, then the kind, so a community feed with an icon name
-    /// keeps its own while built-ins stay recognisable.
+    /// keeps its own while built-ins stay recognisable. An icon name this
+    /// iOS cannot draw is no icon at all, so the kind answers instead of
+    /// a blank slot.
     var symbol: String {
         switch id {
         case "discover": return "safari"
@@ -79,7 +81,7 @@ struct ModulaFeed: Identifiable, Hashable, Sendable {
         case "modules": return "shippingbox"
         default: break
         }
-        if let icon, !icon.isEmpty { return icon }
+        if let icon = ModulaSystemSymbol.existing(icon) { return icon }
         switch kind {
         case .algorithmic: return "sparkles"
         case .curated: return "safari"

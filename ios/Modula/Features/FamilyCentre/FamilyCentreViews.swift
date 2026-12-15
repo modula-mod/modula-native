@@ -125,7 +125,7 @@ struct FamilyCentreView: View {
                     SettingsNavigationRow(
                         title: "Privacy, messaging, content",
                         subtitle: "Screen time and quiet hours too",
-                        symbol: "shield.checkered"
+                        symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield")
                     ) {
                         app.navigation.open(.settings(.family(.teenSettings)))
                     }
@@ -307,7 +307,7 @@ struct TeenSafetySettingsView: View {
             SettingsHeroBanner(
                 title: "Your safety settings",
                 subtitle: "Privacy, messaging, content, screen time and quiet hours.",
-                symbol: "shield.checkered"
+                symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield")
             )
             if let settings = store.settings {
                 if store.age?.dateOfBirthSet == false {
