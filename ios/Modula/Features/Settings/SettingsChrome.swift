@@ -643,6 +643,7 @@ struct SettingsTileRow: View {
     /// Round 25: search text to bold inside the title (Settings search results).
     var highlight: String? = nil
     var action: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Button {
@@ -651,18 +652,27 @@ struct SettingsTileRow: View {
         } label: {
             HStack(spacing: 12) {
                 SettingsIconTile(symbol: symbol)
-                VStack(alignment: .leading, spacing: 1) {
-                    // Round 23: wraps instead of shrinking / truncating.
-                    Text(highlight.map { ModulaSearchHighlight.attributed(title, query: $0) } ?? AttributedString(title))
-                        .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                // Find 665: the value used to be squeezed to one truncated
+                // line beside the title at every size. At accessibility
+                // sizes the same views stack and the value is read whole;
+                // the tile and chevron stay where they were.
+                ModulaAdaptiveRow {
+                    VStack(alignment: .leading, spacing: 1) {
+                        // Round 23: wraps instead of shrinking / truncating.
+                        Text(highlight.map { ModulaSearchHighlight.attributed(title, query: $0) } ?? AttributedString(title))
+                            .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                }
-                Spacer(minLength: 8)
-                if let value, !value.isEmpty {
-                    Text(value).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        .padding(.trailing, showsChevron ? 4 : 0)
+                    if let value, !value.isEmpty {
+                        Spacer(minLength: 8)
+                        Text(value).foregroundStyle(.secondary)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.trailing, showsChevron ? 4 : 0)
+                    }
                 }
                 if showsChevron {
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
