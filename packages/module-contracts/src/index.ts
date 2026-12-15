@@ -156,6 +156,30 @@ export type RecordsQueryParams = {
 };
 export type FunctionInvokeParams = {functionId: string; functionVersion: string; input: Record<string, unknown>};
 export type SettingsOwnParams = {operation: 'get' | 'clear'} | {operation: 'set'; values: Record<string, unknown>};
+
+/**
+ * The one downloaded-RN bundle contract (docs/architecture/rn-host-v1.md
+ * section 7). A contribution ships a FULL Metro plain-JS bundle per
+ * platform, carrying its own React and React Native JS runtime: no host
+ * JS externals, no shared React, no module federation. The only host
+ * surface is the NativeModulaHost TurboModule behind the closed bridge,
+ * and the bundle registers exactly one root, ModulaContributionRoot --
+ * a manifest entry is never a component name. Hermes bytecode is
+ * refused. settings.own is get / set{values} / clear, capped at 65,536
+ * stored bytes and 64 keys.
+ */
+export const RN_CONTRIBUTION_CONTRACT = {
+  mediaType: 'application/vnd.modula.react-native+javascript',
+  rootComponent: 'ModulaContributionRoot',
+  nativeModule: 'NativeModulaHost',
+  fullMetroBundlePerPlatform: true,
+  hostJsExternals: [] as const,
+  maximumBundleBytes: 12_000_000,
+  react: '19.2.3',
+  reactNative: '0.87.1',
+  reactNativeWeb: '0.22.0',
+  settingsOwn: {maximumBytes: 65_536, maximumKeys: 64},
+} as const;
 export type ShareHostParams = {text: string};
 export type DiagnosticsLogParams = {level: 'info' | 'warning' | 'error'; code: string};
 export type SurfaceResizeParams = {height: number};

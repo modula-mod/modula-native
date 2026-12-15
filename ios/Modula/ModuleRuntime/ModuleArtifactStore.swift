@@ -146,7 +146,15 @@ final class ModuleArtifactStore: @unchecked Sendable {
                panelPackage: PanelContentPackage? = nil) throws {
         let expected = SHA256.hash(data: frontend).map { String(format: "%02x", $0) }.joined()
         guard expected == frontendSha256 else { throw ModuleActivationError.digestMismatch("frontend") }
-        if let traversal = Self.unsafePath(in: frontend) { throw ModuleActivationError.pathTraversal(traversal) }
+        // A full Metro bundle is code, not paths: its module map carries
+        // thousands of "../" strings (2,144 lines in the app's own
+        // bundle), and the host writes it to one host-owned filename.
+        // The traversal scan stays for declarative frontends, whose
+        // strings really can name resources.
+        if mediaType != RNContributionPackage.mediaType,
+           let traversal = Self.unsafePath(in: frontend) {
+            throw ModuleActivationError.pathTraversal(traversal)
+        }
         guard [game != nil, modulePackage != nil, panelPackage != nil].filter({ $0 }).count <= 1 else {
             throw ModuleActivationError.incompatible
         }

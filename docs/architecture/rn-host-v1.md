@@ -1,10 +1,11 @@
 # RN host v1 — authoring, distribution and bridge contract
 
-Status: contract + bundled-iOS quota hardening, 2026-12-15. This document
-does **not** add downloaded-code execution, a new runtime, or a claim that
-any contribution is installable. `host-bridge.md` remains the implemented
-bridge 0.1.0 description; this file fixes the target vocabulary and the
-gates between here and there.
+Status: sections 1-6 are the pre-correction contract and quota hardening,
+kept for their reasoning; **section 7 governs** wherever they disagree
+(Andrei, 2026-12-15: contributions are React Native, never declarative as
+a destination, and the downloaded host is being built). Nothing here is a
+claim that any RN contribution is installable today. `host-bridge.md`
+remains the implemented bridge 0.1.0 description.
 
 ## 1. Decision and reality
 
@@ -185,6 +186,49 @@ No slice merges, deploys, signs, publishes or installs itself.
 Andrei's correction stands over earlier sections: contributions are React
 Native, never declarative as a destination. The declarative renderer is
 existing installed reality, not the target.
+
+**The one bundle contract, every platform.** A contribution ships a
+**full Metro plain-JS bundle per platform**, carrying its own React and
+React Native JS runtime. There are **no host JS externals** -- no shared
+React, no host-provided `react-native`, no module federation -- because
+each contribution has its own realm and a shared JS copy would be the
+coupling that separation exists to avoid. The only host surface is the
+`NativeModulaHost` TurboModule behind the closed bridge. The bundle
+registers exactly one root, `ModulaContributionRoot`; a manifest entry
+is never a component name, and the manifest (runtime `react-native`)
+declares identity, permissions and collections because a bundle declares
+none of them. Media type is exactly
+`application/vnd.modula.react-native+javascript`; Hermes bytecode is
+refused. Pins: React 19.2.3, React Native 0.87.1, React Native Web
+0.22.0 (web only; this repo carries no RNW dependency). The 12,000,000
+byte bound is measured, not guessed: the app's own full Metro Debug
+plain-JS bundle (React/RN runtime plus four first-party entries) was
+4,449,923 bytes on 2026-12-15, so the bound is about 2.7x a real full
+bundle. `settings.own` is `get` / `set{values}` / `clear`, 65,536 stored
+bytes, 64 keys. The same constants live in `RNContributionPackage` and
+`RN_CONTRIBUTION_CONTRACT` (module-contracts), with tests on both.
+
+Per-platform selection, honestly: this host runs the iOS bundle only and
+never guesses a platform from bytes or a ref. Preview and version-switch
+already send `platform: "ios"`, but the install descriptor carries one
+frontend digest and ref with **no platform and no media-type field**, the
+registry facts carry one frontend digest, the hosted-frontend reply is
+JSON, and the cache holds one frontend per release. So there is nothing
+safe for the host to select between yet, and the Product Hub registry
+flow still stages everything as declarative. The server must either
+answer a `platform=ios` install with the iOS bundle plus its media type
+in the descriptor or install plan, or grow per-platform artifacts; the
+host side (staging, activation, cache, preparation) already accepts an
+explicitly-typed RN bundle and refuses unknown media types. No descriptor
+field was invented client-side.
+
+Staging is RN-aware: a typed RN bundle is validated by the bundle rules
+(non-empty, bounded, digest-exact, plain JS, `react-native` manifest,
+no archive alongside it) instead of the declarative parser, and the
+declarative traversal scan does not run on it -- a Metro module map
+carries thousands of `../` strings (2,144 lines in the app's own bundle)
+and the host writes one host-owned filename. Staging bytes is not running
+them; execution stays policy-gated at open.
 
 What is now real code in `modula-native`:
 

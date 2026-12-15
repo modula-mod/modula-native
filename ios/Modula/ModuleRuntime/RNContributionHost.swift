@@ -90,10 +90,33 @@ struct RNContributionPackage: Equatable, Sendable {
     /// declarative frontend, a game archive and a JS bundle are three
     /// different things and none is ever guessed from the bytes.
     static let mediaType = "application/vnd.modula.react-native+javascript"
-    /// Plain JS only, bounded. Hermes bytecode is refused: the host must
-    /// be able to prepend its prelude, and bytecode would also pin a
-    /// contribution to one Hermes version.
+    /// The one bundle contract, every platform: a FULL Metro plain-JS
+    /// bundle built per platform, carrying its own React and React
+    /// Native JS runtime. There are no host JS externals to resolve --
+    /// no shared React, no host-provided react-native, no module
+    /// federation -- because each contribution has its own realm and a
+    /// shared JS copy would be exactly the coupling that separation
+    /// exists to avoid. The only host surface is the NativeModulaHost
+    /// TurboModule behind the closed bridge. Hermes bytecode is
+    /// refused: the host must be able to prepend its prelude, and
+    /// bytecode would also pin a contribution to one Hermes version.
+    /// Bound: the bundled app's own full Metro Debug plain-JS bundle
+    /// (React/RN runtime plus four first-party entries) measured
+    /// 4,449,923 bytes on 2026-12-15, so 12 MB is roughly 2.7x a real
+    /// full bundle, not an externals-era allowance.
     static let maximumBundleBytes = 12_000_000
+    /// This host runs the iOS bundle only. It never guesses a platform
+    /// from bytes or a ref: the descriptor carries one frontend digest
+    /// and ref with no platform or media-type field today, so the
+    /// server must answer a platform=ios install with the iOS bundle
+    /// (or grow per-platform artifacts) before registry RN can stage.
+    static let platform = "ios"
+    static let reactVersion = "19.2.3"
+    static let reactNativeVersion = "0.87.1"
+    /// Web pin, recorded here so the three shells cannot drift apart;
+    /// this repo carries no react-native-web dependency.
+    static let reactNativeWebVersion = "0.22.0"
+    static let nativeModuleName = "NativeModulaHost"
     /// The one root component a contribution bundle registers. The host
     /// never takes a component name from the package, so a bundle cannot
     /// name a bundled first-party root.
@@ -152,12 +175,7 @@ enum RNContributionPreparer {
                         placement: RNContributionPlacement = .module,
                         prelude: Data? = bundledPrelude(),
                         cacheRoot: URL? = nil) throws -> RNContributionPackage {
-        guard !data.isEmpty else { throw RNContributionError.empty }
-        guard data.count <= RNContributionPackage.maximumBundleBytes else {
-            throw RNContributionError.tooLarge
-        }
-        guard digest(data) == sha256 else { throw RNContributionError.digestMismatch }
-        guard isPlainJavaScript(data) else { throw RNContributionError.notPlainJavaScript }
+        try validateBundle(data: data, sha256: sha256)
         guard let prelude, !prelude.isEmpty else { throw RNContributionError.preludeUnavailable }
         let root = cacheRoot ?? defaultCacheRoot()
         // Host-owned path from digests alone: no package string is ever a
@@ -175,6 +193,18 @@ enum RNContributionPreparer {
         return RNContributionPackage(moduleID: moduleID, releaseID: releaseID, version: version,
                                      sha256: sha256, distribution: distribution,
                                      placement: placement, preparedBundleURL: url)
+    }
+
+    /// Bundle rules shared by staging, activation and preparation, so a
+    /// bundle cannot enter the cache under rules the host would refuse
+    /// at open: non-empty, bounded, digest-exact, plain JS.
+    static func validateBundle(data: Data, sha256: String) throws {
+        guard !data.isEmpty else { throw RNContributionError.empty }
+        guard data.count <= RNContributionPackage.maximumBundleBytes else {
+            throw RNContributionError.tooLarge
+        }
+        guard digest(data) == sha256 else { throw RNContributionError.digestMismatch }
+        guard isPlainJavaScript(data) else { throw RNContributionError.notPlainJavaScript }
     }
 
     /// UTF-8 text with no NUL and no Hermes bytecode magic

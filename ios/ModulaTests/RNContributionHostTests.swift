@@ -207,6 +207,85 @@ final class RNContributionHostTests: XCTestCase {
         XCTAssertEqual(RNBridgeV1.resizeHeight(params: ["height": 320]), 320)
     }
 
+    // MARK: - The one bundle contract
+
+    func testBundleContractConstants() {
+        XCTAssertEqual(RNContributionPackage.mediaType,
+                       "application/vnd.modula.react-native+javascript")
+        XCTAssertEqual(RNContributionPackage.componentName, "ModulaContributionRoot")
+        XCTAssertEqual(RNContributionPackage.nativeModuleName, "NativeModulaHost")
+        XCTAssertEqual(RNContributionPackage.platform, "ios")
+        XCTAssertEqual(RNContributionPackage.reactVersion, "19.2.3")
+        XCTAssertEqual(RNContributionPackage.reactNativeVersion, "0.87.1")
+        XCTAssertEqual(RNContributionPackage.reactNativeWebVersion, "0.22.0")
+        // A real full Metro Debug plain-JS bundle measured 4,449,923
+        // bytes; the bound must hold a whole React/RN runtime, not an
+        // externals-era fragment.
+        XCTAssertGreaterThan(RNContributionPackage.maximumBundleBytes, 4_449_923)
+        XCTAssertEqual(RNContributionSettingsStore.maximumBytes, 65_536)
+        XCTAssertEqual(RNContributionSettingsStore.maximumKeys, 64)
+    }
+
+    func testFullMetroBundleStagesAndActivates() throws {
+        let controller = ModuleActivationController(
+            store: ModuleArtifactStore(root: temporaryRoot()))
+        // Metro module maps are full of relative paths; that is code,
+        // not traversal, and the host writes one host-owned filename.
+        let bundle = Data(("""
+            var __DEV__=true;__d(function(g,r){r("../react/index.js");            r("../../react-native/Libraries/Core/InitializeCore.js");            g.AppRegistry.registerComponent("ModulaContributionRoot",function(){return Root;});});
+            """).utf8)
+        let release = try controller.installLocalPackage(
+            accountID: "one", moduleId: "digital.modula.example", version: "1.0.0",
+            releaseId: "local:digital.modula.example@1.0.0", frontend: bundle,
+            hostManifest: manifest(), mediaType: RNContributionPackage.mediaType)
+        XCTAssertEqual(release.frontendMediaType, RNContributionPackage.mediaType)
+        XCTAssertEqual(release.hostManifest.runtime, "react-native")
+        XCTAssertEqual(release.hostManifest.collections, ["note", "chapter"],
+                       "the manifest, not the bundle, declares collections")
+        XCTAssertEqual(try controller.store.frontendData(for: release), bundle)
+    }
+
+    func testRNStagingRefusesWrongManifestAndUnknownMedia() {
+        let controller = ModuleActivationController(
+            store: ModuleArtifactStore(root: temporaryRoot()))
+        let bundle = Data("AppRegistry.registerComponent('ModulaContributionRoot', () => Root);".utf8)
+        let declarative = ModuleManifest(
+            id: "digital.modula.example", name: "Example", version: "1.0.0",
+            runtime: "declarative", entry: "product-ui", permissions: [],
+            minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: ["item"])
+        XCTAssertThrowsError(try controller.installLocalPackage(
+            accountID: "one", moduleId: "digital.modula.example", version: "1.0.0",
+            releaseId: "local:1", frontend: bundle, hostManifest: declarative,
+            mediaType: RNContributionPackage.mediaType))
+        XCTAssertThrowsError(try controller.installLocalPackage(
+            accountID: "one", moduleId: "digital.modula.example", version: "1.0.0",
+            releaseId: "local:1", frontend: bundle, hostManifest: manifest(),
+            mediaType: "application/javascript"),
+            "a media type is never guessed from bytes")
+        let bytecode = Data([0xC6, 0x1F, 0xBC, 0x03, 0xC1, 0x03, 0x19, 0x1F, 0x01])
+        XCTAssertThrowsError(try controller.installLocalPackage(
+            accountID: "one", moduleId: "digital.modula.example", version: "1.0.0",
+            releaseId: "local:1", frontend: bytecode, hostManifest: manifest(),
+            mediaType: RNContributionPackage.mediaType))
+    }
+
+    func testSettingsExactOperationsAndCaps() {
+        XCTAssertEqual(RNBridgeV1.settingsOperation(params: ["operation": "clear"]), .clear)
+        XCTAssertNil(RNBridgeV1.settingsOperation(params: ["operation": "clear", "values": [String: Any]()]))
+        XCTAssertNil(RNBridgeV1.settingsOperation(params: ["operation": "set"]))
+        XCTAssertEqual(RNBridgeV1.settingsOperation(
+            params: ["operation": "set", "values": ["sort": "title"]]),
+            .set(["sort": .string("title")]))
+        let root = temporaryRoot()
+        let atCap = Dictionary(uniqueKeysWithValues: (0..<64).map { ("k\($0)", JSONValue.number(Double($0))) })
+        XCTAssertNotNil(RNContributionSettingsStore.write(atCap, accountID: "one", moduleID: "a.mod", root: root))
+        var overCap = atCap; overCap["k64"] = .number(64)
+        XCTAssertNil(RNContributionSettingsStore.write(overCap, accountID: "one", moduleID: "a.mod", root: root),
+                     "65 keys refused whole")
+        RNContributionSettingsStore.remove(accountID: "one", moduleID: "a.mod", root: root)
+        XCTAssertTrue(RNContributionSettingsStore.read(accountID: "one", moduleID: "a.mod", root: root).isEmpty)
+    }
+
     func testRegistryGrantsForDataActions() {
         XCTAssertTrue(ModulePolicy.registryAllows("records.query", granted: ["records:note:read"]))
         XCTAssertFalse(ModulePolicy.registryAllows("records.query", granted: ["records:note:write"]))

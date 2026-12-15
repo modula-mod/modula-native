@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compatibleVersion, satisfies, validateManifest, type ModuleManifest} from '../../packages/module-contracts/src/index';
+import {compatibleVersion, RN_CONTRIBUTION_CONTRACT, satisfies, validateManifest, type ModuleManifest} from '../../packages/module-contracts/src/index';
 import semverVectors from '../../packages/module-contracts/test-vectors/semver.json';
 import hostRequestSchema from '../../packages/module-contracts/schemas/host-request.schema.json';
 import contextSchema from '../../packages/module-contracts/schemas/module-context.schema.json';
@@ -38,6 +38,21 @@ test('quota refusals are stable reply codes', () => {
   const codes = hostReplySchema.$defs.code.enum;
   assert.ok(codes.includes('HOST_RATE_LIMITED'));
   assert.ok(codes.includes('RESPONSE_TOO_LARGE'));
+});
+
+test('downloaded RN is one full Metro bundle per platform, no host externals', () => {
+  assert.deepEqual(RN_CONTRIBUTION_CONTRACT, {
+    mediaType: 'application/vnd.modula.react-native+javascript',
+    rootComponent: 'ModulaContributionRoot',
+    nativeModule: 'NativeModulaHost',
+    fullMetroBundlePerPlatform: true,
+    hostJsExternals: [],
+    maximumBundleBytes: 12_000_000,
+    react: '19.2.3',
+    reactNative: '0.87.1',
+    reactNativeWeb: '0.22.0',
+    settingsOwn: {maximumBytes: 65_536, maximumKeys: 64},
+  });
 });
 
 test('bridge v1 actions are in the wire schema and carry no URL or account', () => {
