@@ -34,9 +34,11 @@ struct NodusMemoryRetriever: Sendable {
         guard !queryTerms.isEmpty else { return Array(pinned.prefix(topK)) }
         let promptedQuery = door == .promptedOnly
             ? Self.subjectSequence(Self.tokens(query)) : []
-        // Ask first with no subject asked about ("the", "what do you
-        // remember?", "suddenly wanted") surfaces nothing at all.
-        if door == .promptedOnly, promptedQuery.isEmpty { return [] }
+        // Ask first with fewer than two distinct subject terms
+        // asked about surfaces nothing at all: no single token --
+        // common, capitalised, shouted, an acronym or an
+        // identifier -- is ever enough on its own.
+        if door == .promptedOnly, Set(promptedQuery).count < 2 { return [] }
         let matched = eligible.filter { door == .promptedOnly || !$0.isPinned }.compactMap { item -> NodusMemoryMatch? in
             let overlap: Set<String>
             if door == .promptedOnly {
@@ -65,94 +67,68 @@ struct NodusMemoryRetriever: Sendable {
     }
 
     /// Prompted-only matching, fail closed by structure rather than
-    /// by hoping a word list is complete. Length is no evidence at
-    /// all: "cannot", "thought", "suddenly" and "similarly" are
-    /// long and still raise no subject, so there is deliberately no
-    /// distinctive-length rule and no lone-common-word rule, however
-    /// the query is phrased. A Personal memory surfaces only on one
-    /// of three kinds of evidence that the person raised its subject:
+    /// by hoping a word list is complete. Length, capitalisation
+    /// and spelling are no evidence at all: "cannot" and
+    /// "similarly" are long, "WORK" is shouted, "Sleep" after a
+    /// colon is capitalised, "NASA" and "CMake" carry internal
+    /// capitals, and "5pm", "2nd", "v2" and "modula701" mix
+    /// letters and digits -- none of that raises a subject, so
+    /// there is deliberately no distinctive-length rule, no
+    /// proper or identifier rule, and no lone-term rule of any
+    /// kind. Tokens are case- and diacritic-folded before anything
+    /// looks at them, and a token containing a digit is never a
+    /// subject term: naming a time, an ordinal, a version, a seat
+    /// or a year is no more raising what happens then than naming
+    /// a day. A Personal memory surfaces only on multi-term
+    /// evidence that the person raised its subject:
     ///
-    /// 1. a proper or identifier term, as the memory itself wrote it
-    ///    -- capitalised away from a sentence start ("in Porto",
-    ///    "la Brasov"), carrying an internal capital ("CMake",
-    ///    "iPhone", "NASA"), or mixing letters and digits
-    ///    ("modula701"). Sentence-initial capitals prove nothing,
-    ///    and a stopword or inflected verb or adverb is not made a
-    ///    subject by being capitalised or shouted.
-    /// 2. a shared subject phrase: two subject terms next to each
-    ///    other, in the same order, in both the query and the memory
-    ///    once non-subjects are removed ("metric units", "sister
-    ///    doctor"). Two subject terms that merely co-occur, in
-    ///    either text, are not enough.
-    /// 3. three or more distinct subject terms in common, for a
-    ///    subject raised in different words or a different order.
+    /// 1. a shared subject phrase: two subject terms next to each
+    ///    other, in the same order, in both the query and the
+    ///    memory once non-subjects are removed ("metric system",
+    ///    "sister doctor", "porto build"). Two subject terms that
+    ///    merely co-occur, in either text, are not enough --
+    ///    however they were capitalised.
+    /// 2. three or more distinct subject terms in common, for a
+    ///    subject raised in a different order.
     ///
     /// Subject terms exclude the English and Romanian stopwords
     /// below, the finite closed class (auxiliaries, irregular verb
-    /// forms, adverbs that do not end in -ly), and the productive
-    /// inflections that make verbs, adverbs and evaluative
-    /// adjectives -- -ly, -ed, -ing, -est, -able/-ible, -ous, -ful,
-    /// -less, -ive -- so a common verb or adverb contributes no
-    /// evidence alone, in a pair, or towards the three. The lists
-    /// only remove evidence; the thresholds above are what keep an
-    /// unlisted common word from opening the door by itself or with
-    /// one scattered companion.
+    /// forms, and the flat adverbs that do not end in -ly --
+    /// "hard", "fast", "deep", "loud" and their kin), and the
+    /// productive inflections that make verbs, adverbs and
+    /// evaluative adjectives -- final -s, -ly, -ed, -ing, -est,
+    /// -able/-ible, -ous, -ful, -less, -ive. Final -s is rejected
+    /// outright, with no attempt to tell a third-person verb from
+    /// a plural, so "works", "runs", "walks", "talks" and
+    /// "sleeps" contribute no evidence alone, in a pair, or
+    /// towards the three, and neither do "units" or "seedlings".
+    /// The lists only remove evidence; the thresholds above are
+    /// what keep an unlisted common word from opening the door by
+    /// itself or with one scattered companion.
     ///
-    /// Privacy beats recall, and the losses are real: a lone
-    /// common-looking word ("pizza?", "sister?") no longer surfaces
-    /// anything, a place written lower-case or only at a sentence
-    /// start needs a phrase or three terms, and nouns that wear a
-    /// verb or adverb ending ("family", "building", "seedling")
-    /// count for nothing here. The allowed door and Specialist
-    /// casebooks are untouched by all of this.
-    private struct Token {
-        let original: String
-        let folded: String
-        let sentenceInitial: Bool
-    }
-
-    private static func tokens(_ value: String) -> [Token] {
-        var result: [Token] = []
-        var current = ""
-        var currentIsInitial = true
-        var nextIsInitial = true
-        func flush() {
-            if current.count > 1 {
-                result.append(Token(
-                    original: current,
-                    folded: current.folding(
-                        options: [.caseInsensitive, .diacriticInsensitive],
-                        locale: .current),
-                    sentenceInitial: currentIsInitial))
-            }
-            current = ""
-        }
-        for character in value {
-            if character.isLetter || character.isNumber {
-                if current.isEmpty {
-                    currentIsInitial = nextIsInitial
-                    nextIsInitial = false
-                }
-                current.append(character)
-            } else {
-                flush()
-                if character == "." || character == "!" || character == "?"
-                    || character == "\n" {
-                    nextIsInitial = true
-                }
-            }
-        }
-        flush()
-        return result
-    }
-
-    private static func isIdentifier(_ term: String) -> Bool {
-        term.contains { $0.isLetter } && term.contains { $0.isNumber }
+    /// Privacy beats recall, and the losses are real and accepted:
+    /// a lone word of any kind ("pizza?", "Porto?", "cmake?",
+    /// "modula701?", "5pm") surfaces nothing, times, ordinals,
+    /// versions and other digit tokens count for nothing even in
+    /// a phrase, plural nouns and -s acronyms count for nothing,
+    /// and nouns that wear a verb or adverb ending ("family",
+    /// "building", "seedling", "business") count for nothing
+    /// here. What remains is a genuinely specific multi-term
+    /// subject, asked about in the person's own words. The
+    /// allowed door and Specialist casebooks are untouched.
+    private static func tokens(_ value: String) -> [String] {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+            .filter { $0.count > 1 }
     }
 
     private static func isSubject(_ term: String) -> Bool {
-        if isIdentifier(term) { return true }
-        guard term.count >= 3, !stopwords.contains(term),
+        // No digit token is a subject (times, ordinals, versions,
+        // seats, years, identifiers), and no final -s is a subject
+        // (third-person verbs, and plurals with them).
+        guard term.count >= 3, !term.contains(where: { $0.isNumber }),
+              !term.hasSuffix("s"), !stopwords.contains(term),
               !closedClass.contains(term) else { return false }
         // Productive non-subject endings, with a floor each so short
         // nouns survive ("forest", "table", "king", "olive").
@@ -163,31 +139,20 @@ struct NodusMemoryRetriever: Sendable {
         return !endings.contains { term.count >= $0.minimum && term.hasSuffix($0.suffix) }
     }
 
-    private static func subjectSequence(_ tokens: [Token]) -> [String] {
-        tokens.map(\.folded).filter { isSubject($0) }
-    }
-
-    private static func isProperOrIdentifier(_ token: Token) -> Bool {
-        guard isSubject(token.folded) else { return false }
-        if isIdentifier(token.folded) { return true }
-        let characters = Array(token.original)
-        guard let first = characters.first else { return false }
-        if characters.dropFirst().contains(where: { $0.isUppercase }) { return true }
-        return !token.sentenceInitial && first.isUppercase
+    private static func subjectSequence(_ tokens: [String]) -> [String] {
+        tokens.filter { isSubject($0) }
     }
 
     /// Adjacent subject pairs, in order. Both terms must carry some
-    /// weight, and a pair of -s forms ("walks talks", "plants
-    /// tomatoes") is as likely two third-person verbs as a subject,
-    /// so it needs the three-term rule instead.
+    /// weight; -s forms, digit tokens and flat adverbs never reach
+    /// a sequence, so no pair here can be built from them.
     private static func subjectPhrases(_ sequence: [String]) -> Set<String> {
         var phrases: Set<String> = []
         guard sequence.count >= 2 else { return phrases }
         for index in 0..<(sequence.count - 1) {
             let first = sequence[index]
             let second = sequence[index + 1]
-            guard first != second, first.count >= 4, second.count >= 4,
-                  !(first.hasSuffix("s") && second.hasSuffix("s")) else { continue }
+            guard first != second, first.count >= 4, second.count >= 4 else { continue }
             phrases.insert(first + "\u{1}" + second)
         }
         return phrases
@@ -196,12 +161,10 @@ struct NodusMemoryRetriever: Sendable {
     private static func promptedMatch(
         querySubjects: [String], memory: String
     ) -> Set<String>? {
-        let memoryTokens = tokens(memory)
-        let memorySubjects = subjectSequence(memoryTokens)
+        let memorySubjects = subjectSequence(tokens(memory))
         let overlap = Set(querySubjects).intersection(memorySubjects)
-        guard !overlap.isEmpty else { return nil }
-        let proper = Set(memoryTokens.filter { isProperOrIdentifier($0) }.map(\.folded))
-        if !overlap.isDisjoint(with: proper) { return overlap }
+        // Multi-term or nothing, whatever the terms are.
+        guard overlap.count >= 2 else { return nil }
         if overlap.count >= 3 { return overlap }
         guard !subjectPhrases(querySubjects)
             .isDisjoint(with: subjectPhrases(memorySubjects)) else { return nil }
@@ -245,6 +208,38 @@ struct NodusMemoryRetriever: Sendable {
         "indoors", "onward", "onwards", "outdoors", "overnight",
         "thereby", "thrice", "twice", "upstairs", "whereby", "wherein",
         "bineinteles", "fireste", "oarecum", "totodata",
+        // The flat adverbs -- the finite manner, degree and place
+        // adverbs with no -ly to give them away, including the
+        // adjective-shaped ones. "works hard" and "runs fast" are
+        // the shape: the -s rule removes the verb, this removes
+        // the adverb, and the same words beside a base verb or a
+        // real subject still add nothing.
+        "hard", "fast", "deep", "high", "low", "loud", "quick",
+        "slow", "straight", "direct", "clear", "clean", "close",
+        "dead", "fair", "flat", "sharp", "soft", "strong", "tight",
+        "wide", "bright", "smooth", "thick", "thin", "rough",
+        "plain", "light", "sound", "stiff", "wild", "cheap", "easy",
+        "fresh", "warm", "cool", "back", "home", "ill", "aloud",
+        "alike", "anew", "awhile", "hence", "thence", "whence",
+        "hither", "thither", "yonder", "north", "south", "east",
+        "west", "uphill", "downhill", "upward", "upwards",
+        "downward", "downwards", "inward", "inwards", "outward",
+        "outwards", "sideways", "lengthwise", "crosswise",
+        "clockwise", "otherwise", "likewise", "moreover",
+        "furthermore", "nonetheless", "nevertheless", "meanwhile",
+        "somewhat", "somehow", "anyhow", "anyway", "someday",
+        "sometime", "nowadays", "tonight", "overhead", "underfoot",
+        "underway", "headlong", "headfirst", "barefoot", "nonstop",
+        "outright", "downright", "flatout", "hardly", "barely",
+        "scarcely", "merely", "purely", "truly", "fully", "wholly",
+        "solely", "mainly", "largely", "mostly", "partly",
+        "tare", "repede", "incet", "departe", "aproape", "sus",
+        "jos", "inapoi", "inainte", "acasa",
+        // Labels and meta words: "Note: Sleep" is a heading, not a
+        // subject phrase, and neither is a reminder about one.
+        "note", "memo", "reminder", "entry", "memory", "record",
+        "label", "heading", "title", "subject", "topic", "item",
+        "list", "option", "thing", "stuff", "detail", "info",
     ]
 
     private static let stopwords: Set<String> = [

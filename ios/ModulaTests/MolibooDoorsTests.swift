@@ -274,14 +274,14 @@ final class MolibooDoorsTests: XCTestCase {
         let retriever = NodusMemoryRetriever()
         // No door named: closed, never the old allowed default.
         XCTAssertTrue(retriever.retrieve(
-            query: "Porto CMake", snapshot: snapshot, conversationID: nil).isEmpty)
+            query: "Porto build", snapshot: snapshot, conversationID: nil).isEmpty)
         XCTAssertTrue(retriever.retrieve(
-            query: "Porto CMake", snapshot: snapshot, conversationID: nil,
+            query: "Porto build", snapshot: snapshot, conversationID: nil,
             door: .denied).isEmpty)
         // Ask first: only what the person's own words matched, no
         // pinned injection.
         let prompted = retriever.retrieve(
-            query: "Porto CMake", snapshot: snapshot, conversationID: nil,
+            query: "Porto build", snapshot: snapshot, conversationID: nil,
             door: .promptedOnly)
         XCTAssertEqual(prompted.map(\.item.text), ["The Porto build uses CMake presets"])
         XCTAssertTrue(retriever.retrieve(
@@ -297,7 +297,7 @@ final class MolibooDoorsTests: XCTestCase {
     func testPromptedOnlyNeedsMeaningfulOverlapAndPinnedNeverBypasses() {
         var snapshot = NodusMemorySnapshot()
         snapshot.items = [
-            item("Always use the metric units", pinned: true),
+            item("Always use the metric system", pinned: true),
             item("The Porto build uses CMake presets"),
             item("My sister is a doctor"),
         ]
@@ -319,14 +319,16 @@ final class MolibooDoorsTests: XCTestCase {
         XCTAssertTrue(prompted("sister?").isEmpty)
         XCTAssertTrue(prompted("sister weather").isEmpty)
         XCTAssertTrue(prompted("doctor weather sister").isEmpty)
-        // A proper place as the memory wrote it, and a shared
-        // subject phrase, do count -- and the pinned entry surfaces
-        // only through the same match.
-        XCTAssertEqual(prompted("Porto?"), ["The Porto build uses CMake presets"])
-        XCTAssertEqual(prompted("porto?"), ["The Porto build uses CMake presets"])
-        XCTAssertEqual(prompted("metric units please"), ["Always use the metric units"])
+        // No lone term counts, however it was capitalised, and two
+        // capitalised terms that merely co-occur are still only
+        // co-occurring. A shared subject phrase does count -- and
+        // the pinned entry surfaces only through the same match.
+        XCTAssertTrue(prompted("Porto?").isEmpty)
+        XCTAssertTrue(prompted("porto?").isEmpty)
+        XCTAssertTrue(prompted("Porto CMake").isEmpty)
+        XCTAssertEqual(prompted("metric system please"), ["Always use the metric system"])
         XCTAssertEqual(prompted("sister doctor"), ["My sister is a doctor"])
-        XCTAssertEqual(prompted("Porto CMake"), ["The Porto build uses CMake presets"])
+        XCTAssertEqual(prompted("Porto build"), ["The Porto build uses CMake presets"])
     }
 
     // MARK: Settings failures -- binding first, exact rows or none
@@ -463,14 +465,19 @@ final class MolibooDoorsTests: XCTestCase {
                     door: .promptedOnly).isEmpty,
                 "common words surfaced a memory: \(query)")
         }
-        // A real subject in either language still opens ask-first,
-        // common words around it notwithstanding.
-        snapshot.items = [item("Bunica locuiește la Brașov de întotdeauna")]
-        XCTAssertEqual(
+        // A real multi-term subject in either language still opens
+        // ask-first, common words around it notwithstanding; the
+        // place alone does not.
+        snapshot.items = [item("Bunica din Brașov de întotdeauna")]
+        XCTAssertTrue(
             retriever.retrieve(
                 query: "ceva despre Brașov?", snapshot: snapshot,
+                conversationID: nil, door: .promptedOnly).isEmpty)
+        XCTAssertEqual(
+            retriever.retrieve(
+                query: "ceva despre bunica Brașov?", snapshot: snapshot,
                 conversationID: nil, door: .promptedOnly).map(\.item.text),
-            ["Bunica locuiește la Brașov de întotdeauna"])
+            ["Bunica din Brașov de întotdeauna"])
     }
 
     func testAskFirstCommonVerbsAndAdverbsNeverQualifyAloneOrInPairs() {
@@ -570,12 +577,12 @@ final class MolibooDoorsTests: XCTestCase {
         XCTAssertTrue(prompted("cannot?", snapshot).isEmpty)
     }
 
-    func testAskFirstOpensOnlyOnProperPhraseOrThreeSubjectTerms() {
+    func testAskFirstOpensOnlyOnPhraseOrThreeSubjectTerms() {
         var snapshot = NodusMemorySnapshot()
         snapshot.items = [
             item("The Porto build uses CMake presets"),
             item("The modula701 branch is ready", pinned: true),
-            item("The greenhouse keeps tomato seedlings warm"),
+            item("The greenhouse shelf holds tomato basil"),
             item("Grădina bunicii are roșii"),
             item("My sister is a doctor"),
         ]
@@ -585,22 +592,26 @@ final class MolibooDoorsTests: XCTestCase {
                 query: query, snapshot: snapshot, conversationID: nil,
                 door: .promptedOnly).map(\.item.text)
         }
-        // Proper and identifier terms as the memory wrote them, a
-        // shared subject phrase in either language, and three
+        // A shared subject phrase in either language, and three
         // subject terms raised in a different order with other
-        // subjects between them.
-        XCTAssertEqual(prompted("cmake?"), ["The Porto build uses CMake presets"])
-        XCTAssertEqual(prompted("modula701?"), ["The modula701 branch is ready"])
+        // subjects between them: the genuinely specific multi-term
+        // subjects that remain.
+        XCTAssertEqual(prompted("porto build"), ["The Porto build uses CMake presets"])
         XCTAssertEqual(prompted("sister doctor appointment"), ["My sister is a doctor"])
         XCTAssertEqual(
             prompted("ceva despre grădina bunicii"), ["Grădina bunicii are roșii"])
         XCTAssertEqual(
-            prompted("seedlings weather tomato recipes greenhouse"),
-            ["The greenhouse keeps tomato seedlings warm"])
-        // The accepted losses: a lone common word, a place written
-        // lower-case, and a capital that only starts a sentence.
+            prompted("basil weather tomato recipe greenhouse"),
+            ["The greenhouse shelf holds tomato basil"])
+        // The accepted losses: a lone word of any kind -- common,
+        // proper, acronym-shaped or an identifier -- an identifier
+        // beside one real subject, and a plural.
         XCTAssertTrue(prompted("pizza?").isEmpty)
         XCTAssertTrue(prompted("greenhouse?").isEmpty)
+        XCTAssertTrue(prompted("cmake?").isEmpty)
+        XCTAssertTrue(prompted("modula701?").isEmpty)
+        XCTAssertTrue(prompted("modula701 branch").isEmpty)
+        XCTAssertTrue(prompted("cmake presets").isEmpty)
         snapshot.items = [item("the porto build", pinned: true)]
         XCTAssertTrue(prompted("porto?").isEmpty)
         XCTAssertEqual(prompted("porto build"), ["the porto build"])
@@ -613,6 +624,152 @@ final class MolibooDoorsTests: XCTestCase {
                 query: "sister", snapshot: snapshot, conversationID: nil,
                 door: .allowed).map(\.item.text),
             ["My sister is a doctor"])
+    }
+
+    func testAskFirstNoLoneTermEverSurfacesTimesOrdinalsShoutingOrLabels() {
+        // Review 6342552639, blocker 1, in its own cases and then
+        // variants chosen outside the implementation: a time, an
+        // ordinal, a short version, a seat, a year, an identifier,
+        // an acronym, a shouted common word, a common word
+        // capitalised after a colon or a dash, and a proper place.
+        // No single token surfaces a Personal memory, pinned or
+        // not, and digit tokens and labels add nothing beside one
+        // real subject either.
+        let cases: [(memory: String, queries: [String])] = [
+            ("Therapy appointment at 5pm for anxiety",
+             ["5pm", "remind me at 5pm", "5pm anxiety", "therapy 5pm"]),
+            ("The gym session at 7am",
+             ["7am", "7am gym", "session 7am"]),
+            ("The 2nd option is the clinic",
+             ["2nd", "2nd option", "2nd clinic"]),
+            ("Install v2 on the laptop",
+             ["v2", "v2 laptop", "install v2"]),
+            ("Seat a1 on the train",
+             ["a1", "a1 train", "seat a1"]),
+            ("Dentist at 9am, flight at 12pm, 3rd draft, 21st floor",
+             ["9am", "12pm", "3rd", "21st", "9am 12pm 3rd", "3rd draft"]),
+            ("The v3 b2 x9 modula701 branch from 2026",
+             ["v3", "b2", "x9", "2026", "modula701", "v3 b2 x9",
+              "modula701 2026 branch", "2026 branch"]),
+            ("WORK is destroying my health",
+             ["work", "WORK", "work?"]),
+            ("Note: Sleep is when the panic starts",
+             ["sleep", "Sleep", "note sleep", "sleep note"]),
+            ("Reminder - Coffee before the clinic",
+             ["coffee", "reminder coffee"]),
+            ("The NASA iPhone CMake Porto shelf",
+             ["NASA", "iPhone", "cmake", "Porto", "nasa shelf"]),
+            ("SLEEP WORK COFFEE in the garden",
+             ["sleep", "work", "coffee"]),
+        ]
+        let retriever = NodusMemoryRetriever()
+        for pinned in [true, false] {
+            for (memory, queries) in cases {
+                var snapshot = NodusMemorySnapshot()
+                snapshot.items = [item(memory, pinned: pinned)]
+                for query in queries {
+                    XCTAssertTrue(
+                        retriever.retrieve(
+                            query: query, snapshot: snapshot,
+                            conversationID: nil, door: .promptedOnly).isEmpty,
+                        "lone or digit term surfaced a memory: \(query) / \(memory)")
+                }
+            }
+        }
+        // Capitalised terms that merely co-occur, in any spelling,
+        // are not a phrase; the phrase itself still works.
+        var snapshot = NodusMemorySnapshot()
+        snapshot.items = [item("WORK quiet garden SLEEP", pinned: true)]
+        func prompted(_ query: String) -> [String] {
+            retriever.retrieve(
+                query: query, snapshot: snapshot, conversationID: nil,
+                door: .promptedOnly).map(\.item.text)
+        }
+        XCTAssertTrue(prompted("work sleep").isEmpty)
+        XCTAssertTrue(prompted("WORK SLEEP").isEmpty)
+        XCTAssertEqual(prompted("quiet garden"), ["WORK quiet garden SLEEP"])
+    }
+
+    func testAskFirstThirdPersonAndFlatAdverbsContributeNoEvidence() {
+        // Review 6342552639, blocker 2: -s verbs and non--ly
+        // adverbs contribute no evidence alone, in a pair, or
+        // towards the three -- pinned included. The verbs below
+        // are in no list in the retriever, so only the final--s
+        // rule can remove them, and plurals go with them.
+        let retriever = NodusMemoryRetriever()
+        func prompted(_ query: String, _ snapshot: NodusMemorySnapshot) -> [String] {
+            retriever.retrieve(
+                query: query, snapshot: snapshot, conversationID: nil,
+                door: .promptedOnly).map(\.item.text)
+        }
+        let verbs = [
+            "works", "runs", "walks", "talks", "sleeps", "jumps",
+            "sings", "drives", "cooks", "plays", "reads", "writes",
+            "eats", "drinks", "thinks", "looks", "keeps", "makes",
+            "takes", "gives", "lives", "loves", "starts", "stops",
+            "swims", "dances", "climbs", "paints", "builds", "fixes",
+            "watches", "teaches", "passes", "misses", "kisses",
+            "units", "seedlings", "tomatoes", "presets", "recipes",
+        ]
+        let adverbs = [
+            "hard", "fast", "deep", "high", "loud", "quick", "slow",
+            "straight", "direct", "clear", "close", "sharp", "soft",
+            "strong", "tight", "wide", "bright", "smooth", "back",
+            "home", "aloud", "uphill", "sideways", "nonstop",
+        ]
+        for word in verbs + adverbs {
+            var snapshot = NodusMemorySnapshot()
+            snapshot.items = [item("A quiet \(word) garden", pinned: true)]
+            for query in ["\(word)?", "quiet \(word)", "\(word) garden",
+                          "\(word) \(word) garden"] {
+                XCTAssertTrue(
+                    prompted(query, snapshot).isEmpty,
+                    "-s or flat adverb surfaced a memory: \(query)")
+            }
+        }
+        // The review's own phrases and three-term case, exact
+        // shared wording, base-verb variants, and the same words
+        // piled beside one real subject.
+        let cases: [(memory: String, queries: [String])] = [
+            ("She works hard every day",
+             ["works hard", "works hard day"]),
+            ("He runs fast in the park",
+             ["runs fast", "runs fast park"]),
+            ("She walks talks sleeps",
+             ["walks talks", "walks talks sleeps", "sleeps talks walks"]),
+            ("He jumps high, sings loud, drives fast, sleeps deep",
+             ["jumps high", "sings loud", "drives fast", "sleeps deep",
+              "jumps sings drives", "high loud fast deep"]),
+            ("I work hard, run fast, sleep deep, walk home",
+             ["work hard", "run fast", "sleep deep", "walk home",
+              "hard fast deep"]),
+            ("A quiet garden where she walks talks sleeps runs",
+             ["walks talks sleeps garden", "walks talks garden",
+              "runs fast garden", "works hard quiet"]),
+            ("Always use metric units and tomato seedlings",
+             ["metric units", "tomato seedlings", "units seedlings"]),
+        ]
+        for pinned in [true, false] {
+            for (memory, queries) in cases {
+                var snapshot = NodusMemorySnapshot()
+                snapshot.items = [item(memory, pinned: pinned)]
+                for query in queries {
+                    XCTAssertTrue(
+                        prompted(query, snapshot).isEmpty,
+                        "-s or adverb evidence surfaced a memory: \(query) / \(memory)")
+                }
+            }
+        }
+        // A genuinely specific phrase in the same memories still
+        // opens ask-first, pinned or not.
+        for pinned in [true, false] {
+            var snapshot = NodusMemorySnapshot()
+            snapshot.items = [item(
+                "A quiet garden where she walks talks sleeps", pinned: pinned)]
+            XCTAssertEqual(
+                prompted("quiet garden", snapshot),
+                ["A quiet garden where she walks talks sleeps"])
+        }
     }
 
     func testStoreGatesPersonalMemoryButNotASpecialistCasebook() async throws {
