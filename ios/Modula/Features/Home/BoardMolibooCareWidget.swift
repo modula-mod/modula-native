@@ -147,18 +147,35 @@ struct BoardMolibooCareFace: View {
 
     @Environment(\.accessibilityReduceMotion) private var boardReduceMotion
     @Environment(\.scenePhase) private var boardScenePhase
+    @State private var boardBlinking = false
+    @State private var boardOnScreen = true
+    @State private var boardLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
-    /// The equipped Moliboo's figure (still, happy pose), or a placeholder
+    /// The equipped Moliboo's figure (still pose), or a placeholder
     /// when none is equipped.
     ///
     /// Presence S1 (§1.1/§1.4): the Board is the doorstep, not the home — its
     /// motion ceiling is `MolibooPresenceMotionPolicy.boardMode`, a static
-    /// render with at most the blink. The figure stays a still pose; a
-    /// periodic 4.5 s timeline (not a frame loop) squashes it for one blink
-    /// beat, and only while the app is foregrounded and Reduce Motion is
-    /// off. Care truth above (streak, next achievement) is read from
-    /// the same stores as before — nothing is invented and nothing here
-    /// pays stage prices.
+    /// render with at most the blink. Council session 2 made that blink
+    /// real. The old code used a periodic 4.5 s timeline and then tested
+    /// the phase modulo 4.5 s: periodic dates differ by exactly the
+    /// period, so the phase never moved, and depending on when the tile
+    /// appeared the figure either never blinked or stayed whole-body
+    /// squashed to 0.94 while active. A body squash is not an eye blink
+    /// in either case.
+    ///
+    /// Now one sparse task sleeps to the being's own next blink window
+    /// (`MolibooResidentIdlePolicy.nextBlink`, derived from the absolute
+    /// phase, so it starts and ends whatever the appearance time), closes
+    /// only the eyes for 0.14 s, and sleeps again: no timeline, no frame
+    /// loop, no breath, travel, wave or ambient cycle on the doorstep.
+    /// A body that cannot really blink — plain DNA, or a rig with no
+    /// blink bones — stays still, never squashed and never substituted.
+    /// Fences: Reduce Motion (system or Modula's own; the old code read
+    /// the system value alone), Low Power, an inactive scene and a tile
+    /// scrolled away all hold the still pose. Care truth above (streak,
+    /// next achievement) is read from the same stores as before —
+    /// nothing is invented and nothing here pays stage prices.
     @ViewBuilder
     private func molibooArt(size: CGFloat) -> some View {
         // Day-mood wearing (§1.3): the still pose wears the day's mood,
@@ -166,17 +183,48 @@ struct BoardMolibooCareFace: View {
         // streak, clock). This changes the POSE only — the S1 motion
         // ceiling below (static render, at most the blink) is unchanged.
         let dayMood = residentState.companion.map { MolibooDayMood.resolve(now: Date(), resident: $0, streak: progress.streak) }
-        TimelineView(.periodic(from: .now, by: 4.5)) { context in
-            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.5)
-            let blinking = boardScenePhase == .active && !boardReduceMotion && phase < 0.15
-            Group {
-                if let dna = residentState.companion?.dna {
-                    MolibooGenesisDNAFigure(dna: dna, size: size, smiling: dayMood?.emotion != .sleepy)
-                } else {
-                    Image(systemName: "pawprint.fill").font(.title).foregroundStyle(.secondary)
-                }
+        let dna = residentState.companion?.dna
+        // The being's own blink interval, or nil for a body with no
+        // sprite or rig to blink with. Resolved on body changes and blink
+        // edges only; there is no per-frame work on the Board.
+        let interval = dna.flatMap {
+            AliveMolibooResidentFigure.resolve(dna: $0)?.personality.blinkInterval
+        }
+        let allowed = interval != nil && MolibooResidentIdlePolicy.allowsMotion(
+            reduceMotion: ModulaEffectGate.reduceMotion(boardReduceMotion),
+            lowPower: boardLowPower, sceneActive: boardScenePhase == .active,
+            onScreen: boardOnScreen)
+        Group {
+            if let dna {
+                MolibooGenesisDNAFigure(
+                    dna: dna, size: size, smiling: dayMood?.emotion != .sleepy,
+                    idle: allowed && boardBlinking ? .blinkOnly(closed: true) : .still)
+            } else {
+                Image(systemName: "pawprint.fill").font(.title).foregroundStyle(.secondary)
             }
-            .scaleEffect(x: 1, y: blinking ? 0.94 : 1, anchor: .bottom)
+        }
+        .onScrollVisibilityChange(threshold: 0.05) { visible in
+            if boardOnScreen != visible { boardOnScreen = visible }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
+            boardLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .task(id: "\(allowed)|\(interval ?? 0)") {
+            boardBlinking = false
+            guard allowed, let interval else { return }
+            while !Task.isCancelled {
+                guard let window = MolibooResidentIdlePolicy.nextBlink(
+                    at: Date().timeIntervalSinceReferenceDate, interval: interval)
+                else { return }
+                do { try await Task.sleep(for: .seconds(window.delay)) }
+                catch { return }
+                if Task.isCancelled { return }
+                boardBlinking = true
+                do { try await Task.sleep(for: .seconds(window.duration)) }
+                catch { boardBlinking = false; return }
+                boardBlinking = false
+            }
         }
     }
 }
