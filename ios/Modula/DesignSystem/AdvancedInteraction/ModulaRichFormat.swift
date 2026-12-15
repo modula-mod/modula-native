@@ -1231,6 +1231,9 @@ struct ModulaRichFormattingBar: View {
     var onTranslate: (() -> Void)?
     /// Drawn inside another glass surface (the composer card): no own capsule, edge fades on overflow.
     var embedded = false
+    /// Composer context: borderless regular glass at normal
+    /// contrast; accessibility borders still come from the kit.
+    var borderless = false
     /// Called after a tool is used, so the host can keep the editor focused.
     var onToolUsed: (() -> Void)? = nil
 
@@ -1241,7 +1244,8 @@ struct ModulaRichFormattingBar: View {
             bar
                 .frame(height: 42)
                 .clipShape(Capsule())
-                .modulaGlass(in: Capsule(), interactive: false, specular: true)
+                .modulaGlass(in: Capsule(), interactive: false, specular: !borderless,
+                             neverClear: borderless, borderless: borderless)
         }
     }
 

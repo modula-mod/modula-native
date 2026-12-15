@@ -2,6 +2,10 @@ import SwiftUI
 
 struct AudiencePicker: View {
     @Binding var selection: AudienceSelection
+    /// Composer context: no border at normal contrast (Andrei,
+    /// 2026-12-15). Default keeps other surfaces (Settings catalog)
+    /// exactly as they were.
+    var borderless = false
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
@@ -33,7 +37,9 @@ struct AudiencePicker: View {
                 in: Capsule(),
                 interactive: true,
                 tint: app.appearance.liveAccent.opacity(0.22),
-                specular: true
+                specular: !borderless,
+                neverClear: borderless,
+                borderless: borderless
             )
         }
         .accessibilityLabel("Audience")
@@ -60,6 +66,7 @@ struct AudiencePicker: View {
 /// `ReplyPermissionSelection` for why region is gated).
 struct ReplyPermissionPicker: View {
     @Binding var selection: ReplyPermissionSelection
+    var borderless = false
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
@@ -94,7 +101,9 @@ struct ReplyPermissionPicker: View {
                 in: Capsule(),
                 interactive: true,
                 tint: app.appearance.liveAccent.opacity(0.22),
-                specular: true
+                specular: !borderless,
+                neverClear: borderless,
+                borderless: borderless
             )
         }
         .accessibilityLabel("Who can reply")

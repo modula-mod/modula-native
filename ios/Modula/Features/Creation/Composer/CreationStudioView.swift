@@ -458,7 +458,7 @@ struct CreationStudioView: View {
                     .foregroundStyle(store.draft.isPublishing ? Color.red : Color.primary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, ModulaSpacing.xs)
-                    .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
+                    .modulaGlass(in: Capsule(), interactive: true, neverClear: true, borderless: true)
             }
             .buttonStyle(.plain)
             .fontDesign(.default)
@@ -497,7 +497,8 @@ struct CreationStudioView: View {
                         interactive: store.canPublish,
                         tint: store.canPublish ? accent : nil,
                         prominent: store.canPublish,
-                        neverClear: true
+                        neverClear: true,
+                        borderless: true
                     )
                     .shadow(color: accent.opacity(store.canPublish ? 0.35 : 0), radius: 10, y: 3)
                     .modulaGlassID("compose.publish", in: glassMorph)
@@ -736,7 +737,8 @@ struct CreationStudioView: View {
                     controller: rich,
                     onLink: { linkSheet = .link },
                     onAbbr: { linkSheet = .abbr },
-                    onTranslate: nil
+                    onTranslate: nil,
+                    borderless: true
                 )
                 .padding(.leading, mascotShown ? 62 : 10)
                 .padding(.trailing, 10)
@@ -1149,11 +1151,11 @@ struct CreationStudioView: View {
                     AudiencePicker(selection: Binding(
                         get: { store.draft.audience },
                         set: { store.setAudience($0) }
-                    ))
+                    ), borderless: true)
                     ReplyPermissionPicker(selection: Binding(
                         get: { store.draft.effectiveReplyPermission },
                         set: { store.setReplyPermission($0) }
-                    ))
+                    ), borderless: true)
                 }
                 .frame(minHeight: 44)
             }
@@ -1191,7 +1193,7 @@ struct CreationStudioView: View {
         // OLED separation is a phone check, and the lever if it
         // vanishes is tint in the kit, never a stroke back.
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
-                     interactive: false, neverClear: true)
+                     interactive: false, neverClear: true, borderless: true)
         .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .onTapGesture { editorFocused = true }
         .confirmationDialog(
@@ -1717,7 +1719,7 @@ struct CreationStudioView: View {
             }
             .padding(.horizontal, ModulaSpacing.xs)
             .padding(.vertical, 6)
-            .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+            .modulaGlass(in: Capsule(), interactive: false, neverClear: true, borderless: true)
             // Emoji suggestions for the word you just typed float above the bar (layout-neutral overlay).
             .overlay(alignment: .topLeading) {
                 ComposerEmojiSuggestions(word: store.emojiSuggestionWord) { emoji in
